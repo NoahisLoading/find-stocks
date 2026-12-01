@@ -931,7 +931,7 @@ async function loadPlans() {
 }
 
 function drawProjection(el, pr) {
-  const W = 600, H = 200, n = pr.years.length - 1, mx = Math.max(...pr.p90) * 1.05;
+  const W = Math.max(320, Math.min(900, el.clientWidth || 600)), H = 200, n = pr.years.length - 1, mx = Math.max(...pr.p90) * 1.05;
   const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - (v / mx) * (H - 34);
   const line = (a) => a.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
   const band = line(pr.p90) + pr.p10.map((v, i) => [i, v]).reverse().map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") + "Z";

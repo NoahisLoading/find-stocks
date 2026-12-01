@@ -72,7 +72,7 @@ def _norm_ticker(raw: str, market: str) -> str | None:
     return f"{t}.DE"
 
 
-def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=None) -> list[dict]:
+def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=None, resolve_name=None) -> list[dict]:
     """Sucht in den Wikipedia-Tabellen die mit Ticker- (oder ISIN-) Spalte und liefert Einträge."""
     best: list[dict] = []
     for tbl in tables:
@@ -82,15 +82,20 @@ def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=Non
         cols = {re.sub(r"\[.*?\]", "", str(c)).strip().lower(): c for c in tbl.columns}
         tcol = next((cols[c] for c in _TICKER_COLS if c in cols), None)
         icol = next((cols[c] for c in _ISIN_COLS if c in cols), None)
-        if tcol is None and (icol is None or resolve_isin is None):
-            continue
         ncol = next((cols[c] for c in _NAME_COLS if c in cols), None)
         scol = next((cols[c] for c in _SECTOR_COLS if c in cols), None)
+        # Letzter Ausweg (z. B. SDAX bei de.wikipedia): nur Firmenname + Branche, Kürzel per Suche
+        by_name = (tcol is None and icol is None and resolve_name is not None and ncol is not None
+                   and scol is not None and len(tbl) >= 20)
+        if tcol is None and (icol is None or resolve_isin is None) and not by_name:
+            continue
         rows = []
         for _, r in tbl.iterrows():
             tk = _norm_ticker(r[tcol], market) if tcol is not None else None
             if tk is None and icol is not None and resolve_isin is not None:
                 tk = resolve_isin(str(r[icol]).strip(), market)
+            if tk is None and by_name:
+                tk = resolve_name(str(r[ncol]).strip(), market)
             if tk:
                 rows.append({
                     "ticker": tk,
@@ -130,6 +135,33 @@ def isin_to_ticker(isin: str, market: str) -> str | None:
     return sym
 
 
+def name_to_ticker(name: str, market: str) -> str | None:
+    """Firmenname -> Yahoo-Kürzel (nur Aktien, Xetra bevorzugt). Für Indexseiten ohne Kürzel- und ISIN-Spalte."""
+    name = re.sub(r"\[.*?\]", "", name or "").strip()
+    if not name or name.lower() == "nan":
+        return None
+    key = f"name:{market}:{name}"
+    if key in _ISIN_CACHE:
+        return _ISIN_CACHE[key]
+    sym = None
+    try:
+        import yfinance as yf
+
+        quotes = [q for q in (yf.Search(name, max_results=10).quotes or []) if q.get("quoteType") == "EQUITY"]
+        syms = [q.get("symbol", "") for q in quotes]
+        if market == "de":
+            sym = next((x for x in syms if x.endswith(".DE")), None)
+            if sym is None:
+                f = next((x for x in syms if x.endswith(".F")), None)
+                sym = f[:-2] + ".DE" if f else None
+        else:
+            sym = next((x for x in syms if "." not in x), None)
+    except Exception:  # noqa: BLE001
+        sym = None
+    _ISIN_CACHE[key] = sym
+    return sym
+
+
 def _fetch_tables(url: str) -> list[pd.DataFrame]:
     import requests
 
@@ -144,7 +176,8 @@ def fetch_index(index: str, log=print) -> list[dict]:
     best: list[dict] = []
     for u in [url] + ALT_SOURCES.get(index, []):
         try:
-            rows = parse_index_tables(_fetch_tables(u), market, resolve_isin=isin_to_ticker)
+            rows = parse_index_tables(_fetch_tables(u), market, resolve_isin=isin_to_ticker,
+                                        resolve_name=name_to_ticker if market == "de" else None)
         except Exception as exc:  # noqa: BLE001
             log(f"[yellow]{index}: {u} nicht lesbar ({exc})[/yellow]")
             continue

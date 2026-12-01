@@ -85,9 +85,9 @@ def test_heatmap_and_peers(home):
     market._CACHE["key"] = None
     h = market.heatmap_payload(conn, None, "1J", "branche")
     names = {g["name"]: g for g in h["groups"]}
-    assert names["Halbleiter"]["n"] == 3 and names["Banken"]["n"] == 1
+    assert names["Halbleiter"]["n"] == 3 and names["Sonstige Technologie"]["n"] == 1
     assert h["groups"][0]["name"] == "Halbleiter"  # größter Marktwert zuerst
-    assert names["Banken"]["ret"] > 0 and h["n"] == 4
+    assert names["Sonstige Technologie"]["ret"] > 0 and h["n"] == 4
     assert {g["name"] for g in market.heatmap_payload(conn, None, "1T", "land")["groups"]} == {"USA"}
     p = market.peers_payload(conn, "AAA")
     assert p["basis"] == "Branche" and [r["ticker"] for r in p["rows"]] == ["AAA", "CCC", "BBB"]

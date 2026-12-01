@@ -354,3 +354,19 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .peer-t tr.me td { color: var(--text); background: rgba(255,255,255,.05); }
 .peer-t tr.tap { cursor: pointer; }
 .peer-t tr.tap:hover td { background: rgba(255,255,255,.04); }
+/* Schmale iPhones: 6 Tabs, Kopfzeile, Formulare, Filterleisten */
+@media (max-width: 460px) {
+  .tabbar { gap: 2px; padding: 6px; max-width: calc(100vw - 20px); }
+  .tab { width: 46px; height: 50px; } .tab.active { width: 56px; } .tab svg { width: 23px; height: 23px; }
+  .tab .tdot { right: 12px; }
+  .brand { font-size: 17px; white-space: nowrap; min-width: 0; } .brand-mark { width: 28px; height: 28px; }
+  .topbar { gap: 6px; } .topbar .pill-btn { flex: none; }
+  #profile { max-width: 96px; text-overflow: ellipsis; }
+}
+@media (max-width: 380px) { .brand span { display: none; } }
+.form > .field { min-width: 0; }
+.field select, .field input { min-width: 0; width: 100%; box-sizing: border-box; }
+.toolbar > .segmented, .hm-tools > .segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.toolbar > .segmented::-webkit-scrollbar, .hm-tools > .segmented::-webkit-scrollbar { display: none; }
+.segmented button { flex: none; }
+.toolbar { min-width: 0; } .toolbar > .segmented { min-width: 0; flex: 0 1 auto; }

@@ -160,6 +160,8 @@ def refresh(conn: sqlite3.Connection, tickers: list[str], general: bool = True, 
             if err:
                 log(f"News-Feed {key}: {err}")
                 continue
+            if not tk:   # allgemeine Feeds: Ratgeber-/Leserbrief-Spalten aussortieren
+                items = [i for i in items if not _ADVICE.search(i["title"])]
             for i in items[:40]:
                 ev, d, st = news.classify(i["title"])
                 hid = hashlib.sha1(f"{tk}|{_norm_title(i['title'])}".encode()).hexdigest()[:20]
@@ -174,6 +176,10 @@ def refresh(conn: sqlite3.Connection, tickers: list[str], general: bool = True, 
                  ((datetime.now(timezone.utc) - timedelta(days=60)).isoformat(),))
     conn.commit()
     return n
+
+
+_ADVICE = re.compile(r"\b(my|I'm|I’m|I am|I have|I've|should I|can I|we're|our (?:son|daughter|kids))\b|\?\s*$|"
+                     r"\b(retirement|Rente mit|Erbe|Ratgeber|horoscope|recipe)\b", re.I)
 
 
 def _norm_title(t: str) -> str:

@@ -92,6 +92,9 @@ def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str =
             own = {p["ticker"] for p in portfolio.open_positions(conn, profile)}
         except Exception:  # noqa: BLE001
             pass
+    # Mehrere Aktiengattungen einer Firma (GOOG/GOOGL, FOX/FOXA) nur einmal zeigen
+    key = m["market_cap"].round(-6).astype(str) + "|" + m["industry"].astype(str)
+    m = m[~(key.duplicated() & m["market_cap"].notna())]
     cap = m["market_cap"].astype(float)
     med = cap.median() if cap.notna().any() else 1.0
     m["w"] = 1.0 if size == "gleich" else cap.fillna(med * 0.3).clip(lower=1)
@@ -102,7 +105,10 @@ def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str =
                 rows.append((INDEX.get(ix, ix), tk, row))
     else:
         col = {"sektor": "sector", "branche": "industry", "land": "country"}[group]
-        rows = [(row[col], tk, row) for tk, row in m.iterrows()]
+        cnt = m[col].value_counts()
+        # Branchen mit weniger als 3 Aktien sind Rauschen: pro Sektor zu "Sonstige" zusammenfassen
+        rows = [((row[col] if group != "branche" or cnt[row[col]] >= 3 else f"Sonstige {row['sector']}"), tk, row)
+                for tk, row in m.iterrows()]
     groups: dict[str, dict] = {}
     for g, tk, row in rows:
         e = groups.setdefault(g, {"name": g, "items": []})
