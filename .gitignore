@@ -9,3 +9,7 @@ venv/
 .env
 # lokale Daten (Kurs-Cache, Profile)
 .find_stocks/
+
+# Mac-App-Build und lokaler Testdatenordner
+mac/build/
+.find_stocks_demo/

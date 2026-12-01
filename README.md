@@ -67,7 +67,26 @@ find-stocks web --lan    # zusätzlich im WLAN, Adresse wird angezeigt
 
 Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Positionen mit Empfehlung (halten, Stop nachziehen, verkaufen), Sektoren, Klumpenlimits und Backtest. Käufe und Verkäufe kannst du direkt eintragen. Auf dem iPhone die angezeigte Adresse in Safari öffnen und „Teilen › Zum Home-Bildschirm“ wählen, dann startet sie wie eine App.
 
-Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = verkaufen, orange = Stop nachziehen oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben.
+Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = verkaufen, orange = Stop nachziehen oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
+
+## Mac-App mit Docker (dauerhaft im Hintergrund)
+
+Wie der bisherige Aktien Screener: Der Server läuft als Docker-Container `find_stocks` (`restart: unless-stopped`, Zeitzone Europe/Berlin für den 22:45-Tageslauf), die Mac-App ist ein natives Fenster darum.
+
+```bash
+# Datenordner festlegen (Profile, Positionen, Kurse); sonst ~/.find_stocks
+echo "FIND_STOCKS_HOME=$HOME/.find_stocks" > .env
+bash run.sh                    # Image bauen und Container starten (nur 127.0.0.1:8765)
+bash mac/build.sh --install    # App nach ~/Applications/FindStocks.app
+open ~/Applications/FindStocks.app
+```
+
+- Die App prüft beim Start, ob find-stocks antwortet. Wenn nicht, öffnet sie Docker Desktop, wartet bis zu 90 s und startet den Container über `run.sh --app` (ohne Neubau, wenn das Image existiert). Startprotokoll: `~/Library/Logs/find-stocks/startup.log`.
+- Fenster schließen beendet die App nicht, Klick aufs Dock-Symbol holt das Fenster zurück. Den Container beendet die App nie, der Tageslauf läuft weiter, solange Docker läuft.
+- Menü „Ansicht“: Neu laden (⌘R), Im Browser öffnen, Startprotokoll öffnen. Externe Links öffnen im Browser.
+- Im Dock behalten: App starten, Rechtsklick aufs Dock-Symbol › Optionen › Im Dock behalten.
+- Nach Code-Änderungen `bash run.sh` ausführen (baut das Image neu).
+- Für das iPhone im WLAN `FIND_STOCKS_BIND_ADDRESS=0.0.0.0` in `.env` setzen und `bash run.sh` ausführen. Es gibt keinen Login, also nur im eigenen WLAN.
 
 ## Optionale Schlüssel
 
