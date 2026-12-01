@@ -135,7 +135,31 @@ macro:
   min_breadth: 0.40       # weniger als 40 % der Aktien über MA200 im Bullenmarkt = schmale Rally, nervös
   rate_sensitive_beta: -1.0   # Sektor-Zinsbeta darunter = zinsempfindlich (−1 % je +1 PP Zins)
   # Feste Termine für den Kalender (Zinsentscheide usw.), selbst pflegen; Format: - {date: 2027-01-27, name: "Fed-Zinsentscheid"}
-  events: []
+  # Quellen (abgerufen 2026-12-01):
+  #   EZB: https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html
+  #        (geldpolitische Sitzungen, eingetragen ist Tag 2 mit Entscheid und Pressekonferenz)
+  #   Fed: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm (Stand „Last Update: November 18, 2026“)
+  #        (eingetragen ist der zweite Sitzungstag; Termine laut Fed vorläufig bis zur jeweils vorherigen Sitzung;
+  #        2027 listet die Fed keine Dezember-Sitzung, nächste danach 25.–26.01.2028)
+  events:
+    - {date: 2026-12-09, name: "Fed-Zinsentscheid"}
+    - {date: 2026-12-17, name: "EZB-Zinsentscheid"}
+    - {date: 2027-01-27, name: "Fed-Zinsentscheid"}
+    - {date: 2027-02-04, name: "EZB-Zinsentscheid"}
+    - {date: 2027-03-17, name: "Fed-Zinsentscheid"}
+    - {date: 2027-03-18, name: "EZB-Zinsentscheid"}
+    - {date: 2027-04-28, name: "Fed-Zinsentscheid"}
+    - {date: 2027-04-29, name: "EZB-Zinsentscheid"}
+    - {date: 2027-06-09, name: "Fed-Zinsentscheid"}
+    - {date: 2027-06-10, name: "EZB-Zinsentscheid"}
+    - {date: 2027-07-22, name: "EZB-Zinsentscheid"}
+    - {date: 2027-07-28, name: "Fed-Zinsentscheid"}
+    - {date: 2027-09-09, name: "EZB-Zinsentscheid"}
+    - {date: 2027-09-15, name: "Fed-Zinsentscheid"}
+    - {date: 2027-10-27, name: "Fed-Zinsentscheid"}
+    - {date: 2027-10-28, name: "EZB-Zinsentscheid"}
+    - {date: 2027-11-17, name: "Fed-Zinsentscheid"}
+    - {date: 2027-12-16, name: "EZB-Zinsentscheid"}
 
 # Einstiegskurs: Limit-Order statt Market. Signal entsteht auf Schlusskurs; gekauft wird am nächsten Handelstag.
 # limit_atr: Limit = Schlusskurs + limit_atr × ATR (Long; Short gespiegelt), damit normale Eröffnungen ausgeführt werden.
