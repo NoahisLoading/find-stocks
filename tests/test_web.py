@@ -48,3 +48,30 @@ def test_web_endpoints(home):
     finally:
         httpd.shutdown()
         conn.close()
+
+
+def test_scheduler_due_ignores_afternoon_manual_run():
+    from datetime import datetime
+    now = datetime(2026, 12, 1, 22, 50)
+    assert server.due("2026-12-01T20:15:00", now, 22, 45)       # manueller Lauf vorher -> Abendlauf trotzdem
+    assert not server.due("2026-12-01T22:46:10", now, 22, 45)   # schon gelaufen
+    assert not server.due("", datetime(2026, 12, 1, 22, 30), 22, 45)  # noch zu früh
+    assert server.due("2026-11-30T22:45:30", now, 22, 45)       # gestern gelaufen
+
+
+def test_web_profile_tab_endpoints(home):
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        tars = _get(port, "/api/tariffs")  # lieferte 500 (3-Tupel entpackt als 2)
+        assert {"broker": "tr", "tariff": "bestpreis"}.items() <= tars[0].items() or any(
+            t["broker"] == "tr" and t["tariff"] == "bestpreis" for t in tars)
+        assert all(t["name"] for t in tars)
+        assert isinstance(_get(port, "/api/trades?profil=P"), list)
+    finally:
+        httpd.shutdown()
+        conn.close()

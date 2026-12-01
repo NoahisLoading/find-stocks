@@ -308,8 +308,18 @@ def scheduler(stop: threading.Event) -> None:
             last = _kv_get(conn, "last_auto") or ""
         finally:
             conn.close()
-        if not last.startswith(now.date().isoformat()) and not STATE.job.get("running"):
+        if due(last, now, hh, mm) and not STATE.job.get("running"):
             daily_job()
+
+
+def due(last_auto: str, now: datetime, hh: int, mm: int) -> bool:
+    """Tageslauf fällig, wenn der letzte Lauf vor der heutigen Startzeit lag.
+
+    Ein manueller Lauf am Nachmittag ("Jetzt aktualisieren") soll den Abendlauf nach
+    US-Börsenschluss nicht verhindern; nur ein Lauf ab der Startzeit zählt.
+    """
+    slot = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return now >= slot and (last_auto or "") < slot.isoformat(timespec="seconds")
 
 
 # ------------------------------------------------------------------ HTTP
@@ -366,8 +376,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/job":
                 return self._json(STATE.job)
             if u.path == "/api/tariffs":
-                return self._json([{"broker": b, "tariff": t, "name": fees.model(b, t).name}
-                                   for b, t in fees.list_tariffs()])
+                return self._json([{"broker": b, "tariff": t, "name": name}
+                                   for b, t, name in fees.list_tariffs()])
             return self._json({"error": "unbekannt"}, 404)
         except portfolio.ProfileError as exc:
             return self._json({"error": str(exc)}, 400)

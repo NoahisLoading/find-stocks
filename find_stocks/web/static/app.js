@@ -393,9 +393,9 @@ function openSignal(c) {
     <div class="sub"><div class="sub-title">Kauf eintragen</div>
       <p class="reason" style="padding:0">Erst beim Broker kaufen, dann hier eintragen. Danach den Stop als Order beim Broker setzen.</p>
       <div class="form">
-        <div class="field"><label>Stück</label><input id="b-shares" inputmode="decimal" value="${c.shares || ""}"></div>
-        <div class="field"><label>Kaufkurs (${cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${(c.entry_limit ?? c.price).toFixed(2)}"></div>
-        <div class="field full"><label>Stop (${cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${c.stop.toFixed(2)}"></div>
+        <div class="field"><label>Stück</label><input id="b-shares" inputmode="decimal" value="${c.shares ? deIn(c.shares, 3) : ""}"></div>
+        <div class="field"><label>Kaufkurs (${cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${deIn(c.entry_limit ?? c.price)}"></div>
+        <div class="field full"><label>Stop (${cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${deIn(c.stop)}"></div>
       </div>
       <div class="btn-row"><button class="btn" id="b-go">Kauf eintragen</button></div>
     </div>`);
@@ -407,7 +407,16 @@ function openSignal(c) {
     } catch (e) { toast(e.message); }
   });
 }
-const parseDe = (s) => parseFloat(String(s).replace(/\./g, "").replace(",", ".")) || parseFloat(s);
+// Eingaben deutsch („1.234,56“) oder mit Punkt als Dezimaltrenner („0.913“) lesen.
+// Früher wurden alle Punkte entfernt: aus 0.913 Stück wurden 913.
+const parseDe = (s) => {
+  const t = String(s ?? "").trim().replace(/\s/g, "");
+  if (t.includes(",")) return parseFloat(t.replace(/\./g, "").replace(",", "."));
+  if (/^\d{1,3}(\.\d{3}){2,}$/.test(t)) return parseFloat(t.replace(/\./g, ""));
+  return parseFloat(t);
+};
+// Vorbelegung im deutschen Format, passend zur übrigen Anzeige.
+const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixed(d).replace(".", ","));
 
 /* ---------- Depot ---------- */
 
@@ -464,8 +473,8 @@ function openPosition(p) {
     </div>
     <div class="sub"><div class="sub-title">Verkauf eintragen</div>
       <div class="form">
-        <div class="field"><label>Verkaufskurs (${cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${(p.price || p.entry).toFixed(2)}"></div>
-        <div class="field"><label>Stück (leer = alle)</label><input id="v-shares" inputmode="decimal" value="${p.action === "teilverkauf" ? (p.shares / 2).toFixed(3) : ""}"></div>
+        <div class="field"><label>Verkaufskurs (${cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${deIn(p.price || p.entry)}"></div>
+        <div class="field"><label>Stück (leer = alle)</label><input id="v-shares" inputmode="decimal" value="${p.action === "teilverkauf" ? deIn(p.shares / 2, 3) : ""}"></div>
       </div>
       <div class="btn-row"><button class="btn ${sell ? "danger" : "ghost"}" id="v-go">Verkauf eintragen</button></div>
     </div>`);

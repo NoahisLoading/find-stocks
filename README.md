@@ -85,7 +85,10 @@ open ~/Applications/FindStocks.app
 - Fenster schließen beendet die App nicht, Klick aufs Dock-Symbol holt das Fenster zurück. Den Container beendet die App nie, der Tageslauf läuft weiter, solange Docker läuft.
 - Menü „Ansicht“: Neu laden (⌘R), Im Browser öffnen, Startprotokoll öffnen. Externe Links öffnen im Browser.
 - Im Dock behalten: App starten, Rechtsklick aufs Dock-Symbol › Optionen › Im Dock behalten.
-- Nach Code-Änderungen `bash run.sh` ausführen (baut das Image neu).
+- **Update:** `git pull && docker compose build && docker compose up -d` (oder einfach `bash run.sh`). Ändert sich `mac/FindStocks.swift`, zusätzlich `bash mac/build.sh --install`.
+- **Daten und Backup:** Alles liegt in einer SQLite-Datei, standardmäßig `~/.find_stocks/find_stocks.db` (Profile, Positionen, Trades, Steuerstand, Kurse). Für ein Backup diese Datei kopieren, am besten bei gestopptem Container (`docker compose stop`). Die Kurse lassen sich jederzeit neu laden, Trades und Steuerstand nicht.
+- **Docker Desktop** muss in den Anmeldeobjekten stehen (Docker › Settings › General › „Start Docker Desktop when you sign in“), dann läuft der Tageslauf auch ohne geöffnete App.
+- Die Konsole im Container: `docker exec -it find_stocks find-stocks scan --profil Haupt`.
 - Für das iPhone im WLAN `FIND_STOCKS_BIND_ADDRESS=0.0.0.0` in `.env` setzen und `bash run.sh` ausführen. Es gibt keinen Login, also nur im eigenen WLAN.
 
 ## Optionale Schlüssel
