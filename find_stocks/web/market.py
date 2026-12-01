@@ -100,10 +100,7 @@ def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str =
             own = {p["ticker"] for p in portfolio.open_positions(conn, profile)}
         except Exception:  # noqa: BLE001
             pass
-    # Mehrere Aktiengattungen einer Firma (GOOG/GOOGL, FOX/FOXA, NWS/NWSA) nur einmal zeigen: die größere
-    base = m["name"].fillna("").map(_base_name)
-    m = m.assign(_b=base, _c=m["market_cap"].fillna(0)).sort_values("_c", ascending=False)
-    m = m[~(m["_b"].duplicated() & (m["_b"] != ""))]
+    m = _one_class(conn, m)
     cap = m["market_cap"].astype(float)
     med = cap.median() if cap.notna().any() else 1.0
     m["w"] = 1.0 if size == "gleich" else cap.fillna(med * 0.3).clip(lower=1)
@@ -171,6 +168,18 @@ SCREEN_COLS = ("market_cap", "trailing_pe", "forward_pe", "revenue_growth", "ear
                "free_cashflow", "ev_to_ebitda", "beta", "price_to_book")
 
 
+def _one_class(conn: sqlite3.Connection, m: pd.DataFrame, keep: set | None = None) -> pd.DataFrame:
+    """Mehrere Aktiengattungen einer Firma (GOOG/GOOGL, FOX/FOXA, NWS/NWSA) nur einmal: die mit dem höchsten
+    Börsenumsatz der letzten 30 Tage (liquideste), Marktwert als Ersatz. Gattungen in `keep` bleiben immer."""
+    start = (date.today() - timedelta(days=30)).isoformat()
+    turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker",
+                             conn, params=[start]).set_index("ticker")["t"]
+    m = m.assign(_b=m["name"].fillna("").map(_base_name), _t=turn.reindex(m.index).fillna(0).values,
+                 _c=m["market_cap"].fillna(0)).sort_values(["_t", "_c"], ascending=False)
+    keep = keep or set()
+    return m[~(m["_b"].duplicated() & (m["_b"] != "") & ~m.index.isin(keep))]
+
+
 def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | None) -> dict:
     """Alle Aktien des Universums mit Kennzahlen; gefiltert und sortiert wird in der App."""
     from .. import data as _data
@@ -191,9 +200,7 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             pass
     sig = {c["ticker"]: c.get("side") for c in (scan or {}).get("cands", [])}
     # Aktiengattungen (GOOG/GOOGL) nur einmal, außer die kleinere liegt im Depot, auf der Watchlist oder hat ein Signal
-    keep = own | watch | set(sig)
-    m = m.assign(_b=m["name"].fillna("").map(_base_name), _c=m["market_cap"].fillna(0)).sort_values("_c", ascending=False)
-    m = m[~(m["_b"].duplicated() & (m["_b"] != "") & ~m.index.isin(keep))]
+    m = _one_class(conn, m, keep=own | watch | set(sig))
     try:
         usd = _data.fx_rate(conn, "USD")
     except RuntimeError:

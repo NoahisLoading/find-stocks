@@ -16,7 +16,7 @@ from .sectors import normalize as normalize_sector
 
 INDEX_SOURCES = {
     "sp500": ("us", "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"),
-    "nasdaq100": ("us", "https://en.wikipedia.org/wiki/Nasdaq-100"),
+    "nasdaq100": ("us", "https://en.wikipedia.org/wiki/Nasdaq-100"),   # ohne Mitgliedertabelle -> Nasdaq-API
     "dax": ("de", "https://en.wikipedia.org/wiki/DAX"),
     "mdax": ("de", "https://en.wikipedia.org/wiki/MDAX"),
     "sdax": ("de", "https://en.wikipedia.org/wiki/SDAX"),
@@ -30,7 +30,6 @@ ALT_SOURCES = {
     "tecdax": ["https://de.wikipedia.org/wiki/TecDAX"],
     "mdax": ["https://de.wikipedia.org/wiki/MDAX"],
     "dax": ["https://de.wikipedia.org/wiki/DAX"],
-    "nasdaq100": ["https://en.wikipedia.org/wiki/List_of_Nasdaq-100_companies"],
 }
 EXPECTED = {"sp500": 480, "nasdaq100": 90, "dax": 38, "mdax": 45, "sdax": 60, "tecdax": 28}
 
