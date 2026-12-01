@@ -100,6 +100,106 @@ function hydrateCharts(root = view) {
   });
 }
 
+/* ---------- Großer Chart (TradingView Lightweight Charts, Apache 2.0) ---------- */
+
+const TV_RANGES = [["3M", 66], ["6M", 130], ["1J", 255], ["2J", 510]];
+function tvBlock(ticker, lv = {}) {
+  const attrs = Object.entries(lv).filter(([, v]) => v != null).map(([k, v]) => `data-${k}="${v}"`).join(" ");
+  return `<div class="tv-wrap" data-tv="${esc(ticker)}" ${attrs}>
+    <div class="tv-tools">${TV_RANGES.map(([l, d]) => `<button data-days="${d}" class="${d === 255 ? "on" : ""}">${l}</button>`).join("")}
+      <span class="tv-legend">MA50 <i style="background:#e4c26b"></i> MA200 <i style="background:#7fb8ff"></i></span></div>
+    <div class="tv-chart"></div></div>`;
+}
+async function renderTV(wrap, days = 255) {
+  const box = wrap.querySelector(".tv-chart");
+  if (!window.LightweightCharts) { box.innerHTML = '<p class="reason">Chart-Bibliothek nicht geladen.</p>'; return; }
+  const LW = window.LightweightCharts;
+  let d;
+  try { d = await api(`/api/chart?ticker=${encodeURIComponent(wrap.dataset.tv)}&days=${days}&full=1`); }
+  catch (e) { box.innerHTML = `<p class="reason">${esc(e.message)}</p>`; return; }
+  if (!d.dates || !d.dates.length) { box.innerHTML = '<p class="reason">Keine Kurse.</p>'; return; }
+  wrap._chart?.remove(); box.innerHTML = "";
+  const chart = LW.createChart(box, {
+    autoSize: true,
+    layout: { background: { type: "solid", color: "transparent" }, textColor: "rgba(255,255,255,.55)", fontFamily: "Outfit, system-ui, sans-serif",
+              panes: { separatorColor: "rgba(255,255,255,.08)", enableResize: false } },
+    grid: { vertLines: { color: "rgba(255,255,255,.04)" }, horzLines: { color: "rgba(255,255,255,.05)" } },
+    rightPriceScale: { borderColor: "rgba(255,255,255,.08)" },
+    timeScale: { borderColor: "rgba(255,255,255,.08)" },
+    crosshair: { mode: LW.CrosshairMode.Normal },
+    localization: { locale: "de-DE", priceFormatter: (p) => nf(2).format(p) },
+  });
+  wrap._chart = chart;
+  const T = d.dates;
+  const pts = (arr) => arr.map((v, i) => (v == null ? { time: T[i] } : { time: T[i], value: v }));
+  const candles = chart.addSeries(LW.CandlestickSeries, {
+    upColor: "#86d3a6", downColor: "#e5544f", wickUpColor: "#86d3a6", wickDownColor: "#e5544f", borderVisible: false });
+  candles.setData(T.map((t, i) => ({ time: t, open: d.open[i], high: d.high[i], low: d.low[i], close: d.close[i] }))
+    .filter((c) => c.open != null && c.close != null));
+  const vol = chart.addSeries(LW.HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
+  vol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  vol.setData(T.map((t, i) => ({ time: t, value: d.volume[i] || 0,
+    color: (d.close[i] ?? 0) >= (d.open[i] ?? 0) ? "rgba(134,211,166,.28)" : "rgba(229,84,79,.28)" })));
+  const line = (data, color, pane = 0, extra = {}) => {
+    const s = chart.addSeries(LW.LineSeries, { color, lineWidth: 1.5, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, ...extra }, pane);
+    s.setData(pts(data)); return s;
+  };
+  line(d.ma50, "#e4c26b"); line(d.ma200, "#7fb8ff");
+  const lvl = (price, title, color, style = 2) => price && candles.createPriceLine({ price: +price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
+  lvl(wrap.dataset.entry, "Einstieg", "rgba(255,255,255,.7)", 0);
+  lvl(wrap.dataset.limit, "Limit", "rgba(255,255,255,.55)", 2);
+  lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
+  lvl(wrap.dataset.stop, "Stop", "#e5544f", 2);
+  lvl(wrap.dataset.target, "Ziel", "#86d3a6", 2);
+  // RSI-Pane
+  const rsi = line(d.rsi14, "#c9a7ff", 1, { lastValueVisible: true,
+    autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) });
+  rsi.createPriceLine({ price: 70, color: "rgba(255,255,255,.25)", lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
+  rsi.createPriceLine({ price: 30, color: "rgba(255,255,255,.25)", lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
+  // MACD-Pane
+  const hist = chart.addSeries(LW.HistogramSeries, { lastValueVisible: false, priceLineVisible: false }, 2);
+  hist.setData(T.map((t, i) => (d.macd_hist[i] == null ? { time: t } : { time: t, value: d.macd_hist[i],
+    color: d.macd_hist[i] >= 0 ? "rgba(134,211,166,.55)" : "rgba(229,84,79,.55)" })));
+  line(d.macd, "rgba(255,255,255,.8)", 2); line(d.macd_signal, "#e48b45", 2);
+  const panes = chart.panes();
+  const sf = [4.2, 1.1, 1.3];
+  panes.forEach((p, i) => p.setStretchFactor?.(sf[i] ?? 1));
+  chart.timeScale().fitContent();
+}
+function hydrateTV(root) {
+  root.querySelectorAll("[data-tv]").forEach((wrap) => {
+    renderTV(wrap);
+    wrap.querySelectorAll(".tv-tools button").forEach((b) => b.addEventListener("click", () => {
+      wrap.querySelectorAll(".tv-tools button").forEach((x) => x.classList.toggle("on", x === b));
+      renderTV(wrap, +b.dataset.days);
+    }));
+  });
+}
+
+function techRows(t, cur_) {
+  if (!t || !Object.keys(t).length) return "";
+  const row = (k, v) => (v == null ? "" : `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`);
+  const rsiTxt = (v) => v == null ? null : `${num(v, 0)}${v > 70 ? " · überkauft" : v < 30 ? " · überverkauft" : ""}`;
+  const macdTxt = t.macd_hist == null ? null : (t.macd_hist > 0 ? "über Signallinie (positiv)" : "unter Signallinie (negativ)");
+  const pc = (v) => (v == null ? null : pct(v));
+  const big = (v) => v == null ? null : v >= 1e9 ? nf(1).format(v / 1e9) + " Mrd." : nf(0).format(v / 1e6) + " Mio.";
+  const ratio = (v) => (v == null ? null : nf(1).format(v * 100) + " %");
+  return `<div class="sub"><div class="sub-title">Technik ${ICON.arrow}</div><div class="rows">
+    ${row("RSI 14", rsiTxt(t.rsi14))}${row("MACD (12/26/9)", macdTxt)}
+    ${row("Abstand MA50", pc(t.dist_ma50))}${row("Abstand MA200", pc(t.dist_ma200))}
+    ${row("Unter 52-Wochen-Hoch", t.below_high_pct == null ? null : nf(1).format(t.below_high_pct) + " %")}
+    ${row("Momentum 12-1", t.mom_12_1 == null ? null : pct(t.mom_12_1 * 100))}
+    ${row("Volumen vs. 20 Tage", t.vol_ratio == null ? null : nf(1).format(t.vol_ratio) + "×")}
+    ${row("ATR (Tagesschwankung)", t.atr_pct == null ? null : nf(1).format(t.atr_pct) + " %")}
+  </div>
+  <p class="reason" style="padding:0">RSI und MACD sind Zusatzinfo. Im Ranking zählen sie nicht, weil sie nach Kosten nicht belastbar sind; testen: <code>find-stocks backtest --timing beide</code>.</p></div>
+  ${["gross_margin","roe","price_to_book","forward_pe","market_cap"].some((k) => t[k] != null) ? `<div class="sub"><div class="sub-title">Fundamental ${ICON.arrow}</div><div class="rows">
+    ${row("Bruttomarge", ratio(t.gross_margin))}${row("Eigenkapitalrendite", ratio(t.roe))}${row("Gesamtkapitalrendite", ratio(t.roa))}
+    ${row("KGV erwartet", t.forward_pe == null ? null : nf(1).format(t.forward_pe))}${row("Kurs/Buchwert", t.price_to_book == null ? null : nf(1).format(t.price_to_book))}
+    ${row("Leerverkauft (Float)", ratio(t.short_pct_float))}${row("Beta", t.beta == null ? null : nf(2).format(t.beta))}
+    ${row("Börsenwert", big(t.market_cap) ? big(t.market_cap) + " " + cur_ : null)}</div></div>` : ""}`;
+}
+
 function marketStatus(st) {
   if (!st) return status("unbekannt", "grey");
   if (!st.bull) return status("Bär", "red");
@@ -258,13 +358,15 @@ function openSignal(c) {
         <div>${rangeBar(c.stop, c.price, target, c.side, ["Stop " + num(c.stop), target ? "Ziel " + num(target) : "Trailing"])}</div>
         <div style="text-align:right">${bigNumber(c.comp_rank != null ? c.comp_rank * 100 : null, "%", 1)}<div class="big-label">Composite-Rang</div></div>
       </div>
-      <div data-chart="${esc(c.ticker)}" data-stop="${c.stop}" ${target ? `data-target="${target}"` : ""} style="margin-top:14px"><svg class="spark"></svg></div>
+      ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target })}
     </div>
     <div class="sub">
       <div class="sub-title">Order-Vorschlag ${ICON.arrow}</div>
       <div class="rows">
         <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
-        <div class="row"><span class="k">Kurs</span><span class="v">${num(c.price)} ${cur(c.currency)}</span></div>
+        <div class="row"><span class="k">Schlusskurs</span><span class="v">${num(c.price)} ${cur(c.currency)}</span></div>
+        ${c.entry_limit ? `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${num(c.entry_limit)} ${cur(c.currency)}</span></div>
+        <div class="row"><span class="k">${long ? "Nicht kaufen über" : "Nicht eröffnen unter"}</span><span class="v">${num(c.entry_max)} ${cur(c.currency)}</span></div>` : ""}
         <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${num(c.stop)} ${cur(c.currency)}</span></div>
         <div class="row"><span class="k">Stück / Position</span><span class="v">${c.sizing_ok ? `${num(c.shares, 3)} · ${eur(c.position_eur)}` : esc(c.sizing_note)}</span></div>
         <div class="row"><span class="k">Risiko bis Stop</span><span class="v">${eur(c.risk_eur)} · ${esc(c.risk_class)}</span></div>
@@ -272,7 +374,9 @@ function openSignal(c) {
         ${c.ko_barrier ? `<div class="row"><span class="k">Knock-out-Barriere mind.</span><span class="v">${num(c.ko_barrier)}</span></div>` : ""}
         <div class="row"><span class="k">Horizont</span><span class="v">${esc(c.horizon_label)}</span></div>
       </div>
+      ${c.entry_note ? `<p class="reason" style="padding:0">${esc(c.entry_note)}</p>` : ""}
     </div>
+    ${techRows(c.tech, cur(c.currency))}
     ${fz.length ? `<div class="sub"><div class="sub-title">Faktoren (z-Wert, sektorneutral) ${ICON.arrow}</div>
       ${fz.map(([k, v]) => `<div class="bar-row"><span class="name">${FACTOR[k] || esc(k)}</span>
         <div class="mini-bar"><i style="left:${v >= 0 ? 50 : 50 + (v / 3) * 50}%;width:${Math.min(50, Math.abs(v / 3) * 50)}%;background:${v >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
@@ -290,7 +394,7 @@ function openSignal(c) {
       <p class="reason" style="padding:0">Erst beim Broker kaufen, dann hier eintragen. Danach den Stop als Order beim Broker setzen.</p>
       <div class="form">
         <div class="field"><label>Stück</label><input id="b-shares" inputmode="decimal" value="${c.shares || ""}"></div>
-        <div class="field"><label>Kaufkurs (${cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${c.price.toFixed(2)}"></div>
+        <div class="field"><label>Kaufkurs (${cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${(c.entry_limit ?? c.price).toFixed(2)}"></div>
         <div class="field full"><label>Stop (${cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${c.stop.toFixed(2)}"></div>
       </div>
       <div class="btn-row"><button class="btn" id="b-go">Kauf eintragen</button></div>
@@ -348,7 +452,7 @@ function openPosition(p) {
         <div>${rangeBar(p.stop, p.price, p.tp1 || p.tp2, p.side, ["Stop " + num(p.stop), (p.tp1 || p.tp2) ? "Ziel " + num(p.tp1 || p.tp2) : "Trailing"])}</div>
         <div style="text-align:right">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">Gewinn/Verlust</div></div>
       </div>
-      <div data-chart="${esc(p.ticker)}" data-stop="${p.stop}" style="margin-top:14px"><svg class="spark"></svg></div>
+      ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2 })}
     </div>
     <div class="sub"><div class="sub-title">Empfehlung ${actionStatus(p)}</div>
       <p class="reason" style="padding:0">${esc(p.reason)}</p>
@@ -471,8 +575,12 @@ function openSheet(html) {
   $("#sheet-body").querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => { navigator.clipboard?.writeText(b.dataset.copy); toast("kopiert"); }));
   $("#sheet-body").querySelector("[data-close]")?.addEventListener("click", closeSheet);
   hydrateCharts($("#sheet-body"));
+  hydrateTV($("#sheet-body"));
 }
-function closeSheet() { $("#sheet").classList.remove("open"); }
+function closeSheet() {
+  $("#sheet").classList.remove("open");
+  $("#sheet-body").querySelectorAll("[data-tv]").forEach((w) => { w._chart?.remove(); w._chart = null; });
+}
 $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
 

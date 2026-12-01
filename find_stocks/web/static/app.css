@@ -249,3 +249,15 @@ table.bt td { padding: 8px 4px; border-top: 1px solid rgba(255,255,255,.05); tex
 .scroll-x { overflow-x: auto; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .toolbar .segmented { margin-bottom: 0; }
+
+/* Großer Chart */
+.tv-wrap { margin-top: 14px; }
+.tv-tools { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.tv-tools button { font: inherit; font-size: 13px; color: var(--text-2); background: var(--glass-2); border: 1px solid var(--line);
+  border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.tv-tools button.on { color: var(--text); background: var(--glass-hi); border-color: var(--line-2); }
+.tv-legend { margin-left: auto; font-size: 12px; color: var(--text-3); display: flex; gap: 6px; align-items: center; }
+.tv-legend i { display: inline-block; width: 14px; height: 2px; border-radius: 2px; margin-right: 6px; }
+.tv-chart { height: 420px; width: 100%; border-radius: var(--radius-s); overflow: hidden; }
+@media (max-width: 520px) { .tv-chart { height: 360px; } }
+.reason code { font-size: 12px; background: var(--glass-2); padding: 1px 6px; border-radius: 6px; }

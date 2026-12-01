@@ -184,6 +184,12 @@ def _cand_details(c) -> None:
         lines.append("Faktoren (z-Wert, sektorneutral): " + ", ".join(parts))
     if c.sector_note:
         lines.append(f"Sektor: {c.sector_note}")
+    if c.entry_note:
+        lines.append(f"Einstieg: {c.entry_note}")
+    t = c.tech or {}
+    if t.get("rsi14") is not None:
+        lines.append(f"Technik: RSI14 {t['rsi14']:.0f}, MACD {'positiv' if (t.get('macd_hist') or 0) > 0 else 'negativ'}, "
+                     f"Abstand MA200 {t.get('dist_ma200', 0):+.1f} %, unter 52W-Hoch {t.get('below_high_pct', 0):.1f} %")
     if c.expected_note:
         lines.append(f"Erwartung: {c.expected_note}")
     if c.instrument == "knockout":
@@ -452,15 +458,18 @@ def cmd_backtest(args, conn) -> None:
         # A/B-Test der Forschungs-Variante: Chandelier 22-Tage-Hoch − 3×ATR(22) und 8 Wochen unter Einstieg -> raus
         s["horizons"]["mittel"].update(trailing=True, k_default=3.0, underwater_days=40)
         args.nicht_speichern = True
-    if args.k or args.makro:
+    if args.k or args.makro or args.timing or args.ohne_einstiegsregel:
         args.nicht_speichern = True
     pos_eur = args.positionsgroesse or max(fm.min_position(s["max_fee_pct_of_position"]), prof["capital"] * 0.2)
     console.print(f"Backtest über {len(dfs)} Aktien, Positionsgröße {_eur(pos_eur)}, Kosten: {fm.name} + Spread"
-                  f"{', Zinsfilter (Kreditstress) an' if args.makro else ''}{f', k fest {args.k}' if args.k else ''}.")
+                  f"{', Zinsfilter (Kreditstress) an' if args.makro else ''}{f', k fest {args.k}' if args.k else ''}"
+                  f"{f', Timing-Filter {args.timing}' if args.timing else ''}"
+                  f"{', ohne Einstiegsregel' if args.ohne_einstiegsregel else ''}.")
     with Progress(console=console) as prog:
         task = prog.add_task("Backtest", total=len(dfs))
         res = backtest.run(dfs, mk, bench, fm, pos_eur, start=args.start, progress=lambda n: prog.advance(task, n),
-                           sectors=sc, macro_series=ms, macro_filter=args.makro, k_override=args.k)
+                           sectors=sc, macro_series=ms, macro_filter=args.makro, k_override=args.k,
+                           timing=args.timing, entry_rule=not args.ohne_einstiegsregel)
     table = backtest.stats(res)
     if table.empty:
         console.print("Keine Trades im Zeitraum.")
@@ -633,6 +642,10 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--max-aktien", type=int)
     bt.add_argument("--positionsgroesse", type=float)
     bt.add_argument("--makro", action="store_true", help="A/B-Test: keine neuen Longs bei Kreditstress")
+    bt.add_argument("--timing", choices=["macd", "rsi", "beide"],
+                    help="A/B-Test: RSI/MACD als Zusatzfilter beim Einstieg (wird nicht gespeichert)")
+    bt.add_argument("--ohne-einstiegsregel", action="store_true",
+                    help="A/B-Test: auch kaufen, wenn die Eröffnung mehr als 0,5 ATR über dem Signalkurs liegt")
     bt.add_argument("--k", type=float, help="Robustheitstest: fester ATR-Multiplikator für alle Horizonte")
     bt.add_argument("--mittel-variante", choices=["standard", "chandelier"], default="standard",
                     help="A/B-Test der Exits im Mittel-Horizont (chandelier wird nicht gespeichert)")

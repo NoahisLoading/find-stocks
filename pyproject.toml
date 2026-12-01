@@ -28,7 +28,7 @@ find-stocks = "find_stocks.cli:main"
 include = ["find_stocks*"]
 
 [tool.setuptools.package-data]
-find_stocks = ["config/*.yaml", "web/static/*"]
+find_stocks = ["config/*.yaml", "web/static/*", "web/static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

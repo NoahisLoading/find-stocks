@@ -203,11 +203,26 @@ def overview(conn, profile: str | None) -> dict:
     })
 
 
-def chart(conn, ticker: str, days: int = 180) -> dict:
-    df = data.load_prices(conn, ticker, (date.today() - timedelta(days=int(days * 1.5))).isoformat())
-    df = df.iloc[-days:]
+def chart(conn, ticker: str, days: int = 180, full: bool = False) -> dict:
+    """Kurse für Sparkline (nur close) oder den großen Chart (full: OHLCV, MA50/200, RSI, MACD)."""
+    if not full:
+        df = data.load_prices(conn, ticker, (date.today() - timedelta(days=int(days * 1.5))).isoformat())
+        df = df.iloc[-days:]
+        return clean({"ticker": ticker, "dates": [d.strftime("%Y-%m-%d") for d in df.index],
+                      "close": df["Close"].round(4).tolist()})
+    from ..indicators import features
+
+    df = data.load_prices(conn, ticker, (date.today() - timedelta(days=int(days * 1.5) + 420)).isoformat())
+    if df.empty:
+        return {"ticker": ticker, "dates": []}
+    f = features(df)
+    df, f = df.iloc[-days:], f.iloc[-days:]
+    r = lambda s_, d=4: [None if not np.isfinite(v) else round(float(v), d) for v in s_]  # noqa: E731
     return clean({"ticker": ticker, "dates": [d.strftime("%Y-%m-%d") for d in df.index],
-                  "close": df["Close"].round(4).tolist()})
+                  "open": r(df["Open"]), "high": r(df["High"]), "low": r(df["Low"]), "close": r(df["Close"]),
+                  "volume": r(df["Volume"], 0), "ma50": r(f["ma50"]), "ma200": r(f["ma200"]),
+                  "rsi14": r(f["rsi14"], 2), "macd": r(f["macd"]), "macd_signal": r(f["macd_signal"]),
+                  "macd_hist": r(f["macd_hist"])})
 
 
 def backtest_payload(conn, profile: str) -> list[dict]:
@@ -343,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/positions":
                 return self._json(positions_payload(conn, prof))
             if u.path == "/api/chart":
-                return self._json(chart(conn, q["ticker"], int(q.get("days", 180))))
+                return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1"))
             if u.path == "/api/backtest":
                 return self._json(backtest_payload(conn, prof))
             if u.path == "/api/trades":

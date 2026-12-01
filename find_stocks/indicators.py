@@ -33,6 +33,14 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return out.fillna(100.0).where(loss.notna())
 
 
+def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> pd.DataFrame:
+    """MACD nach Appel: EMA(12) − EMA(26), Signallinie = EMA(9) des MACD, Histogramm = Differenz."""
+    line = series.ewm(span=fast, adjust=False, min_periods=fast).mean() - \
+        series.ewm(span=slow, adjust=False, min_periods=slow).mean()
+    sig = line.ewm(span=signal, adjust=False, min_periods=signal).mean()
+    return pd.DataFrame({"macd": line, "macd_signal": sig, "macd_hist": line - sig})
+
+
 def momentum(series: pd.Series, lookback: int, skip: int = 0) -> pd.Series:
     """Rendite über `lookback` Tage, die letzten `skip` Tage ausgelassen (z. B. 12-1-Momentum)."""
     return series.shift(skip) / series.shift(lookback) - 1.0
@@ -53,6 +61,8 @@ def features(df: pd.DataFrame) -> pd.DataFrame:
     out["atr_pct"] = out["atr14"] / close * 100
     out["rsi14"] = rsi(close, 14)
     out["rsi3"] = rsi(close, 3)
+    m = macd(close)
+    out["macd"], out["macd_signal"], out["macd_hist"] = m["macd"], m["macd_signal"], m["macd_hist"]
     out["mom_12_1"] = momentum(close, 252, 21)
     out["mom_6_1"] = momentum(close, 126, 21)
     out["mom_3"] = momentum(close, 63)

@@ -63,6 +63,10 @@ class Candidate:
     sector_note: str = ""
     warnings: list[str] = field(default_factory=list)
     expected_note: str = ""
+    entry_limit: float | None = None   # Limit-Kurs für die Order (Handelswährung)
+    entry_max: float | None = None     # darüber (Short: darunter) nicht hinterherkaufen
+    entry_note: str = ""
+    tech: dict = field(default_factory=dict)
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
@@ -322,7 +326,18 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
         mult *= 0.5
         notes.append("Quartalszahlen im Horizont: halbe Größe")
     kcap = kelly_cap_pct(stat)
-    sz = size_position(equity, prof["cash"], price * fx, lv.stop * fx, prof["risk"], cls, fm,
+    # Einstiegskurs: Limit leicht jenseits des Schlusskurses, Stop bleibt am Preis fest -> Größe auf Limit rechnen
+    ent = s.get("entry", {})
+    sign = 1 if sig.side == "long" else -1
+    entry_limit = price + sign * float(ent.get("limit_atr", 0.25)) * atr
+    entry_max = price + sign * float(ent.get("max_gap_atr", 0.5)) * atr
+    de = lambda v: f"{v:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
+    entry_note = (f"Limit-{'Kauf' if sig.side == 'long' else 'Order'} {de(entry_limit)} am nächsten Handelstag (gültig 1 Tag). "
+                  f"Eröffnet die Aktie {'über' if sig.side == 'long' else 'unter'} {de(entry_max)}, nicht hinterherkaufen "
+                  f"und den nächsten Scan abwarten. Stop bleibt bei {de(lv.stop)}.")
+    if sec["market"] == "us":
+        entry_note += " US-Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
+    sz = size_position(equity, prof["cash"], entry_limit * fx, lv.stop * fx, prof["risk"], cls, fm,
                        gap_buffer_pct=gap / 2, risk_mult=mult, max_risk_pct=kcap)
     days = hzc["max_days"]
     pos_val = sz.position_value if sz.position_value > 0 else max(fm.min_position(s["max_fee_pct_of_position"]), 100)
@@ -378,6 +393,14 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
                     f"halbiert für Verfall {stat['avg_net_pct'] / 2:+.1f} %, Cash-Zins in der Zeit {hurdle:.1f} %")
         if stat["avg_net_pct"] / 2 < hurdle:
             warnings.append("Erwartung nach Verfall-Abschlag liegt unter dem Cash-Zins")
+    tech = technicals(last)
+    for key in ("gross_margin", "roe", "roa", "price_to_book", "forward_pe", "short_pct_float", "beta", "market_cap"):
+        if fund.get(key) is not None:
+            tech[key] = fund[key]
+    r14 = tech.get("rsi14")
+    if r14 is not None and (r14 > 80 if sig.side == "long" else r14 < 20):
+        warnings.append(f"RSI14 {r14:.0f}: kurzfristig {'überkauft' if sig.side == 'long' else 'überverkauft'} "
+                        "(nur Hinweis; Wirkung im Backtest mit --timing rsi prüfbar)")
     return Candidate(
         ticker=sec["ticker"], name=sec.get("name") or sec["ticker"], market=sec["market"], currency=sec["currency"],
         side=sig.side, setup=sig.setup, setup_text=SETUPS[sig.setup][2], horizon=hz, instrument=instrument,
@@ -388,8 +411,26 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
         score=round(score, 1), reasons=reasons, earnings=earnings, stats=stat, ko_barrier=ko_barrier,
         sector=sector, country=fund.get("country") or ("Deutschland" if sec["market"] == "de" else "USA"),
         evidence=SETUPS[sig.setup][3], comp_rank=comp, mom_rank=mom, factors=fz, sector_note=sector_note,
-        warnings=warnings, expected_note=expected,
+        warnings=warnings, expected_note=expected, entry_limit=round(entry_limit, 4), entry_max=round(entry_max, 4),
+        entry_note=entry_note, tech=tech,
     )
+
+
+def technicals(last: pd.Series) -> dict:
+    """Klassische Indikatoren zur Anzeige (RSI, MACD, Abstand zu Durchschnitten, Volumen)."""
+    def g(key):
+        v = last.get(key, np.nan)
+        return float(v) if v is not None and np.isfinite(v) else None
+    close = g("close")
+    out = {"rsi14": g("rsi14"), "rsi3": g("rsi3"), "macd": g("macd"), "macd_signal": g("macd_signal"),
+           "macd_hist": g("macd_hist"), "atr_pct": g("atr_pct"), "vol_ratio": g("vol_ratio"),
+           "mom_12_1": g("mom_12_1"), "mom_3": g("mom_3"), "vol_ann": g("vol_ann")}
+    for ma in ("ma20", "ma50", "ma200"):
+        m = g(ma)
+        out[f"dist_{ma}"] = (close / m - 1) * 100 if close and m else None
+    nh = g("near_high")
+    out["below_high_pct"] = (1 - nh) * 100 if nh else None
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def journal(conn: sqlite3.Connection, cands: list[Candidate]) -> None:

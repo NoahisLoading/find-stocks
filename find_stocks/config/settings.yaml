@@ -136,6 +136,13 @@ macro:
   rate_sensitive_beta: -1.0   # Sektor-Zinsbeta darunter = zinsempfindlich (−1 % je +1 PP Zins)
 
 # Übernahme-Muster: Kurs klebt am Angebotspreis -> kein Momentum mehr, ausschließen
+# Einstiegskurs: Limit-Order statt Market. Signal entsteht auf Schlusskurs; gekauft wird am nächsten Handelstag.
+# limit_atr: Limit = Schlusskurs + limit_atr × ATR (Long; Short gespiegelt), damit normale Eröffnungen ausgeführt werden.
+# max_gap_atr: öffnet die Aktie weiter weg, wird nicht hinterhergekauft (der Backtest rechnet genauso).
+entry:
+  limit_atr: 0.25
+  max_gap_atr: 0.5
+
 takeover:
   jump_pct: 15            # Kurssprung über 15 % an einem Tag in den letzten 120 Tagen
   calm_ratio: 0.35        # danach 20-Tage-Volatilität < 35 % der Jahres-Volatilität

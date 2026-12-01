@@ -156,3 +156,25 @@ def test_scan_has_factors_and_limits(conn):
     assert cands, "synthetischer Aufwärtsmarkt sollte Long-Kandidaten liefern"
     assert all(c.comp_rank is not None for c in cands)
     assert any(c.factors for c in cands)
+
+
+def test_macd_and_timing_filter():
+    from find_stocks.indicators import macd
+    up = pd.Series(np.linspace(100, 200, 120))
+    m = macd(up)
+    assert m["macd"].iloc[-1] > 0
+    row = pd.Series({"macd_hist": -0.5, "rsi14": 85.0})
+    assert not backtest.timing_ok(row, "long", "macd")
+    assert not backtest.timing_ok(row, "long", "rsi")
+    assert backtest.timing_ok(pd.Series({"macd_hist": 0.5, "rsi14": 60.0}), "long", "beide")
+
+
+def test_entry_rule_skips_gap_open():
+    from find_stocks.indicators import features
+    n = 300
+    close = pd.Series(np.linspace(100, 160, n), index=pd.bdate_range("2024-01-01", periods=n))
+    df = pd.DataFrame({"Open": close, "High": close * 1.01, "Low": close * 0.99, "Close": close, "Volume": 1e6})
+    df.iloc[281, df.columns.get_loc("Open")] = close.iloc[280] * 1.10   # Gap +10 % am Einstiegstag
+    f = features(df)
+    assert backtest.simulate(df, f, 280, "long", "swing", max_gap_atr=0.5) is None
+    assert backtest.simulate(df, f, 280, "long", "swing") is not None

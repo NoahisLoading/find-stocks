@@ -47,7 +47,8 @@ class TradeResult:
 
 
 def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, horizon: str,
-             k: float | None = None, rank: np.ndarray | None = None) -> tuple[int, float, str, bool] | None:
+             k: float | None = None, rank: np.ndarray | None = None,
+             max_gap_atr: float | None = None) -> tuple[int, float, str, bool] | None:
     """Simuliert einen Trade ab Signal-Tag mit denselben Regeln wie exits.check_position.
 
     Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?) zurück.
@@ -66,6 +67,10 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
         return None
     entry = o[i]
     sign = 1 if side == "long" else -1
+    # Einstiegsregel wie im Scan: öffnet die Aktie mehr als max_gap_atr × ATR jenseits des Signalkurses,
+    # wird nicht hinterhergekauft (Limit greift nicht) -> kein Trade.
+    if max_gap_atr is not None and sign * (entry - c[i_signal]) > max_gap_atr * a:
+        return None
     r = k * a
     stop = entry - sign * r
     tp1 = entry + sign * hz["tp1_r"] * r if hz.get("tp1_r") else None
@@ -134,12 +139,18 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         fm: fees.FeeModel, position_eur: float = 1000.0, horizons: list[str] | None = None,
         start: str | None = None, progress=None, sectors: dict[str, str] | None = None,
         macro_series: dict[str, pd.Series] | None = None, macro_filter: bool = False,
-        k_override: float | None = None) -> list[TradeResult]:
+        k_override: float | None = None, timing: str | None = None,
+        entry_rule: bool = True) -> list[TradeResult]:
     """data: Ticker -> OHLCV; markets: Ticker -> 'us'/'de'; benchmarks: Markt -> OHLCV des Index.
 
     Ränge kommen aus factors.build (Residual-Momentum, 52W-Hoch, Low-Vol, Sektor-Trend; ohne
     Fundamentaldaten, weil diese nicht zeitpunktgenau vorliegen).
     macro_filter: keine neuen Longs bei Kreditstress (A/B-Test des Zinsfilters).
+    timing: A/B-Test klassischer Timing-Indikatoren als Zusatzfilter beim Einstieg:
+        "macd" = Long nur bei MACD-Histogramm > 0 (Short < 0),
+        "rsi"  = Long nicht bei RSI14 > 80 (überkauft), Short nicht bei RSI14 < 20,
+        "beide" = beides.
+    entry_rule: Einstieg nur, wenn die Eröffnung nicht weiter als entry.max_gap_atr × ATR wegläuft.
     """
     horizons = horizons or list(config.settings()["horizons"])
     feats = {tk: features(df) for tk, df in data.items() if len(df) > 260}
@@ -160,6 +171,7 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
     if macro_filter and len(ms.get("hy", [])) and len(ms.get("ig", [])):
         stress = macro.credit_stress_series(ms["hy"], ms["ig"])
     irx = ms.get("us3m")
+    max_gap = float(s.get("entry", {}).get("max_gap_atr", 0.5)) if entry_rule else None
     results: list[TradeResult] = []
     start_ts = pd.Timestamp(start) if start else None
     for tk, f in feats.items():
@@ -185,12 +197,15 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                               {"comp": float(cr) if np.isfinite(cr) else None, "mom": float(mr)}, bull, extra=extra)
             if stress is not None and sigs and bool(stress.asof(d)):
                 sigs = [x for x in sigs if x.side != "long"]
+            if timing and sigs:
+                sigs = [x for x in sigs if timing_ok(f.iloc[i], x.side, timing)]
             for sig in sigs:
                 for hz in horizons:
                     key = (sig.setup, hz)
                     if busy_until.get(key, -1) >= i:
                         continue
-                    sim = simulate(df, f, i, sig.side, hz, k=k_override, rank=comp_arr if hz == "mittel" else mom_arr)
+                    sim = simulate(df, f, i, sig.side, hz, k=k_override, rank=comp_arr if hz == "mittel" else mom_arr,
+                                   max_gap_atr=max_gap)
                     if sim is None:
                         continue
                     days, gross, reason, partial = sim
@@ -208,6 +223,17 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         if progress:
             progress(1)
     return results
+
+
+def timing_ok(row, side: str, mode: str) -> bool:
+    """Zusatzfilter aus RSI/MACD (nur für A/B-Tests und als Anzeige, nicht im Standard-Ranking)."""
+    hist, rsi14 = row.get("macd_hist", np.nan), row.get("rsi14", np.nan)
+    long = side == "long"
+    if mode in ("macd", "beide") and np.isfinite(hist) and (hist <= 0 if long else hist >= 0):
+        return False
+    if mode in ("rsi", "beide") and np.isfinite(rsi14) and (rsi14 > 80 if long else rsi14 < 20):
+        return False
+    return True
 
 
 def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: list[float],
