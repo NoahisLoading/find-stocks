@@ -63,10 +63,17 @@ CREATE TABLE IF NOT EXISTS fundamentals (
     short_ratio REAL, short_pct_float REAL, beta REAL
 );
 """
+# Für den Filter-Screener (Version 2 der Fundamentaldaten); werden bei bestehenden Datenbanken nachgerüstet
+EXTRA_COLS = ("revenue_growth", "earnings_growth", "profit_margin", "operating_margin", "trailing_pe",
+              "dividend_yield", "payout_ratio", "debt_to_equity", "free_cashflow", "ev_to_ebitda", "v")
 
 
 def ensure_table(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(fundamentals)")}
+    for c in EXTRA_COLS:
+        if c not in have:
+            conn.execute(f"ALTER TABLE fundamentals ADD COLUMN {c} {'INTEGER' if c == 'v' else 'REAL'}")
 
 
 def _num(v) -> float | None:
@@ -75,6 +82,18 @@ def _num(v) -> float | None:
     except (TypeError, ValueError):
         return None
     return f if f == f else None  # NaN -> None
+
+
+def _div_yield(info: dict) -> float | None:
+    """Dividendenrendite als Anteil (0,025 = 2,5 %): Dividende je Aktie / Kurs.
+    yfinances Feld dividendYield wechselt je nach Version zwischen Anteil und Prozent, daher selbst rechnen."""
+    rate = _num(info.get("dividendRate")) or _num(info.get("trailingAnnualDividendRate"))
+    px = _num(info.get("currentPrice")) or _num(info.get("regularMarketPrice")) or _num(info.get("previousClose"))
+    if rate and px:
+        return rate / px
+    if info.get("quoteType") == "EQUITY" and px and not rate:
+        return 0.0   # zahlt keine Dividende
+    return None
 
 
 def parse_info(info: dict) -> dict:
@@ -91,17 +110,28 @@ def parse_info(info: dict) -> dict:
         "short_ratio": _num(info.get("shortRatio")),          # Days-to-Cover (nur US)
         "short_pct_float": _num(info.get("shortPercentOfFloat")),
         "beta": _num(info.get("beta")),
+        "revenue_growth": _num(info.get("revenueGrowth")),        # Quartal ggü. Vorjahresquartal, Anteil
+        "earnings_growth": _num(info.get("earningsGrowth")),
+        "profit_margin": _num(info.get("profitMargins")),
+        "operating_margin": _num(info.get("operatingMargins")),
+        "trailing_pe": _num(info.get("trailingPE")),
+        # Rendite aus Dividende je Aktie / Kurs (das Feld dividendYield wechselt je yfinance-Version die Einheit)
+        "dividend_yield": _div_yield(info),
+        "payout_ratio": _num(info.get("payoutRatio")),
+        "debt_to_equity": _num(info.get("debtToEquity")),
+        "free_cashflow": _num(info.get("freeCashflow")),
+        "ev_to_ebitda": _num(info.get("enterpriseToEbitda")),
     }
 
 
 def store(conn: sqlite3.Connection, ticker: str, rec: dict) -> None:
     ensure_table(conn)
+    cols = ["sector", "industry", "country", "market_cap", "gross_margin", "roa", "roe", "price_to_book", "forward_pe",
+            "short_ratio", "short_pct_float", "beta"] + [c for c in EXTRA_COLS if c != "v"]
     conn.execute(
-        "INSERT OR REPLACE INTO fundamentals (ticker, updated, sector, industry, country, market_cap, gross_margin, "
-        "roa, roe, price_to_book, forward_pe, short_ratio, short_pct_float, beta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (ticker, date.today().isoformat(), rec["sector"], rec["industry"], rec["country"], rec["market_cap"],
-         rec["gross_margin"], rec["roa"], rec["roe"], rec["price_to_book"], rec["forward_pe"], rec["short_ratio"],
-         rec["short_pct_float"], rec["beta"]),
+        f"INSERT OR REPLACE INTO fundamentals (ticker, updated, v, {', '.join(cols)}) "
+        f"VALUES (?,?,2,{','.join('?' * len(cols))})",
+        (ticker, date.today().isoformat(), *[rec.get(c) for c in cols]),
     )
     if rec["sector"]:
         conn.execute("UPDATE securities SET sector=? WHERE ticker=?", (rec["sector"], ticker))
@@ -115,7 +145,7 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
 
     ensure_table(conn)
     cutoff = (date.today() - timedelta(days=max_age_days)).isoformat()
-    fresh = {r["ticker"] for r in conn.execute("SELECT ticker FROM fundamentals WHERE updated>=?", (cutoff,))}
+    fresh = {r["ticker"] for r in conn.execute("SELECT ticker FROM fundamentals WHERE updated>=? AND v>=2", (cutoff,))}
     n = 0
     fails = 0
     for tk in tickers:

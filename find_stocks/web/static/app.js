@@ -289,7 +289,7 @@ function pollJob() {
   jobTimer = setInterval(async () => {
     const j = await api("/api/job");
     if (S.overview) S.overview.job = j;
-    if (!j.running) { clearInterval(jobTimer); S.scan = null; S.positions = null; await refreshOverview(); toast(j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig"); }
+    if (!j.running) { clearInterval(jobTimer); S.scan = null; S.positions = null; S.scrData = null; await refreshOverview(); toast(j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig"); }
     else if (S.tab === "start" && $("#job-sub")) { $("#job-sub").textContent = j.step; }
   }, 2500);
 }
@@ -297,12 +297,19 @@ function pollJob() {
 /* ---------- Signale ---------- */
 
 async function renderSignale(force = false) {
-  view.innerHTML = `<h1 class="page">Signale</h1><p class="page-sub">Kandidaten nach Composite-Score, nach Kosten und Limits</p>
+  const modeSeg = `<div class="toolbar"><div class="segmented" id="mode"><button data-m="signale" class="${S.sigmode !== "screener" ? "on" : ""}">Signale</button><button data-m="screener" class="${S.sigmode === "screener" ? "on" : ""}">Screener</button></div></div>`;
+  if (S.sigmode === "screener") {
+    view.innerHTML = `<h1 class="page">Screener</h1><p class="page-sub">Alle Aktien aus S&amp;P 500, Nasdaq 100 und den DAX-Indizes nach Kennzahlen filtern</p>${modeSeg}<div id="scr"></div>`;
+    $("#mode").addEventListener("click", (e) => { if (e.target.dataset.m) { S.sigmode = e.target.dataset.m; renderSignale(); } });
+    return renderScreener($("#scr"));
+  }
+  view.innerHTML = `<h1 class="page">Signale</h1><p class="page-sub">Kandidaten nach Composite-Score, nach Kosten und Limits</p>${modeSeg}
     <div class="toolbar"><div class="segmented" id="seg">${["alle", "long", "short", "kaufbar"].map((f) => `<button data-f="${f}" class="${S.filter === f ? "on" : ""}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div>
     <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
     <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
   $("#seg").addEventListener("click", (e) => { const f = e.target.dataset.f; if (f) { S.filter = f; drawSignals(); $("#seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.f === f)); } });
   $("#rescan").addEventListener("click", () => renderSignale(true));
+  $("#mode").addEventListener("click", (e) => { if (e.target.dataset.m) { S.sigmode = e.target.dataset.m; renderSignale(); } });
   try {
     if (!S.scan || force) {
       if (force) $("#list").innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan läuft, das dauert bei 600 Aktien etwa eine halbe Minute …</div>`;
@@ -1078,6 +1085,111 @@ async function renderPeers(box) {
   box.querySelectorAll("tr.tap").forEach((tr) => tr.addEventListener("click", () => { closeSheet(); setTimeout(() => openStock(tr.dataset.peer), 250); }));
 }
 
+/* ---------- Filter-Screener ---------- */
+
+const SCR_DEFAULT = { market: "alle", sector: "", country: "", cap: 0, pe_max: "", rev_min: "", margin_min: "", roe_min: "",
+  div_min: "", r1y_min: "", near_high: "", signal: false, sort: "market_cap", dir: -1 };
+const SCR_PRESETS = [
+  ["Alle", {}],
+  ["Wachstum", { rev_min: 20, cap: 1e9 }],
+  ["Qualität günstig", { roe_min: 15, pe_max: 20, margin_min: 10 }],
+  ["Dividende", { div_min: 3, cap: 1e9 }],
+  ["Momentum", { r1y_min: 20, near_high: 90, sort: "mom" }],
+  ["Nahe 52W-Hoch", { near_high: 95, sort: "near_high" }],
+  ["Large Caps", { cap: 1e10 }],
+];
+const SCR_COLS = [
+  ["name", "Firma"], ["price_eur", "Kurs €"], ["market_cap", "Marktwert"], ["trailing_pe", "KGV"], ["forward_pe", "KGV erw."],
+  ["revenue_growth", "Umsatz +"], ["profit_margin", "Nettomarge"], ["roe", "EK-Rendite"], ["dividend_yield", "Div.-Rendite"],
+  ["r1m", "1 M"], ["ytd", "seit 1.1."], ["r1y", "1 J"], ["near_high", "vom 52W-Hoch"],
+];
+
+function scrLoad() {
+  if (!S.scr) { try { S.scr = { ...SCR_DEFAULT, ...JSON.parse(localStorage.getItem("fs.scr") || "{}") }; } catch (e) { S.scr = { ...SCR_DEFAULT }; } }
+  return S.scr;
+}
+function scrSave() { try { localStorage.setItem("fs.scr", JSON.stringify(S.scr)); } catch (e) {} }
+
+async function renderScreener(box) {
+  const f = scrLoad();
+  box.innerHTML = '<div class="skeleton" style="height:300px"></div>';
+  try { S.scrData = S.scrData || await api(`/api/screener?${q()}`); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const d = S.scrData;
+  const opt = (v, l, cur_) => `<option value="${esc(v)}" ${String(cur_) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
+  const inp = (k, label, ph) => `<div class="field"><label>${label}</label><input data-f="${k}" inputmode="decimal" placeholder="${ph}" value="${f[k] === "" || f[k] == null ? "" : String(f[k]).replace(".", ",")}"></div>`;
+  box.innerHTML = `
+    <div class="nfilter">${SCR_PRESETS.map(([l], i) => `<button class="fchip" data-preset="${i}">${l}</button>`).join("")}</div>
+    <article class="card"><div class="form scr-form">
+      <div class="field"><label>Markt</label><select data-f="market">${opt("alle", "Alle", f.market)}${opt("us", "USA", f.market)}${opt("de", "Deutschland", f.market)}</select></div>
+      <div class="field"><label>Sektor</label><select data-f="sector">${opt("", "Alle", f.sector)}${d.sectors.map((x) => opt(x, x, f.sector)).join("")}</select></div>
+      <div class="field"><label>Land (Firmensitz)</label><select data-f="country">${opt("", "Alle", f.country)}${d.countries.map((x) => opt(x, x, f.country)).join("")}</select></div>
+      <div class="field"><label>Marktwert ab</label><select data-f="cap">${[[0, "egal"], [1e9, "1 Mrd."], [1e10, "10 Mrd."], [1e11, "100 Mrd."]].map(([v, l]) => opt(v, l, f.cap)).join("")}</select></div>
+      ${inp("pe_max", "KGV höchstens", "z. B. 20")}${inp("rev_min", "Umsatzwachstum ab %", "z. B. 20")}
+      ${inp("margin_min", "Nettomarge ab %", "z. B. 10")}${inp("roe_min", "EK-Rendite ab %", "z. B. 15")}
+      ${inp("div_min", "Dividendenrendite ab %", "z. B. 3")}${inp("r1y_min", "Kurs 1 Jahr ab %", "z. B. 0")}
+      ${inp("near_high", "Abstand 52W-Hoch: ab % vom Hoch", "z. B. 90")}
+      <div class="field"><label>Nur mit Signal</label><select data-f="signal">${opt("false", "nein", f.signal)}${opt("true", "ja", f.signal)}</select></div>
+    </div><div class="btn-row"><button class="btn ghost" id="scr-reset">Filter zurücksetzen</button></div></article>
+    <div id="scr-res"></div>`;
+  box.querySelectorAll("[data-f]").forEach((el) => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
+    const k = el.dataset.f; let v = el.value;
+    if (k === "cap") v = +v; else if (k === "signal") v = v === "true"; else if (el.tagName === "INPUT") v = v.trim() === "" ? "" : parseDe(v);
+    f[k] = v; scrSave(); drawScreener();
+  }));
+  box.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+    S.scr = { ...SCR_DEFAULT, market: f.market, ...SCR_PRESETS[+b.dataset.preset][1] }; scrSave(); renderScreener(box);
+  }));
+  $("#scr-reset").addEventListener("click", () => { S.scr = { ...SCR_DEFAULT }; scrSave(); renderScreener(box); });
+  drawScreener();
+}
+
+function scrFilter(rows, f) {
+  const num_ = (v) => v !== "" && v != null && Number.isFinite(+v);
+  return rows.filter((r) =>
+    (f.market === "alle" || r.market === f.market) && (!f.sector || r.sector === f.sector) && (!f.country || r.country === f.country) &&
+    (!f.cap || (r.market_cap != null && r.market_cap * (r.currency === "EUR" ? 1 : 0.9) >= f.cap)) &&
+    (!num_(f.pe_max) || (r.trailing_pe != null && r.trailing_pe > 0 && r.trailing_pe <= f.pe_max)) &&
+    (!num_(f.rev_min) || (r.revenue_growth != null && r.revenue_growth * 100 >= f.rev_min)) &&
+    (!num_(f.margin_min) || (r.profit_margin != null && r.profit_margin * 100 >= f.margin_min)) &&
+    (!num_(f.roe_min) || (r.roe != null && r.roe * 100 >= f.roe_min)) &&
+    (!num_(f.div_min) || (r.dividend_yield != null && r.dividend_yield * 100 >= f.div_min)) &&
+    (!num_(f.r1y_min) || (r.r1y != null && r.r1y >= f.r1y_min)) &&
+    (!num_(f.near_high) || (r.near_high != null && r.near_high >= f.near_high)) &&
+    (!f.signal || r.signal));
+}
+
+function drawScreener() {
+  const box = $("#scr-res"); if (!box || !S.scrData) return;
+  const f = S.scr, d = S.scrData;
+  const rows = scrFilter(d.rows, f).sort((a, b) => {
+    const x = a[f.sort], y = b[f.sort];
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * f.dir;
+  });
+  const p0 = (v) => (v == null ? "–" : nf(1).format(v * 100) + " %");
+  const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
+  const cell = {
+    name: (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`,
+    price_eur: (r) => num(r.price_eur), market_cap: (r) => big(r.market_cap, cur(r.currency)),
+    trailing_pe: (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–"), forward_pe: (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–"),
+    revenue_growth: (r) => `<span class="${cl(r.revenue_growth)}">${p0(r.revenue_growth)}</span>`,
+    profit_margin: (r) => p0(r.profit_margin), roe: (r) => p0(r.roe), dividend_yield: (r) => (r.dividend_yield == null ? "–" : nf(2).format(r.dividend_yield * 100) + " %"),
+    r1m: (r) => `<span class="${cl(r.r1m)}">${pct(r.r1m, 0)}</span>`, ytd: (r) => `<span class="${cl(r.ytd)}">${pct(r.ytd, 0)}</span>`,
+    r1y: (r) => `<span class="${cl(r.r1y)}">${pct(r.r1y, 0)}</span>`, near_high: (r) => (r.near_high == null ? "–" : num(r.near_high, 0) + " %"),
+  };
+  const missing = d.fund_n && d.fund_v2 < d.fund_n * 0.8;
+  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${rows.length} von ${d.rows.length} Aktien${d.eurusd ? ` · Euro-Kurse umgerechnet mit 1 € = ${num(d.eurusd, 4)} $` : ""}</p>
+    ${missing ? `<div class="warn-line">Umsatzwachstum, Marge und Dividende werden gerade erst geladen (${d.fund_v2} von ${d.fund_n} Aktien). Der nächste Tageslauf holt den Rest.</div>` : ""}
+    <article class="card"><div class="scroll-x"><table class="t scr-t"><thead><tr>${SCR_COLS.map(([k, l]) => `<th data-sort="${k}" class="${f.sort === k ? "on" : ""}">${l}${f.sort === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
+    <tbody>${rows.slice(0, 200).map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${SCR_COLS.map(([k]) => `<td>${cell[k](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    ${rows.length > 200 ? `<p class="foot-note">Die ersten 200 angezeigt. Filter enger stellen für mehr Übersicht.</p>` : ""}</article>
+    <p class="foot-note">Kennzahlen von Yahoo Finance, Stand ${esc(d.fund_date || "–")}, wöchentlich aktualisiert. Umsatzwachstum = letztes Quartal gegen Vorjahresquartal. Kurse vom letzten Schlusskurs. Ein Filter blendet Aktien ohne diesen Wert aus.</p>`;
+  box.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
+    const k = th.dataset.sort; if (f.sort === k) f.dir = -f.dir; else { f.sort = k; f.dir = k === "name" ? 1 : -1; } scrSave(); drawScreener();
+  }));
+  box.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => openStock(tr.dataset.t)));
+}
+
 /* ---------- Gerüst ---------- */
 
 function openSheet(html) {
@@ -1121,7 +1233,7 @@ function go(tab) {
 }
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => go(t.dataset.tab)));
-$("#profile").addEventListener("change", async (e) => { S.profile = e.target.value; S.scan = null; S.positions = null; save(); await refreshOverview(); go(S.tab); });
+$("#profile").addEventListener("change", async (e) => { S.profile = e.target.value; S.scan = null; S.positions = null; S.scrData = null; save(); await refreshOverview(); go(S.tab); });
 $("#gear").addEventListener("click", () => go("profil"));
 $("#bell").addEventListener("click", () => { go("start"); markSeen(); });
 

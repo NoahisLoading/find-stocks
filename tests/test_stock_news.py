@@ -112,3 +112,22 @@ def test_isin_lookup_file(home):
 def test_heatmap_share_classes_once(home):
     from find_stocks.web import market
     assert market._base_name("Alphabet Inc. (Class A)") == market._base_name("Alphabet Inc. (Class C)")
+
+
+def test_screener_payload(home):
+    from find_stocks import sectors
+    from find_stocks.web import market
+    conn = server._conn()
+    sectors.ensure_table(conn)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
+    data.store_prices(conn, data.FX_TICKER, pd.DataFrame({"Open": 1.1, "High": 1.1, "Low": 1.1, "Close": 1.1, "Volume": 0}, index=idx))
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices) VALUES ('ZZZ','Z','us','USD','Technologie','sp500')")
+    px = np.linspace(50, 110, 300)
+    data.store_prices(conn, "ZZZ", pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": 1e5}, index=idx))
+    sectors.store(conn, "ZZZ", sectors.parse_info({"sector": "Technology", "marketCap": 2e9, "revenueGrowth": 0.25,
+                                                   "dividendRate": 1.1, "currentPrice": 110, "quoteType": "EQUITY"}))
+    market._CACHE["key"] = None
+    d = market.screener_payload(conn, None, {"cands": [{"ticker": "ZZZ", "side": "long"}]})
+    r = next(x for x in d["rows"] if x["ticker"] == "ZZZ")
+    assert abs(r["price_eur"] - 100) < 1e-6 and r["revenue_growth"] == 0.25 and abs(r["dividend_yield"] - 0.01) < 1e-9
+    assert r["signal"] == "long" and abs(r["near_high"] - 100) < 1e-6 and d["fund_v2"] >= 1

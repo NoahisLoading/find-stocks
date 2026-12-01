@@ -163,3 +163,51 @@ def peers_payload(conn: sqlite3.Connection, ticker: str, n: int = 8) -> dict:
                      "m1": f("1M"), "ytd": f("YTD"), "y1": f("1J")})
     return {"ticker": ticker, "basis": basis,
             "group": me["industry"] if basis == "Branche" else me["sector"], "rows": rows}
+
+
+SCREEN_COLS = ("market_cap", "trailing_pe", "forward_pe", "revenue_growth", "earnings_growth", "gross_margin",
+               "profit_margin", "operating_margin", "roe", "dividend_yield", "payout_ratio", "debt_to_equity",
+               "free_cashflow", "ev_to_ebitda", "beta", "price_to_book")
+
+
+def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | None) -> dict:
+    """Alle Aktien des Universums mit Kennzahlen; gefiltert und sortiert wird in der App."""
+    from .. import data as _data
+
+    sectors.ensure_table(conn)
+    m = _meta(conn, None)
+    r = _returns(conn)
+    m = m.join(r, how="inner")
+    start = (date.today() - timedelta(days=380)).isoformat()
+    hi = pd.read_sql_query("SELECT ticker, MAX(high) AS hi FROM prices WHERE date>=? GROUP BY ticker", conn,
+                           params=[start]).set_index("ticker")["hi"]
+    own, watch = set(), set()
+    if profile:
+        try:
+            own = {p["ticker"] for p in portfolio.open_positions(conn, profile)}
+            watch = {x["ticker"] for x in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (profile,))}
+        except Exception:  # noqa: BLE001
+            pass
+    sig = {c["ticker"]: c.get("side") for c in (scan or {}).get("cands", [])}
+    try:
+        usd = _data.fx_rate(conn, "USD")
+    except RuntimeError:
+        usd = None
+    rows = []
+    for tk, x in m.iterrows():
+        f = lambda k: None if k not in x or pd.isna(x[k]) else float(x[k])  # noqa: E731
+        fx = 1.0 if x["currency"] == "EUR" else usd
+        price = f("price")
+        rows.append({
+            "ticker": tk, "name": x["name"] or tk, "market": x["market"], "currency": x["currency"],
+            "sector": x["sector"], "industry": x["industry"], "country": x["country"],
+            "price": price, "price_eur": price * fx if price and fx else None,
+            "near_high": (price / float(hi[tk]) * 100) if price and tk in hi.index and hi[tk] else None,
+            **{k: f(k) for k in SCREEN_COLS},
+            "r1m": f("1M"), "r3m": f("3M"), "ytd": f("YTD"), "r1y": f("1J"), "mom": f("12-1"),
+            "signal": sig.get(tk), "own": tk in own, "watch": tk in watch,
+        })
+    upd = conn.execute("SELECT MAX(updated), SUM(v>=2), COUNT(*) FROM fundamentals").fetchone()
+    return {"rows": rows, "fund_date": upd[0], "fund_v2": upd[1] or 0, "fund_n": upd[2] or 0,
+            "sectors": sorted({r["sector"] for r in rows}), "countries": sorted({r["country"] for r in rows}),
+            "eurusd": 1 / usd if usd else None}
