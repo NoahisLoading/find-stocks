@@ -220,3 +220,39 @@ def test_fx_rate_ignores_broken_rows(home):
                                                           "Volume": 0}, index=idx))
     assert abs(data.fx_rate(conn, "USD") - 1 / 1.10) < 1e-9
     assert abs(data.fx_rate(conn, "USD", idx[3]) - 1 / 1.10) < 1e-9
+
+
+def test_split_and_dividend_on_open_position(home):
+    import pandas as pd
+    from find_stocks import corporate, data, db, portfolio, tax
+    conn = db.connect()
+    portfolio.create_profile(conn, "C", 5000, "tr", "bestpreis")
+    idx = pd.bdate_range("2026-10-01", periods=40)
+    data.store_prices(conn, data.FX_TICKER, pd.DataFrame({"Open": 1.25, "High": 1.25, "Low": 1.25, "Close": 1.25,
+                                                          "Volume": 0}, index=idx))
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('SPL','S','us','USD')")
+    portfolio.buy(conn, "C", "SPL", 2, 1000, horizon="mittel", stop=900, currency="USD", fx=0.8, on="2026-10-01")
+    cash0 = portfolio.get_profile(conn, "C")["cash"]
+    splits = pd.Series([10.0], index=[pd.Timestamp("2026-10-20")])
+    divs = pd.Series([1.0], index=[pd.Timestamp("2026-11-02")])     # 1 $ je Aktie nach Split
+    alerts = []
+    r = corporate.process(conn, "C", lambda *a, **k: alerts.append(a), fetch=lambda t: (splits, divs))
+    p = portfolio.open_positions(conn, "C")[0]
+    assert r == {"splits": 1, "dividends": 1}
+    assert p["shares"] == 20 and abs(p["entry_price"] - 100) < 1e-9 and abs(p["stop"] - 90) < 1e-9
+    # 20 × 1 $ × 0,8 = 16 € brutto, 15 % Quellensteuer 2,40 €, Rest im Freibetrag -> 13,60 € netto
+    assert abs(portfolio.get_profile(conn, "C")["cash"] - cash0 - 13.60) < 0.01
+    # zweiter Lauf ändert nichts
+    assert corporate.process(conn, "C", None, fetch=lambda t: (splits, divs)) == {"splits": 0, "dividends": 0}
+    assert corporate.dividends_received(conn, "C", 2026) == 13.6
+
+
+def test_backup_keeps_last(home):
+    from find_stocks import config, corporate, db
+    conn = db.connect()
+    folder = config.home_dir() / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    for i in range(20):
+        (folder / f"find_stocks-2020-01-{i + 1:02d}.db").write_bytes(b"")
+    t = corporate.backup(conn, keep=14)
+    assert t.exists() and len(list(folder.glob("find_stocks-*.db"))) == 14

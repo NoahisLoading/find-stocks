@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
+from .. import DISCLAIMER, backtest, corporate, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -45,6 +45,7 @@ def _conn():
     extras.ensure_schema(c)
     stock.ensure_schema(c)
     newsfeed.ensure_schema(c)
+    corporate.ensure_schema(c)
     return c
 
 
@@ -278,8 +279,17 @@ def daily_job(news: bool = False) -> None:
         mac = macro.state(conn)
         for n in mac.notes:
             add_alert(conn, "markt", n, mac.text(), "warn")
+        try:
+            corporate.backup(conn)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
         for prof in portfolio.list_profiles(conn):
             name = prof["name"]
+            STATE.set_job(step=f"Splits und Dividenden ({name})")
+            try:
+                corporate.process(conn, name, add_alert)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
             STATE.set_job(step=f"Positionen prüfen ({name})")
             for p in positions_payload(conn, name, apply_stops=True):
                 if p["action"] in ("verkaufen", "teilverkauf"):

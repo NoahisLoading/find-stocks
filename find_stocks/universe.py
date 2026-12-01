@@ -200,6 +200,7 @@ def refresh(conn: sqlite3.Connection, markets: list[str], log=print) -> int:
     """Lädt die Indexlisten neu und speichert sie. Gibt die Anzahl Aktien zurück."""
     today = date.today().isoformat()
     found: dict[str, dict] = {}
+    complete: set[str] = set()   # Indizes, die vollständig geladen wurden
     for market in markets:
         got_any = False
         for index in MARKETS[market]:
@@ -209,6 +210,8 @@ def refresh(conn: sqlite3.Connection, markets: list[str], log=print) -> int:
                 log(f"[yellow]Index {index} nicht geladen: {exc}[/yellow]")
                 continue
             got_any = got_any or bool(rows)
+            if len(rows) >= 0.8 * EXPECTED.get(index, 1):
+                complete.add(index)
             for row in rows:
                 entry = found.setdefault(row["ticker"], {**row, "market": market, "indices": set()})
                 entry["indices"].add(index)
@@ -229,12 +232,21 @@ def refresh(conn: sqlite3.Connection, markets: list[str], log=print) -> int:
             "indices=excluded.indices, updated=excluded.updated",
             (tk, e["name"], e["market"], currency, normalize_sector(e.get("sector", "")), ",".join(sorted(e["indices"])), today),
         )
+    # Aus dem Index ausgeschiedene Werte nicht mehr scannen (Kurse bleiben für offene Positionen erhalten),
+    # aber nur, wenn alle ihre bisherigen Indizes vollständig geladen wurden
+    for r in conn.execute("SELECT ticker, indices FROM securities WHERE market IN (%s) AND IFNULL(indices,'')<>''"
+                          % ",".join("?" * len(markets)), markets).fetchall():
+        old = set(str(r["indices"]).split(",")) - {"ausgeschieden"}
+        if r["ticker"] not in found and old and old <= complete:
+            conn.execute("UPDATE securities SET indices='ausgeschieden' WHERE ticker=?", (r["ticker"],))
+            log(f"{r['ticker']} ist aus {', '.join(sorted(old))} ausgeschieden und wird nicht mehr gescannt.")
     conn.commit()
     return len(found)
 
 
 def load(conn: sqlite3.Connection, markets: list[str]) -> list[dict]:
-    q = "SELECT * FROM securities WHERE market IN (%s) ORDER BY ticker" % ",".join("?" * len(markets))
+    q = ("SELECT * FROM securities WHERE market IN (%s) AND IFNULL(indices,'') NOT IN ('', 'ausgeschieden') "
+         "ORDER BY ticker" % ",".join("?" * len(markets)))
     return [dict(r) for r in conn.execute(q, markets)]
 
 

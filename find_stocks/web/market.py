@@ -74,7 +74,7 @@ def _meta(conn: sqlite3.Connection, market: str | None) -> pd.DataFrame:
     m["industry"] = m["industry"].fillna("").replace("", "Unbekannt")
     m["country"] = [COUNTRY.get(c, c) if isinstance(c, str) and c else ("USA" if mk == "us" else "Deutschland")
                     for c, mk in zip(m["country"], m["market"])]
-    m = m[m["indices"].notna() & (m["indices"].astype(str) != "")]   # Sparplan-ETFs u. Ä. nicht mitzählen
+    m = m[m["indices"].notna() & ~m["indices"].astype(str).isin(["", "ausgeschieden"])]   # Sparplan-ETFs u. Ä. nicht mitzählen
     if market in ("us", "de"):
         m = m[m["market"] == market]
     return m.set_index("ticker")

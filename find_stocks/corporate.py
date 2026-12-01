@@ -1,0 +1,147 @@
+"""Kapitalmaßnahmen für offene Positionen: Aktiensplits anpassen, Dividenden gutschreiben, Datensicherung.
+
+Splits: Die Kursdaten von Yahoo sind split-bereinigt. Ohne Anpassung stünden Einstieg, Stop und Ziele einer offenen
+Position nach einem Split im alten Maßstab, und die App würde einen falschen Stop-Bruch melden.
+
+Dividenden (nur Long-Aktien): Gutschrift am Ex-Tag (der Broker zahlt meist einige Tage später).
+Steuer: US-Quellensteuer 15 % (W-8BEN, bei Trade Republic und Scalable automatisch), angerechnet auf die deutsche
+Abgeltungssteuer; Rest über Freibetrag und allgemeinen Verlusttopf wie beim Broker. Schätzung, keine Steuerberatung.
+"""
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime
+from pathlib import Path
+
+import pandas as pd
+
+from . import config, data, portfolio, tax
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS corp_actions (
+    position_id INTEGER NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, value REAL, amount_eur REAL, tax_eur REAL,
+    created TEXT NOT NULL, PRIMARY KEY (position_id, kind, day)
+);
+"""
+WITHHOLDING = {"USD": 0.15}   # Quellensteuer nach DBA, anrechenbar bis 15 %
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+
+
+def _yf_actions(ticker: str) -> tuple[pd.Series, pd.Series]:
+    import yfinance as yf
+
+    t = yf.Ticker(ticker)
+    sp, dv = t.splits, t.dividends
+    norm = lambda s: s.set_axis(pd.to_datetime(s.index).tz_localize(None).normalize()) if len(s) else s  # noqa: E731
+    return norm(sp if sp is not None else pd.Series(dtype=float)), norm(dv if dv is not None else pd.Series(dtype=float))
+
+
+def apply_split(conn: sqlite3.Connection, pos: dict, day: str, ratio: float) -> bool:
+    """Position an einen Split anpassen (ratio 10 = aus 1 Aktie werden 10). Gibt True zurück, wenn neu angewandt."""
+    ensure_schema(conn)
+    if ratio <= 0 or ratio == 1:
+        return False
+    cur = conn.execute("INSERT OR IGNORE INTO corp_actions (position_id, kind, day, value, created) VALUES (?,?,?,?,?)",
+                       (pos["id"], "split", day, ratio, datetime.now().isoformat(timespec="seconds")))
+    if not cur.rowcount:
+        return False
+    conn.execute("UPDATE positions SET shares=shares*?, entry_price=entry_price/?, stop=stop/?, initial_stop=initial_stop/?, "
+                 "tp1=tp1/?, tp2=tp2/?, highest=highest/?, lowest=lowest/? WHERE id=?",
+                 (ratio, ratio, ratio, ratio, ratio, ratio, ratio, ratio, pos["id"]))
+    conn.commit()
+    return True
+
+
+def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: float) -> dict | None:
+    """Dividende gutschreiben (einmal je Position und Ex-Tag). per_share in Handelswährung."""
+    ensure_schema(conn)
+    if pos["side"] != "long" or pos["instrument"] != "aktie" or per_share <= 0:
+        return None
+    if conn.execute("SELECT 1 FROM corp_actions WHERE position_id=? AND kind='dividende' AND day=?",
+                    (pos["id"], day)).fetchone():
+        return None
+    prof = portfolio.get_profile(conn, pos["profile"])
+    fx = data.fx_rate(conn, pos["currency"], pd.Timestamp(day))
+    gross = pos["shares"] * per_share * fx
+    qst = gross * WITHHOLDING.get(pos["currency"], 0.0)
+    year = int(day[:4])
+    st = tax._state(conn, prof["name"], year, prof["allowance"])
+    res = tax.apply(st, gross, False, prof["allowance"], prof.get("church_tax", 0.0))
+    # Anrechnung der Quellensteuer auf die Abgeltungssteuer (höchstens 25 % des steuerpflichtigen Teils)
+    rate = tax.combined_rate(prof.get("church_tax", 0.0))
+    credit = min(qst, res.taxable * 0.25)
+    de_tax = max(0.0, res.tax - credit * rate / 0.25)
+    st["tax_paid"] -= res.tax - de_tax
+    tax._save(conn, st)
+    net = gross - qst - de_tax
+    conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net, prof["name"]))
+    conn.execute("INSERT INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+                 (pos["id"], "dividende", day, per_share, net, qst + de_tax, datetime.now().isoformat(timespec="seconds")))
+    conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
+                 "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (prof["name"], pos["id"], pos["ticker"], "long", "aktie", "dividende", pos["shares"], per_share, 0.0, day,
+                  round(gross, 2), round(qst + de_tax, 2), round(net, 2), "Dividende"))
+    conn.commit()
+    return {"gross": round(gross, 2), "withholding": round(qst, 2), "tax": round(de_tax, 2), "net": round(net, 2)}
+
+
+def process(conn: sqlite3.Connection, profile: str, add_alert=None, fetch=_yf_actions) -> dict:
+    """Tageslauf: Splits und Dividenden aller offenen Positionen eines Profils seit Kauf verarbeiten."""
+    ensure_schema(conn)
+    out = {"splits": 0, "dividends": 0}
+    for pos in portfolio.open_positions(conn, profile):
+        try:
+            splits, divs = fetch(pos["ticker"])
+        except Exception:  # noqa: BLE001  (Yahoo nicht erreichbar: morgen erneut)
+            continue
+        entry = pd.Timestamp(pos["entry_date"])
+        for d, r in splits.items():
+            if d > entry and d <= pd.Timestamp.today() and apply_split(conn, pos, d.date().isoformat(), float(r)):
+                out["splits"] += 1
+                pos = dict(conn.execute("SELECT * FROM positions WHERE id=?", (pos["id"],)).fetchone())
+                if add_alert:
+                    add_alert(conn, "split", f"{pos['ticker']}: Aktiensplit {float(r):g}:1 übernommen",
+                              f"Jetzt {pos['shares']:g} Stück, Stop {pos['stop']:.2f}. Beim Broker prüfen, ob die Stop-Order "
+                              "angepasst wurde.".replace(".", ",", 1), "warn", profile, pos["ticker"])
+        for d, v in divs.items():
+            # Yahoo-Dividenden sind split-bereinigt; nach einem Split stimmt das mit den angepassten Stückzahlen überein
+            if d > entry and d <= pd.Timestamp.today():
+                r = credit_dividend(conn, pos, d.date().isoformat(), float(v))
+                if r:
+                    out["dividends"] += 1
+                    if add_alert:
+                        add_alert(conn, "dividende", f"{pos['ticker']}: Dividende {r['net']:.2f} € netto".replace(".", ","),
+                                  f"brutto {r['gross']:.2f} €, Quellensteuer {r['withholding']:.2f} €, Steuer {r['tax']:.2f} € "
+                                  "(Schätzung, Gutschrift beim Broker einige Tage später)".replace(".", ","),
+                                  "info", profile, pos["ticker"])
+    return out
+
+
+def backup(conn: sqlite3.Connection, keep: int = 14) -> Path:
+    """Tägliche Kopie der Datenbank (SQLite-Online-Backup), die letzten `keep` bleiben."""
+    folder = config.home_dir() / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"find_stocks-{date.today().isoformat()}.db"
+    if not target.exists():
+        dst = sqlite3.connect(target)
+        with dst:
+            conn.backup(dst)
+        dst.close()
+    olds = sorted(folder.glob("find_stocks-*.db"))
+    for f in olds[:-keep]:
+        f.unlink()
+    return target
+
+
+def dividends_received(conn: sqlite3.Connection, profile: str, year: int | None = None) -> float:
+    ensure_schema(conn)
+    q = "SELECT COALESCE(SUM(net_pnl),0) FROM trades WHERE profile=? AND action='dividende'"
+    args: list = [profile]
+    if year:
+        q += " AND substr(date,1,4)=?"
+        args.append(str(year))
+    return float(conn.execute(q, args).fetchone()[0])
+
