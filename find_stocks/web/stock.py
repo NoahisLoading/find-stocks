@@ -72,6 +72,30 @@ def wkn_from_isin(isin: str | None) -> str | None:
 
 # ------------------------------------------------------------------ Steckbrief
 
+def _valid_isin(v) -> bool:
+    import re
+    return isinstance(v, str) and re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", v) is not None
+
+
+_ISIN_FILE: dict = {"mtime": None, "map": {}}
+
+
+def isin_lookup(ticker: str) -> str | None:
+    """ISIN aus ~/.find_stocks/isin.json. Format wie tr_availability.json des alten Screeners
+    ({"tickers": {"SAP.DE": {"isin": "DE0007164600"}}}) oder einfach {"SAP.DE": "DE0007164600"}."""
+    f = config.home_dir() / "isin.json"
+    try:
+        mt = f.stat().st_mtime
+    except OSError:
+        return None
+    if _ISIN_FILE["mtime"] != mt:
+        raw = json.loads(f.read_text())
+        raw = raw.get("tickers", raw)
+        _ISIN_FILE.update(mtime=mt, map={k: (v.get("isin") if isinstance(v, dict) else v) for k, v in raw.items()})
+    v = _ISIN_FILE["map"].get(ticker)
+    return v if _valid_isin(v) else None
+
+
 def _yf_profile(ticker: str) -> dict:
     import yfinance as yf
 
@@ -115,7 +139,7 @@ def profile_payload(conn: sqlite3.Connection, ticker: str) -> dict:
         dy = dy / 100
     bid, ask = _num(p.get("bid")), _num(p.get("ask"))
     spread = (ask - bid) / ((ask + bid) / 2) * 100 if bid and ask and ask >= bid > 0 else None
-    isin = p.get("isin")
+    isin = p.get("isin") if _valid_isin(p.get("isin")) else isin_lookup(ticker)
     return {
         "ticker": ticker, "name": p.get("longName") or p.get("shortName") or sec.get("name") or ticker,
         "currency": p.get("currency") or sec["currency"], "close": last.get("close"), "date": last.get("date"),

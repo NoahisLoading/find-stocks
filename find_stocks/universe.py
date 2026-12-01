@@ -135,11 +135,17 @@ def isin_to_ticker(isin: str, market: str) -> str | None:
     return sym
 
 
+# Namenssuche trifft bei zwei Gattungen manchmal die falsche; im Index steht die liquide Vorzugsaktie
+NAME_OVERRIDES = {"KSB": "KSB3.DE", "KSB SE & CO. KGAA": "KSB3.DE"}
+
+
 def name_to_ticker(name: str, market: str) -> str | None:
     """Firmenname -> Yahoo-Kürzel (nur Aktien, Xetra bevorzugt). Für Indexseiten ohne Kürzel- und ISIN-Spalte."""
     name = re.sub(r"\[.*?\]", "", name or "").strip()
     if not name or name.lower() == "nan":
         return None
+    if name.upper() in NAME_OVERRIDES:
+        return NAME_OVERRIDES[name.upper()]
     key = f"name:{market}:{name}"
     if key in _ISIN_CACHE:
         return _ISIN_CACHE[key]

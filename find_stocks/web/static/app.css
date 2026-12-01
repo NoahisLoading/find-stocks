@@ -160,7 +160,7 @@ h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing
 .alert .d { color: var(--text-3); font-size: 13px; margin-top: 3px; }
 .alert .time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .alert.unseen .t::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--red); margin-left: 8px; vertical-align: middle; }
+  background: rgba(255,255,255,.75); margin-left: 8px; vertical-align: middle; }
 
 /* Sektoren */
 .bar-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 58px; gap: 12px; align-items: center; padding: 9px 0;
@@ -370,3 +370,6 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .toolbar > .segmented::-webkit-scrollbar, .hm-tools > .segmented::-webkit-scrollbar { display: none; }
 .segmented button { flex: none; }
 .toolbar { min-width: 0; } .toolbar > .segmented { min-width: 0; flex: 0 1 auto; }
+@media (max-width: 460px) {
+  .toolbar > .segmented { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+}

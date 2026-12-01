@@ -99,3 +99,16 @@ def test_parse_rss_with_byte_order_mark():
     assert [i["title"] for i in newsfeed.parse_rss(xml, "feed:fed")] == ["Fed press release"]
     mangled = xml.encode("utf-8").decode("latin-1")  # so sah r.text ohne charset aus
     assert len(newsfeed.parse_rss(mangled, "feed:fed")) == 1
+
+
+def test_isin_lookup_file(home):
+    import json
+    from find_stocks import config
+    (config.home_dir() / "isin.json").write_text(json.dumps({"tickers": {"SAP.DE": {"status": "yes", "isin": "DE0007164600"}}}))
+    assert stock.isin_lookup("SAP.DE") == "DE0007164600" and stock.isin_lookup("X") is None
+    assert stock.wkn_from_isin(stock.isin_lookup("SAP.DE")) == "716460"
+
+
+def test_heatmap_share_classes_once(home):
+    from find_stocks.web import market
+    assert market._base_name("Alphabet Inc. (Class A)") == market._base_name("Alphabet Inc. (Class C)")

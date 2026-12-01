@@ -232,6 +232,8 @@ def news_payload(conn: sqlite3.Connection, profile: str, scan: dict | None, flt:
             continue
         if topic and TOPIC.get(r["event"] or "", "") != topic:
             continue
+        if not r["ticker"] and _ADVICE.search(r["title"] or ""):
+            continue
         tk = r["ticker"]
         if tk and tk not in names:
             names[tk] = universe.ensure_security(conn, tk).get("name") or tk

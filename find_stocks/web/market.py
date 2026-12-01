@@ -4,6 +4,7 @@ Alles aus der eigenen Datenbank: Kurse aus `prices`, Branche/Land/Marktwert aus 
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 import time
@@ -79,6 +80,12 @@ def _meta(conn: sqlite3.Connection, market: str | None) -> pd.DataFrame:
     return m.set_index("ticker")
 
 
+def _base_name(n: str) -> str:
+    n = re.sub(r"\(?\b(Class|Klasse|Series)\s+[A-Z]\b\)?|\b(Vz|Vorzug\w*|St|Stamm\w*|Pref\w*)\b\.?", "", n or "", flags=re.I)
+    n = re.sub(r"\b(Inc|Corp|Corporation|AG|SE|plc|Ltd|Co|KGaA|N\.V)\b\.?|[,&]", " ", n, flags=re.I)
+    return re.sub(r"\s+", " ", n).strip().lower()
+
+
 def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str = "1T", group: str = "sektor",
                     market: str = "alle", size: str = "cap") -> dict:
     period = period if period in PERIODS else "1T"
@@ -92,9 +99,10 @@ def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str =
             own = {p["ticker"] for p in portfolio.open_positions(conn, profile)}
         except Exception:  # noqa: BLE001
             pass
-    # Mehrere Aktiengattungen einer Firma (GOOG/GOOGL, FOX/FOXA) nur einmal zeigen
-    key = m["market_cap"].round(-6).astype(str) + "|" + m["industry"].astype(str)
-    m = m[~(key.duplicated() & m["market_cap"].notna())]
+    # Mehrere Aktiengattungen einer Firma (GOOG/GOOGL, FOX/FOXA, NWS/NWSA) nur einmal zeigen: die größere
+    base = m["name"].fillna("").map(_base_name)
+    m = m.assign(_b=base, _c=m["market_cap"].fillna(0)).sort_values("_c", ascending=False)
+    m = m[~(m["_b"].duplicated() & (m["_b"] != ""))]
     cap = m["market_cap"].astype(float)
     med = cap.median() if cap.notna().any() else 1.0
     m["w"] = 1.0 if size == "gleich" else cap.fillna(med * 0.3).clip(lower=1)
@@ -105,10 +113,13 @@ def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str =
                 rows.append((INDEX.get(ix, ix), tk, row))
     else:
         col = {"sektor": "sector", "branche": "industry", "land": "country"}[group]
-        cnt = m[col].value_counts()
-        # Branchen mit weniger als 3 Aktien sind Rauschen: pro Sektor zu "Sonstige" zusammenfassen
-        rows = [((row[col] if group != "branche" or cnt[row[col]] >= 3 else f"Sonstige {row['sector']}"), tk, row)
-                for tk, row in m.iterrows()]
+        rows = [(row[col], tk, row) for tk, row in m.iterrows()]
+        if group == "branche":
+            # Branchen mit weniger als 3 Aktien sind Rauschen: je Sektor, notfalls gesamt, zu "Sonstige" bündeln
+            cnt = pd.Series([g for g, _, _ in rows]).value_counts()
+            rows = [(g if cnt[g] >= 3 else f"Sonstige {row['sector']}", tk, row) for g, tk, row in rows]
+            cnt = pd.Series([g for g, _, _ in rows]).value_counts()
+            rows = [(g if cnt[g] >= 3 else "Sonstige", tk, row) for g, tk, row in rows]
     groups: dict[str, dict] = {}
     for g, tk, row in rows:
         e = groups.setdefault(g, {"name": g, "items": []})
