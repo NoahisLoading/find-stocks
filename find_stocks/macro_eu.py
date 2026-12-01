@@ -55,19 +55,104 @@ def _store(conn: sqlite3.Connection, key: str, s: pd.Series) -> int:
     return len(rows)
 
 
+# Ersatzquellen, falls fred.stlouisfed.org nicht antwortet (kommt vor: Timeouts aus manchen Netzen).
+# Gleicher Inhalt, gespeichert unter demselben FRED-Kürzel, damit state() unverändert bleibt.
+ECB_FALLBACK = {
+    "ECBDFR": "FM/D.U2.EUR.4F.KR.DFR.LEV",            # EZB-Einlagensatz (Änderungstage)
+    "IRLTLT01DEM156N": "IRS/M.DE.L.L40.CI.0000.EUR.N.Z",  # Bund 10 J. (Konvergenzrendite, Quelle der OECD-Reihe)
+}
+NYFED_EFFR = "https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate={start}&endDate={end}"
+BLS_URL = "https://api.bls.gov/publicAPI/v1/timeseries/data/"   # ohne Schlüssel: max. 10 Jahre je Abruf
+BLS_CPI = "CUSR0000SA0"   # = FRED CPIAUCSL (saisonbereinigt)
+# HICP Euroraum direkt von Eurostat (ECOICOP 2, Index 2015=100). Die alten HICP-Reihen bei FRED/EZB enden
+# mit der Umstellung im Dezember 2025; Eurostat ist die Originalquelle und aktuell.
+EUROSTAT_HICP = ("https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr"
+                 "?geo=EA&coicop18=TOTAL&unit=I15&sinceTimePeriod={start}")
+
+
+def parse_eurostat(js: dict) -> pd.Series:
+    idx = js["dimension"]["time"]["category"]["index"]
+    vals = js.get("value", {})
+    s = pd.Series({pd.Timestamp(f"{t}-01"): float(vals[str(i)]) for t, i in idx.items() if str(i) in vals})
+    return s.sort_index()
+
+
+def parse_nyfed_effr(js: dict) -> pd.Series:
+    rows = js.get("refRates", [])
+    s = pd.Series({pd.Timestamp(r["effectiveDate"]): float(r["percentRate"]) for r in rows if r.get("percentRate") is not None})
+    return s.sort_index()
+
+
+def parse_bls(js: dict) -> pd.Series:
+    data = js["Results"]["series"][0]["data"]
+    s = pd.Series({pd.Timestamp(f"{d['year']}-{d['period'][1:]}-01"): float(d["value"])
+                   for d in data if d["period"].startswith("M") and d["period"] != "M13"
+                   and d["value"].replace(".", "", 1).isdigit()})   # "-" = fehlender Monat
+    return s.sort_index()
+
+
+def _fallback(conn: sqlite3.Connection, sid: str, start: str, requests) -> int | None:
+    """Ersatzquelle für eine FRED-Reihe. None, wenn es keine gibt (Hochzins-Spreads nur bei FRED)."""
+    if sid in ECB_FALLBACK:
+        r = requests.get(ECB_URL.format(key=ECB_FALLBACK[sid], start=start[:7] if "/M." in ECB_FALLBACK[sid] else start),
+                         headers=UA, timeout=30)
+        r.raise_for_status()
+        return _store(conn, f"FRED:{sid}", parse_ecb_csv(r.text))
+    if sid == "DFF":
+        end = pd.Timestamp.today().strftime("%Y-%m-%d")
+        st = max(start, (pd.Timestamp.today() - pd.DateOffset(years=5)).strftime("%Y-%m-%d"))
+        r = requests.get(NYFED_EFFR.format(start=st, end=end), headers=UA, timeout=30)
+        r.raise_for_status()
+        return _store(conn, "FRED:DFF", parse_nyfed_effr(r.json()))
+    if sid == "CPIAUCSL":
+        y = pd.Timestamp.today().year
+        r = requests.post(BLS_URL, json={"seriesid": [BLS_CPI], "startyear": str(y - 9), "endyear": str(y)},
+                          headers=UA, timeout=30)
+        r.raise_for_status()
+        return _store(conn, "FRED:CPIAUCSL", parse_bls(r.json()))
+    return None
+
+
 def update(conn: sqlite3.Connection, years: int = 20, log=print) -> dict[str, int]:
-    """Alle Reihen laden (vollständig, die Reihen sind klein). Fehler einzelner Reihen werden gemeldet, nicht geworfen."""
+    """Alle Reihen laden (vollständig, die Reihen sind klein). Fehler einzelner Reihen werden gemeldet, nicht geworfen.
+
+    Antwortet FRED nicht (Timeout), werden die übrigen FRED-Abrufe übersprungen und Ersatzquellen genutzt:
+    EZB Data Portal (Einlagensatz, Bund 10 J., HICP), New York Fed (Fed Funds), BLS (CPI USA).
+    """
     import requests
 
     start = (pd.Timestamp.today() - pd.DateOffset(years=years)).strftime("%Y-%m-%d")
     out = {}
+    fred_down = False
     for sid in FRED:
+        if not fred_down:
+            try:
+                r = requests.get(FRED_URL.format(id=sid, start=start), headers=UA, timeout=20)
+                r.raise_for_status()
+                out[f"FRED:{sid}"] = _store(conn, f"FRED:{sid}", parse_fred_csv(r.text))
+                continue
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                fred_down = True
+                log(f"FRED nicht erreichbar ({type(exc).__name__}), nutze Ersatzquellen")
+            except Exception as exc:  # noqa: BLE001
+                log(f"FRED {sid}: {exc}")
         try:
-            r = requests.get(FRED_URL.format(id=sid, start=start), headers=UA, timeout=30)
-            r.raise_for_status()
-            out[f"FRED:{sid}"] = _store(conn, f"FRED:{sid}", parse_fred_csv(r.text))
+            n = _fallback(conn, sid, start, requests)
+            if n is None:
+                log(f"{sid}: keine Ersatzquelle (nur FRED)")
+            else:
+                out[f"FRED:{sid}"] = n
         except Exception as exc:  # noqa: BLE001
-            log(f"FRED {sid}: {exc}")
+            log(f"Ersatz für {sid}: {exc}")
+    try:  # Inflation Euroraum immer aus der aktuellen Eurostat-Reihe
+        r = requests.get(EUROSTAT_HICP.format(start=start[:7]), headers=UA, timeout=30)
+        r.raise_for_status()
+        hicp = parse_eurostat(r.json())
+        if len(hicp) > 13:
+            conn.execute("DELETE FROM prices WHERE ticker='FRED:CP0000EZ19M086NEST'")
+            out["FRED:CP0000EZ19M086NEST"] = _store(conn, "FRED:CP0000EZ19M086NEST", hicp)
+    except Exception as exc:  # noqa: BLE001
+        log(f"Eurostat HICP: {exc}")
     for name, key in ECB.items():
         try:
             r = requests.get(ECB_URL.format(key=key, start=start), headers=UA, timeout=30)

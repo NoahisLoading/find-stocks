@@ -273,3 +273,18 @@ def test_macro_eu_parse_and_state(home):
     r = macro_eu.state(conn)
     assert r.ecb == 2.0 and abs(r.eu_curve - 0.8) < 1e-9 and r.ecb_change_6m == -0.25
     assert macro.ref_rate_pa(conn, "EUR") == 2.0
+
+
+def test_macro_eu_fallback_parsers():
+    from find_stocks import macro_eu
+    effr = macro_eu.parse_nyfed_effr({"refRates": [{"effectiveDate": "2026-11-30", "percentRate": 3.89},
+                                                   {"effectiveDate": "2026-11-27", "percentRate": 3.88}]})
+    assert list(effr.round(2)) == [3.88, 3.89]
+    bls = macro_eu.parse_bls({"Results": {"series": [{"data": [
+        {"year": "2026", "period": "M10", "value": "337.476"},
+        {"year": "2026", "period": "M09", "value": "-"},          # fehlender Monat
+        {"year": "2025", "period": "M13", "value": "330.0"}]}]}})
+    assert len(bls) == 1 and bls.iloc[0] == 337.476
+    es = macro_eu.parse_eurostat({"dimension": {"time": {"category": {"index": {"2026-10": 0, "2026-11": 1}}}},
+                                  "value": {"0": 134.93}})
+    assert len(es) == 1 and es.index[0].month == 10
