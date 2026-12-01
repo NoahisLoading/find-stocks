@@ -242,6 +242,7 @@ function renderStart() {
       <div class="row"><span class="k">Cash</span><span class="v">${eur(p.cash)}</span></div>
       <div class="row"><span class="k">Offene Positionen</span><span class="v">${o.positions}</span></div>
       <div class="row"><span class="k">Freibetrag übrig</span><span class="v">${eur(o.tax?.allowance_left)}</span></div>
+      ${o.dividends_year ? `<div class="row"><span class="k">Dividenden ${new Date().getFullYear()} (netto)</span><span class="v pos">${eur(o.dividends_year)}</span></div>` : ""}
     </div>
   </article>
   <article class="card">
