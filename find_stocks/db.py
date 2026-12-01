@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS backtest_stats (
     setup TEXT NOT NULL, side TEXT NOT NULL, horizon TEXT NOT NULL, broker TEXT NOT NULL,
     trades INTEGER, win_rate REAL, avg_net_pct REAL, median_net_pct REAL,
     t_stat REAL, avg_days REAL, oos_trades INTEGER, oos_avg_net_pct REAL,
-    first_date TEXT, last_date TEXT, computed TEXT,
+    first_date TEXT, last_date TEXT, computed TEXT, avg_gross_pct REAL,
     PRIMARY KEY (setup, side, horizon, broker)
 );
 CREATE TABLE IF NOT EXISTS signal_journal (
@@ -80,4 +80,17 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+# Spalten, die nach der ersten Version dazugekommen sind: (Tabelle, Spalte, Typ)
+_ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL")]
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, column, typ in _ADDED_COLUMNS:
+        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {typ}")
+    conn.commit()

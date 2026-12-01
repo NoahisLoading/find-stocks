@@ -95,7 +95,9 @@ def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: 
         for i in range(0, len(tks), batch):
             chunk = tks[i:i + batch]
             for tk, df in download(chunk, start, log=log).items():
-                stored[tk] = store_prices(conn, tk, df)
+                n = store_prices(conn, tk, df)
+                if n:
+                    stored[tk] = n
             if progress:
                 progress(len(chunk))
             time.sleep(1.0)

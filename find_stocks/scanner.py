@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import backtest, config, data, fees, news, portfolio, universe
-from .exits import atr_col, calibrate_k, check_position, initial_levels
+from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
 from .signals import SETUPS, Signal, cross_rank, detect_row, momentum_score, regime
@@ -202,7 +202,8 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     days = hzc["max_days"]
     pos_val = sz.position_value if sz.position_value > 0 else max(fm.min_position(s["max_fee_pct_of_position"]), 100)
     costs = fees.trade_costs(fm, pos_val, turnover_eur, sec["market"], instrument, int(days * 1.45))
-    target = lv.tp1 if lv.tp1 is not None else (price + (3 if sig.side == "long" else -3) * lv.r)
+    # Ohne festes Ziel (Mittel): Chance = 2R als vorsichtige Annahme
+    target = lv.tp1 if lv.tp1 is not None else (price + (2 if sig.side == "long" else -2) * lv.r)
     gross_pct = abs(target - price) / price * 100
     risk_pct = lv.r / price * 100
     net_pct = gross_pct - costs["pct"]
@@ -308,11 +309,17 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         actions = check_position(pos, df, f)
         warnings: list[str] = []
         rk = ranks.get(pos["ticker"])
+        hz_band = config.horizon(pos["horizon"]).get("rank_exit")
         if rk is not None:
-            band = 0.8 if pos["horizon"] == "mittel" else 0.5
-            if pos["side"] == "long" and pos["setup"] in ("momentum_trend", "pullback", "breakout") and rk < band:
-                warnings.append(f"Signal gekippt: Momentum-Rang nur noch {rk:.0%} (Halteband {band:.0%}) – Verkauf erwägen")
-            if pos["side"] == "short" and rk > 1 - band:
+            band = hz_band or 0.5
+            out_long = pos["side"] == "long" and pos["setup"] in ("momentum_trend", "pullback", "breakout") and rk < band
+            out_short = pos["side"] == "short" and rk > 1 - band
+            if (out_long or out_short) and hz_band:
+                actions = [ExitCheck("verkaufen", f"Halteband verlassen: Momentum-Rang {rk:.0%} (Grenze {band:.0%})",
+                                     price=price)] + [a for a in actions if a.action != "halten"]
+            elif out_long:
+                warnings.append(f"Signal gekippt: Momentum-Rang nur noch {rk:.0%} – Verkauf erwägen")
+            elif out_short:
                 warnings.append(f"Signal gekippt: Momentum-Rang {rk:.0%} – Short schließen erwägen")
         e = news.earnings_within(conn, pos["ticker"], 5)
         if e:

@@ -367,14 +367,17 @@ def cmd_backtest(args, conn) -> None:
         return
     backtest.save_stats(conn, table, f"{prof['broker']}:{prof['tariff']}")
     t = Table(title="Backtest nach Gebühren und Spread")
-    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø netto", "Median", "t", "Ø Tage", "Ø netto letzte 30 %"):
+    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø brutto", "Ø netto", "Median", "t", "Ø Tage",
+                "Ø netto letzte 30 %"):
         t.add_column(col)
     for r in table.to_dict("records"):
         color = "green" if r["avg_net_pct"] > 0 and r["t_stat"] >= 3 else ("yellow" if r["avg_net_pct"] > 0 else "red")
         t.add_row(r["setup"], r["side"], r["horizon"], str(r["trades"]), f"{r['win_rate']:.0f} %",
-                  f"[{color}]{_pct(r['avg_net_pct'])}[/{color}]", _pct(r["median_net_pct"]), _num(r["t_stat"]),
+                  _pct(r["avg_gross_pct"]), f"[{color}]{_pct(r['avg_net_pct'])}[/{color}]", _pct(r["median_net_pct"]), _num(r["t_stat"]),
                   _num(r["avg_days"], 0), f"{_pct(r['oos_avg_net_pct'])} (n={r['oos_trades']})")
     console.print(t)
+    console.print("[dim]Brutto = vor Gebühren/Spread. Ist brutto positiv und netto negativ, liegt es an den Kosten: "
+                  "größere Positionen (--positionsgroesse) oder längere Horizonte helfen.[/dim]")
     console.print("[dim]Grün = positiv und t ≥ 3 (belastbar), gelb = positiv aber unsicher, rot = verliert nach Kosten "
                   "(wird im Scan ausgeblendet). Indexlisten enthalten nur heutige Mitglieder: Ergebnisse eher zu gut.[/dim]")
 

@@ -41,7 +41,7 @@ class TradeResult:
 
 
 def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, horizon: str,
-             k: float | None = None) -> tuple[int, float, str, bool] | None:
+             k: float | None = None, rank: np.ndarray | None = None) -> tuple[int, float, str, bool] | None:
     """Simuliert einen Trade ab Signal-Tag. Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?)."""
     hz = config.horizon(horizon)
     k = k or float(hz["k_default"])
@@ -82,9 +82,15 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
             ch = chandelier(extreme, atr[j], k, side)
             stop = max(stop, ch) if side == "long" else min(stop, ch)
         # Trendbruch
-        if horizon in ("swing", "mittel") and np.isfinite(ma50[j]):
+        if hz.get("trend_exit") and np.isfinite(ma50[j]):
             if (side == "long" and c[j] < ma50[j] and c[j] < entry) or (side == "short" and c[j] > ma50[j] and c[j] > entry):
                 return _finish(j - i, sign * (c[j] / entry - 1), part_ret, "Trendbruch")
+        # Halteband: Momentum-Rang monatlich prüfen
+        band = hz.get("rank_exit")
+        if band and rank is not None and (j - i) > 0 and (j - i) % hz.get("rank_check_days", 21) == 0:
+            rv = rank[j]
+            if np.isfinite(rv) and ((side == "long" and rv < band) or (side == "short" and rv > 1 - band)):
+                return _finish(j - i, sign * (c[j] / entry - 1), part_ret, "Halteband verlassen")
     j = min(n - 1, i + hz["max_days"])
     return _finish(j - i, sign * (c[j] / entry - 1), part_ret, "Zeitstop")
 
@@ -132,6 +138,7 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         reg = regimes.get(mkt)
         busy_until: dict[tuple[str, str], int] = {}
         idx = f.index
+        rank_arr = rk[tk].reindex(idx).to_numpy() if rk is not None and tk in rk.columns else None
         for i in range(260, len(f) - 1):
             d = idx[i]
             if start_ts is not None and d < start_ts:
@@ -145,7 +152,7 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                     key = (sig.setup, hz)
                     if busy_until.get(key, -1) >= i:
                         continue
-                    sim = simulate(df, f, i, sig.side, hz)
+                    sim = simulate(df, f, i, sig.side, hz, rank=rank_arr)
                     if sim is None:
                         continue
                     days, gross, reason, partial = sim
@@ -172,6 +179,7 @@ def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
         rows.append({
             "setup": setup, "side": side, "horizon": hz, "trades": len(g),
             "win_rate": round(float((net > 0).mean() * 100), 1),
+            "avg_gross_pct": round(float(g["gross_pct"].mean()), 2),
             "avg_net_pct": round(float(net.mean()), 2), "median_net_pct": round(float(net.median()), 2),
             "t_stat": round(t, 2), "avg_days": round(float(g["days"].mean()), 1),
             "oos_trades": len(oos), "oos_avg_net_pct": round(float(oos.mean()), 2) if len(oos) else None,
@@ -184,10 +192,12 @@ def save_stats(conn: sqlite3.Connection, table: pd.DataFrame, broker_key: str) -
     now = datetime.now().isoformat(timespec="seconds")
     for r in table.to_dict("records"):
         conn.execute(
-            "INSERT OR REPLACE INTO backtest_stats VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO backtest_stats (setup, side, horizon, broker, trades, win_rate, avg_net_pct, "
+            "median_net_pct, t_stat, avg_days, oos_trades, oos_avg_net_pct, first_date, last_date, computed, "
+            "avg_gross_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (r["setup"], r["side"], r["horizon"], broker_key, r["trades"], r["win_rate"], r["avg_net_pct"],
              r["median_net_pct"], r["t_stat"], r["avg_days"], r["oos_trades"], r["oos_avg_net_pct"],
-             r["first_date"], r["last_date"], now),
+             r["first_date"], r["last_date"], now, r["avg_gross_pct"]),
         )
     conn.commit()
 

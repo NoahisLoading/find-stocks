@@ -148,3 +148,31 @@ def test_cli_profile_and_scan(home, capsys):
     out = capsys.readouterr().out
     assert "Profil 'Test' angelegt" in out
     assert "daten update" in out  # Hinweis bei leerer Datenbank
+
+
+def test_mittel_exits_on_rank_band(home):
+    import numpy as np
+    from find_stocks.indicators import features
+    df = make_prices(400, drift=0.001, vol=0.01, seed=11)
+    f = features(df)
+    rank = np.full(len(df), 0.95)
+    i = 300
+    rank[i + 1 + 21:] = 0.5  # fällt nach einem Monat aus dem Halteband
+    days, _ret, reason, _ = backtest.simulate(df, f, i, "long", "mittel", rank=rank)
+    assert reason in ("Halteband verlassen", "Stop")
+    if reason == "Halteband verlassen":
+        assert days == 21
+
+
+def test_db_migration_adds_column(home):
+    import sqlite3
+    from find_stocks import db
+    path = home / "old.db"
+    c = sqlite3.connect(path)
+    c.execute("CREATE TABLE backtest_stats (setup TEXT, side TEXT, horizon TEXT, broker TEXT, trades INTEGER, "
+              "win_rate REAL, avg_net_pct REAL, median_net_pct REAL, t_stat REAL, avg_days REAL, oos_trades INTEGER, "
+              "oos_avg_net_pct REAL, first_date TEXT, last_date TEXT, computed TEXT, PRIMARY KEY (setup, side, horizon, broker))")
+    c.commit(); c.close()
+    conn = db.connect(path)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(backtest_stats)")}
+    assert "avg_gross_pct" in cols

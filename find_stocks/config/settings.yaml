@@ -8,6 +8,7 @@ horizons:
     tp1_r: 1.5
     tp2_r: 2.5
     trailing: false
+    trend_exit: false
   swing:
     label: "Swing (2–6 Wochen)"
     max_days: 30
@@ -16,18 +17,22 @@ horizons:
     tp1_r: 2.0
     tp2_r: 3.5
     trailing: true
+    trend_exit: true     # Schluss unter MA50 und unter Einstieg -> raus
   mittel:
     label: "Mittel (2–6 Monate)"
     max_days: 126
     atr_period: 22
-    k_default: 3.0
-    tp1_r: 3.0
-    tp2_r: null      # Mittel: Gewinne über Trailing-Stop laufen lassen
-    trailing: true
+    k_default: 4.0       # weiter Notfall-Stop; Momentum verdient sein Geld über Monate
+    tp1_r: null          # keine festen Ziele: Gewinner laufen lassen
+    tp2_r: null
+    trailing: false      # enge Trailing-Stops kosten bei Momentum Rendite (Kaminski/Lo)
+    trend_exit: false
+    rank_exit: 0.80      # halten, solange Momentum-Rang >= 80 % (Short: <= 20 %), Halteband
+    rank_check_days: 21  # Rang alle 21 Handelstage prüfen (monatlich)
 
 # Grenzen für den pro Aktie kalibrierten ATR-Multiplikator
 k_min: 2.0
-k_max: 5.0
+k_max: 6.0
 k_shrink_n: 100      # Gewicht der Aktien-Schätzung = n / (n + k_shrink_n)
 
 # Universum-Filter

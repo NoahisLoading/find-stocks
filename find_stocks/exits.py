@@ -145,7 +145,7 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
 
     # 4. Trendbruch (nur Swing/Mittel)
     close = float(last["Close"])
-    if horizon in ("swing", "mittel") and np.isfinite(f["ma50"]):
+    if hz.get("trend_exit") and np.isfinite(f["ma50"]):
         if side == "long" and close < f["ma50"] and close < entry:
             out.append(ExitCheck("verkaufen", "Trend gebrochen: Schluss unter MA50", price=close))
         if side == "short" and close > f["ma50"] and close > entry:
