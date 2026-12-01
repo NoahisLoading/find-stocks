@@ -1,14 +1,19 @@
 #!/bin/bash
 # Lädt den Datenstand (~/.find_stocks/snapshot/snapshot.json) in den Branch find-stocks-snapshot des
-# privaten Repos. Von dort wird die Ansicht im Claude-Chat aktualisiert. Läuft per launchd nach dem Tageslauf.
+# privaten Repos NoahisLoading/stock-scanner (anderes Ziel über SNAPSHOT_REMOTE, muss privat sein). Von dort wird die Ansicht im Claude-Chat aktualisiert. Läuft per launchd nach dem Tageslauf.
 set -euo pipefail
 HOME_DIR="${FIND_STOCKS_HOME:-$HOME/.find_stocks}"
 SRC="$HOME_DIR/snapshot/snapshot.json"
 WORK="$HOME_DIR/snapshot-repo"
 BRANCH="find-stocks-snapshot"
-REPO_DIR="${REPO_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 [ -f "$SRC" ] || { echo "kein Datenstand: $SRC"; exit 0; }
-URL="$(git -C "$REPO_DIR" remote get-url origin)"
+# Nur in ein PRIVATES Repo: der Datenstand enthält Depotwert, Cash, Positionen und Watchlist.
+URL="${SNAPSHOT_REMOTE:-https://github.com/NoahisLoading/stock-scanner.git}"
+SLUG="$(echo "$URL" | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')"
+CODE="$(curl -s -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$SLUG")"
+if [ "$CODE" = "200" ]; then
+  echo "ABBRUCH: $SLUG ist öffentlich lesbar. Datenstand wird nur in ein privates Repo geladen."; exit 1
+fi
 if [ ! -d "$WORK/.git" ]; then
   rm -rf "$WORK"
   if git ls-remote --exit-code --heads "$URL" "$BRANCH" >/dev/null 2>&1; then
