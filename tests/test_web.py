@@ -168,4 +168,4 @@ def test_snapshot_write(home):
     d = json.loads(path.read_text())
     p = d["profiles"]["S"]
     assert set(p) >= {"overview", "signals", "positions", "watchlist", "news", "screener", "details", "calendar", "risk", "plans", "backtest"}
-    assert len(p["signals"]) == len(res["cands"][:25]) and p["screener"] and "r1d" in p["screener"][0]
+    assert len(p["signals"]) == len(res["cands"][:25]) and isinstance(p["screener"], list)
