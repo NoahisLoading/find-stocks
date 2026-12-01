@@ -67,3 +67,27 @@ def test_plans_payload(home):
     assert p["next"] and r["projection"]["p90"][-1] > r["projection"]["p10"][-1]
     stock.plan_remove(conn, "S", p["id"])
     assert stock.plans_payload(conn, "S")["plans"] == []
+
+
+def test_heatmap_and_peers(home):
+    from find_stocks import sectors
+    from find_stocks.web import market
+    conn = server._conn()
+    sectors.ensure_table(conn)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
+    for i, (tk, ind) in enumerate([("AAA", "Halbleiter"), ("BBB", "Halbleiter"), ("CCC", "Halbleiter"), ("DDD", "Banken")]):
+        conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices) VALUES (?,?,?,?,?,?)",
+                     (tk, tk, "us", "USD", "Technologie", "sp500"))
+        conn.execute("INSERT OR REPLACE INTO fundamentals (ticker, industry, country, market_cap) VALUES (?,?,?,?)",
+                     (tk, ind, "United States", 1e9 * (i + 1)))
+        px = np.linspace(100, 100 + 10 * (i - 1), 300)
+        data.store_prices(conn, tk, pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": 1e5}, index=idx))
+    market._CACHE["key"] = None
+    h = market.heatmap_payload(conn, None, "1J", "branche")
+    names = {g["name"]: g for g in h["groups"]}
+    assert names["Halbleiter"]["n"] == 3 and names["Banken"]["n"] == 1
+    assert h["groups"][0]["name"] == "Halbleiter"  # größter Marktwert zuerst
+    assert names["Banken"]["ret"] > 0 and h["n"] == 4
+    assert {g["name"] for g in market.heatmap_payload(conn, None, "1T", "land")["groups"]} == {"USA"}
+    p = market.peers_payload(conn, "AAA")
+    assert p["basis"] == "Branche" and [r["ticker"] for r in p["rows"]] == ["AAA", "CCC", "BBB"]

@@ -328,3 +328,29 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .proj { margin-top: 12px; }
 @media (max-width: 520px) { .stats { grid-template-columns: 1fr; } }
 [hidden] { display: none !important; }
+/* Heatmap */
+#heat { margin-bottom: 18px; }
+.hm-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.hm-seg button { height: 30px; padding: 0 11px; font-size: 13px; }
+.hm { position: relative; width: 100%; border-radius: 14px; overflow: hidden; background: rgba(0,0,0,.18); }
+.hm-g { position: absolute; box-shadow: inset 0 0 0 1px rgba(0,0,0,.55); pointer-events: none; z-index: 2; }
+.hm-gh { font-size: 11.5px; line-height: 17px; padding: 0 6px; color: var(--text); background: rgba(0,0,0,.35);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hm-gh b { font-weight: 400; color: var(--text-2); }
+.hm-t { position: absolute; border: 0; margin: 0; padding: 2px; cursor: pointer; color: #fff; font: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden;
+  box-shadow: inset 0 0 0 .5px rgba(0,0,0,.45); line-height: 1.1; }
+.hm-t span { font-weight: 500; white-space: nowrap; }
+.hm-t small { font-size: .72em; opacity: .85; white-space: nowrap; }
+.hm-t:hover { filter: brightness(1.25); z-index: 1; }
+.hm-t.own { box-shadow: inset 0 0 0 2px #f4d27a; }
+.hm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); margin-top: 8px; }
+.hm-legend i { width: 140px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgba(214,72,82,.9), rgba(255,255,255,.08), rgba(48,164,108,.9)); }
+.hm-list { margin-top: 14px; max-height: 340px; overflow-y: auto; }
+/* Konkurrenten */
+.peer-t td, .peer-t th { text-align: right; white-space: nowrap; }
+.peer-t td:first-child, .peer-t th:first-child { text-align: left; }
+.peer-t td small { display: block; color: var(--text-3); font-size: 11.5px; }
+.peer-t tr.me td { color: var(--text); background: rgba(255,255,255,.05); }
+.peer-t tr.tap { cursor: pointer; }
+.peer-t tr.tap:hover td { background: rgba(255,255,255,.04); }

@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 import pandas as pd
 
-from . import extras, newsfeed, stock
+from . import extras, market, newsfeed, stock
 from .. import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
@@ -414,6 +414,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(newsfeed.news_payload(conn, prof, scan, q.get("f", "alle"), q.get("ticker") or None,
                                                         q.get("source") or None, q.get("topic") or None,
                                                         refresh_now=q.get("refresh", "1") == "1"))
+            if u.path == "/api/heatmap":
+                return self._json(market.heatmap_payload(conn, prof, q.get("period", "1T"), q.get("group", "sektor"),
+                                                         q.get("market", "alle"), q.get("size", "cap")))
+            if u.path == "/api/peers":
+                return self._json(market.peers_payload(conn, q["ticker"]))
             if u.path == "/api/plans":
                 return self._json(stock.plans_payload(conn, prof))
             if u.path == "/api/etfs":

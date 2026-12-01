@@ -635,7 +635,8 @@ function openPosition(p) {
 /* ---------- Markt ---------- */
 
 async function renderMarkt() {
-  view.innerHTML = `<h1 class="page">Markt</h1><p class="page-sub">Sektoren, Länder, Limits und Backtest</p><div id="mk">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
+  view.innerHTML = `<h1 class="page">Markt</h1><p class="page-sub">Heatmap, Sektoren, Limits und Backtest</p><div id="heat"><div class="skeleton" style="height:420px"></div></div><div id="mk">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
+  loadHeatmap();
   try {
     S.scan = S.scan || await api(`/api/scan?${q()}`);
     const bt = await api(`/api/backtest?${q()}`);
@@ -768,6 +769,7 @@ async function renderStock(wrap) {
       ${p.summary ? `<p class="reason" style="padding:0">${esc(p.summary)}${p.summary.length >= 600 ? " …" : ""}</p>` : ""}
       ${p.isin ? "" : '<p class="foot-note" style="margin:6px 0 0">ISIN/WKN liefert Yahoo für diesen Wert nicht.</p>'}
     </div>
+    <div class="sub" data-peers="${esc(t)}"></div>
     <div class="sub" data-fin="${esc(t)}"><div class="sub-title">Finanzen ${ICON.arrow}</div>
       <div class="toolbar" style="margin:10px 0 0"><div class="segmented fin-seg"><button data-per="year" class="on">Jährlich</button><button data-per="quarter">Quartal</button></div></div>
       <div class="fin-body"><div class="skeleton" style="height:140px"></div></div></div>
@@ -780,6 +782,7 @@ async function renderStock(wrap) {
     renderFin(fin, per);
   });
   renderFin(fin, "year");
+  renderPeers(wrap.querySelector("[data-peers]"));
   renderTickerNews(wrap.querySelector("[data-tnews]"));
 }
 
@@ -940,6 +943,122 @@ function drawProjection(el, pr) {
     <path d="${line(pr.p50)}" fill="none" stroke="var(--green)" stroke-width="2.2"/>
     ${pr.years.filter((v) => v % 2 === 0).map((v) => `<text x="${x(v)}" y="${H - 4}" fill="rgba(255,255,255,.45)" font-size="11" text-anchor="${v ? "middle" : "start"}">${v ? v + " J" : "heute"}</text>`).join("")}
   </svg>`;
+}
+
+/* ---------- Heatmap ---------- */
+
+const HEAT_SCALE = { "1T": 3, "1W": 6, "1M": 10, "3M": 18, "YTD": 35, "1J": 40, "12-1": 40 };
+
+function heatColor(r, period) {
+  if (r == null) return "rgba(255,255,255,.06)";
+  const t = Math.max(-1, Math.min(1, r / (HEAT_SCALE[period] || 10)));
+  const a = 0.18 + Math.abs(t) * 0.72;
+  return t >= 0 ? `rgba(48,164,108,${a.toFixed(2)})` : `rgba(214,72,82,${a.toFixed(2)})`;
+}
+
+function squarify(vals, x, y, w, h) {
+  const out = [], total = vals.reduce((a, b) => a + b.w, 0);
+  if (!total || w <= 0 || h <= 0) return out;
+  const items = vals.map((v) => ({ ...v, a: (v.w * w * h) / total }));
+  const worst = (row, side) => {
+    const s = row.reduce((a, b) => a + b.a, 0), mx = Math.max(...row.map((r) => r.a)), mn = Math.min(...row.map((r) => r.a));
+    return Math.max((side * side * mx) / (s * s), (s * s) / (side * side * mn));
+  };
+  const lay = (row) => {
+    const s = row.reduce((a, b) => a + b.a, 0);
+    if (w >= h) { const cw = s / h; let cy = y; for (const r of row) { const rh = r.a / cw; out.push({ ...r, x, y: cy, w: cw, h: rh }); cy += rh; } x += cw; w -= cw; }
+    else { const ch = s / w; let cx = x; for (const r of row) { const rw = r.a / ch; out.push({ ...r, x: cx, y, w: rw, h: ch }); cx += rw; } y += ch; h -= ch; }
+  };
+  let row = [];
+  for (const it of items) {
+    const side = Math.min(w, h);
+    if (!row.length || worst([...row, it], side) <= worst(row, side)) row.push(it);
+    else { lay(row); row = [it]; }
+  }
+  if (row.length) lay(row);
+  return out;
+}
+
+async function loadHeatmap() {
+  const box = $("#heat"); if (!box) return;
+  S.heat = S.heat || { period: "1T", group: "sektor", market: "alle", size: "cap" };
+  const h = S.heat;
+  let d;
+  try { d = await api(`/api/heatmap?${q(`&period=${h.period}&group=${h.group}&market=${h.market}&size=${h.size}`)}`); }
+  catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const seg = (key, opts) => `<div class="segmented hm-seg" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${h[key] === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Heatmap · ${esc(d.period_label)}</h3>
+      <div class="card-sub">${d.n} Aktien · ${d.up} im Plus, ${d.down} im Minus · Median ${pct(d.median)}${d.has_cap && h.size === "cap" ? " · Größe nach Marktwert" : ""}</div></div></div>
+    <div class="hm-tools">
+      ${seg("period", Object.keys(d.periods).map((k) => [k, k]))}
+      ${seg("group", Object.entries(d.group_names))}
+      ${seg("market", [["alle", "Alle"], ["us", "USA"], ["de", "DE"]])}
+      ${seg("size", [["cap", "Marktwert"], ["gleich", "Gleich"]])}
+    </div>
+    <div class="hm" id="hm"></div>
+    <div class="hm-legend"><span>${pct(-HEAT_SCALE[h.period], 0)}</span><i></i><span>${pct(HEAT_SCALE[h.period], 0)}</span>
+      <span class="mut" style="margin-left:auto">umrandet = in deinem Depot</span></div>
+    ${!d.has_industry && h.group === "branche" ? '<p class="foot-note" style="margin:8px 0 0">Branchen fehlen noch. Sie kommen mit „find-stocks daten fundamentals“ bzw. dem nächsten Tageslauf.</p>' : ""}
+    <div class="hm-list">${d.groups.slice(0, 40).map((g) => {
+      const w = Math.min(50, (Math.abs(g.ret || 0) / HEAT_SCALE[h.period]) * 50);
+      return `<div class="bar-row" data-g="${esc(g.name)}"><span class="name">${esc(g.name)}<small>${g.n} Aktien</small></span>
+        <div class="mini-bar"><i style="left:${g.ret >= 0 ? 50 : 50 - w}%;width:${w}%;background:${g.ret >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
+        <span class="num">${pct(g.ret)}</span></div>`; }).join("")}</div>
+  </article>`;
+  box.querySelectorAll(".hm-seg").forEach((sg) => sg.addEventListener("click", (e) => {
+    const v = e.target.dataset.v; if (!v) return; h[sg.dataset.k] = v; loadHeatmap();
+  }));
+  drawHeat($("#hm"), d, h.period);
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => $("#hm") && drawHeat($("#hm"), d, h.period), 200); }, { once: true });
+}
+
+function drawHeat(el, d, period) {
+  const W = el.clientWidth, H = W < 600 ? Math.round(W * 1.25) : Math.min(620, Math.round(W * 0.55));
+  el.style.height = H + "px";
+  const groups = squarify(d.groups.filter((g) => g.w > 0), 0, 0, W, H);
+  let html = "";
+  for (const g of groups) {
+    const head = g.w > 70 && g.h > 46 ? 17 : 0;
+    html += `<div class="hm-g" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px" title="${esc(g.name)} ${pct(g.ret)}">
+      ${head ? `<div class="hm-gh">${esc(g.name)} <b>${pct(g.ret)}</b></div>` : ""}</div>`;
+    for (const t of squarify(g.items, g.x + 1, g.y + 1 + head, g.w - 2, g.h - 2 - head)) {
+      const big_ = t.w > 46 && t.h > 30, fs = Math.max(10, Math.min(20, Math.sqrt(t.w * t.h) / 5.5));
+      html += `<button class="hm-t ${t.own ? "own" : ""}" data-t="${esc(t.ticker)}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;background:${heatColor(t.ret, period)};font-size:${fs.toFixed(0)}px"
+        title="${esc(t.name)} (${esc(t.ticker)}) ${pct(t.ret)}">${big_ ? `<span>${esc(t.ticker.replace(/\.DE$/, ""))}</span><small>${pct(t.ret)}</small>` : ""}</button>`;
+    }
+  }
+  el.innerHTML = html;
+  el.querySelectorAll("[data-t]").forEach((b) => b.addEventListener("click", () => openStock(b.dataset.t)));
+}
+
+/* Steckbrief für eine beliebige Aktie (Heatmap, Konkurrenten) */
+async function openStock(ticker) {
+  const c = (S.scan?.cands || []).find((x) => x.ticker === ticker);
+  if (c) return openSignal(c);
+  const p = (S.positions || []).find((x) => x.ticker === ticker);
+  if (p) return openPosition(p);
+  openSheet(`<div class="sheet-head"><div><h2 id="os-name">${esc(ticker)}</h2><p>Kein aktuelles Signal</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub copy-row"><span>${esc(ticker)}</span><span><button class="pill-btn" data-watch="${esc(ticker)}">☆ Zur Watchlist</button></span></div>
+    <div class="sub">${tvBlock(ticker, {})}</div>
+    ${stockBlock(ticker)}
+    ${compareBlock(ticker)}`);
+}
+
+/* Konkurrenten im Steckbrief */
+async function renderPeers(box) {
+  let d;
+  try { d = await api(`/api/peers?ticker=${encodeURIComponent(box.dataset.peers)}`); } catch (e) { box.remove(); return; }
+  if (!d.rows || d.rows.length < 2) { box.remove(); return; }
+  const fr = (v) => (v == null ? "–" : pct((Math.abs(v) <= 1.5 ? v * 100 : v), 0).replace("+", ""));
+  const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
+  box.innerHTML = `<div class="sub-title">Konkurrenten · ${esc(d.basis)} ${esc(d.group || "")} ${ICON.arrow}</div>
+    <div class="scroll-x"><table class="t peer-t"><thead><tr><th>Firma</th><th>Marktwert</th><th>KGV erw.</th><th>Bruttomarge</th><th>EK-Rendite</th><th>1 M</th><th>seit 1.1.</th><th>1 J</th></tr></thead><tbody>
+    ${d.rows.map((r) => `<tr class="${r.self ? "me" : "tap"}" data-peer="${esc(r.ticker)}"><td>${esc(String(r.name).slice(0, 26))}<small>${esc(r.ticker)}</small></td>
+      <td>${big(r.cap, cur(r.currency))}</td><td>${num(r.pe, 1)}</td><td>${fr(r.margin)}</td><td>${fr(r.roe)}</td>
+      <td class="${cl(r.m1)}">${pct(r.m1, 0)}</td><td class="${cl(r.ytd)}">${pct(r.ytd, 0)}</td><td class="${cl(r.y1)}">${pct(r.y1, 0)}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="foot-note" style="margin:8px 0 0">Nur Firmen aus S&amp;P 500, Nasdaq 100 und den DAX-Indizes. Kennzahlen von Yahoo Finance.</p>`;
+  box.querySelectorAll("tr.tap").forEach((tr) => tr.addEventListener("click", () => { closeSheet(); setTimeout(() => openStock(tr.dataset.peer), 250); }));
 }
 
 /* ---------- Gerüst ---------- */
