@@ -27,6 +27,18 @@ from . import extras, market, newsfeed, stock
 from .. import DISCLAIMER, backtest, corporate, macro_eu, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
+
+
+def _build_id() -> str:
+    """Kennung der ausgelieferten Oberfläche; ändert sich bei jedem Update, damit offene Fenster neu laden."""
+    import hashlib
+    h = hashlib.sha1()
+    for f in sorted(STATIC.glob("*.*")):
+        h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+BUILD = _build_id()
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
@@ -212,7 +224,7 @@ def overview(conn, profile: str | None) -> dict:
         "rates": clean(rates), "dividends_year": corporate.dividends_received(conn, prof["name"], year),
         "alerts": alerts, "unseen": sum(1 for a in alerts if not a["seen"]), "job": job,
         "scan_time": scan["time"] if scan else None, "last_price_date": last_price,
-        "auto_time": config.settings().get("web", {}).get("auto_time", "22:45"),
+        "auto_time": config.settings().get("web", {}).get("auto_time", "22:45"), "build": BUILD,
         "last_auto": _kv_get(conn, "last_auto"), "disclaimer": DISCLAIMER,
     })
 
@@ -442,6 +454,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(newsfeed.news_payload(conn, prof, scan, q.get("f", "alle"), q.get("ticker") or None,
                                                         q.get("source") or None, q.get("topic") or None,
                                                         refresh_now=q.get("refresh", "1") == "1"))
+            if u.path == "/api/version":
+                return self._json({"build": BUILD})
             if u.path == "/api/heatmap":
                 return self._json(market.heatmap_payload(conn, prof, q.get("period", "1T"), q.get("group", "sektor"),
                                                          q.get("market", "alle"), q.get("size", "cap")))

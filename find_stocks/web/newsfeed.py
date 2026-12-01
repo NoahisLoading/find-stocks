@@ -160,8 +160,9 @@ def refresh(conn: sqlite3.Connection, tickers: list[str], general: bool = True, 
             if err:
                 log(f"News-Feed {key}: {err}")
                 continue
-            if not tk:   # allgemeine Feeds: Ratgeber-/Leserbrief-Spalten aussortieren
-                items = [i for i in items if not _ADVICE.search(i["title"])]
+            if not tk:   # allgemeine Feeds: nur Markt-/Wirtschaftsthemen oder bekannte Firmen, keine Ratgeber-Spalten
+                names = _universe_names(conn)
+                items = [i for i in items if not _ADVICE.search(i["title"]) and _relevant(i["title"], names)]
             for i in items[:40]:
                 ev, d, st = news.classify(i["title"])
                 hid = hashlib.sha1(f"{tk}|{_norm_title(i['title'])}".encode()).hexdigest()[:20]
@@ -180,6 +181,35 @@ def refresh(conn: sqlite3.Connection, tickers: list[str], general: bool = True, 
 
 _ADVICE = re.compile(r"\b(my|I'm|I’m|I am|I have|I've|should I|can I|we're|our (?:son|daughter|kids))\b|\?\s*$|"
                      r"\b(retirement|Rente mit|Erbe|Ratgeber|horoscope|recipe)\b", re.I)
+
+
+_MARKET = re.compile(
+    r"aktie|börse|boerse|dax|mdax|sdax|tecdax|dow|s&p|nasdaq|zins|leitzins|fed\b|ezb|notenbank|inflation|anleihe|rendite|"
+    r"ölpreis|oelpreis|\böl\b|gold|dollar|euro\b|konjunktur|wirtschaft|rezession|arbeitsmarkt|arbeitslos|bip\b|zoll|"
+    r"quartal|umsatz|gewinn|prognose|übernahme|fusion|insolvenz|ifo|zew|stock|shares|market|wall street|rates?\b|yield|"
+    r"treasur|bond|inflation|economy|economic|gdp|jobs|payroll|tariff|recession|earnings|revenue|profit|guidance|"
+    r"merger|acquisition|bankrupt|ipo\b|ecb|federal reserve|powell|lagarde|crude|oil|bitcoin|crypto|investor|analyst",
+    re.I)
+_NAMES: dict = {"t": 0.0, "names": []}
+
+
+def _universe_names(conn: sqlite3.Connection) -> list[str]:
+    import time
+    if time.time() - _NAMES["t"] > 3600:
+        ns = []
+        for (n,) in conn.execute("SELECT name FROM securities WHERE IFNULL(indices,'') NOT IN ('', 'ausgeschieden')"):
+            c = _clean_name(n or "")
+            if len(c) >= 4:
+                ns.append(c.lower())
+        _NAMES.update(t=time.time(), names=ns)
+    return _NAMES["names"]
+
+
+def _relevant(title: str, names: list[str]) -> bool:
+    if _MARKET.search(title):
+        return True
+    low = title.lower()
+    return any(n in low for n in names)
 
 
 def _norm_title(t: str) -> str:
@@ -232,7 +262,7 @@ def news_payload(conn: sqlite3.Connection, profile: str, scan: dict | None, flt:
             continue
         if topic and TOPIC.get(r["event"] or "", "") != topic:
             continue
-        if not r["ticker"] and _ADVICE.search(r["title"] or ""):
+        if not r["ticker"] and (_ADVICE.search(r["title"] or "") or not _relevant(r["title"] or "", _universe_names(conn))):
             continue
         tk = r["ticker"]
         if tk and tk not in names:

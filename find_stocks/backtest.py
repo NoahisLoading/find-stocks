@@ -158,6 +158,7 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
     comp = panel.comp_rank
     mom = panel.mom_rank
     s = config.settings()
+    min_px, min_turn = float(s.get("min_price", 2.0)), float(s.get("min_avg_turnover_eur", 0))
     regimes: dict[str, pd.Series] = {}
     rebounds: dict[str, pd.Series] = {}
     bench_close: dict[str, pd.Series] = {}
@@ -185,12 +186,18 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         idx = f.index
         comp_arr = comp[tk].reindex(idx).to_numpy() if tk in comp.columns else np.full(len(idx), np.nan)
         mom_arr = mom[tk].reindex(idx).to_numpy() if tk in mom.columns else np.full(len(idx), np.nan)
+        close_arr = f["close"].to_numpy() if "close" in f.columns else df["Close"].reindex(idx).to_numpy()
+        turn_arr = (f["turnover20"].to_numpy() * (1.0 if mkt == "de" else 0.9) if "turnover20" in f.columns
+                    else np.full(len(idx), np.inf))
         for i in range(260, len(f) - 1):
             d = idx[i]
             if start_ts is not None and d < start_ts:
                 continue
             cr, mr = comp_arr[i], mom_arr[i]
             if not np.isfinite(mr):
+                continue
+            # gleiche Liquiditätsregeln wie im Live-Scan: keine Penny-Kurse, keine Tage ohne echten Handel
+            if close_arr[i] < min_px or not (turn_arr[i] >= min_turn):
                 continue
             bull = bool(reg.asof(d)) if reg is not None and not reg.empty else True
             extra = {"rebound": bool(reb.asof(d)) if reb is not None and not reb.empty else False}

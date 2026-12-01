@@ -1220,6 +1220,8 @@ function save() { try { localStorage.setItem("fs.profile", S.profile || ""); loc
 
 async function refreshOverview() {
   S.overview = await api(`/api/overview?${S.profile ? q() : ""}`);
+  if (S.build && S.overview.build && S.overview.build !== S.build) return location.reload();
+  S.build = S.build || S.overview.build;
   if (S.overview.profile) S.profile = S.overview.profile.name;
   const sel = $("#profile");
   sel.innerHTML = (S.overview.profiles || []).map((n) => `<option ${n === S.profile ? "selected" : ""}>${esc(n)}</option>`).join("") || "<option>kein Profil</option>";
@@ -1239,6 +1241,14 @@ function go(tab) {
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => go(t.dataset.tab)));
 $("#profile").addEventListener("change", async (e) => { S.profile = e.target.value; S.scan = null; S.positions = null; S.scrData = null; save(); await refreshOverview(); go(S.tab); });
 $("#gear").addEventListener("click", () => go("profil"));
+// Neue Version auf dem Server (nach Update/Neustart): Seite neu laden, damit nie altes app.js rechnet
+setInterval(async () => {
+  try { const v = await api("/api/version"); if (S.build && v.build !== S.build) location.reload(); } catch (e) {}
+}, 60000);
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible") return;
+  try { const v = await api("/api/version"); if (S.build && v.build !== S.build) location.reload(); } catch (e) {}
+});
 $("#bell").addEventListener("click", () => { go("start"); markSeen(); });
 
 (async () => {
