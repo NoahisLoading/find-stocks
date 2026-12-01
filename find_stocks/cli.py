@@ -503,6 +503,36 @@ def cmd_journal(args, conn) -> None:
     console.print(t)
 
 
+# ---------------- Web-App ----------------
+
+def cmd_web(args, conn) -> None:
+    from .web import server
+
+    conn.close()
+    port = args.port or config.settings().get("web", {}).get("port", 8765)
+    host = "0.0.0.0" if args.lan else "127.0.0.1"
+    if args.lan:
+        import socket
+
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+            s.close()
+            console.print(f"Im WLAN (z. B. iPhone): http://{ip}:{port}  -> Safari: Teilen > Zum Home-Bildschirm")
+        except OSError:
+            pass
+    if not args.ohne_auto:
+        console.print(f"Tageslauf werktags um {config.settings().get('web', {}).get('auto_time', '22:45')} Uhr, "
+                      "solange dieses Fenster offen ist.")
+    if not args.kein_browser and not args.lan:
+        import threading
+        import webbrowser
+
+        threading.Timer(1.0, lambda: webbrowser.open(f"http://localhost:{port}")).start()
+    server.serve(host, port, auto=not args.ohne_auto, log=console.print)
+
+
 # ---------------- Parser ----------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -609,12 +639,18 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--nicht-speichern", action="store_true", help="Ergebnis nicht als Scan-Grundlage speichern")
 
     sub.add_parser("journal", help="Live-Trefferquote gespeicherter Signale")
+
+    w = sub.add_parser("web", help="App im Browser starten (mit täglichem Automatiklauf)")
+    w.add_argument("--port", type=int)
+    w.add_argument("--lan", action="store_true", help="auch im WLAN erreichbar machen (iPhone)")
+    w.add_argument("--ohne-auto", action="store_true", help="kein täglicher Automatiklauf")
+    w.add_argument("--kein-browser", action="store_true", help="Browser nicht automatisch öffnen")
     return ap
 
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
-            "trades": cmd_trades, "backtest": cmd_backtest, "journal": cmd_journal}
+            "trades": cmd_trades, "backtest": cmd_backtest, "journal": cmd_journal, "web": cmd_web}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -58,6 +58,17 @@ find-stocks journal
 
 Ticker sind Yahoo-Ticker: deutsche Aktien mit `.DE` (z. B. `SAP.DE`), US-Aktien ohne Endung (`AAPL`). Kurse von US-Aktien sind in USD, alle Beträge in Euro werden mit dem EUR/USD-Kurs umgerechnet.
 
+## App im Browser und auf dem iPhone
+
+```bash
+find-stocks web          # öffnet http://localhost:8765
+find-stocks web --lan    # zusätzlich im WLAN, Adresse wird angezeigt
+```
+
+Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Positionen mit Empfehlung (halten, Stop nachziehen, verkaufen), Sektoren, Klumpenlimits und Backtest. Käufe und Verkäufe kannst du direkt eintragen. Auf dem iPhone die angezeigte Adresse in Safari öffnen und „Teilen › Zum Home-Bildschirm“ wählen, dann startet sie wie eine App.
+
+Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = verkaufen, orange = Stop nachziehen oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben.
+
 ## Optionale Schlüssel
 
 | Variable | Wofür | Kosten |

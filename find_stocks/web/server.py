@@ -1,0 +1,422 @@
+"""Lokale Web-App für find-stocks: Server mit JSON-Schnittstelle und täglichem Automatiklauf.
+
+Start:  find-stocks web            -> http://localhost:8765
+        find-stocks web --lan      -> auch im WLAN erreichbar (iPhone: Adresse öffnen, "Zum Home-Bildschirm")
+
+Nur Python-Standardbibliothek (http.server), damit nichts zusätzlich installiert werden muss.
+Der Automatiklauf (Kurse laden, Positionen prüfen, Scan) läuft werktags zur eingestellten Uhrzeit,
+solange der Server läuft. Seine Ergebnisse erscheinen in der App als Hinweise.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+import threading
+import time
+import traceback
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+import pandas as pd
+
+from .. import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
+
+STATIC = Path(__file__).parent / "static"
+MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+        ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json"}
+
+ALERTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT NOT NULL, profile TEXT, kind TEXT NOT NULL,
+    ticker TEXT, title TEXT NOT NULL, detail TEXT, level TEXT NOT NULL DEFAULT 'info', seen INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def _conn():
+    c = db.connect()
+    c.executescript(ALERTS_SCHEMA)
+    return c
+
+
+def clean(o):
+    """Macht Ergebnisse JSON-tauglich (NaN -> None, numpy -> Python, Dataclasses -> dict)."""
+    if dataclasses.is_dataclass(o) and not isinstance(o, type):
+        return clean(dataclasses.asdict(o))
+    if isinstance(o, dict):
+        return {str(k) if not isinstance(k, tuple) else "|".join(map(str, k)): clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple, set)):
+        return [clean(v) for v in o]
+    if isinstance(o, (np.floating, float)):
+        f = float(o)
+        return None if math.isnan(f) or math.isinf(f) else round(f, 6)
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, np.bool_):
+        return bool(o)
+    if isinstance(o, (pd.Timestamp, datetime, date)):
+        return o.isoformat()
+    if isinstance(o, pd.DataFrame):
+        return clean(o.reset_index().to_dict("records"))
+    return o
+
+
+# ------------------------------------------------------------------ Zustand
+
+class State:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.scans: dict[str, dict] = {}      # Profil -> {"time", "cands", "info"}
+        self.job: dict = {"running": False, "step": "", "started": None, "finished": None, "error": None}
+
+    def set_job(self, **kw):
+        with self.lock:
+            self.job.update(kw)
+
+
+STATE = State()
+
+
+def _kv_get(conn, key, default=None):
+    r = conn.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
+    return r["value"] if r else default
+
+
+def _kv_set(conn, key, value):
+    conn.execute("INSERT OR REPLACE INTO app_state VALUES (?,?)", (key, str(value)))
+    conn.commit()
+
+
+def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=None):
+    today = date.today().isoformat()
+    dup = conn.execute("SELECT 1 FROM alerts WHERE kind=? AND title=? AND IFNULL(profile,'')=IFNULL(?, '') "
+                       "AND substr(created,1,10)=?", (kind, title, profile, today)).fetchone()
+    if dup:
+        return
+    conn.execute("INSERT INTO alerts (created, profile, kind, ticker, title, detail, level) VALUES (?,?,?,?,?,?,?)",
+                 (datetime.now().isoformat(timespec="seconds"), profile, kind, ticker, title, detail, level))
+    conn.commit()
+
+
+# ------------------------------------------------------------------ Aufbereitung
+
+def _cand(c) -> dict:
+    d = clean(c)
+    d["horizon_label"] = config.horizon(c.horizon)["label"]
+    d["robust"] = bool(c.stats and backtest.robust(c.stats))
+    return d
+
+
+def run_scan(profile: str, news: bool = False) -> dict:
+    conn = _conn()
+    try:
+        cands, info = scanner.scan(conn, profile, with_news=news, top=25, log=lambda *_: None)
+        res = {"time": datetime.now().isoformat(timespec="seconds"), "cands": [_cand(c) for c in cands],
+               "info": _info(info)}
+        with STATE.lock:
+            STATE.scans[profile] = res
+        return res
+    finally:
+        conn.close()
+
+
+def _info(info: dict) -> dict:
+    lim = info.get("limits")
+    mac = info.get("macro")
+    return {
+        "markets": {m: clean(st) for m, st in info.get("states", {}).items()},
+        "macro": {**clean(mac), "text": mac.text()} if mac else None,
+        "limits": {**clean(lim), "summary": lim.summary()} if lim else None,
+        "scanned": info.get("scanned"), "backtest_available": info.get("backtest_available"),
+        "dropped": {k: v for k, v in info.items() if k.startswith("dropped_")},
+        "sectors": _sectors(info.get("sector_table"), info.get("rate_betas") or {}),
+    }
+
+
+def _sectors(tbl, betas) -> list[dict]:
+    if tbl is None or getattr(tbl, "empty", True):
+        return []
+    out = []
+    for (m, sec), r in tbl.iterrows():
+        out.append(clean({"market": m, "sector": sec, **r.to_dict(), "rate_beta": betas.get(f"{m}|{sec}")}))
+    return sorted(out, key=lambda x: -(x.get("rank") or 0))
+
+
+def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dict]:
+    out = []
+    for c in scanner.check(conn, profile, apply_stops=apply_stops):
+        p = c.position
+        main = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
+        trail = next((a for a in c.actions if a.action == "stop_nachziehen"), None)
+        sec = universe.ensure_security(conn, p["ticker"])
+        out.append(clean({
+            "id": p["id"], "ticker": p["ticker"], "name": sec.get("name"), "side": p["side"], "shares": p["shares"],
+            "entry": p["entry_price"], "entry_date": p["entry_date"], "price": c.price, "price_eur": c.price_eur,
+            "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
+            "tp2": p["tp2"], "horizon": p["horizon"], "horizon_label": config.horizon(p["horizon"])["label"],
+            "currency": p["currency"], "setup": p["setup"],
+            "action": main.action if main else ("stop" if trail else "halten"),
+            "reason": main.reason if main else (trail.reason if trail else "alles im Plan"),
+            "new_stop": trail.new_stop if trail else None, "warnings": c.warnings, "preview": c.preview,
+            "value_eur": p["shares"] * (c.price_eur if c.price_eur == c.price_eur else p["entry_price"]),
+        }))
+    return out
+
+
+def overview(conn, profile: str | None) -> dict:
+    profiles = portfolio.list_profiles(conn)
+    if not profiles:
+        return {"profiles": [], "profile": None}
+    prof = portfolio.get_profile(conn, profile) if profile else profiles[0]
+    pos = portfolio.open_positions(conn, prof["name"])
+    invested = 0.0
+    for p in pos:
+        df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
+        px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
+        fx = data.fx_rate(conn, p["currency"])
+        invested += p["shares"] * px * fx if p["side"] == "long" else p["shares"] * p["entry_price"] * p["fx_entry"]
+    equity = prof["cash"] + invested
+    fm = fees.model(prof["broker"], prof["tariff"])
+    year = date.today().year
+    with STATE.lock:
+        scan = STATE.scans.get(prof["name"])
+        job = dict(STATE.job)
+    states = scanner.market_states(conn, ["us", "de"])
+    mac = macro.state(conn)
+    alerts = [dict(r) for r in conn.execute(
+        "SELECT * FROM alerts WHERE profile IS NULL OR profile=? ORDER BY id DESC LIMIT 30", (prof["name"],))]
+    last_price = conn.execute("SELECT MAX(date) AS d FROM prices").fetchone()["d"]
+    return clean({
+        "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name,
+        "equity": equity, "invested": invested, "pnl_pct": (equity / prof["capital"] - 1) * 100,
+        "positions": len(pos), "tax": tax.summary(conn, prof, year),
+        "markets": {m: clean(st) for m, st in states.items()}, "macro": {**clean(mac), "text": mac.text()},
+        "alerts": alerts, "unseen": sum(1 for a in alerts if not a["seen"]), "job": job,
+        "scan_time": scan["time"] if scan else None, "last_price_date": last_price,
+        "auto_time": config.settings().get("web", {}).get("auto_time", "22:45"),
+        "last_auto": _kv_get(conn, "last_auto"), "disclaimer": DISCLAIMER,
+    })
+
+
+def chart(conn, ticker: str, days: int = 180) -> dict:
+    df = data.load_prices(conn, ticker, (date.today() - timedelta(days=int(days * 1.5))).isoformat())
+    df = df.iloc[-days:]
+    return clean({"ticker": ticker, "dates": [d.strftime("%Y-%m-%d") for d in df.index],
+                  "close": df["Close"].round(4).tolist()})
+
+
+def backtest_payload(conn, profile: str) -> list[dict]:
+    prof = portfolio.get_profile(conn, profile)
+    rows = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}")
+    out = []
+    for r in rows.values():
+        out.append(clean({**r, "robust": backtest.robust(r)}))
+    return sorted(out, key=lambda r: (r["side"], -(r.get("avg_net_pct") or 0)))
+
+
+# ------------------------------------------------------------------ Tageslauf
+
+def daily_job(news: bool = False) -> None:
+    """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
+    if STATE.job.get("running"):
+        return
+    STATE.set_job(running=True, step="Kurse laden", started=datetime.now().isoformat(timespec="seconds"),
+                  finished=None, error=None)
+    conn = _conn()
+    try:
+        s = config.settings()
+        last_uni = _kv_get(conn, "universe_refreshed")
+        if not last_uni or last_uni < (date.today() - timedelta(days=7)).isoformat():
+            STATE.set_job(step="Indexlisten aktualisieren")
+            universe.refresh(conn, ["us", "de"], log=lambda *_: None)
+            sectors.normalize_universe(conn)
+            _kv_set(conn, "universe_refreshed", date.today().isoformat())
+        secs = universe.load(conn, ["us", "de"])
+        tickers = ([x["ticker"] for x in secs] + list(s["benchmarks"].values()) + [data.FX_TICKER]
+                   + macro.all_tickers())
+        tickers += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
+        STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
+        data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
+        last_info = _kv_get(conn, "fundamentals_refreshed")
+        if not last_info or last_info < (date.today() - timedelta(days=30)).isoformat():
+            STATE.set_job(step="Fundamentaldaten (monatlich)")
+            sectors.update(conn, [x["ticker"] for x in secs], log=lambda *_: None)
+            _kv_set(conn, "fundamentals_refreshed", date.today().isoformat())
+        mac = macro.state(conn)
+        for n in mac.notes:
+            add_alert(conn, "markt", n, mac.text(), "warn")
+        for prof in portfolio.list_profiles(conn):
+            name = prof["name"]
+            STATE.set_job(step=f"Positionen prüfen ({name})")
+            for p in positions_payload(conn, name, apply_stops=True):
+                if p["action"] in ("verkaufen", "teilverkauf"):
+                    add_alert(conn, "verkauf", f"{p['ticker']}: {p['action']}", p["reason"], "sell", name, p["ticker"])
+                elif p["action"] == "stop":
+                    add_alert(conn, "stop", f"{p['ticker']}: Stop auf {str(round(p['new_stop'], 2)).replace('.', ',')} nachziehen",
+                              "Beim Broker anpassen (Trailing-Stop).", "warn", name, p["ticker"])
+                for w in p["warnings"]:
+                    add_alert(conn, "warnung", f"{p['ticker']}: Hinweis", w, "warn", name, p["ticker"])
+            STATE.set_job(step=f"Scan ({name})")
+            before = {c["ticker"] for c in (STATE.scans.get(name) or {}).get("cands", [])}
+            before |= {p["ticker"] for p in portfolio.open_positions(conn, name)}
+            res = run_scan(name, news=news)
+            for c in res["cands"]:
+                if c["sizing_ok"] and c["ticker"] not in before:
+                    add_alert(conn, "signal", f"Neues Signal: {c['ticker']} {c['side']}",
+                              f"{c['setup_text']} · {c['horizon_label']}", "buy", name, c["ticker"])
+        _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))
+        STATE.set_job(running=False, step="fertig", finished=datetime.now().isoformat(timespec="seconds"))
+    except Exception as exc:  # noqa: BLE001
+        STATE.set_job(running=False, step="Fehler", error=f"{exc}", finished=datetime.now().isoformat(timespec="seconds"))
+        traceback.print_exc()
+    finally:
+        conn.close()
+
+
+def scheduler(stop: threading.Event) -> None:
+    """Startet den Tageslauf werktags ab der eingestellten Uhrzeit (einmal pro Tag)."""
+    while not stop.wait(60):
+        cfg = config.settings().get("web", {})
+        if not cfg.get("auto", True):
+            continue
+        now = datetime.now()
+        hh, mm = (int(x) for x in str(cfg.get("auto_time", "22:45")).split(":"))
+        if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
+            continue
+        conn = _conn()
+        try:
+            last = _kv_get(conn, "last_auto") or ""
+        finally:
+            conn.close()
+        if not last.startswith(now.date().isoformat()) and not STATE.job.get("running"):
+            daily_job()
+
+
+# ------------------------------------------------------------------ HTTP
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "find-stocks"
+
+    def log_message(self, fmt, *args):  # ruhig
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200):
+        self._send(code, json.dumps(clean(obj), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}") if n else {}
+
+    def do_GET(self):  # noqa: N802
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if not u.path.startswith("/api/"):
+            path = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
+            f = (STATIC / path).resolve()
+            if STATIC.resolve() not in f.parents or not f.is_file():
+                f = STATIC / "index.html"
+            return self._send(200, f.read_bytes(), MIME.get(f.suffix, "application/octet-stream"))
+        conn = _conn()
+        try:
+            prof = q.get("profil")
+            if u.path == "/api/overview":
+                return self._json(overview(conn, prof))
+            if u.path == "/api/scan":
+                with STATE.lock:
+                    cached = STATE.scans.get(prof)
+                if cached and q.get("refresh") != "1":
+                    return self._json(cached)
+                return self._json(run_scan(prof, news=q.get("news") == "1"))
+            if u.path == "/api/positions":
+                return self._json(positions_payload(conn, prof))
+            if u.path == "/api/chart":
+                return self._json(chart(conn, q["ticker"], int(q.get("days", 180))))
+            if u.path == "/api/backtest":
+                return self._json(backtest_payload(conn, prof))
+            if u.path == "/api/trades":
+                return self._json(portfolio.trades(conn, prof, 50))
+            if u.path == "/api/job":
+                return self._json(STATE.job)
+            if u.path == "/api/tariffs":
+                return self._json([{"broker": b, "tariff": t, "name": fees.model(b, t).name}
+                                   for b, t in fees.list_tariffs()])
+            return self._json({"error": "unbekannt"}, 404)
+        except portfolio.ProfileError as exc:
+            return self._json({"error": str(exc)}, 400)
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return self._json({"error": str(exc)}, 500)
+        finally:
+            conn.close()
+
+    def do_POST(self):  # noqa: N802
+        u = urlparse(self.path)
+        conn = _conn()
+        try:
+            b = self._body()
+            if u.path == "/api/buy":
+                sec = universe.ensure_security(conn, b["ticker"])
+                fx = data.fx_rate(conn, sec["currency"])
+                pos = portfolio.buy(conn, b["profil"], b["ticker"], float(b["shares"]), float(b["price"]),
+                                    side=b.get("side", "long"),
+                                    instrument="knockout" if b.get("side") == "short" else "aktie",
+                                    horizon=b.get("horizon", "mittel"), setup=b.get("setup") or "manuell",
+                                    stop=float(b["stop"]), tp1=b.get("tp1"), tp2=b.get("tp2"), k=b.get("k"),
+                                    currency=sec["currency"], fx=fx)
+                return self._json(pos)
+            if u.path == "/api/sell":
+                sec = universe.ensure_security(conn, b["ticker"])
+                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]),
+                                     data.fx_rate(conn, sec["currency"]), b.get("shares"), reason=b.get("reason", "App"))
+                return self._json(res)
+            if u.path == "/api/stop":
+                portfolio.update_stop(conn, int(b["id"]), float(b["stop"]))
+                return self._json({"ok": True})
+            if u.path == "/api/profile":
+                p = portfolio.create_profile(conn, b["name"], float(b["capital"]), b.get("broker", "tr"),
+                                             b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")))
+                return self._json(p)
+            if u.path == "/api/run":
+                threading.Thread(target=daily_job, kwargs={"news": bool(b.get("news"))}, daemon=True).start()
+                return self._json({"ok": True})
+            if u.path == "/api/alerts/seen":
+                conn.execute("UPDATE alerts SET seen=1")
+                conn.commit()
+                return self._json({"ok": True})
+            return self._json({"error": "unbekannt"}, 404)
+        except (portfolio.ProfileError, ValueError, KeyError) as exc:
+            return self._json({"error": str(exc)}, 400)
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return self._json({"error": str(exc)}, 500)
+        finally:
+            conn.close()
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765, auto: bool = True, log=print) -> None:
+    _conn().close()
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    stop = threading.Event()
+    if auto:
+        threading.Thread(target=scheduler, args=(stop,), daemon=True).start()
+    log(f"find-stocks läuft auf http://{'localhost' if host == '127.0.0.1' else host}:{port}  (Strg+C beendet)")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        httpd.server_close()

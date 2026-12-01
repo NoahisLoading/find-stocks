@@ -1,0 +1,506 @@
+"use strict";
+/* find-stocks Web-App: holt alles über /api vom lokalen Python-Server. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const view = $("#view");
+const S = { profile: null, tab: "start", overview: null, scan: null, positions: null, filter: "alle", charts: {} };
+try { S.profile = localStorage.getItem("fs.profile"); S.tab = localStorage.getItem("fs.tab") || "start"; } catch (e) {}
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const nf = (d) => new Intl.NumberFormat("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const num = (v, d = 2) => (v == null || Number.isNaN(v) ? "–" : nf(d).format(v));
+const eur = (v) => (v == null ? "–" : nf(2).format(v) + " €");
+const pct = (v, d = 1) => (v == null ? "–" : (v > 0 ? "+" : "") + nf(d).format(v) + " %");
+const cur = (c) => (c === "USD" ? "$" : "€");
+const when = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+};
+
+const ICON = {
+  arrow: '<svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 16 16 8M9.5 8H16v6.5"/></svg>',
+  close: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  copy: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="8.5" y="8.5" width="11" height="11" rx="3"/><path d="M15.5 8.5V7a2.5 2.5 0 0 0-2.5-2.5H7A2.5 2.5 0 0 0 4.5 7v6A2.5 2.5 0 0 0 7 15.5h1.5"/></svg>',
+  signal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3.5 19 6v5.5c0 4.3-3 7.5-7 9-4-1.5-7-4.7-7-9V6z"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/></svg>',
+  refresh: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></svg>',
+};
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts.body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts.body) } : {});
+  const j = await r.json().catch(() => ({ error: "Antwort unlesbar" }));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const q = (extra = "") => `profil=${encodeURIComponent(S.profile || "")}${extra}`;
+
+function toast(msg) {
+  const t = document.createElement("div");
+  t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3200);
+}
+
+/* ---------- Bausteine ---------- */
+
+function bigNumber(v, unit = "%", d = 1) {
+  if (v == null) return '<div class="big">–</div>';
+  const s = nf(d).format(Math.abs(v)), i = s.lastIndexOf(",");
+  const sign = v < 0 ? "−" : "";
+  const whole = i >= 0 ? s.slice(0, i) : s, dec = i >= 0 ? s.slice(i) : "";
+  return `<div class="big">${sign}${whole}<span class="dec">${dec}</span><span class="unit">${unit}</span></div>`;
+}
+
+function status(text, color) { return `<span class="status ${color}">${esc(text)}</span>`; }
+
+function rangeBar(stop, price, target, side, labels = ["Stop", "Ziel"]) {
+  if (stop == null || price == null) return "";
+  const t = target ?? (side === "long" ? price + 2 * Math.abs(price - stop) : price - 2 * Math.abs(price - stop));
+  const lo = Math.min(stop, t), hi = Math.max(stop, t);
+  let p = (price - lo) / (hi - lo || 1); p = Math.max(0, Math.min(1, p));
+  const posFromStop = side === "long" ? p : 1 - p;
+  const fillW = side === "long" ? p : 1 - p;
+  return `<div class="range"><div class="range-labels"><span>${labels[0]}</span><span>${labels[1]}</span></div>
+    <div class="range-track"><div class="range-fill ${posFromStop > 0.33 ? "ok" : ""}" style="width:${(fillW * 100).toFixed(1)}%"></div>
+    <div class="range-dot" style="left:${(fillW * 100).toFixed(1)}%"></div></div><div class="range-ticks"></div></div>`;
+}
+
+function sparkSVG(closes, stop, target) {
+  if (!closes || closes.length < 2) return '<svg class="spark"></svg>';
+  const W = 300, H = 74, pad = 4;
+  const vals = closes.concat([stop, target].filter((x) => x != null));
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const y = (v) => H - pad - ((v - lo) / (hi - lo || 1)) * (H - 2 * pad);
+  const x = (i) => (i / (closes.length - 1)) * W;
+  const d = closes.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const id = "g" + Math.random().toString(36).slice(2, 8);
+  const area = `${d} L${W},${H} L0,${H} Z`;
+  const line = (v, col, dash) => v == null ? "" : `<line x1="0" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${col}" stroke-width="1" stroke-dasharray="${dash}" opacity=".8"/>`;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+    <path d="${area}" fill="url(#${id})"/>${line(stop, "#e5544f", "3 4")}${line(target, "#86d3a6", "2 5")}
+    <path d="${d}" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.4" vector-effect="non-scaling-stroke"/>
+    <circle cx="${W}" cy="${y(closes[closes.length - 1]).toFixed(1)}" r="3" fill="#fff"/></svg>`;
+}
+
+async function loadChart(ticker) {
+  if (S.charts[ticker]) return S.charts[ticker];
+  const c = await api(`/api/chart?ticker=${encodeURIComponent(ticker)}&days=130`);
+  S.charts[ticker] = c.close; return c.close;
+}
+function hydrateCharts(root = view) {
+  root.querySelectorAll("[data-chart]").forEach(async (el) => {
+    try {
+      const closes = await loadChart(el.dataset.chart);
+      el.innerHTML = sparkSVG(closes, el.dataset.stop ? +el.dataset.stop : null, el.dataset.target ? +el.dataset.target : null);
+    } catch (e) { /* ohne Kurve weiter */ }
+  });
+}
+
+function marketStatus(st) {
+  if (!st) return status("unbekannt", "grey");
+  if (!st.bull) return status("Bär", "red");
+  if (st.nervous || st.rebound) return status("Bulle, nervös", "orange");
+  return status("Bulle, ruhig", "green");
+}
+
+/* ---------- Start ---------- */
+
+function renderStart() {
+  const o = S.overview;
+  if (!o || !o.profile) {
+    view.innerHTML = `<h1 class="page">Willkommen</h1><p class="page-sub">Lege zuerst ein Profil mit Startkapital an.</p>${profileForm()}`;
+    bindProfileForm(); return;
+  }
+  const p = o.profile, job = o.job || {};
+  const mk = o.markets || {}, mac = o.macro || {};
+  const alerts = (o.alerts || []).slice(0, 8);
+  view.innerHTML = `
+  <h1 class="page">Guten ${new Date().getHours() < 11 ? "Morgen" : new Date().getHours() < 18 ? "Tag" : "Abend"}</h1>
+  <p class="page-sub">Kurse bis ${esc(o.last_price_date || "–")} · Tageslauf werktags ${esc(o.auto_time)} Uhr</p>
+  <div class="grid">
+  <article class="card">
+    <div class="card-head"><div><h3 class="card-title">Depot ${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
+    <div class="inset split">
+      <div>${bigNumber(o.equity, "€", 2)}<div class="big-label">Depotwert</div></div>
+      <div style="text-align:right">${status(pct(o.pnl_pct), o.pnl_pct >= 0 ? "green" : "red")}<div class="big-label">seit Start ${eur(p.capital)}</div></div>
+    </div>
+    <div class="rows">
+      <div class="row"><span class="k">Cash</span><span class="v">${eur(p.cash)}</span></div>
+      <div class="row"><span class="k">Offene Positionen</span><span class="v">${o.positions}</span></div>
+      <div class="row"><span class="k">Freibetrag übrig</span><span class="v">${eur(o.tax?.allowance_left)}</span></div>
+    </div>
+  </article>
+  <article class="card">
+    <div class="card-head"><div><h3 class="card-title">Hinweise</h3><div class="card-sub">${o.unseen ? o.unseen + " neu" : "alles gelesen"}</div></div>${ICON.arrow}</div>
+    <div style="margin-top:8px">${alerts.length ? alerts.map(alertRow).join("") : '<div class="empty">Noch keine Hinweise. Der Tageslauf meldet Verkäufe, Stops zum Nachziehen und neue Signale hier.</div>'}</div>
+  </article>
+  ${["us", "de"].filter((m) => mk[m]).map((m) => `
+  <article class="card">
+    <div class="card-head"><div><h3 class="card-title">Marktlage ${m === "us" ? "USA" : "Deutschland"}</h3><div class="card-sub">${m === "us" ? "S&P 500 (SPY)" : "DAX"}</div></div>${marketStatus(mk[m])}</div>
+    <div class="chips">
+      <span class="chip ${mk[m].bull ? "green" : "red"}">${ICON.layers}${mk[m].bull ? "über" : "unter"} MA200</span>
+      <span class="chip ${mk[m].nervous ? "orange" : "green"}">${ICON.signal}Vola ${num((mk[m].vol20 || 0) * 100, 0)} %</span>
+      ${mk[m].rebound ? `<span class="chip orange">${ICON.shield}Crash-Gefahr Momentum</span>` : ""}
+    </div>
+  </article>`).join("")}
+  <article class="card">
+    <div class="card-head"><div><h3 class="card-title">Zinsen & Kredit</h3><div class="card-sub">US-Anleihen, Kreditspread, VIX</div></div>${mac.caution ? status("Vorsicht", "orange") : mac.available ? status("ruhig", "green") : status("keine Daten", "grey")}</div>
+    <div class="rows">
+      <div class="row"><span class="k">US 10 Jahre</span><span class="v">${mac.us10y != null ? num(mac.us10y) + " %" : "–"} ${mac.rates_rising ? '<span class="neg">steigend</span>' : ""}</span></div>
+      <div class="row"><span class="k">Zinskurve 10J − 3M</span><span class="v ${mac.curve_inverted ? "neg" : ""}">${mac.curve != null ? (mac.curve > 0 ? "+" : "") + num(mac.curve) + " PP" : "–"}</span></div>
+      <div class="row"><span class="k">Kreditmarkt</span><span class="v ${mac.credit_stress ? "neg" : ""}">${mac.credit_stress ? "Stress" : mac.available ? "ruhig" : "–"}</span></div>
+      <div class="row"><span class="k">VIX</span><span class="v ${mac.vix_high ? "neg" : ""}">${num(mac.vix, 1)}</span></div>
+    </div>
+  </article>
+  <article class="card">
+    <div class="card-head"><div><h3 class="card-title">Tageslauf</h3><div class="card-sub" id="job-sub">${job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE") : "noch nicht gelaufen"}</div></div>${job.running ? '<span class="spin"></span>' : ""}</div>
+    <p class="card-sub" style="margin-top:12px;line-height:1.5">Lädt Kurse, prüft deine Positionen, zieht Stops nach und sucht neue Signale. ${job.error ? '<span class="neg">Fehler: ' + esc(job.error) + "</span>" : ""}</p>
+    <div class="btn-row"><button class="btn ghost" id="run" ${job.running ? "disabled" : ""}>${ICON.refresh} Jetzt aktualisieren</button></div>
+  </article>
+  </div>
+  <p class="foot-note">${esc(o.disclaimer)}</p>`;
+  $("#run")?.addEventListener("click", async () => { await api("/api/run", { body: { news: true } }); toast("Tageslauf gestartet"); pollJob(); });
+  view.querySelectorAll(".card")[1]?.addEventListener("click", markSeen);
+}
+
+function alertRow(a) {
+  return `<div class="alert ${esc(a.level)} ${a.seen ? "" : "unseen"}"><span class="dot"></span>
+    <div><div class="t">${esc(a.title)}</div>${a.detail ? `<div class="d">${esc(a.detail)}</div>` : ""}</div>
+    <span class="time">${when(a.created)}</span></div>`;
+}
+async function markSeen() { if (S.overview?.unseen) { await api("/api/alerts/seen", { body: {} }); await refreshOverview(); } }
+
+let jobTimer = null;
+function pollJob() {
+  clearInterval(jobTimer);
+  jobTimer = setInterval(async () => {
+    const j = await api("/api/job");
+    if (S.overview) S.overview.job = j;
+    if (!j.running) { clearInterval(jobTimer); S.scan = null; S.positions = null; await refreshOverview(); toast(j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig"); }
+    else if (S.tab === "start" && $("#job-sub")) { $("#job-sub").textContent = j.step; }
+  }, 2500);
+}
+
+/* ---------- Signale ---------- */
+
+async function renderSignale(force = false) {
+  view.innerHTML = `<h1 class="page">Signale</h1><p class="page-sub">Kandidaten nach Composite-Score, nach Kosten und Limits</p>
+    <div class="toolbar"><div class="segmented" id="seg">${["alle", "long", "short", "kaufbar"].map((f) => `<button data-f="${f}" class="${S.filter === f ? "on" : ""}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div>
+    <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
+    <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
+  $("#seg").addEventListener("click", (e) => { const f = e.target.dataset.f; if (f) { S.filter = f; drawSignals(); $("#seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.f === f)); } });
+  $("#rescan").addEventListener("click", () => renderSignale(true));
+  try {
+    if (!S.scan || force) {
+      if (force) $("#list").innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan läuft, das dauert bei 600 Aktien etwa eine halbe Minute …</div>`;
+      S.scan = await api(`/api/scan?${q(force ? "&refresh=1" : "")}`);
+    }
+    drawSignals();
+  } catch (e) { $("#list").innerHTML = `<div class="empty">Scan fehlgeschlagen: ${esc(e.message)}</div>`; }
+}
+
+function drawSignals() {
+  const list = $("#list"); if (!list || !S.scan) return;
+  let cs = S.scan.cands || [];
+  if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
+  if (S.filter === "kaufbar") cs = cs.filter((c) => c.sizing_ok);
+  const lim = S.scan.info?.limits;
+  list.innerHTML = (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
+    (cs.length ? `<div class="cards">${cs.map(signalCard).join("")}</div>` : '<div class="empty">Heute keine passenden Signale.</div>') +
+    `<p class="foot-note">Stand ${when(S.scan.time)} · ${S.scan.info?.scanned ?? 0} Aktien geprüft</p>`;
+  list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.i])));
+  hydrateCharts(list);
+}
+
+function signalCard(c, i) {
+  const long = c.side === "long";
+  const target = c.tp1 ?? c.tp2;
+  const st = c.stats;
+  const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
+  const btCol = st ? (c.robust ? "green" : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
+  const ev = c.evidence === "belegt" ? "green" : c.evidence === "Heuristik" ? "orange" : "grey";
+  const idx = S.scan.cands.indexOf(c);
+  return `<article class="card tap ${c.sizing_ok ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
+    <div class="card-head"><div><h3 class="card-title">${esc(c.ticker)}</h3><div class="card-sub">${esc(c.name).slice(0, 28)}</div></div>${ICON.arrow}</div>
+    <div class="sig-body">
+      <div data-chart="${esc(c.ticker)}" data-stop="${c.stop}" ${target ? `data-target="${target}"` : ""}><svg class="spark"></svg></div>
+      <div class="sig-side">
+        ${status(long ? "Long" : "Short", long ? "green" : "red")}
+        <div class="chips" style="margin:0;justify-content:flex-end">
+          <span class="chip ${ev}">${ICON.shield}${esc(c.evidence)}</span>
+          <span class="chip ${btCol}">${ICON.layers}${bt}</span>
+        </div>
+      </div>
+    </div>
+    <div class="sig-foot">
+      <div><div class="k">${esc(c.sector || "Sektor ?")} · ${esc(c.country)}</div><div class="v">${esc(c.horizon_label)}</div></div>
+      <div style="text-align:right"><div class="k">Stop ${num(c.stop)} ${cur(c.currency)}</div>
+        <div class="v">${c.sizing_ok ? `${num(c.shares, c.shares % 1 ? 3 : 0)} Stk · ${eur(c.position_eur)}` : `<span style="color:var(--orange)">${esc(c.sizing_note)}</span>`}</div></div>
+    </div>
+  </article>`;
+}
+
+const FACTOR = { momentum: "Residual-Momentum", high52: "52-Wochen-Hoch", lowvol: "Niedrige Vola", quality: "Qualität", value: "Value", sector: "Sektor-Trend" };
+
+function openSignal(c) {
+  const long = c.side === "long", target = c.tp1 ?? c.tp2, st = c.stats;
+  const fz = Object.entries(c.factors || {});
+  openSheet(`
+    <div class="sheet-head"><div><h2>${esc(c.name)}</h2><p>${esc(c.setup_text)}</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub copy-row"><span>${esc(c.ticker)} · ${esc(c.sector || "?")} · ${esc(c.country)}</span><button data-copy="${esc(c.ticker)}" aria-label="Ticker kopieren">${ICON.copy}</button></div>
+    <div class="sub">
+      <div class="sub-title">Einstieg, Stop und Ziel ${ICON.arrow}</div>
+      <div class="split" style="margin-top:10px">
+        <div>${rangeBar(c.stop, c.price, target, c.side, ["Stop " + num(c.stop), target ? "Ziel " + num(target) : "Trailing"])}</div>
+        <div style="text-align:right">${bigNumber(c.comp_rank != null ? c.comp_rank * 100 : null, "%", 1)}<div class="big-label">Composite-Rang</div></div>
+      </div>
+      <div data-chart="${esc(c.ticker)}" data-stop="${c.stop}" ${target ? `data-target="${target}"` : ""} style="margin-top:14px"><svg class="spark"></svg></div>
+    </div>
+    <div class="sub">
+      <div class="sub-title">Order-Vorschlag ${ICON.arrow}</div>
+      <div class="rows">
+        <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
+        <div class="row"><span class="k">Kurs</span><span class="v">${num(c.price)} ${cur(c.currency)}</span></div>
+        <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${num(c.stop)} ${cur(c.currency)}</span></div>
+        <div class="row"><span class="k">Stück / Position</span><span class="v">${c.sizing_ok ? `${num(c.shares, 3)} · ${eur(c.position_eur)}` : esc(c.sizing_note)}</span></div>
+        <div class="row"><span class="k">Risiko bis Stop</span><span class="v">${eur(c.risk_eur)} · ${esc(c.risk_class)}</span></div>
+        <div class="row"><span class="k">Kosten hin + zurück</span><span class="v">${eur(c.costs_eur)} (${num(c.costs_pct)} %)</span></div>
+        ${c.ko_barrier ? `<div class="row"><span class="k">Knock-out-Barriere mind.</span><span class="v">${num(c.ko_barrier)}</span></div>` : ""}
+        <div class="row"><span class="k">Horizont</span><span class="v">${esc(c.horizon_label)}</span></div>
+      </div>
+    </div>
+    ${fz.length ? `<div class="sub"><div class="sub-title">Faktoren (z-Wert, sektorneutral) ${ICON.arrow}</div>
+      ${fz.map(([k, v]) => `<div class="bar-row"><span class="name">${FACTOR[k] || esc(k)}</span>
+        <div class="mini-bar"><i style="left:${v >= 0 ? 50 : 50 + (v / 3) * 50}%;width:${Math.min(50, Math.abs(v / 3) * 50)}%;background:${v >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
+        <span class="num">${v > 0 ? "+" : ""}${num(v, 1)}</span></div>`).join("")}</div>` : ""}
+    <div class="sub"><div class="sub-title">Begründung ${ICON.arrow}</div>
+      <ul class="reason">${(c.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+      ${c.sector_note ? `<p class="reason" style="padding:0">Sektor: ${esc(c.sector_note)}</p>` : ""}
+      ${c.expected_note ? `<p class="reason" style="padding:0">${esc(c.expected_note)}</p>` : ""}
+      ${st ? `<p class="reason" style="padding:0">Backtest: ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}</p>` : ""}
+      ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
+      ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
+      ${(c.warnings || []).map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
+    </div>
+    <div class="sub"><div class="sub-title">Kauf eintragen</div>
+      <p class="reason" style="padding:0">Erst beim Broker kaufen, dann hier eintragen. Danach den Stop als Order beim Broker setzen.</p>
+      <div class="form">
+        <div class="field"><label>Stück</label><input id="b-shares" inputmode="decimal" value="${c.shares || ""}"></div>
+        <div class="field"><label>Kaufkurs (${cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${c.price.toFixed(2)}"></div>
+        <div class="field full"><label>Stop (${cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${c.stop.toFixed(2)}"></div>
+      </div>
+      <div class="btn-row"><button class="btn" id="b-go">Kauf eintragen</button></div>
+    </div>`);
+  $("#b-go").addEventListener("click", async () => {
+    try {
+      await api("/api/buy", { body: { profil: S.profile, ticker: c.ticker, side: c.side, horizon: c.horizon, setup: c.setup,
+        shares: parseDe($("#b-shares").value), price: parseDe($("#b-price").value), stop: parseDe($("#b-stop").value), tp1: c.tp1, tp2: c.tp2, k: c.k } });
+      closeSheet(); toast(`${c.ticker} eingetragen. Stop beim Broker setzen!`); S.positions = null; await refreshOverview();
+    } catch (e) { toast(e.message); }
+  });
+}
+const parseDe = (s) => parseFloat(String(s).replace(/\./g, "").replace(",", ".")) || parseFloat(s);
+
+/* ---------- Depot ---------- */
+
+async function renderDepot() {
+  view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
+  try {
+    S.positions = S.positions || await api(`/api/positions?${q()}`);
+    const ps = S.positions;
+    $("#plist").innerHTML = ps.length ? `<div class="cards">${ps.map(positionCard).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein.</div>';
+    $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
+    hydrateCharts($("#plist"));
+  } catch (e) { $("#plist").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function actionStatus(p) {
+  if (p.action === "verkaufen") return status("Verkaufen", "red");
+  if (p.action === "teilverkauf") return status("Teilverkauf", "orange");
+  if (p.action === "stop") return status("Stop nachziehen", "orange");
+  return status("Halten", "green");
+}
+
+function positionCard(p, i) {
+  return `<article class="card tap" data-p="${i}" style="animation-delay:${i * 40}ms">
+    <div class="card-head"><div><h3 class="card-title">${esc(p.ticker)}</h3><div class="card-sub">${esc(p.name || "").slice(0, 28)} · ${p.side === "long" ? "Long" : "Short"}</div></div>${ICON.arrow}</div>
+    <div class="sig-body">
+      <div data-chart="${esc(p.ticker)}" data-stop="${p.stop}" ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
+      <div class="sig-side">${actionStatus(p)}<div class="big" style="font-size:30px">${pct(p.pnl_pct)}</div></div>
+    </div>
+    <div class="sig-foot"><div><div class="k">Stop</div><div class="v">${num(p.stop)} ${cur(p.currency)}</div></div>
+      <div style="text-align:right"><div class="k">${esc(p.horizon_label)}</div><div class="v">${num(p.shares, 3)} Stk · seit ${esc(p.entry_date)}</div></div></div>
+    ${p.warnings.length ? `<div class="warn-line">${esc(p.warnings[0])}</div>` : ""}
+  </article>`;
+}
+
+function openPosition(p) {
+  const sell = p.action === "verkaufen" || p.action === "teilverkauf";
+  openSheet(`
+    <div class="sheet-head"><div><h2>${esc(p.name || p.ticker)}</h2><p>${p.side === "long" ? "Long" : "Short"} · ${esc(p.horizon_label)}</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub copy-row"><span>${esc(p.ticker)} · Einstieg ${num(p.entry)} ${cur(p.currency)} am ${esc(p.entry_date)}</span><button data-copy="${esc(p.ticker)}">${ICON.copy}</button></div>
+    <div class="sub"><div class="sub-title">Position ${ICON.arrow}</div>
+      <div class="split" style="margin-top:10px">
+        <div>${rangeBar(p.stop, p.price, p.tp1 || p.tp2, p.side, ["Stop " + num(p.stop), (p.tp1 || p.tp2) ? "Ziel " + num(p.tp1 || p.tp2) : "Trailing"])}</div>
+        <div style="text-align:right">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">Gewinn/Verlust</div></div>
+      </div>
+      <div data-chart="${esc(p.ticker)}" data-stop="${p.stop}" style="margin-top:14px"><svg class="spark"></svg></div>
+    </div>
+    <div class="sub"><div class="sub-title">Empfehlung ${actionStatus(p)}</div>
+      <p class="reason" style="padding:0">${esc(p.reason)}</p>
+      ${p.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
+      ${p.preview ? `<div class="rows"><div class="row"><span class="k">Netto nach Gebühren und Steuer</span><span class="v">${eur(p.preview.net)}</span></div>
+        <div class="row"><span class="k">Steuer</span><span class="v">${eur(p.preview.tax)}</span></div></div>` : ""}
+      ${p.action === "stop" ? `<div class="btn-row"><button class="btn" id="s-go">Stop auf ${num(p.new_stop)} übernehmen</button></div>
+        <p class="reason" style="padding:0">Danach den Stop auch beim Broker ändern.</p>` : ""}
+    </div>
+    <div class="sub"><div class="sub-title">Verkauf eintragen</div>
+      <div class="form">
+        <div class="field"><label>Verkaufskurs (${cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${(p.price || p.entry).toFixed(2)}"></div>
+        <div class="field"><label>Stück (leer = alle)</label><input id="v-shares" inputmode="decimal" value="${p.action === "teilverkauf" ? (p.shares / 2).toFixed(3) : ""}"></div>
+      </div>
+      <div class="btn-row"><button class="btn ${sell ? "danger" : "ghost"}" id="v-go">Verkauf eintragen</button></div>
+    </div>`);
+  $("#s-go")?.addEventListener("click", async () => { await api("/api/stop", { body: { id: p.id, stop: p.new_stop } }); closeSheet(); toast("Stop übernommen. Beim Broker anpassen!"); S.positions = null; renderDepot(); });
+  $("#v-go").addEventListener("click", async () => {
+    try {
+      const sh = $("#v-shares").value.trim();
+      const r = await api("/api/sell", { body: { profil: S.profile, ticker: p.ticker, price: parseDe($("#v-price").value), shares: sh ? parseDe(sh) : null } });
+      closeSheet(); toast(`Verkauft: netto ${eur(r.net)}`); S.positions = null; await refreshOverview(); renderDepot();
+    } catch (e) { toast(e.message); }
+  });
+}
+
+/* ---------- Markt ---------- */
+
+async function renderMarkt() {
+  view.innerHTML = `<h1 class="page">Markt</h1><p class="page-sub">Sektoren, Länder, Limits und Backtest</p><div id="mk">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
+  try {
+    S.scan = S.scan || await api(`/api/scan?${q()}`);
+    const bt = await api(`/api/backtest?${q()}`);
+    const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
+    $("#mk").innerHTML = `<div class="grid">
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Sektoren</h3><div class="card-sub">12-1-Momentum, gleichgewichtet je Land</div></div>${ICON.arrow}</div>
+      <div style="margin-top:10px">${sec.length ? sec.map((s) => {
+        const m = s.mom_12_1 ?? 0, w = Math.min(50, Math.abs(m) * 100);
+        return `<div class="bar-row"><span class="name">${esc(s.sector)}<small>${esc(String(s.market).toUpperCase())}${s.above_ma200 ? "" : " · unter MA200"}</small></span>
+          <div class="mini-bar"><i style="left:${m >= 0 ? 50 : 50 - w}%;width:${w}%;background:${m >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
+          <span class="num">${pct(m * 100, 0)}</span></div>`; }).join("") : '<div class="empty">Keine Sektordaten. Tipp: find-stocks daten info</div>'}</div>
+    </article>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Klumpenlimits</h3><div class="card-sub">passen sich der Marktlage an</div></div>${ICON.arrow}</div>
+      ${lim ? `<div class="rows">
+        <div class="row"><span class="k">Max. Positionen</span><span class="v">${lim.max_positions}</span></div>
+        <div class="row"><span class="k">Gesamtrisiko offen</span><span class="v">${num(lim.open_risk_cap_pct, 1)} % · ${eur(lim.open_risk_cap_eur)}</span></div>
+        <div class="row"><span class="k">Max. Korrelation</span><span class="v">${num(lim.max_corr)}</span></div>
+        ${Object.entries(lim.market_share || {}).map(([m, v]) => `<div class="row"><span class="k">Anteil ${m.toUpperCase()}</span><span class="v">${num(v * 100, 0)} %</span></div>`).join("")}
+        ${Object.entries(lim.sector_limits || {}).map(([s, n]) => `<div class="row"><span class="k">${esc(s)}</span><span class="v">${n}</span></div>`).join("")}
+      </div>${(lim.notes || []).map((n) => `<div class="warn-line">${esc(n)}</div>`).join("")}` : '<div class="empty">Noch kein Scan.</div>'}
+    </article>
+    <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv</div></div>${ICON.arrow}</div>
+      ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
+        ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
+          <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td><td>${pct(r.alpha_pct)}</td>
+          <td>${r.robust ? status("robust", "green") : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td></tr>`).join("")}
+      </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Im Terminal: find-stocks backtest --profil ' + esc(S.profile) + "</div>"}
+    </article></div>`;
+  } catch (e) { $("#mk").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- Profil ---------- */
+
+function profileForm() {
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Neues Profil</h3><div class="card-sub">Startkapital, Broker und Tarif</div></div></div>
+    <div class="form">
+      <div class="field"><label>Name</label><input id="p-name" placeholder="Haupt"></div>
+      <div class="field"><label>Startkapital (€)</label><input id="p-cap" inputmode="decimal" placeholder="1000"></div>
+      <div class="field"><label>Broker / Tarif</label><select id="p-tar"></select></div>
+      <div class="field"><label>Risiko je Trade</label><select id="p-risk"><option value="auto">automatisch</option><option>0.5</option><option>1</option><option>2</option></select></div>
+    </div>
+    <div class="btn-row"><button class="btn" id="p-go">Profil anlegen</button></div></article>`;
+}
+async function bindProfileForm() {
+  const sel = $("#p-tar"); if (!sel) return;
+  const tars = await api("/api/tariffs");
+  sel.innerHTML = tars.map((t) => `<option value="${esc(t.broker)}|${esc(t.tariff)}">${esc(t.name)}</option>`).join("");
+  $("#p-go").addEventListener("click", async () => {
+    const [broker, tariff] = sel.value.split("|");
+    try {
+      const p = await api("/api/profile", { body: { name: $("#p-name").value.trim(), capital: parseDe($("#p-cap").value), broker, tariff, risk: $("#p-risk").value } });
+      S.profile = p.name; save(); toast("Profil angelegt"); await refreshOverview(); go("start");
+    } catch (e) { toast(e.message); }
+  });
+}
+
+async function renderProfil() {
+  const o = S.overview, p = o?.profile;
+  const trades = p ? await api(`/api/trades?${q()}`).catch(() => []) : [];
+  view.innerHTML = `<h1 class="page">Profil</h1><p class="page-sub">Einstellungen, Steuer und Historie</p><div class="grid">
+    ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
+      <div class="rows">
+        <div class="row"><span class="k">Startkapital</span><span class="v">${eur(p.capital)}</span></div>
+        <div class="row"><span class="k">Risiko je Trade</span><span class="v">${p.risk === "auto" ? "automatisch" : num(+p.risk, 1) + " %"}</span></div>
+        <div class="row"><span class="k">Max. Risikoklasse</span><span class="v">${esc(p.max_risk_class)}</span></div>
+        <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
+        <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
+      </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Steuer ${new Date().getFullYear()}</h3><div class="card-sub">Schätzung, keine Steuerberatung</div></div>${ICON.arrow}</div>
+      <div class="rows">
+        <div class="row"><span class="k">Steuersatz</span><span class="v">${num((o.tax?.rate || 0) * 100, 3)} %</span></div>
+        <div class="row"><span class="k">Gezahlte Steuer</span><span class="v">${eur(o.tax?.tax_paid)}</span></div>
+        <div class="row"><span class="k">Freibetrag genutzt / übrig</span><span class="v">${eur(o.tax?.allowance_used)} / ${eur(o.tax?.allowance_left)}</span></div>
+        <div class="row"><span class="k">Aktien-Verlusttopf</span><span class="v">${eur(o.tax?.stock_loss_pot)}</span></div>
+        <div class="row"><span class="k">Allgemeiner Verlusttopf</span><span class="v">${eur(o.tax?.general_loss_pot)}</span></div>
+      </div></article>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Letzte Trades</h3><div class="card-sub">${trades.length} Einträge</div></div>${ICON.arrow}</div>
+      <div style="margin-top:8px">${trades.length ? trades.slice(0, 12).map((t) => `<div class="alert"><span class="dot" style="background:${t.action === "kauf" ? "var(--green)" : "var(--red)"}"></span>
+        <div><div class="t">${esc(t.ticker)} · ${esc(t.action)}</div><div class="d">${num(t.shares, 3)} × ${num(t.price)} · Gebühr ${eur(t.fee)}${t.net_pnl != null ? " · netto " + eur(t.net_pnl) : ""}</div></div>
+        <span class="time">${esc(t.date)}</span></div>`).join("") : '<div class="empty">Noch keine Trades.</div>'}</div></article>` : ""}
+    ${profileForm()}</div>
+    <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
+  bindProfileForm();
+}
+
+/* ---------- Gerüst ---------- */
+
+function openSheet(html) {
+  $("#sheet-body").innerHTML = html; $("#sheet").classList.add("open");
+  $("#sheet-body").querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => { navigator.clipboard?.writeText(b.dataset.copy); toast("kopiert"); }));
+  $("#sheet-body").querySelector("[data-close]")?.addEventListener("click", closeSheet);
+  hydrateCharts($("#sheet-body"));
+}
+function closeSheet() { $("#sheet").classList.remove("open"); }
+$("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
+
+function save() { try { localStorage.setItem("fs.profile", S.profile || ""); localStorage.setItem("fs.tab", S.tab); } catch (e) {} }
+
+async function refreshOverview() {
+  S.overview = await api(`/api/overview?${S.profile ? q() : ""}`);
+  if (S.overview.profile) S.profile = S.overview.profile.name;
+  const sel = $("#profile");
+  sel.innerHTML = (S.overview.profiles || []).map((n) => `<option ${n === S.profile ? "selected" : ""}>${esc(n)}</option>`).join("") || "<option>kein Profil</option>";
+  const b = $("#badge"); b.hidden = !S.overview.unseen; b.textContent = S.overview.unseen || "";
+  $("#depot-dot").hidden = !(S.overview.alerts || []).some((a) => !a.seen && a.level === "sell");
+  if (S.overview.job?.running) pollJob();
+  if (S.tab === "start") renderStart();
+}
+
+function go(tab) {
+  S.tab = tab; save();
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tab));
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  ({ start: renderStart, signale: renderSignale, depot: renderDepot, markt: renderMarkt, profil: renderProfil })[tab]();
+}
+
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => go(t.dataset.tab)));
+$("#profile").addEventListener("change", async (e) => { S.profile = e.target.value; S.scan = null; S.positions = null; save(); await refreshOverview(); go(S.tab); });
+$("#bell").addEventListener("click", () => { go("start"); markSeen(); });
+
+(async () => {
+  try { await refreshOverview(); } catch (e) { view.innerHTML = `<div class="empty">Server nicht erreichbar: ${esc(e.message)}</div>`; return; }
+  go(S.overview?.profile ? S.tab : "start");
+})();

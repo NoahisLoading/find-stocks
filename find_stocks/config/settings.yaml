@@ -139,3 +139,9 @@ macro:
 takeover:
   jump_pct: 15            # Kurssprung über 15 % an einem Tag in den letzten 120 Tagen
   calm_ratio: 0.35        # danach 20-Tage-Volatilität < 35 % der Jahres-Volatilität
+
+# Web-App (find-stocks web): täglicher Automatiklauf werktags nach US-Börsenschluss (deutsche Zeit)
+web:
+  auto: true
+  auto_time: "22:45"
+  port: 8765
