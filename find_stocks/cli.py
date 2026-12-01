@@ -671,12 +671,22 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--lan", action="store_true", help="auch im WLAN erreichbar machen (iPhone)")
     w.add_argument("--ohne-auto", action="store_true", help="kein täglicher Automatiklauf")
     w.add_argument("--kein-browser", action="store_true", help="Browser nicht automatisch öffnen")
+    sub.add_parser("snapshot", help="Datenstand für die Ansicht im Chat schreiben (snapshot/snapshot.json)")
     return ap
+
+
+def cmd_snapshot(args, conn) -> None:
+    from .web import server, snapshot
+
+    scans = {p["name"]: server.run_scan(p["name"]) for p in portfolio.list_profiles(conn)}
+    path = snapshot.write(conn, scans)
+    console.print(f"Datenstand geschrieben: {path} ({path.stat().st_size // 1024} KB)")
 
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
-            "trades": cmd_trades, "backtest": cmd_backtest, "journal": cmd_journal, "web": cmd_web}
+            "trades": cmd_trades, "backtest": cmd_backtest, "journal": cmd_journal, "web": cmd_web,
+            "snapshot": cmd_snapshot}
 
 
 def main(argv: list[str] | None = None) -> int:

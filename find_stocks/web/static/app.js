@@ -317,11 +317,12 @@ async function renderSignale(force = false) {
   $("#mode").addEventListener("click", (e) => { if (e.target.dataset.m) { S.sigmode = e.target.dataset.m; renderSignale(); } });
   try {
     if (!S.scan || force) {
-      if (force) $("#list").innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan läuft, das dauert bei 600 Aktien etwa eine halbe Minute …</div>`;
+      if (force) ($("#list") || {}).innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan läuft, das dauert bei 600 Aktien etwa eine halbe Minute …</div>`;
       S.scan = await api(`/api/scan?${q(force ? "&refresh=1" : "")}`);
     }
+    if (!$("#list")) return;   // Tab inzwischen gewechselt
     drawSignals();
-  } catch (e) { $("#list").innerHTML = `<div class="empty">Scan fehlgeschlagen: ${esc(e.message)}</div>`; }
+  } catch (e) { ($("#list") || {}).innerHTML = `<div class="empty">Scan fehlgeschlagen: ${esc(e.message)}</div>`; }
 }
 
 function drawSignals() {
@@ -462,11 +463,12 @@ async function renderDepot() {
   loadPlans();
   try {
     S.positions = S.positions || await api(`/api/positions?${q()}`);
+    if (!$("#plist")) return;
     const ps = S.positions;
-    $("#plist").innerHTML = ps.length ? `<div class="cards">${ps.map(positionCard).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein.</div>';
+    ($("#plist") || {}).innerHTML = ps.length ? `<div class="cards">${ps.map(positionCard).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein.</div>';
     $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
     hydrateCharts($("#plist"));
-  } catch (e) { $("#plist").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  } catch (e) { ($("#plist") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
 async function loadRisk() {
@@ -514,7 +516,8 @@ async function renderWatch() {
   $("#w-t").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#w-go").click(); });
   try {
     const ws = await api(`/api/watchlist?${q()}`);
-    $("#wl").innerHTML = ws.length ? `<article class="card"><div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th>Rang</th><th>RSI</th><th>Signal</th><th>Alarm</th><th></th></tr></thead><tbody>
+    if (!$("#wl")) return;
+    ($("#wl") || {}).innerHTML = ws.length ? `<article class="card"><div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th>Rang</th><th>RSI</th><th>Signal</th><th>Alarm</th><th></th></tr></thead><tbody>
       ${ws.map((w, i) => `<tr class="tap" data-w="${i}"><td>${esc(w.name).slice(0, 26)} <span class="mut">${esc(w.ticker)}</span></td>
         <td>${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}</td>
         <td class="${(w.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
@@ -527,7 +530,7 @@ async function renderWatch() {
     $("#wl").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async (e) => {
       e.stopPropagation(); await api("/api/watch/remove", { body: { profil: S.profile, ticker: b.dataset.del } }); renderWatch(); }));
     $("#wl").querySelectorAll("[data-w]").forEach((tr) => tr.addEventListener("click", () => openWatch(ws[+tr.dataset.w])));
-  } catch (e) { $("#wl").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  } catch (e) { ($("#wl") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   loadCalendar($("#cal"));
 }
 
@@ -669,8 +672,9 @@ async function renderMarkt() {
   try {
     S.scan = S.scan || await api(`/api/scan?${q()}`);
     const bt = await api(`/api/backtest?${q()}`);
+    if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
-    $("#mk").innerHTML = `<div class="grid">
+    ($("#mk") || {}).innerHTML = `<div class="grid">
     <article class="card"><div class="card-head"><div><h3 class="card-title">Sektoren</h3><div class="card-sub">12-1-Momentum, gleichgewichtet je Land</div></div>${ICON.arrow}</div>
       <div style="margin-top:10px">${sec.length ? sec.map((s) => {
         const m = s.mom_12_1 ?? 0, w = Math.min(50, Math.abs(m) * 100);
@@ -694,7 +698,7 @@ async function renderMarkt() {
           <td>${r.robust ? status("robust", "green") : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td></tr>`).join("")}
       </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Im Terminal: find-stocks backtest --profil ' + esc(S.profile) + "</div>"}
     </article></div>`;
-  } catch (e) { $("#mk").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
 /* ---------- Profil ---------- */
@@ -893,7 +897,7 @@ async function loadNews(force, live = false) {
     r.items.forEach((x) => { x.fresh = prev ? !prev.has(x.id) : false; });
     S.newsSeen = { key, ids: new Set([...(prev || []), ...r.items.map((x) => x.id)]) };
     const chip = (kind, val, label, on) => `<button class="fchip ${on ? "on" : ""}" data-${kind}="${esc(val)}">${esc(label)}</button>`;
-    $("#nfil").innerHTML = (n.ticker ? chip("ticker", "", `${n.ticker} ✕`, true) : "") +
+    ($("#nfil") || {}).innerHTML = (n.ticker ? chip("ticker", "", `${n.ticker} ✕`, true) : "") +
       (n.source ? chip("source", "", `${n.source} ✕`, true) : r.sources.map((s) => chip("source", s, s, false)).join("")) +
       (n.topic ? chip("topic", "", `${n.topic} ✕`, true) : r.topics.map((t) => chip("topic", t, t, false)).join(""));
     $("#nfil").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {

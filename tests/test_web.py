@@ -156,3 +156,16 @@ def test_live_news_loop_alerts_new_depot_news(home, monkeypatch):
     assert calls[1] == (("BBB",), False, 30)
     rows = [dict(r) for r in db.connect().execute("SELECT * FROM alerts WHERE kind='news'")]
     assert len(rows) == 1 and "Prognose" in rows[0]["title"] and rows[0]["level"] == "warn"
+
+
+def test_snapshot_write(home):
+    from find_stocks.web import snapshot
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "S", 1000, "tr", "bestpreis")
+    res = server.run_scan("S")
+    path = snapshot.write(conn, {"S": res})
+    d = json.loads(path.read_text())
+    p = d["profiles"]["S"]
+    assert set(p) >= {"overview", "signals", "positions", "watchlist", "news", "heatmap", "calendar"}
+    assert len(p["signals"]) == len(res["cands"][:25]) and "1T" in p["heatmap"]

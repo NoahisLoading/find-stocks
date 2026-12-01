@@ -1,0 +1,265 @@
+<title>find-stocks Depotblick</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap">
+<style>
+/* Layout: eine Spalte wie die App auf dem iPhone, oben Reiter, darunter Glas-Karten. Bewusst nur dunkel wie die App. */
+:root {
+  --bg-0: #0d1311; --bg-1: #18211e; --bg-2: #2a3833;
+  --glass: rgba(255,255,255,.075); --glass-2: rgba(255,255,255,.045); --line: rgba(255,255,255,.09); --line-2: rgba(255,255,255,.16);
+  --text: rgba(255,255,255,.92); --text-2: rgba(255,255,255,.62); --text-3: rgba(255,255,255,.40);
+  --green: #86d3a6; --green-bg: rgba(134,211,166,.14); --red: #ef6b66; --red-bg: rgba(229,84,79,.17);
+  --orange: #e8955a; --orange-bg: rgba(228,139,69,.16); --blue: #8ec0ff;
+  --font: "Outfit", -apple-system, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg-0); background-image: linear-gradient(170deg, var(--bg-2) 0%, var(--bg-1) 40%, var(--bg-0) 100%);
+  background-attachment: fixed; color: var(--text); font: 15px/1.45 var(--font); min-height: 100vh;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 18px 40px; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg-2); }
+.wrap { max-width: 760px; margin: 0 auto; display: grid; gap: 14px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.brand { font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
+.stamp { color: var(--text-3); font-size: 13px; }
+select { background: var(--glass); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 7px 12px; font: inherit; }
+nav { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; display: flex; gap: 4px; padding: 4px; border-radius: 18px;
+  background: rgba(20,28,25,.82); backdrop-filter: blur(20px); border: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+nav a { flex: 1 0 auto; text-align: center; padding: 8px 12px; border-radius: 14px; color: var(--text-2); text-decoration: none; font-size: 14.5px; white-space: nowrap; }
+nav a.on { background: var(--glass); color: var(--text); }
+nav a:focus-visible, button:focus-visible, .chip:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+h2 { font-size: 26px; font-weight: 400; margin: 6px 4px 0; letter-spacing: -.01em; }
+.sub { color: var(--text-2); font-size: 14px; margin: 0 4px; }
+.card { background: var(--glass-2); border: 1px solid var(--line); border-radius: 24px; padding: 16px 18px; min-width: 0; }
+.card h3 { margin: 0 0 8px; font-size: 17px; font-weight: 500; }
+.big { font-size: 34px; font-weight: 300; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.rows { display: grid; }
+.row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
+.row:first-child { border-top: 0; }
+.row .k { color: var(--text-2); }
+.row .v { text-align: right; font-variant-numeric: tabular-nums; }
+.pos { color: var(--green); } .neg { color: var(--red); } .muted { color: var(--text-3); }
+.pill { display: inline-block; font-size: 12.5px; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.pill.g { background: var(--green-bg); color: var(--green); } .pill.r { background: var(--red-bg); color: var(--red); }
+.pill.o { background: var(--orange-bg); color: var(--orange); } .pill.n { background: var(--glass); color: var(--text-2); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px 16px; }
+.kv .k { color: var(--text-3); font-size: 12.5px; } .kv .v { font-size: 16px; font-variant-numeric: tabular-nums; }
+.sig-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.sig-name { font-size: 17px; font-weight: 500; } .sig-meta { color: var(--text-2); font-size: 13.5px; }
+ul.reasons { margin: 10px 0 0; padding-left: 18px; color: var(--text-2); font-size: 14px; }
+.note { color: var(--text-2); font-size: 13.5px; margin-top: 8px; }
+.warn { color: var(--orange); font-size: 13.5px; margin-top: 6px; }
+.alert { display: grid; grid-template-columns: 8px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.alert:first-child { border-top: 0; }
+.dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; background: var(--text-3); }
+.dot.buy, .dot.info { background: var(--green); } .dot.sell { background: var(--red); } .dot.warn { background: var(--orange); }
+.alert .t { font-size: 14.5px; } .alert .d { color: var(--text-3); font-size: 12.5px; }
+.news { display: grid; grid-template-columns: 8px 1fr auto; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
+.news:first-child { border-top: 0; }
+.news .t { font-size: 15px; } .news .d { color: var(--text-3); font-size: 12.5px; margin-top: 3px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { background: var(--glass); border: 1px solid var(--line); color: var(--text-2); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13.5px; cursor: pointer; }
+.chip.on { background: var(--text); color: var(--bg-0); border-color: transparent; }
+.scroll-x { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 14px; }
+th, td { padding: 7px 8px; text-align: right; border-top: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--text-3); font-weight: 400; border-top: 0; } th:first-child, td:first-child { text-align: left; }
+.hm { position: relative; width: 100%; border-radius: 16px; overflow: hidden; background: rgba(0,0,0,.25); }
+.hm div { position: absolute; overflow: hidden; border: 1px solid rgba(13,19,17,.9); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; line-height: 1.15; }
+.hm .g { border: 0; align-items: flex-start; justify-content: flex-start; padding: 3px 6px; font-size: 11.5px; color: var(--text); background: rgba(13,19,17,.7); pointer-events: none; }
+.hm b { font-weight: 500; } .hm span { font-size: .8em; opacity: .85; }
+.hm .own { box-shadow: inset 0 0 0 2px #f1d27a; }
+.empty { color: var(--text-3); text-align: center; padding: 22px 8px; }
+footer { color: var(--text-3); font-size: 12.5px; text-align: center; margin-top: 8px; }
+@media (prefers-reduced-motion: no-preference) { nav a { transition: background .15s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div><div class="brand">find-stocks</div><div class="stamp" id="stamp">Datenstand wird geladen …</div></div>
+    <select id="prof" aria-label="Profil" hidden></select>
+  </header>
+  <nav id="nav" aria-label="Bereiche">
+    <a href="#start" data-v="start">Start</a><a href="#signale" data-v="signale">Signale</a><a href="#depot" data-v="depot">Depot</a>
+    <a href="#news" data-v="news">News</a><a href="#heatmap" data-v="heatmap">Heatmap</a>
+  </nav>
+  <main id="view" class="wrap" style="max-width:none"><div class="empty">Lade Datenstand …</div></main>
+  <footer>Nur zum Ansehen, Stand nach dem letzten Tageslauf. Kaufen, Verkaufen und Live-News in der App auf dem Mac.<br>Keine Anlage- oder Steuerberatung.</footer>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const nf = (d) => new Intl.NumberFormat("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const num = (v, d = 2) => (v == null || !isFinite(v) ? "–" : nf(d).format(v));
+const eur = (v) => (v == null ? "–" : num(v) + " €");
+const cur = (c) => (c === "EUR" ? "€" : c === "USD" ? "$" : c || "");
+const px = (v, c) => (v == null ? "–" : `${num(v)} ${cur(c)}`);
+const pct = (v, d = 1) => (v == null || !isFinite(v) ? "–" : (v > 0 ? "+" : "") + nf(d).format(v) + " %");
+const cls = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
+const dt = (s, time = true) => { if (!s) return "–"; const d = new Date(s); return isNaN(d) ? esc(s) : d.toLocaleString("de-DE", time ? { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit", year: "numeric" }); };
+const big = (v) => { if (v == null) return "–"; const a = Math.abs(v); return a >= 1e12 ? num(v / 1e12, 1) + " Bio." : a >= 1e9 ? num(v / 1e9, 1) + " Mrd." : a >= 1e6 ? num(v / 1e6, 1) + " Mio." : num(v, 0); };
+
+let D = null, P = null, prof = null, newsF = "alle", heatP = "1T";
+try { prof = localStorage.getItem("fsv.prof"); newsF = localStorage.getItem("fsv.news") || "alle"; heatP = localStorage.getItem("fsv.heat") || "1T"; } catch (e) {}
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+
+async function boot() {
+  try {
+    const r = await fetch("data.json", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    D = await r.json();
+  } catch (e) {
+    $("#view").innerHTML = `<div class="card empty">Noch kein Datenstand da. Er kommt nach dem nächsten Tageslauf (werktags ab etwa 23 Uhr).</div>`;
+    $("#stamp").textContent = "kein Datenstand"; return;
+  }
+  const names = Object.keys(D.profiles || {});
+  if (!names.includes(prof)) prof = names[0];
+  const sel = $("#prof");
+  sel.innerHTML = names.map((n) => `<option ${n === prof ? "selected" : ""}>${esc(n)}</option>`).join("");
+  sel.hidden = names.length < 2;
+  sel.onchange = () => { prof = sel.value; store("fsv.prof", prof); render(); };
+  $("#stamp").textContent = "Stand " + dt(D.generated) + (D.example ? " · BEISPIELDATEN" : "");
+  render();
+}
+
+function view() { const h = location.hash.slice(1); return ["start", "signale", "depot", "news", "heatmap"].includes(h) ? h : "start"; }
+function render() {
+  P = D.profiles[prof]; if (!P) return;
+  const v = view();
+  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.v === v));
+  ({ start, signale, depot, news, heatmap })[v]();
+}
+addEventListener("hashchange", () => { if (D) { render(); scrollTo(0, 0); } });
+
+function start() {
+  const o = P.overview || {}, p = o.profile || {}, t = o.tax || {}, mk = o.markets || {}, rt = o.rates || {};
+  const alerts = o.alerts || [];
+  const rate = (k, l, v) => v == null ? "" : `<div class="row"><span class="k">${l}</span><span class="v">${num(v)} %</span></div>`;
+  $("#view").innerHTML = `
+    <h2>Start</h2><p class="sub">Profil ${esc(p.name)} · ${esc(o.tariff || "")}</p>
+    <section class="card"><div class="big">${eur(o.equity)}</div>
+      <div class="sub" style="margin:2px 0 10px">Depotwert · <span class="${cls(o.pnl_pct)}">${pct(o.pnl_pct)}</span> seit Start mit ${eur(p.capital)}</div>
+      <div class="rows">
+        <div class="row"><span class="k">Cash</span><span class="v">${eur(p.cash)}</span></div>
+        <div class="row"><span class="k">Offene Positionen</span><span class="v">${o.positions ?? 0}</span></div>
+        <div class="row"><span class="k">Freibetrag übrig</span><span class="v">${eur(t.allowance_left)}</span></div>
+        ${o.dividends_year ? `<div class="row"><span class="k">Dividenden dieses Jahr (netto)</span><span class="v pos">${eur(o.dividends_year)}</span></div>` : ""}
+      </div></section>
+    <section class="card"><h3>Hinweise</h3>${alerts.length ? alerts.map((a) => `<div class="alert"><i class="dot ${esc(a.level)}"></i><div><div class="t">${esc(a.title)}</div><div class="d">${dt(a.created)}${a.detail ? " · " + esc(a.detail) : ""}</div></div></div>`).join("") : '<div class="empty">Keine Hinweise.</div>'}</section>
+    <section class="card"><h3>Märkte</h3><div class="rows">${["us", "de"].filter((m) => mk[m]).map((m) => `<div class="row"><span class="k">${m === "us" ? "USA" : "Deutschland"}</span><span class="v" style="white-space:normal;max-width:70%">${esc(mk[m].text)}</span></div>`).join("")}</div>
+      ${o.macro_text ? `<p class="note">${esc(o.macro_text)}</p>` : ""}</section>
+    ${rt.available ? `<section class="card"><h3>Zinsen und Inflation</h3><div class="rows">
+      ${rate("ecb", "EZB-Einlagensatz", rt.ecb)}${rate("fed", "US-Leitzins (Fed)", rt.fed)}${rate("eu10", "Euro-Staatsanleihen 10 J. (AAA)", rt.eu10)}
+      ${rate("bund10", "Bundesanleihe 10 J.", rt.bund10)}${rate("infl_eu", "Inflation Euroraum", rt.infl_eu)}${rate("infl_us", "Inflation USA", rt.infl_us)}</div>
+      ${(rt.notes || []).map((n) => `<p class="warn">${esc(n)}</p>`).join("")}</section>` : ""}
+    ${P.calendar?.length ? `<section class="card"><h3>Termine</h3><div class="rows">${P.calendar.slice(0, 12).map((c) => `<div class="row"><span class="k">${dt(c.date, false)}</span><span class="v">${esc(c.name || c.ticker)} · ${esc(c.kind)}</span></div>`).join("")}</div></section>` : ""}`;
+}
+
+function signale() {
+  const s = P.signals || [];
+  $("#view").innerHTML = `<h2>Signale</h2><p class="sub">${s.length} Kandidaten aus dem Scan vom ${dt(P.scan_time)}. Preise in Euro wie beim Broker.</p>` +
+    (s.length ? s.map((c) => {
+      const usd = c.currency !== "EUR" && c.fx;
+      const st = c.stats || {};
+      return `<section class="card">
+        <div class="sig-head"><div><div class="sig-name">${esc(c.name)} <span class="muted" style="font-size:13px">${esc(c.ticker)}</span></div>
+          <div class="sig-meta">${esc(c.setup_text)} · ${esc(c.horizon_label)}</div></div>
+          <div style="display:grid;gap:4px;justify-items:end"><span class="pill ${c.side === "long" ? "g" : "r"}">${c.side === "long" ? "Long" : "Short"}</span>${c.robust ? '<span class="pill n">robust getestet</span>' : ""}</div></div>
+        <div class="grid2" style="margin-top:12px">
+          <div class="kv"><div class="k">Kurs</div><div class="v">${eur(c.price_eur)}${usd ? ` <span class="muted">(${px(c.price, c.currency)})</span>` : ""}</div></div>
+          <div class="kv"><div class="k">Limit</div><div class="v">${c.entry_limit != null ? (usd ? eur(c.entry_limit * c.fx) : px(c.entry_limit, c.currency)) : "–"}</div></div>
+          <div class="kv"><div class="k">Stop</div><div class="v">${usd ? eur(c.stop * c.fx) : px(c.stop, c.currency)}</div></div>
+          <div class="kv"><div class="k">Stück · Einsatz</div><div class="v">${num(c.shares, c.shares % 1 ? 3 : 0)} · ${eur(c.position_eur)}</div></div>
+          <div class="kv"><div class="k">Risiko bis Stop</div><div class="v">${eur(c.risk_eur)}</div></div>
+          <div class="kv"><div class="k">Erwartet netto · CRV</div><div class="v"><span class="${cls(c.net_pct)}">${pct(c.net_pct)}</span> · ${num(c.crv_net, 1)}</div></div>
+        </div>
+        ${st.trades ? `<p class="note">Historisch: ${num(st.trades, 0)} Trades, Trefferquote ${num((st.win_rate || 0) * (st.win_rate <= 1 ? 100 : 1), 0)} %, im Schnitt ${pct(st.avg_net_pct)} nach Kosten${st.pos_years ? `, ${esc(st.pos_years)} Jahre im Plus` : ""}.</p>` : ""}
+        ${c.reasons?.length ? `<ul class="reasons">${c.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+        ${c.entry_note ? `<p class="note">${esc(c.entry_note)}</p>` : ""}
+        ${(c.warnings || []).map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
+        ${c.news ? `<p class="note">News: ${esc(c.news)}</p>` : ""}
+      </section>`;
+    }).join("") : `<div class="card empty">Heute keine Signale.</div>`);
+}
+
+function depot() {
+  const ps = P.positions || [], w = P.watchlist || [];
+  const act = (a) => (/verkauf|schließ|exit|stop/i.test(a || "") ? "r" : /nachzieh|anpass/i.test(a || "") ? "o" : "g");
+  $("#view").innerHTML = `<h2>Depot</h2><p class="sub">${ps.length} offene Positionen</p>` +
+    (ps.length ? ps.map((p) => `<section class="card">
+      <div class="sig-head"><div><div class="sig-name">${esc(p.name || p.ticker)} <span class="muted" style="font-size:13px">${esc(p.ticker)}</span></div>
+        <div class="sig-meta">${p.side === "short" ? "Short" : "Long"} · ${num(p.shares, p.shares % 1 ? 3 : 0)} Stück · seit ${dt(p.entry_date, false)}</div></div>
+        <span class="pill ${act(p.action)}">${esc(p.action || "halten")}</span></div>
+      <div class="grid2" style="margin-top:12px">
+        <div class="kv"><div class="k">Kurs</div><div class="v">${p.currency !== "EUR" && p.price_eur ? eur(p.price_eur) : px(p.price, p.currency)}</div></div>
+        <div class="kv"><div class="k">Ergebnis</div><div class="v ${cls(p.pnl_pct)}">${pct(p.pnl_pct)}</div></div>
+        <div class="kv"><div class="k">Wert</div><div class="v">${eur(p.value_eur)}</div></div>
+        <div class="kv"><div class="k">Stop beim Broker</div><div class="v">${p.currency !== "EUR" && p.fx ? eur(p.stop * p.fx) : px(p.stop, p.currency)}</div></div>
+      </div>
+      ${p.reason ? `<p class="note">${esc(p.reason)}</p>` : ""}${(p.warnings || []).map((x) => `<p class="warn">${esc(x)}</p>`).join("")}
+    </section>`).join("") : `<div class="card empty">Keine offenen Positionen.</div>`) +
+    `<h2 style="margin-top:10px">Watchlist</h2>` +
+    (w.length ? `<section class="card"><div class="scroll-x"><table><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th>RSI</th><th>Signal</th></tr></thead><tbody>
+      ${w.map((x) => `<tr><td>${esc(x.name || x.ticker)}<br><span class="muted" style="font-size:12px">${esc(x.ticker)}</span></td><td>${px(x.price, x.currency)}</td><td class="${cls(x.change_pct)}">${pct(x.change_pct)}</td><td>${num(x.rsi14, 0)}</td><td>${x.signal ? `<span class="pill g">${esc(x.signal)}</span>` : "–"}</td></tr>`).join("")}
+      </tbody></table></div></section>` : `<div class="card empty">Watchlist ist leer.</div>`);
+}
+
+function news() {
+  const all = P.news || [];
+  const F = [["alle", "Alle"], ["depot", "Depot"], ["watch", "Watchlist"], ["signal", "Signale"], ["markt", "Markt"]];
+  const items = newsF === "alle" ? all : all.filter((n) => n.group === newsF);
+  const tag = { depot: '<span class="pill o">Depot</span>', watch: '<span class="pill g">Watchlist</span>', signal: '<span class="pill n">Signal</span>' };
+  $("#view").innerHTML = `<h2>News</h2><p class="sub">Schlagzeilen zum Zeitpunkt des Tageslaufs. Tippen öffnet den Artikel.</p>
+    <div class="chips" role="group" aria-label="Filter">${F.map(([k, l]) => `<button class="chip ${k === newsF ? "on" : ""}" data-f="${k}">${l}</button>`).join("")}</div>
+    <section class="card">${items.length ? items.map((n) => {
+      const tone = n.strength >= 2 ? (n.direction > 0 ? "var(--green)" : n.direction < 0 ? "var(--red)" : "var(--text-3)") : "rgba(255,255,255,.2)";
+      return `<a class="news" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><i class="dot" style="background:${tone}"></i>
+        <div><div class="t">${esc(n.title)}</div><div class="d">${esc(n.source)} · ${dt(n.published)}${n.ticker ? " · " + esc(n.name || n.ticker) : ""}${n.topic ? " · " + esc(n.topic) : ""}</div></div>${tag[n.group] || ""}</a>`;
+    }).join("") : '<div class="empty">Keine Schlagzeilen für diesen Filter.</div>'}</section>`;
+  document.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { newsF = b.dataset.f; store("fsv.news", newsF); news(); });
+}
+
+const HEAT_SCALE = { "1T": 3, "1M": 10, "YTD": 35 };
+function heatColor(r) {
+  if (r == null) return "rgba(255,255,255,.06)";
+  const t = Math.max(-1, Math.min(1, r / (HEAT_SCALE[heatP] || 10))), a = 0.18 + Math.abs(t) * 0.72;
+  return t >= 0 ? `rgba(48,164,108,${a.toFixed(2)})` : `rgba(214,72,82,${a.toFixed(2)})`;
+}
+function squarify(vals, x, y, w, h) {
+  const out = [], total = vals.reduce((a, b) => a + b.w, 0);
+  if (!total || w <= 0 || h <= 0) return out;
+  const items = vals.map((v) => ({ ...v, a: (v.w * w * h) / total }));
+  const worst = (row, side) => { const s = row.reduce((a, b) => a + b.a, 0), mx = Math.max(...row.map((r) => r.a)), mn = Math.min(...row.map((r) => r.a)); return Math.max((side * side * mx) / (s * s), (s * s) / (side * side * mn)); };
+  const lay = (row) => { const s = row.reduce((a, b) => a + b.a, 0);
+    if (w >= h) { const cw = s / h; let cy = y; for (const r of row) { const rh = r.a / cw; out.push({ ...r, x, y: cy, w: cw, h: rh }); cy += rh; } x += cw; w -= cw; }
+    else { const ch = s / w; let cx = x; for (const r of row) { const rw = r.a / ch; out.push({ ...r, x: cx, y, w: rw, h: ch }); cx += rw; } y += ch; h -= ch; } };
+  let row = [];
+  for (const it of items) { const side = Math.min(w, h); if (!row.length || worst([...row, it], side) <= worst(row, side)) row.push(it); else { lay(row); row = [it]; } }
+  if (row.length) lay(row);
+  return out;
+}
+function heatmap() {
+  const H = P.heatmap || {}, h = H[heatP] || H["1T"];
+  $("#view").innerHTML = `<h2>Heatmap</h2><p class="sub">${h ? `${h.n} Aktien · ${h.up} im Plus, ${h.down} im Minus · Median ${pct(h.median)} · Größe nach Marktwert` : "keine Daten"}</p>
+    <div class="chips">${Object.keys(H).map((k) => `<button class="chip ${k === heatP ? "on" : ""}" data-p="${k}">${esc(H[k].label || k)}</button>`).join("")}</div>
+    <section class="card" style="padding:10px"><div class="hm" id="hm"></div><p class="note" style="margin:8px 4px 0">Gelber Rand = im Depot. Nach Sektoren gruppiert.</p></section>`;
+  document.querySelectorAll("[data-p]").forEach((b) => b.onclick = () => { heatP = b.dataset.p; store("fsv.heat", heatP); heatmap(); });
+  if (!h) return;
+  const box = $("#hm"), W = box.clientWidth, Hh = Math.round(Math.max(420, Math.min(900, W * 1.25)));
+  box.style.height = Hh + "px";
+  const gs = squarify(h.groups.map((g) => ({ ...g, w: g.w || g.items.reduce((a, b) => a + (b.w || 0), 0) })), 0, 0, W, Hh);
+  let html = "";
+  for (const g of gs) {
+    const head = g.h > 40 && g.w > 60 ? 18 : 0;
+    for (const t of squarify(g.items.map((i) => ({ ...i, w: i.w || 1 })), g.x, g.y + head, g.w, g.h - head)) {
+      const fs = Math.max(9, Math.min(22, Math.sqrt(t.w * t.h) / 4.2));
+      const lbl = t.w > 34 && t.h > 22 ? `<b style="font-size:${fs.toFixed(0)}px">${esc(t.t.replace(/\.DE$/, ""))}</b>${t.h > 38 ? `<span style="font-size:${(fs * 0.7).toFixed(0)}px">${pct(t.r)}</span>` : ""}` : "";
+      html += `<div class="${t.own ? "own" : ""}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;background:${heatColor(t.r)}" title="${esc(t.n)} ${pct(t.r)}">${lbl}</div>`;
+    }
+    if (head) html += `<div class="g" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${head}px">${esc(g.name)} ${pct(g.ret)}</div>`;
+  }
+  box.innerHTML = html;
+}
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (D && view() === "heatmap") heatmap(); }, 200); });
+boot();
+</script>

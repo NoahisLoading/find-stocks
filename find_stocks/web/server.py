@@ -350,6 +350,14 @@ def daily_job(news: bool = False) -> None:
                                   "warn" if r["direction"] < 0 else "info", name, tk)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
+        STATE.set_job(step="Datenstand für den Chat")
+        try:
+            from . import snapshot
+            with STATE.lock:
+                scans = dict(STATE.scans)
+            snapshot.write(conn, scans)
+        except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))
         STATE.set_job(running=False, step="fertig", finished=datetime.now().isoformat(timespec="seconds"))
     except Exception as exc:  # noqa: BLE001
