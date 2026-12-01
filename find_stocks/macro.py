@@ -73,7 +73,8 @@ class MacroState:
 def _close(conn: sqlite3.Connection, ticker: str) -> pd.Series:
     from . import data
 
-    df = data.load_prices(conn, ticker)
+    # Zinsreihen nicht mit dem Aktien-Sprungfilter bereinigen (Renditen nahe 0 springen prozentual stark)
+    df = data.load_prices(conn, ticker, clean=not ticker.startswith("^"))
     return df["Close"] if not df.empty else pd.Series(dtype=float)
 
 
