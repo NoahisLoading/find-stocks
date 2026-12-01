@@ -261,3 +261,5 @@ table.bt td { padding: 8px 4px; border-top: 1px solid rgba(255,255,255,.05); tex
 .tv-chart { height: 420px; width: 100%; border-radius: var(--radius-s); overflow: hidden; }
 @media (max-width: 520px) { .tv-chart { height: 360px; } }
 .reason code { font-size: 12px; background: var(--glass-2); padding: 1px 6px; border-radius: 6px; }
+.tv-open { font-size: 13px; color: var(--text-2); text-decoration: none; padding: 4px 10px; }
+.tv-open:hover { color: var(--text); }

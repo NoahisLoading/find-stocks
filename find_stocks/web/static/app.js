@@ -107,8 +107,13 @@ function tvBlock(ticker, lv = {}) {
   const attrs = Object.entries(lv).filter(([, v]) => v != null).map(([k, v]) => `data-${k}="${v}"`).join(" ");
   return `<div class="tv-wrap" data-tv="${esc(ticker)}" ${attrs}>
     <div class="tv-tools">${TV_RANGES.map(([l, d]) => `<button data-days="${d}" class="${d === 255 ? "on" : ""}">${l}</button>`).join("")}
+      <a class="tv-open" href="${tvLink(ticker)}" target="_blank" rel="noopener">In TradingView öffnen ↗</a>
       <span class="tv-legend">MA50 <i style="background:#e4c26b"></i> MA200 <i style="background:#7fb8ff"></i></span></div>
     <div class="tv-chart"></div></div>`;
+}
+function tvLink(t) {
+  const sym = t.endsWith(".DE") ? "XETR:" + t.slice(0, -3) : t.replace("-", ".");
+  return "https://www.tradingview.com/chart/?symbol=" + encodeURIComponent(sym);
 }
 async function renderTV(wrap, days = 255) {
   const box = wrap.querySelector(".tv-chart");
