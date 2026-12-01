@@ -185,3 +185,26 @@ def test_rsi_block_only_for_breakout():
     hot = pd.Series({"rsi14": 85.0})
     assert backtest.rsi_blocked(hot, Signal("X", "breakout", "long", "mittel", 70.0, []))
     assert not backtest.rsi_blocked(hot, Signal("X", "momentum_trend", "long", "mittel", 70.0, []))
+
+
+def test_clean_prices_removes_one_day_spike_but_keeps_real_jump():
+    idx = pd.bdate_range("2025-01-01", periods=6)
+    c = pd.Series([10, 10.1, 30.0, 10.2, 10.3, 10.4], index=idx)       # Datenfehler: 1 Tag x3
+    df = pd.DataFrame({"Open": c, "High": c, "Low": c, "Close": c, "Volume": 1.0})
+    out = data.clean_prices(df)
+    assert out["Close"].iloc[2] == pytest.approx(10.1)
+    c2 = pd.Series([10, 10.1, 15.0, 15.1, 15.2, 15.0], index=idx)      # echte Übernahme: bleibt
+    out2 = data.clean_prices(pd.DataFrame({"Open": c2, "High": c2, "Low": c2, "Close": c2, "Volume": 1.0}))
+    assert out2["Close"].iloc[2] == 15.0
+
+
+def test_adjustment_change_detected(home):
+    from find_stocks import db
+    conn = db.connect()
+    idx = pd.bdate_range("2025-01-01", periods=10)
+    old = pd.DataFrame({"Open": 100.0, "High": 100.0, "Low": 100.0, "Close": 100.0, "Volume": 1.0}, index=idx)
+    data.store_prices(conn, "SPL", old)
+    new = old.iloc[-3:] / 2   # 2:1-Split rückwirkend bereinigt
+    new["Volume"] = 1.0
+    assert data._adjustment_changed(conn, "SPL", new)
+    assert not data._adjustment_changed(conn, "SPL", old.iloc[-3:])

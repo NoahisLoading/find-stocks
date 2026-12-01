@@ -34,6 +34,7 @@ find-stocks tarife                       # alle Broker/Tarife
 
 # 2. Indexlisten und Kurse laden (erstes Mal dauert einige Minuten)
 find-stocks daten update                 # US + DE + Zinsen/VIX/Kreditspread; nur DE: --markt de
+find-stocks daten historie               # einmalig 20 Jahre Kurse für Backtests über mehrere Crashs (2008, 2011, 2020, 2022)
 find-stocks daten info                   # Sektor, Land, Qualität, Value, Days-to-Cover (monatlich reicht)
 
 # 3. Setups einmal historisch testen (liefert Trefferquoten für den Scan)

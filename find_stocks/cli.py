@@ -119,6 +119,18 @@ def cmd_daten(args, conn) -> None:
                                progress=lambda k: prog.advance(task, k))
         console.print(f"[green]{n} Aktien aktualisiert.[/green]")
         return
+    if args.aktion == "historie":
+        secs = universe.load(conn, markets)
+        s = config.settings()
+        tickers = list(dict.fromkeys([x["ticker"] for x in secs] + [s["benchmarks"][m] for m in markets]
+                                     + [data.FX_TICKER] + macro.all_tickers()))
+        jahre = args.jahre if args.jahre != 6 else 20
+        console.print(f"Lade {jahre} Jahre Historie für {len(tickers)} Werte (einmalig, dauert eine Weile) …")
+        with Progress(console=console) as prog:
+            task = prog.add_task("Historie", total=len(tickers))
+            n = data.backfill(conn, tickers, years=jahre, log=console.print, progress=lambda k: prog.advance(task, k))
+        console.print(f"[green]{n} Werte verlängert.[/green] Danach neu testen: find-stocks backtest --profil …")
+        return
     if args.aktion == "update":
         secs = universe.load(conn, markets)
         s = config.settings()
@@ -576,8 +588,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("tarife", help="Broker und Tarife anzeigen")
 
     d = sub.add_parser("daten", help="Kurse und Indexlisten laden")
-    d.add_argument("aktion", choices=["update", "universum", "info"],
-                   help="update = Kurse, universum = Indexlisten, info = Fundamentaldaten/Sektoren/Länder")
+    d.add_argument("aktion", choices=["update", "universum", "info", "historie"],
+                   help="update = Kurse, universum = Indexlisten, info = Fundamentaldaten/Sektoren/Länder, "
+                        "historie = 20 Jahre Kurse für Backtests nachladen")
     d.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
     d.add_argument("--jahre", type=int, default=6, help="Historie beim ersten Laden")
 
