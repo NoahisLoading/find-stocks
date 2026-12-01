@@ -176,3 +176,11 @@ def test_db_migration_adds_column(home):
     conn = db.connect(path)
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(backtest_stats)")}
     assert "avg_gross_pct" in cols
+
+
+def test_parse_index_tables_isin_fallback():
+    tbl = pd.DataFrame({"Unternehmen": ["Hensoldt", "Sixt"], "ISIN": ["DE000HAG0005", "DE0007231326"],
+                        "Branche": ["Rüstung", "Mobilität"]})
+    res = universe.parse_index_tables([tbl], "de", resolve_isin=lambda isin, m: {"DE000HAG0005": "HAG.DE"}.get(isin))
+    assert [r["ticker"] for r in res] == ["HAG.DE"] and res[0]["name"] == "Hensoldt"
+    assert universe.parse_index_tables([tbl], "de") == []

@@ -22,6 +22,17 @@ INDEX_SOURCES = {
     "sdax": ("de", "https://en.wikipedia.org/wiki/SDAX"),
     "tecdax": ("de", "https://en.wikipedia.org/wiki/TecDAX"),
 }
+# Zweitquellen, falls die erste Seite keine verwertbare Tabelle hat (englische SDAX/TecDAX-Seiten haben
+# z. B. keine Ticker-Spalte). Deutsche Wikipedia-Tabellen führen meist die ISIN; die wird über Yahoo
+# in den Börsenkürzel übersetzt (einmalig, danach gespeichert).
+ALT_SOURCES = {
+    "sdax": ["https://de.wikipedia.org/wiki/SDAX"],
+    "tecdax": ["https://de.wikipedia.org/wiki/TecDAX"],
+    "mdax": ["https://de.wikipedia.org/wiki/MDAX"],
+    "dax": ["https://de.wikipedia.org/wiki/DAX"],
+    "nasdaq100": ["https://en.wikipedia.org/wiki/List_of_Nasdaq-100_companies"],
+}
+EXPECTED = {"sp500": 480, "nasdaq100": 90, "dax": 38, "mdax": 45, "sdax": 60, "tecdax": 28}
 
 MARKETS = {"us": ["sp500", "nasdaq100"], "de": ["dax", "mdax", "sdax", "tecdax"]}
 
@@ -38,9 +49,10 @@ FALLBACK = {
            "ACN", "MCD", "LIN", "INTU", "QCOM", "TXN", "GE"],
 }
 
-_TICKER_COLS = ("ticker", "symbol", "ticker symbol")
-_NAME_COLS = ("security", "company", "name", "company name")
-_SECTOR_COLS = ("gics sector", "sector", "industry", "prime standard sector", "icb industry")
+_TICKER_COLS = ("ticker", "symbol", "ticker symbol", "kürzel", "börsenkürzel", "handelssymbol", "tickersymbol")
+_NAME_COLS = ("security", "company", "name", "company name", "unternehmen", "firma")
+_SECTOR_COLS = ("gics sector", "sector", "industry", "prime standard sector", "icb industry", "branche", "sektor")
+_ISIN_COLS = ("isin",)
 
 
 def _norm_ticker(raw: str, market: str) -> str | None:
@@ -60,19 +72,25 @@ def _norm_ticker(raw: str, market: str) -> str | None:
     return f"{t}.DE"
 
 
-def parse_index_tables(tables: list[pd.DataFrame], market: str) -> list[dict]:
-    """Sucht in den Wikipedia-Tabellen die mit Ticker-Spalte und liefert Einträge."""
+def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=None) -> list[dict]:
+    """Sucht in den Wikipedia-Tabellen die mit Ticker- (oder ISIN-) Spalte und liefert Einträge."""
     best: list[dict] = []
     for tbl in tables:
-        cols = {str(c).strip().lower(): c for c in tbl.columns}
+        if isinstance(tbl.columns, pd.MultiIndex):
+            tbl = tbl.copy()
+            tbl.columns = [" ".join(str(x) for x in c if "Unnamed" not in str(x)).strip() for c in tbl.columns]
+        cols = {re.sub(r"\[.*?\]", "", str(c)).strip().lower(): c for c in tbl.columns}
         tcol = next((cols[c] for c in _TICKER_COLS if c in cols), None)
-        if tcol is None:
+        icol = next((cols[c] for c in _ISIN_COLS if c in cols), None)
+        if tcol is None and (icol is None or resolve_isin is None):
             continue
         ncol = next((cols[c] for c in _NAME_COLS if c in cols), None)
         scol = next((cols[c] for c in _SECTOR_COLS if c in cols), None)
         rows = []
         for _, r in tbl.iterrows():
-            tk = _norm_ticker(r[tcol], market)
+            tk = _norm_ticker(r[tcol], market) if tcol is not None else None
+            if tk is None and icol is not None and resolve_isin is not None:
+                tk = resolve_isin(str(r[icol]).strip(), market)
             if tk:
                 rows.append({
                     "ticker": tk,
@@ -84,14 +102,59 @@ def parse_index_tables(tables: list[pd.DataFrame], market: str) -> list[dict]:
     return best
 
 
-def fetch_index(index: str) -> list[dict]:
+_ISIN_CACHE: dict[str, str | None] = {}
+
+
+def isin_to_ticker(isin: str, market: str) -> str | None:
+    """ISIN -> Yahoo-Kürzel (Xetra bevorzugt). Ergebnis wird im Prozess zwischengespeichert."""
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin or ""):
+        return None
+    if isin in _ISIN_CACHE:
+        return _ISIN_CACHE[isin]
+    sym = None
+    try:
+        import yfinance as yf
+
+        quotes = yf.Search(isin, max_results=10).quotes or []
+        syms = [q.get("symbol", "") for q in quotes]
+        pref = [".DE", ".F"] if market == "de" else [""]
+        for suf in pref:
+            sym = next((x for x in syms if (x.endswith(suf) if suf else "." not in x)), None)
+            if sym:
+                break
+        if sym and sym.endswith(".F"):
+            sym = sym[:-2] + ".DE"
+    except Exception:  # noqa: BLE001
+        sym = None
+    _ISIN_CACHE[isin] = sym
+    return sym
+
+
+def _fetch_tables(url: str) -> list[pd.DataFrame]:
     import requests
 
-    market, url = INDEX_SOURCES[index]
-    resp = requests.get(url, timeout=30, headers={"User-Agent": "find-stocks/0.1"})
+    resp = requests.get(url, timeout=30, headers={"User-Agent": "find-stocks/0.1 (private screener)"})
     resp.raise_for_status()
-    tables = pd.read_html(io.StringIO(resp.text))
-    return parse_index_tables(tables, market)
+    return pd.read_html(io.StringIO(resp.text))
+
+
+def fetch_index(index: str, log=print) -> list[dict]:
+    market, url = INDEX_SOURCES[index]
+    want = EXPECTED.get(index, 1)
+    best: list[dict] = []
+    for u in [url] + ALT_SOURCES.get(index, []):
+        try:
+            rows = parse_index_tables(_fetch_tables(u), market, resolve_isin=isin_to_ticker)
+        except Exception as exc:  # noqa: BLE001
+            log(f"[yellow]{index}: {u} nicht lesbar ({exc})[/yellow]")
+            continue
+        if len(rows) > len(best):
+            best = rows
+        if len(best) >= want:
+            break
+    if len(best) < want:
+        log(f"[yellow]{index}: nur {len(best)} Werte gefunden (erwartet ca. {want}).[/yellow]")
+    return best
 
 
 def refresh(conn: sqlite3.Connection, markets: list[str], log=print) -> int:
@@ -102,7 +165,7 @@ def refresh(conn: sqlite3.Connection, markets: list[str], log=print) -> int:
         got_any = False
         for index in MARKETS[market]:
             try:
-                rows = fetch_index(index)
+                rows = fetch_index(index, log=log)
             except Exception as exc:  # noqa: BLE001 - Netzwerkfehler sollen den Lauf nicht stoppen
                 log(f"[yellow]Index {index} nicht geladen: {exc}[/yellow]")
                 continue

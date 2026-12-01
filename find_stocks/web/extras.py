@@ -264,6 +264,10 @@ def calendar_payload(conn: sqlite3.Connection, profile: str, scan: dict | None, 
     own = {p["ticker"] for p in portfolio.open_positions(conn, profile)}
     watch = {r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (profile,))}
     cands = {c["ticker"] for c in (scan or {}).get("cands", [])}
+    if not cands:  # nach Neustart ohne Scan im Speicher: Signale des letzten Tageslaufs aus dem Journal
+        last = conn.execute("SELECT MAX(date) AS d FROM signal_journal").fetchone()["d"]
+        if last:
+            cands = {r["ticker"] for r in conn.execute("SELECT ticker FROM signal_journal WHERE date=?", (last,))}
     tickers = own | watch | cands
     end = (date.today() + timedelta(days=days)).isoformat()
     out = []
