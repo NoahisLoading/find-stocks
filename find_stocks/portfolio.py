@@ -88,7 +88,10 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
     value_eur = shares * price * fx
     fee = fm.order_fee(value_eur)
     if value_eur + fee > p["cash"] + 1e-6:
-        raise ProfileError(f"Nicht genug Cash: benötigt {value_eur + fee:.2f} €, frei {p['cash']:.2f} €")
+        de = lambda v, d=2: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
+        sym = "$" if currency == "USD" else currency if currency != "EUR" else "€"
+        raise ProfileError(f"Nicht genug Cash: {de(shares, 3).rstrip('0').rstrip(',')} × {de(price)} {sym} = "
+                           f"{de(value_eur + fee)} € inkl. Gebühr, frei {de(p['cash'])} €")
     on = on or date.today().isoformat()
     cur = conn.execute(
         "INSERT INTO positions (profile, ticker, side, instrument, shares, entry_price, entry_fee, entry_date, "

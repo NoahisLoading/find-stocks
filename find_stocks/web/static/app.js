@@ -12,6 +12,8 @@ const num = (v, d = 2) => (v == null || Number.isNaN(v) ? "–" : nf(d).format(v
 const eur = (v) => (v == null ? "–" : nf(2).format(v) + " €");
 const pct = (v, d = 1) => (v == null ? "–" : (v > 0 ? "+" : "") + nf(d).format(v) + " %");
 const cur = (c) => (c === "USD" ? "$" : "€");
+// US-Werte: Kurs in Dollar plus Euro-Wert wie beim Broker (Dollar ÷ Euro-Dollar-Kurs vom selben Tag)
+const px2 = (v, ccy, fx) => (v == null ? "–" : ccy && ccy !== "EUR" && fx ? `${num(v)} ${cur(ccy)} <span class="mut">≈ ${num(v * fx)} €</span>` : `${num(v)} ${cur(ccy)}`);
 const when = (iso) => {
   if (!iso) return "";
   const d = new Date(iso), now = new Date();
@@ -354,6 +356,7 @@ function signalCard(c, i) {
 const FACTOR = { momentum: "Residual-Momentum", high52: "52-Wochen-Hoch", lowvol: "Niedrige Vola", quality: "Qualität", value: "Value", sector: "Sektor-Trend" };
 
 function openSignal(c) {
+  const usd = c.currency !== "EUR" && c.fx, k = usd ? c.fx : 1;
   const long = c.side === "long", target = c.tp1 ?? c.tp2, st = c.stats;
   const fz = Object.entries(c.factors || {});
   openSheet(`
@@ -373,10 +376,11 @@ function openSignal(c) {
       <div class="sub-title">Order-Vorschlag ${ICON.arrow}</div>
       <div class="rows">
         <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
-        <div class="row"><span class="k">Schlusskurs</span><span class="v">${num(c.price)} ${cur(c.currency)}</span></div>
-        ${c.entry_limit ? `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${num(c.entry_limit)} ${cur(c.currency)}</span></div>
-        <div class="row"><span class="k">${long ? "Nicht kaufen über" : "Nicht eröffnen unter"}</span><span class="v">${num(c.entry_max)} ${cur(c.currency)}</span></div>` : ""}
-        <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${num(c.stop)} ${cur(c.currency)}</span></div>
+        <div class="row"><span class="k">Schlusskurs</span><span class="v">${px2(c.price, c.currency, c.fx)}</span></div>
+        ${c.entry_limit ? `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
+        <div class="row"><span class="k">${long ? "Nicht kaufen über" : "Nicht eröffnen unter"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>` : ""}
+        <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${px2(c.stop, c.currency, c.fx)}</span></div>
+        ${c.currency !== "EUR" ? `<div class="row"><span class="k">Euro-Dollar</span><span class="v">1 € = ${num(1 / c.fx, 4)} $ <span class="mut">(Schlusskurs, beim Broker leicht anders)</span></span></div>` : ""}
         <div class="row"><span class="k">Stück / Position</span><span class="v">${c.sizing_ok ? `${num(c.shares, 3)} · ${eur(c.position_eur)}` : esc(c.sizing_note)}</span></div>
         <div class="row"><span class="k">Risiko bis Stop</span><span class="v">${eur(c.risk_eur)} · ${esc(c.risk_class)}</span></div>
         <div class="row"><span class="k">Kosten hin + zurück</span><span class="v">${eur(c.costs_eur)} (${num(c.costs_pct)} %)</span></div>
@@ -403,15 +407,24 @@ function openSignal(c) {
       <p class="reason" style="padding:0">Erst beim Broker kaufen, dann hier eintragen. Danach den Stop als Order beim Broker setzen.</p>
       <div class="form">
         <div class="field"><label>Stück</label><input id="b-shares" inputmode="decimal" value="${c.shares ? deIn(c.shares, 3) : ""}"></div>
-        <div class="field"><label>Kaufkurs (${cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${deIn(c.entry_limit ?? c.price)}"></div>
-        <div class="field full"><label>Stop (${cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${deIn(c.stop)}"></div>
+        <div class="field"><label>Kaufkurs (${usd ? "€, wie beim Broker" : cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${deIn((c.entry_limit ?? c.price) * k)}"></div>
+        <div class="field full"><label>Stop (${usd ? "€, so beim Broker setzen" : cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${deIn(c.stop * k)}"></div>
       </div>
+      <p class="reason" id="b-sum" style="padding:0"></p>
       <div class="btn-row"><button class="btn" id="b-go">Kauf eintragen</button></div>
     </div>`);
+  const fxc = 1;   // Kaufkurs-Feld ist immer in Euro (US-Werte) bzw. Euro-Aktie
+  const cash = S.overview?.profile?.cash;
+  const upd = () => {
+    const v = parseDe($("#b-shares").value) * parseDe($("#b-price").value) * (fxc || NaN);
+    $("#b-sum").innerHTML = Number.isFinite(v) ? `Ordervolumen ≈ <b>${eur(v)}</b>${cash != null ? ` · frei ${eur(cash)}` : ""}${cash != null && v > cash ? ' <span class="neg">· zu wenig Cash</span>' : ""}` : "";
+  };
+  ["#b-shares", "#b-price"].forEach((id) => $(id).addEventListener("input", upd)); upd();
   $("#b-go").addEventListener("click", async () => {
     try {
       await api("/api/buy", { body: { profil: S.profile, ticker: c.ticker, side: c.side, horizon: c.horizon, setup: c.setup,
-        shares: parseDe($("#b-shares").value), price: parseDe($("#b-price").value), stop: parseDe($("#b-stop").value), tp1: c.tp1, tp2: c.tp2, k: c.k } });
+        shares: parseDe($("#b-shares").value), price: parseDe($("#b-price").value), stop: parseDe($("#b-stop").value), tp1: c.tp1, tp2: c.tp2, k: c.k,
+        price_currency: usd ? "EUR" : c.currency } });
       closeSheet(); toast(`${c.ticker} eingetragen. Stop beim Broker setzen!`); S.positions = null; await refreshOverview();
     } catch (e) { toast(e.message); }
   });
@@ -597,7 +610,7 @@ function openPosition(p) {
   const sell = p.action === "verkaufen" || p.action === "teilverkauf";
   openSheet(`
     <div class="sheet-head"><div><h2>${esc(p.name || p.ticker)}</h2><p>${p.side === "long" ? "Long" : "Short"} · ${esc(p.horizon_label)}</p></div><button class="close" data-close>${ICON.close}</button></div>
-    <div class="sub copy-row"><span>${esc(p.ticker)} · Einstieg ${num(p.entry)} ${cur(p.currency)} am ${esc(p.entry_date)}</span><button data-copy="${esc(p.ticker)}">${ICON.copy}</button></div>
+    <div class="sub copy-row"><span>${esc(p.ticker)} · Einstieg ${px2(p.entry, p.currency, p.fx_entry)} am ${esc(p.entry_date)}</span><button data-copy="${esc(p.ticker)}">${ICON.copy}</button></div>
     <div class="sub"><div class="sub-title">Position ${ICON.arrow}</div>
       <div class="split" style="margin-top:10px">
         <div>${rangeBar(p.stop, p.price, p.tp1 || p.tp2, p.side, ["Stop " + num(p.stop), (p.tp1 || p.tp2) ? "Ziel " + num(p.tp1 || p.tp2) : "Trailing"])}</div>
@@ -607,17 +620,20 @@ function openPosition(p) {
     </div>
     ${stockBlock(p.ticker)}
     ${compareBlock(p.ticker)}
+    ${p.currency !== "EUR" ? `<div class="sub"><div class="rows">
+      <div class="row"><span class="k">Kurs</span><span class="v">${px2(p.price, p.currency, p.fx)}</span></div>
+      <div class="row"><span class="k">Stop beim Broker</span><span class="v">${px2(p.stop, p.currency, p.fx)}</span></div></div></div>` : ""}
     <div class="sub"><div class="sub-title">Empfehlung ${actionStatus(p)}</div>
       <p class="reason" style="padding:0">${esc(p.reason)}</p>
       ${p.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
       ${p.preview ? `<div class="rows"><div class="row"><span class="k">Netto nach Gebühren und Steuer</span><span class="v">${eur(p.preview.net)}</span></div>
         <div class="row"><span class="k">Steuer</span><span class="v">${eur(p.preview.tax)}</span></div></div>` : ""}
-      ${p.action === "stop" ? `<div class="btn-row"><button class="btn" id="s-go">Stop auf ${num(p.new_stop)} übernehmen</button></div>
+      ${p.action === "stop" ? `<div class="btn-row"><button class="btn" id="s-go">Stop auf ${num(p.new_stop)} ${cur(p.currency)}${p.currency !== "EUR" ? ` (${num(p.new_stop * p.fx)} €)` : ""} übernehmen</button></div>
         <p class="reason" style="padding:0">Danach den Stop auch beim Broker ändern.</p>` : ""}
     </div>
     <div class="sub"><div class="sub-title">Verkauf eintragen</div>
       <div class="form">
-        <div class="field"><label>Verkaufskurs (${cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${deIn(p.price || p.entry)}"></div>
+        <div class="field"><label>Verkaufskurs (${p.currency !== "EUR" ? "€, wie beim Broker" : cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${deIn((p.price || p.entry) * (p.currency !== "EUR" ? p.fx : 1))}"></div>
         <div class="field"><label>Stück (leer = alle)</label><input id="v-shares" inputmode="decimal" value="${p.action === "teilverkauf" ? deIn(p.shares / 2, 3) : ""}"></div>
       </div>
       <div class="btn-row"><button class="btn ${sell ? "danger" : "ghost"}" id="v-go">Verkauf eintragen</button></div>
@@ -626,7 +642,8 @@ function openPosition(p) {
   $("#v-go").addEventListener("click", async () => {
     try {
       const sh = $("#v-shares").value.trim();
-      const r = await api("/api/sell", { body: { profil: S.profile, ticker: p.ticker, price: parseDe($("#v-price").value), shares: sh ? parseDe(sh) : null } });
+      const r = await api("/api/sell", { body: { profil: S.profile, ticker: p.ticker, price: parseDe($("#v-price").value), shares: sh ? parseDe(sh) : null,
+        price_currency: p.currency !== "EUR" ? "EUR" : p.currency } });
       closeSheet(); toast(`Verkauft: netto ${eur(r.net)}`); S.positions = null; await refreshOverview(); renderDepot();
     } catch (e) { toast(e.message); }
   });

@@ -189,7 +189,11 @@ def backfill(conn: sqlite3.Connection, tickers: list[str], years: int = 20, log=
 def fx_series(conn: sqlite3.Connection) -> pd.Series:
     """EUR/USD-Kurs (USD je EUR). Leer, wenn nicht geladen."""
     df = load_prices(conn, FX_TICKER)
-    return df["Close"] if not df.empty else pd.Series(dtype=float)
+    if df.empty:
+        return pd.Series(dtype=float)
+    # Schutz gegen kaputte Zeilen (falsch zugeordnete Downloads, Ausreißer): EUR/USD lag seit 1999 zwischen 0,82 und 1,60
+    c = df["Close"]
+    return c[(c > 0.7) & (c < 1.8)]
 
 
 def fx_rate(conn: sqlite3.Connection, currency: str, on: pd.Timestamp | None = None) -> float:
@@ -198,7 +202,7 @@ def fx_rate(conn: sqlite3.Connection, currency: str, on: pd.Timestamp | None = N
         return 1.0
     fx = fx_series(conn)
     if fx.empty:
-        return 1.0 / 1.10  # grobe Annahme, wenn kein Kurs geladen
+        raise RuntimeError("Euro-Dollar-Kurs (EURUSD=X) fehlt in der Datenbank. Bitte 'find-stocks daten update' ausführen.")
     if on is not None:
         fx = fx[fx.index <= on]
         if fx.empty:

@@ -102,3 +102,27 @@ def test_extras_watchlist_risk_calendar(home):
     assert cal and cal[0]["group"] == "watch"
     extras.watch_remove(conn, "W", "AAA")
     assert extras.watch_payload(conn, "W", None) == []
+
+
+def test_buy_in_euro_for_us_stock(home):
+    import pandas as pd
+    from find_stocks import data
+    conn = db.connect()
+    portfolio.create_profile(conn, "E", 1000, "tr", "bestpreis")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('UUU','U','us','USD')")
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=3)
+    data.store_prices(conn, data.FX_TICKER, pd.DataFrame({"Open": 1.25, "High": 1.25, "Low": 1.25, "Close": 1.25,
+                                                          "Volume": 0}, index=idx))
+    conn.commit()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        _post(port, "/api/buy", {"profil": "E", "ticker": "UUU", "shares": 2, "price": 200, "stop": 180,
+                                 "price_currency": "EUR"})
+        p = portfolio.open_positions(conn, "E")[0]
+        assert abs(p["entry_price"] - 250) < 1e-6 and abs(p["stop"] - 225) < 1e-6   # 200 € × 1,25 $/€
+        assert portfolio.get_profile(conn, "E")["cash"] < 1000 - 399
+    finally:
+        httpd.shutdown()
+        conn.close()

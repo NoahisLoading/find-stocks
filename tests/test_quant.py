@@ -208,3 +208,15 @@ def test_adjustment_change_detected(home):
     new["Volume"] = 1.0
     assert data._adjustment_changed(conn, "SPL", new)
     assert not data._adjustment_changed(conn, "SPL", old.iloc[-3:])
+
+
+def test_fx_rate_ignores_broken_rows(home):
+    import pandas as pd
+    from find_stocks import data, db
+    conn = db.connect()
+    idx = pd.bdate_range("2026-11-02", periods=5)
+    close = [1.08, 1.09, 1.10, 0.0108, 1.10]
+    data.store_prices(conn, data.FX_TICKER, pd.DataFrame({"Open": close, "High": close, "Low": close, "Close": close,
+                                                          "Volume": 0}, index=idx))
+    assert abs(data.fx_rate(conn, "USD") - 1 / 1.10) < 1e-9
+    assert abs(data.fx_rate(conn, "USD", idx[3]) - 1 / 1.10) < 1e-9

@@ -67,6 +67,7 @@ class Candidate:
     entry_max: float | None = None     # darüber (Short: darunter) nicht hinterherkaufen
     entry_note: str = ""
     tech: dict = field(default_factory=dict)
+    fx: float = 1.0                    # EUR je Einheit Handelswährung (Euro-Dollar vom selben Tag)
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
@@ -338,6 +339,8 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
                   f"und den nächsten Scan abwarten. Stop bleibt bei {de(lv.stop)}.")
     if sec["market"] == "us":
         entry_note += " US-Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
+        entry_note += (f" In Euro beim Broker (Euro-Dollar {1 / fx:.4f}".replace(".", ",") +
+                       f"): Limit {de(entry_limit * fx)} €, nicht über {de(entry_max * fx)} €, Stop {de(lv.stop * fx)} €.")
     sz = size_position(equity, prof["cash"], entry_limit * fx, lv.stop * fx, prof["risk"], cls, fm,
                        gap_buffer_pct=gap / 2, risk_mult=mult, max_risk_pct=kcap)
     days = hzc["max_days"]
@@ -405,7 +408,7 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     return Candidate(
         ticker=sec["ticker"], name=sec.get("name") or sec["ticker"], market=sec["market"], currency=sec["currency"],
         side=sig.side, setup=sig.setup, setup_text=SETUPS[sig.setup][2], horizon=hz, instrument=instrument,
-        price=price, price_eur=price * fx, stop=lv.stop, tp1=lv.tp1, tp2=lv.tp2, k=k, k_samples=k_n,
+        price=price, price_eur=price * fx, fx=fx, stop=lv.stop, tp1=lv.tp1, tp2=lv.tp2, k=k, k_samples=k_n,
         atr_pct=float(last["atr_pct"]), risk_class=cls, shares=sz.shares, position_eur=sz.position_value,
         risk_eur=sz.risk_eur, sizing_ok=sz.ok, sizing_note=sz.reason, costs_eur=costs["total"],
         costs_pct=costs["pct"], gross_pct=round(gross_pct, 2), net_pct=round(net_pct, 2), crv_net=round(crv, 2),

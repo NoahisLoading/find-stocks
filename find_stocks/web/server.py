@@ -158,6 +158,11 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
         main = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
         trail = next((a for a in c.actions if a.action == "stop_nachziehen"), None)
         sec = universe.ensure_security(conn, p["ticker"])
+        fx = data.fx_rate(conn, p["currency"])
+        warnings = list(c.warnings)
+        if p["currency"] != "EUR" and p.get("fx_entry") and abs(fx / p["fx_entry"] - 1) > 0.02 and p["stop"]:
+            warnings.append(f"Der Dollar hat sich seit dem Kauf um {abs(fx / p['fx_entry'] - 1) * 100:.1f} % bewegt: "
+                            f"Stop beim Broker auf {p['stop'] * fx:.2f} € anpassen".replace(".", ","))
         out.append(clean({
             "id": p["id"], "ticker": p["ticker"], "name": sec.get("name"), "side": p["side"], "shares": p["shares"],
             "entry": p["entry_price"], "entry_date": p["entry_date"], "price": c.price, "price_eur": c.price_eur,
@@ -166,7 +171,8 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "currency": p["currency"], "setup": p["setup"],
             "action": main.action if main else ("stop" if trail else "halten"),
             "reason": main.reason if main else (trail.reason if trail else "alles im Plan"),
-            "new_stop": trail.new_stop if trail else None, "warnings": c.warnings, "preview": c.preview,
+            "new_stop": trail.new_stop if trail else None, "warnings": warnings, "preview": c.preview,
+            "fx": fx, "fx_entry": p.get("fx_entry"),
             "value_eur": p["shares"] * (c.price_eur if c.price_eur == c.price_eur else p["entry_price"]),
         }))
     return out
@@ -278,7 +284,9 @@ def daily_job(news: bool = False) -> None:
                     add_alert(conn, "verkauf", f"{p['ticker']}: {p['action']}", p["reason"], "sell", name, p["ticker"])
                 elif p["action"] == "stop":
                     add_alert(conn, "stop", f"{p['ticker']}: Stop auf {str(round(p['new_stop'], 2)).replace('.', ',')} nachziehen",
-                              "Beim Broker anpassen (Trailing-Stop).", "warn", name, p["ticker"])
+                              "Beim Broker anpassen (Trailing-Stop)" + (
+                                  f": {p['new_stop'] * p['fx']:.2f} € bei deinem Broker".replace(".", ",")
+                                  if p["currency"] != "EUR" else "."), "warn", name, p["ticker"])
                 for w in p["warnings"]:
                     add_alert(conn, "warnung", f"{p['ticker']}: Hinweis", w, "warn", name, p["ticker"])
             STATE.set_job(step=f"Scan ({name})")
@@ -449,6 +457,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/buy":
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])
+                if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
+                    b["price"], b["stop"] = float(b["price"]) / fx, float(b["stop"]) / fx   # Broker-Kurs in Euro
+                if not 0.3 < fx < 3:
+                    raise ValueError(f"Wechselkurs {sec['currency']}→EUR unplausibel ({fx:.4f}). Bitte 'find-stocks daten update' laufen lassen.")
                 pos = portfolio.buy(conn, b["profil"], b["ticker"], float(b["shares"]), float(b["price"]),
                                     side=b.get("side", "long"),
                                     instrument="knockout" if b.get("side") == "short" else "aktie",
@@ -458,8 +470,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(pos)
             if u.path == "/api/sell":
                 sec = universe.ensure_security(conn, b["ticker"])
-                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]),
-                                     data.fx_rate(conn, sec["currency"]), b.get("shares"), reason=b.get("reason", "App"))
+                fx = data.fx_rate(conn, sec["currency"])
+                if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
+                    b["price"] = float(b["price"]) / fx
+                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"))
                 return self._json(res)
             if u.path == "/api/stop":
                 portfolio.update_stop(conn, int(b["id"]), float(b["stop"]))
