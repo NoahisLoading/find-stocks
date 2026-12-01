@@ -1,39 +1,78 @@
-# Horizonte: Haltedauer, ATR-Periode, Stop-Multiplikator, Ziele (in R = Vielfachen des Risikos)
+# Horizonte (Exit-Defaults aus der Recherche; Stops/Trailing = Risikowerkzeug, kein Renditewerkzeug)
+#   k_default     initialer Stop = Einstieg − k × ATR
+#   tp1_r/tp2_r   Ziele in R (null = kein festes Ziel, Gewinner laufen lassen)
+#   trailing      Chandelier: max(Stop, Hoch(trail_lookback) − k × ATR) (Short gespiegelt)
+#   trail_from_r  Trailing erst ab +x R Buchgewinn aktiv (0 = sofort)
+#   breakeven_r   Stop auf Einstand ab +x R (null = nie; enge Stops kosten Rendite, Kaminski/Lo)
+#   stall_days    Zeitstop: nach so vielen Tagen ohne +1 R raus
+#   underwater_days  Zeitstop: nach so vielen Tagen Schluss unter Einstieg -> raus
 horizons:
   kurz:
-    label: "Kurz (3–10 Handelstage)"
-    max_days: 10
-    atr_period: 10
+    label: "Kurz (1–3 Wochen)"
+    max_days: 15
+    atr_period: 14
     k_default: 2.0
-    tp1_r: 1.5
-    tp2_r: 2.5
-    trailing: false
+    tp1_r: null
+    tp2_r: 2.0          # optionales Ziel +2 R (Heuristik), als Alarm, nicht als zweite Order
+    trailing: true
+    trail_lookback: 10
+    trail_from_r: 1.0
+    breakeven_r: null
+    stall_days: 10
+    underwater_days: null
     trend_exit: false
   swing:
-    label: "Swing (2–6 Wochen)"
-    max_days: 30
+    label: "Swing (2–8 Wochen)"
+    max_days: 40
     atr_period: 14
     k_default: 2.5
-    tp1_r: 2.0
-    tp2_r: 3.5
-    trailing: true
-    trend_exit: true     # Schluss unter MA50 und unter Einstieg -> raus
-  mittel:
-    label: "Mittel (2–6 Monate)"
-    max_days: 126
-    atr_period: 22
-    k_default: 4.0       # weiter Notfall-Stop; Momentum verdient sein Geld über Monate
-    tp1_r: null          # keine festen Ziele: Gewinner laufen lassen
+    tp1_r: null
     tp2_r: null
-    trailing: false      # enge Trailing-Stops kosten bei Momentum Rendite (Kaminski/Lo)
+    trailing: true
+    trail_lookback: 22
+    trail_from_r: 0.0
+    breakeven_r: 2.0
+    stall_days: 25
+    underwater_days: null
     trend_exit: false
-    rank_exit: 0.80      # halten, solange Momentum-Rang >= 80 % (Short: <= 20 %), Halteband
-    rank_check_days: 21  # Rang alle 21 Handelstage prüfen (monatlich)
+  mittel:
+    label: "Mittel (2–12 Monate, Halteband)"
+    max_days: 252
+    atr_period: 22
+    k_default: 4.0       # weiter Notfall-Stop; im Backtest auf echten Daten besser als Chandelier 3×ATR
+    tp1_r: null
+    tp2_r: null
+    trailing: false      # Variante "chandelier" (backtest --mittel-variante chandelier): true, k 3, underwater 40
+    trail_lookback: 22
+    trail_from_r: 0.0
+    breakeven_r: null
+    stall_days: null
+    underwater_days: null
+    trend_exit: false
+    rank_exit: 0.80      # Halteband: halten, solange Composite-Rang >= 80 % (Short: <= 20 %)
+    rank_check_days: 21  # monatlich prüfen
 
-# Grenzen für den pro Aktie kalibrierten ATR-Multiplikator
+# Pro Aktie kalibrierter ATR-Multiplikator (MAE-Methode)
+#   d_i = größter Rücksetzer vom laufenden Hoch (in ATR) in historischen Gewinner-Setups der Aktie
+#   k_aktie = 85. Perzentil von d_i;  k = w·k_aktie + (1−w)·k_default,  w = n / (n + k_shrink_n)
+k_percentile: 85
 k_min: 2.0
-k_max: 6.0
-k_shrink_n: 100      # Gewicht der Aktien-Schätzung = n / (n + k_shrink_n)
+k_max: 5.0
+k_shrink_n: 40
+
+# Composite-Score (2–6 Monate): Gewichte, Expertenschätzung aus der Recherche
+composite_weights:
+  momentum: 0.35     # Residual-Momentum 12-1 (Markt + Sektor herausgerechnet)
+  high52: 0.15       # Nähe zum 52-Wochen-Hoch
+  quality: 0.25      # ROA + Bruttomarge (nur Live-Scan, nicht im Backtest)
+  lowvol: 0.15       # niedrige Volatilität
+  value: 0.10        # 1/KBV + 1/KGV (nur Live-Scan)
+  sector: 0.10       # Sektor-Trend (Branchenmomentum, schwache Evidenz -> kleines Gewicht)
+entry_rank: 0.90     # Einstieg im obersten Dezil
+
+# Days-to-Cover-Short (nur US, Short-Daten von Yahoo): Squeeze-Gefahr über dtc_max
+dtc_min: 5
+dtc_max: 15
 
 # Universum-Filter
 min_price: 2.0
@@ -52,11 +91,27 @@ max_position_pct: 35.0         # maximale Positionsgröße in % des Kapitals
 max_fee_pct_of_position: 1.0   # Trade verwerfen, wenn Gebühren (hin+zurück) mehr kosten
 max_risk_pct_small_account: 3.0  # kleines Konto: Position bis zur Mindestgröße anheben, wenn Risiko <= 3 %
 max_open_positions: 8
+# Gesamtrisiko aller offenen Positionen (Summe Abstand Einstieg–Stop) in % des Depots,
+# abhängig vom Risiko je Trade: <=0,5 % -> 4 %, <=1 % -> 6 %, darüber 8 %
+max_open_risk_pct: {conservative: 4.0, balanced: 6.0, offensive: 8.0}
+drawdown_cut: {threshold_pct: 10.0, factor: 0.8}   # Turtle-Regel: nach 10 % Drawdown 20 % kleiner
+vol_spike: {ratio: 1.5, factor: 0.5}                # ATR14/ATR100 > 1,5 -> halbe Position
+kelly_fraction: 0.25                                # Risiko je Trade höchstens ¼-Kelly (aus Backtest)
+fee_vs_risk_warn_pct: 10.0                          # Warnung, wenn Gebühren > 10 % des Risikos
+
+# Klumpenlimits, dynamisch nach Marktlage (siehe limits.py)
+limits:
+  sector_base: 2                 # Positionen je Sektor im Normalfall
+  sector_strong_bonus: 1         # +1, wenn Sektor stark (Top-Drittel, über MA200) und Markt ruhig
+  sector_weak_malus: 1           # −1, wenn Sektor schwach oder Markt nervös (min. 1)
+  market_max_share: {bull_calm: 0.75, bull_nervous: 0.6, bear: 0.4}   # Anteil Long-Positionen je Land
+  positions_factor: {bull_calm: 1.0, bull_nervous: 0.75, bear: 0.6}  # max. offene Positionen
+  open_risk_factor: {bull_calm: 1.0, bull_nervous: 0.75, bear: 0.6}
+  max_corr: {calm: 0.80, nervous: 0.70}   # Korrelation (60 Tage) zu bestehender Position
 # Sehr kleine Konten (unter 1.000 €): eine Position darf das ganze Kapital nutzen,
 # Gebühren dürfen bis 2 % der Position ausmachen (sonst wäre gar kein Trade möglich)
 small_account_below: 1000
 small_account_max_fee_pct: 2.0
-max_per_sector: 2
 
 # Risikoklassen nach ATR in % des Kurses (Tageschwankung)
 risk_classes:
@@ -70,3 +125,17 @@ tax:
   rate: 0.25
   soli: 0.055
   sparer_pauschbetrag: 1000.0
+
+# Zinsen und Kreditmarkt (macro.py)
+macro:
+  ecb_rate_pa: 2.0        # EZB-Einlagensatz in % (bei Zinsentscheid anpassen)
+  usd_rate_pa: 4.0        # Rückfall, falls ^IRX fehlt
+  cash_interest_pa: 2.0   # Zinsen aufs Verrechnungskonto beim Broker (Mindestrendite eines Trades)
+  vix_high: 25            # VIX darüber = nervös
+  min_breadth: 0.40       # weniger als 40 % der Aktien über MA200 im Bullenmarkt = schmale Rally, nervös
+  rate_sensitive_beta: -1.0   # Sektor-Zinsbeta darunter = zinsempfindlich (−1 % je +1 PP Zins)
+
+# Übernahme-Muster: Kurs klebt am Angebotspreis -> kein Momentum mehr, ausschließen
+takeover:
+  jump_pct: 15            # Kurssprung über 15 % an einem Tag in den letzten 120 Tagen
+  calm_ratio: 0.35        # danach 20-Tage-Volatilität < 35 % der Jahres-Volatilität

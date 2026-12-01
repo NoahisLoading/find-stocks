@@ -1,0 +1,147 @@
+"""Tests der Forschungsformeln: Residual-Momentum, sektorneutrale z-Werte, DSR, Kelly, Limits, Makro."""
+import math
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from find_stocks import backtest, config, data, factors, limits, macro, scanner, sectors, portfolio
+from find_stocks.factors import MarketState
+from find_stocks.indicators import features
+from find_stocks.signals import takeover_pattern
+from tests.conftest import make_prices
+
+
+def test_sector_normalize():
+    assert sectors.normalize("Information Technology") == "Technologie"
+    assert sectors.normalize("Pharma & Healthcare") == "Gesundheit"
+    assert sectors.normalize("Real Estate") == "Immobilien"
+    assert sectors.normalize("Automotive") == "Zyklischer Konsum"
+    assert sectors.normalize("Consumer Defensive") == "Basiskonsum"
+    assert sectors.normalize("Banks") == "Finanzen"
+    assert sectors.normalize("") == "" and sectors.normalize(None) == ""
+
+
+def test_residual_momentum_finds_idiosyncratic_drift():
+    rng = np.random.default_rng(1)
+    idx = pd.date_range("2018-01-31", periods=48, freq="ME")
+    mkt = pd.Series(rng.normal(0.01, 0.04, 48), index=idx)
+    noise = rng.normal(0, 0.02, 48)
+    alpha_stock = pd.Series(1.2 * mkt.to_numpy() + noise, index=idx)
+    alpha_stock.iloc[-12:] += 0.03   # firmenspezifische Stärke im letzten Jahr
+    beta_stock = pd.Series(1.2 * mkt.to_numpy() + rng.normal(0, 0.02, 48), index=idx)
+    f = pd.DataFrame({"mkt": mkt})
+    ra = factors.residual_momentum(alpha_stock, f).iloc[-1]
+    rb = factors.residual_momentum(beta_stock, f).iloc[-1]
+    assert ra > rb and ra > 1
+
+
+def test_zscore_is_sector_neutral():
+    X = pd.DataFrame([[1, 2, 3, 4, 5, 10, 20, 30, 40, 50]], columns=[f"T{i}" for i in range(10)], dtype=float)
+    groups = {f"T{i}": ("A" if i < 5 else "B") for i in range(10)}
+    z = factors.zscore(X, groups, {t: "us" for t in X.columns})
+    # beide Sektoren haben dieselbe Rangfolge -> gleiche z-Werte, obwohl Niveaus verschieden
+    assert np.allclose(z.iloc[0, :5].to_numpy(), z.iloc[0, 5:].to_numpy())
+
+
+def test_deflated_sharpe_penalises_many_trials():
+    one = backtest.deflated_sharpe(0.15, 400, 0.0, 3.0, [0.15])
+    many = backtest.deflated_sharpe(0.15, 400, 0.0, 3.0, [0.15, 0.0, -0.1, 0.12, 0.05, 0.2, -0.05, 0.1])
+    assert one > 0.99 and many < one
+
+
+def test_kelly_cap():
+    st = {"trades": 200, "win_rate": 45.0, "avg_win_pct": 6.0, "avg_loss_pct": 3.0}
+    # Kelly = 0,45 − 0,55/2 = 0,175 -> ¼-Kelly = 4,375 %
+    assert scanner.kelly_cap_pct(st) == pytest.approx(4.38, abs=0.01)
+    assert scanner.kelly_cap_pct({**st, "win_rate": 20.0}) is None
+
+
+def test_market_state_and_breadth():
+    up = make_prices(600, drift=0.001, vol=0.006, seed=5)
+    st = factors.market_state(up)
+    assert st.bull and not st.rebound
+    st.add_breadth(0.3, 0.4)
+    assert st.nervous and "schmal" in st.text
+
+
+def test_dynamic_limits_tighten_in_bear(home):
+    prof = {"capital": 10_000, "risk": "1"}
+    calm = MarketState(True, False, False, 0.12, "")
+    bear = MarketState(False, True, False, 0.35, "")
+    tbl = pd.DataFrame([{"market": "us", "sector": "Technologie", "mom_12_1": 0.3, "mom_3m": 0.1, "above_ma200": True,
+                         "members": 20, "rank": 0.9},
+                        {"market": "us", "sector": "Versorger", "mom_12_1": -0.1, "mom_3m": -0.05,
+                         "above_ma200": False, "members": 10, "rank": 0.1}]).set_index(["market", "sector"])
+    c1 = limits.context(prof, 10_000, {"us": calm}, None, tbl)
+    c2 = limits.context(prof, 10_000, {"us": bear}, None, tbl)
+    assert c1.max_positions > c2.max_positions
+    assert c1.open_risk_cap_eur > c2.open_risk_cap_eur
+    assert c1.sector_limits["Technologie"] == 3 and c1.sector_limits["Versorger"] == 1
+    assert c2.sector_limits["Technologie"] == 1
+    assert c1.max_corr > c2.max_corr
+
+
+def test_rate_sensitive_sector_limited(home):
+    prof = {"capital": 10_000, "risk": "1"}
+    calm = MarketState(True, False, False, 0.12, "")
+    tbl = pd.DataFrame([{"market": "us", "sector": "Immobilien", "mom_12_1": 0.1, "mom_3m": 0.0, "above_ma200": True,
+                         "members": 10, "rank": 0.5}]).set_index(["market", "sector"])
+    ms = macro.MacroState(True, rates_rising=True)
+    c = limits.context(prof, 10_000, {"us": calm}, ms, tbl, {"us|Immobilien": -3.0})
+    assert c.sector_limits["Immobilien"] == 1
+
+
+def test_limits_apply_sector_and_correlation(home):
+    class C:
+        def __init__(self, tk, sector, risk=50):
+            self.ticker, self.sector, self.side, self.market = tk, sector, "long", "us"
+            self.sizing_ok, self.sizing_note, self.risk_eur = True, "", risk
+    ctx = limits.LimitContext("bull_calm", {"us": "bull_calm"}, 5, 1000, 10, {"Tech": 1}, {"us": 1.0}, 0.8)
+    rng = np.random.default_rng(0)
+    base = pd.Series(rng.normal(0, 0.01, 80))
+    rets = {"A": base, "B": base * 1.01 + rng.normal(0, 0.0005, 80), "C": pd.Series(rng.normal(0, 0.01, 80))}
+    cands = [C("A", "Tech"), C("D", "Tech"), C("B", "Energie"), C("C", "Energie")]
+    limits.apply(cands, [], ctx, rets, {}, {}, 0.0)
+    assert cands[0].sizing_ok
+    assert not cands[1].sizing_ok and "Sektorlimit" in cands[1].sizing_note
+    assert not cands[2].sizing_ok and "korreliert" in cands[2].sizing_note
+    assert cands[3].sizing_ok
+
+
+def test_takeover_pattern(home):
+    df = make_prices(400, drift=0.0, vol=0.02, seed=4)
+    assert takeover_pattern(df) is None
+    df2 = df.copy()
+    jump_at = len(df2) - 60
+    df2.iloc[jump_at:, df2.columns.get_loc("Close")] = df2["Close"].iloc[jump_at - 1] * 1.3 * (
+        1 + np.random.default_rng(1).normal(0, 0.001, 60))
+    assert takeover_pattern(df2) is not None
+
+
+def test_macro_state_from_series():
+    idx = pd.bdate_range("2023-01-01", periods=400)
+    tnx = pd.Series(np.linspace(3.0, 5.0, 400), index=idx)
+    irx = pd.Series(5.2, index=idx)
+    hy = pd.Series(np.linspace(80, 60, 400), index=idx)
+    ig = pd.Series(95.0, index=idx)
+    st = macro.state_from_series(tnx, irx, hy, ig, pd.Series(30.0, index=idx))
+    assert st.rates_rising and st.curve_inverted and st.credit_stress and st.vix_high and st.caution
+
+
+def test_knockout_cost_uses_rates(home):
+    from find_stocks import fees
+    hi = fees.knockout_cost_pct(365, ref_rate_pa=4.0)
+    lo = fees.knockout_cost_pct(365, ref_rate_pa=None)
+    assert hi < lo
+
+
+def test_scan_has_factors_and_limits(conn):
+    from tests.test_integration import seed_universe
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    cands, info = scanner.scan(conn, "P", markets=["de"], show_all=True)
+    assert "limits" in info and info["limits"].max_positions >= 1
+    assert cands, "synthetischer Aufwärtsmarkt sollte Long-Kandidaten liefern"
+    assert all(c.comp_rank is not None for c in cands)
+    assert any(c.factors for c in cands)

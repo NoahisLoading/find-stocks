@@ -70,14 +70,22 @@ def spread_pct(avg_turnover_eur: float | None, market: str) -> float:
     return float(spread)
 
 
-def knockout_cost_pct(days: int) -> float:
-    """Geschätzte Zusatzkosten eines Turbo Puts in % des Basiswert-Exposures für `days` Kalendertage."""
+def knockout_cost_pct(days: int, ref_rate_pa: float | None = None) -> float:
+    """Geschätzte Zusatzkosten eines Turbo Puts in % des Basiswert-Exposures für `days` Kalendertage.
+
+    Finanzierung Turbo Put ≈ Emittenten-Marge − Referenzzins (bei hohen Zinsen günstiger), mit
+    Untergrenze `financing_floor_pa` (Emittenten geben Zinsen selten voll weiter, dazu Leihekosten).
+    """
     ko = config.brokers()["knockout"]
-    return ko["financing_margin_pa"] * days / 365 + ko["spread_pct"]
+    fin = ko["financing_margin_pa"]
+    if ref_rate_pa is not None:
+        fin = max(fin - ref_rate_pa, ko.get("financing_floor_pa", 0.5))
+    return fin * days / 365 + ko["spread_pct"]
 
 
 def trade_costs(fm: FeeModel, position_value: float, turnover_eur: float | None, market: str,
-                instrument: str = "aktie", days: int = 0, monthly_trades: int = 4) -> dict:
+                instrument: str = "aktie", days: int = 0, monthly_trades: int = 4,
+                ref_rate_pa: float | None = None) -> dict:
     """Alle Kosten eines geplanten Trades (hin und zurück) in EUR."""
     fees = fm.round_trip(position_value)
     if fm.monthly_fee:
@@ -85,7 +93,7 @@ def trade_costs(fm: FeeModel, position_value: float, turnover_eur: float | None,
     spread = position_value * spread_pct(turnover_eur, market) / 100
     extra = 0.0
     if instrument == "knockout":
-        extra = position_value * knockout_cost_pct(days) / 100
+        extra = position_value * knockout_cost_pct(days, ref_rate_pa) / 100
     total = fees + spread + extra
     return {"fees": round(fees, 2), "spread": round(spread, 2), "ko_costs": round(extra, 2),
             "total": round(total, 2), "pct": round(total / position_value * 100, 3) if position_value else None}

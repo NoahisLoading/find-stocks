@@ -7,6 +7,8 @@ Methodik (gegen Selbsttäuschung):
 - Kosten: Ordergebühren des Profils + geschätzter Spread (+ Knock-out-Kosten für Short)
 - Kennzahlen getrennt für die letzten 30 % des Zeitraums (Out-of-Sample-Kontrolle)
 - t-Statistik der Netto-Rendite: erst ab t > 3 gilt ein Setup als belastbar (Harvey/Liu/Zhu)
+- Deflated Sharpe Ratio, Mindest-Tradezahl, Alpha gegen den Index, doppelte Kosten, Jahres-Stabilität
+- Veröffentlichte Effekte verlieren nach Publikation ~58 % (McLean/Pontiff): Erwartung halbieren
 
 Grenzen: Die Indexlisten enthalten nur heutige Mitglieder (Überlebens-Verzerrung), daher
 sehen Long-Ergebnisse eher zu gut aus.
@@ -21,10 +23,12 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from . import config, fees
-from .exits import atr_col, chandelier
+from statistics import NormalDist
+
+from . import config, factors, fees, macro
+from .exits import atr_col, trail_level
 from .indicators import features
-from .signals import detect_row, momentum_score, regime
+from .signals import detect_row
 
 
 @dataclass
@@ -38,11 +42,16 @@ class TradeResult:
     gross_pct: float
     net_pct: float
     reason: str
+    cost_pct: float = 0.0
+    bench_pct: float = 0.0     # Indexrendite im selben Zeitraum (in Trade-Richtung)
 
 
 def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, horizon: str,
              k: float | None = None, rank: np.ndarray | None = None) -> tuple[int, float, str, bool] | None:
-    """Simuliert einen Trade ab Signal-Tag. Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?)."""
+    """Simuliert einen Trade ab Signal-Tag mit denselben Regeln wie exits.check_position.
+
+    Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?) zurück.
+    """
     hz = config.horizon(horizon)
     k = k or float(hz["k_default"])
     n = len(df)
@@ -61,38 +70,47 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
     stop = entry - sign * r
     tp1 = entry + sign * hz["tp1_r"] * r if hz.get("tp1_r") else None
     tp2 = entry + sign * hz["tp2_r"] * r if hz.get("tp2_r") else None
+    be = hz.get("breakeven_r")
+    trail_from = float(hz.get("trail_from_r") or 0)
+    lb = int(hz.get("trail_lookback", 22))
+    stall, under = hz.get("stall_days"), hz.get("underwater_days")
+    band = hz.get("rank_exit")
+    check_days = hz.get("rank_check_days", 21)
     extreme = entry
     part_ret = None  # Rendite der ersten Hälfte, wenn TP1 erreicht
-    for j in range(i, min(n, i + hz["max_days"] + 1)):
+    last_j = min(n - 1, i + hz["max_days"])
+    for j in range(i, last_j + 1):
+        held = j - i
         # Stop (Lücke: Ausführung zum Eröffnungskurs)
         if (side == "long" and l[j] <= stop) or (side == "short" and h[j] >= stop):
             fill = min(stop, o[j]) if side == "long" else max(stop, o[j])
-            return _finish(j - i, sign * (fill / entry - 1), part_ret, "Stop")
+            return _finish(held, sign * (fill / entry - 1), part_ret, "Stop")
         if tp2 is not None and ((side == "long" and h[j] >= tp2) or (side == "short" and l[j] <= tp2)):
             fill = max(tp2, o[j]) if side == "long" else min(tp2, o[j])
-            return _finish(j - i, sign * (fill / entry - 1), part_ret, "Ziel 2")
+            return _finish(held, sign * (fill / entry - 1), part_ret, "Ziel")
         if tp1 is not None and part_ret is None and ((side == "long" and h[j] >= tp1) or (side == "short" and l[j] <= tp1)):
             fill = max(tp1, o[j]) if side == "long" else min(tp1, o[j])
             part_ret = sign * (fill / entry - 1)
-        # Trailing, Break-even
         extreme = max(extreme, h[j]) if side == "long" else min(extreme, l[j])
-        if sign * (extreme - entry) >= r:
+        gain_r = sign * (extreme - entry) / r
+        if be is not None and gain_r >= be:
             stop = max(stop, entry) if side == "long" else min(stop, entry)
-        if hz.get("trailing") and np.isfinite(atr[j]):
-            ch = chandelier(extreme, atr[j], k, side)
+        if hz.get("trailing") and np.isfinite(atr[j]) and gain_r >= trail_from:
+            lo_j = max(i, j - lb + 1)
+            ch = trail_level(h[lo_j:j + 1], l[lo_j:j + 1], atr[j], k, side)
             stop = max(stop, ch) if side == "long" else min(stop, ch)
-        # Trendbruch
         if hz.get("trend_exit") and np.isfinite(ma50[j]):
             if (side == "long" and c[j] < ma50[j] and c[j] < entry) or (side == "short" and c[j] > ma50[j] and c[j] > entry):
-                return _finish(j - i, sign * (c[j] / entry - 1), part_ret, "Trendbruch")
-        # Halteband: Momentum-Rang monatlich prüfen
-        band = hz.get("rank_exit")
-        if band and rank is not None and (j - i) > 0 and (j - i) % hz.get("rank_check_days", 21) == 0:
+                return _finish(held, sign * (c[j] / entry - 1), part_ret, "Trendbruch")
+        if stall and held >= stall and gain_r < 1:
+            return _finish(held, sign * (c[j] / entry - 1), part_ret, "Zeitstop ohne Fortschritt")
+        if under and held >= under and sign * (c[j] - entry) < 0:
+            return _finish(held, sign * (c[j] / entry - 1), part_ret, "Zeitstop unter Einstieg")
+        if band and rank is not None and held > 0 and held % check_days == 0:
             rv = rank[j]
             if np.isfinite(rv) and ((side == "long" and rv < band) or (side == "short" and rv > 1 - band)):
-                return _finish(j - i, sign * (c[j] / entry - 1), part_ret, "Halteband verlassen")
-    j = min(n - 1, i + hz["max_days"])
-    return _finish(j - i, sign * (c[j] / entry - 1), part_ret, "Zeitstop")
+                return _finish(held, sign * (c[j] / entry - 1), part_ret, "Halteband verlassen")
+    return _finish(last_j - i, sign * (c[last_j] / entry - 1), part_ret, "Zeitstop")
 
 
 def _finish(days: int, ret: float, part_ret: float | None, reason: str) -> tuple[int, float, str, bool]:
@@ -102,103 +120,194 @@ def _finish(days: int, ret: float, part_ret: float | None, reason: str) -> tuple
 
 
 def cost_pct(fm: fees.FeeModel, position_eur: float, turnover: float | None, market: str, side: str,
-             days: int, partial: bool) -> float:
+             days: int, partial: bool, ref_rate_pa: float | None = None) -> float:
     fee = fm.round_trip(position_eur)
     if partial:
         fee += fm.order_fee(position_eur / 2) + fm.order_fee(position_eur / 2) - fm.order_fee(position_eur)
     pct = fee / position_eur * 100 + fees.spread_pct(turnover, market)
     if side == "short":
-        pct += fees.knockout_cost_pct(int(days * 1.45))
+        pct += fees.knockout_cost_pct(int(days * 1.45), ref_rate_pa)
     return pct
 
 
 def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict[str, pd.DataFrame],
         fm: fees.FeeModel, position_eur: float = 1000.0, horizons: list[str] | None = None,
-        start: str | None = None, progress=None) -> list[TradeResult]:
-    """data: Ticker -> OHLCV; markets: Ticker -> 'us'/'de'; benchmarks: Markt -> OHLCV des Index."""
+        start: str | None = None, progress=None, sectors: dict[str, str] | None = None,
+        macro_series: dict[str, pd.Series] | None = None, macro_filter: bool = False,
+        k_override: float | None = None) -> list[TradeResult]:
+    """data: Ticker -> OHLCV; markets: Ticker -> 'us'/'de'; benchmarks: Markt -> OHLCV des Index.
+
+    Ränge kommen aus factors.build (Residual-Momentum, 52W-Hoch, Low-Vol, Sektor-Trend; ohne
+    Fundamentaldaten, weil diese nicht zeitpunktgenau vorliegen).
+    macro_filter: keine neuen Longs bei Kreditstress (A/B-Test des Zinsfilters).
+    """
     horizons = horizons or list(config.settings()["horizons"])
     feats = {tk: features(df) for tk, df in data.items() if len(df) > 260}
-    # Querschnitts-Momentum-Rang pro Markt und Tag
-    ranks: dict[str, pd.DataFrame] = {}
-    for mkt in set(markets.values()):
-        cols = {tk: momentum_score(f) for tk, f in feats.items() if markets.get(tk) == mkt}
-        if cols:
-            ranks[mkt] = pd.DataFrame(cols).rank(axis=1, pct=True)
-    regimes: dict[str, pd.Series] = {}
+    panel = factors.build(feats, markets, sectors or {}, benchmarks)
+    comp = panel.comp_rank
+    mom = panel.mom_rank
     s = config.settings()
+    regimes: dict[str, pd.Series] = {}
+    rebounds: dict[str, pd.Series] = {}
+    bench_close: dict[str, pd.Series] = {}
     for mkt, bdf in benchmarks.items():
         if bdf is not None and not bdf.empty:
             regimes[mkt] = bdf["Close"] > bdf["Close"].rolling(s["regime_ma"]).mean()
+            rebounds[mkt] = factors.rebound_series(bdf)
+            bench_close[mkt] = bdf["Close"]
+    stress = None
+    ms = macro_series or {}
+    if macro_filter and len(ms.get("hy", [])) and len(ms.get("ig", [])):
+        stress = macro.credit_stress_series(ms["hy"], ms["ig"])
+    irx = ms.get("us3m")
     results: list[TradeResult] = []
     start_ts = pd.Timestamp(start) if start else None
     for tk, f in feats.items():
         df = data[tk]
         mkt = markets.get(tk, "us")
-        rk = ranks.get(mkt)
         reg = regimes.get(mkt)
+        reb = rebounds.get(mkt)
+        bc = bench_close.get(mkt)
         busy_until: dict[tuple[str, str], int] = {}
         idx = f.index
-        rank_arr = rk[tk].reindex(idx).to_numpy() if rk is not None and tk in rk.columns else None
+        comp_arr = comp[tk].reindex(idx).to_numpy() if tk in comp.columns else np.full(len(idx), np.nan)
+        mom_arr = mom[tk].reindex(idx).to_numpy() if tk in mom.columns else np.full(len(idx), np.nan)
         for i in range(260, len(f) - 1):
             d = idx[i]
             if start_ts is not None and d < start_ts:
                 continue
-            mr = rk.at[d, tk] if rk is not None and d in rk.index else np.nan
+            cr, mr = comp_arr[i], mom_arr[i]
             if not np.isfinite(mr):
                 continue
             bull = bool(reg.asof(d)) if reg is not None and not reg.empty else True
-            for sig in detect_row(tk, f.iloc[i], f.iloc[i - 1], float(mr), bull):
+            extra = {"rebound": bool(reb.asof(d)) if reb is not None and not reb.empty else False}
+            sigs = detect_row(tk, f.iloc[i], f.iloc[i - 1],
+                              {"comp": float(cr) if np.isfinite(cr) else None, "mom": float(mr)}, bull, extra=extra)
+            if stress is not None and sigs and bool(stress.asof(d)):
+                sigs = [x for x in sigs if x.side != "long"]
+            for sig in sigs:
                 for hz in horizons:
                     key = (sig.setup, hz)
                     if busy_until.get(key, -1) >= i:
                         continue
-                    sim = simulate(df, f, i, sig.side, hz, rank=rank_arr)
+                    sim = simulate(df, f, i, sig.side, hz, k=k_override, rank=comp_arr if hz == "mittel" else mom_arr)
                     if sim is None:
                         continue
                     days, gross, reason, partial = sim
                     busy_until[key] = i + days + 1
-                    c = cost_pct(fm, position_eur, f["turnover20"].iloc[i], mkt, sig.side, days, partial)
+                    rate = float(irx.asof(d)) if irx is not None and len(irx) and mkt == "us" else None
+                    c = cost_pct(fm, position_eur, f["turnover20"].iloc[i], mkt, sig.side, days, partial, rate)
+                    bench_ret = 0.0
+                    if bc is not None:
+                        e_d, x_d = idx[i + 1], idx[min(len(idx) - 1, i + 1 + days)]
+                        b0, b1 = bc.asof(e_d), bc.asof(x_d)
+                        if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
+                            bench_ret = (1 if sig.side == "long" else -1) * (b1 / b0 - 1) * 100
                     results.append(TradeResult(tk, sig.setup, sig.side, hz, d, days, gross * 100,
-                                               gross * 100 - c, reason))
+                                               gross * 100 - c, reason, c, bench_ret))
         if progress:
             progress(1)
     return results
 
 
+def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: list[float]) -> float:
+    """Deflated Sharpe Ratio (Bailey & López de Prado 2014): Wahrscheinlichkeit, dass die echte Sharpe Ratio
+    > 0 ist, nachdem für die Zahl der getesteten Varianten (N) und nicht-normale Renditen korrigiert wurde.
+
+    SR0 = sqrt(Var[SR_trials]) · ((1−γ)·Φ⁻¹(1−1/N) + γ·Φ⁻¹(1−1/(N·e))),  γ ≈ 0,5772 (Euler-Mascheroni)
+    DSR = Φ( (SR − SR0)·sqrt(T−1) / sqrt(1 − skew·SR + (kurt−1)/4·SR²) )
+    """
+    nd = NormalDist()
+    n_trials = max(len(sr_trials), 1)
+    if n_obs < 3:
+        return 0.0
+    if n_trials > 1:
+        var = float(np.var(sr_trials, ddof=1))
+        g = 0.5772156649
+        sr0 = math.sqrt(max(var, 0.0)) * ((1 - g) * nd.inv_cdf(1 - 1 / n_trials) + g * nd.inv_cdf(1 - 1 / (n_trials * math.e)))
+    else:
+        sr0 = 0.0
+    denom = 1 - skew * sr + (kurt - 1) / 4 * sr ** 2
+    if denom <= 0:
+        return 0.0
+    return float(nd.cdf((sr - sr0) * math.sqrt(n_obs - 1) / math.sqrt(denom)))
+
+
 def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
+    """Kennzahlen je Setup/Horizont nach dem Backtest-Protokoll der Recherche.
+
+    - t-Statistik (Harvey/Liu/Zhu: erst t > 3 gilt als belastbar)
+    - Deflated Sharpe Ratio mit ehrlichem N (alle getesteten Setup/Horizont-Kombinationen)
+    - Mindestzahl Trades n ≥ 9·(sd/Ø)² (eigene Ableitung: t ≈ 3)
+    - Alpha = Ø (Rendite − Indexrendite im selben Zeitraum)
+    - Netto bei doppelten Kosten (Kostensensitivität)
+    - positive Kalenderjahre (Stabilität über die Zeit), letzte 30 % als Out-of-Sample-Kontrolle
+    - Ø Gewinn / Ø Verlust für die Kelly-Obergrenze
+    """
     if not results:
         return pd.DataFrame()
     df = pd.DataFrame([r.__dict__ for r in results])
     cut = df["entry_date"].quantile(1 - oos_frac)
+    groups = list(df.groupby(["setup", "side", "horizon"]))
+    sharpes = []
+    for _, g in groups:
+        sd = g["net_pct"].std(ddof=1)
+        sharpes.append(float(g["net_pct"].mean() / sd) if len(g) > 1 and sd > 0 else 0.0)
     rows = []
-    for (setup, side, hz), g in df.groupby(["setup", "side", "horizon"]):
+    for ((setup, side, hz), g), sr in zip(groups, sharpes):
         net = g["net_pct"]
         sd = net.std(ddof=1)
-        t = float(net.mean() / (sd / math.sqrt(len(net)))) if len(net) > 1 and sd > 0 else 0.0
+        mean = float(net.mean())
+        t = float(mean / (sd / math.sqrt(len(net)))) if len(net) > 1 and sd > 0 else 0.0
         oos = g[g["entry_date"] >= cut]["net_pct"]
+        years = g.groupby(g["entry_date"].dt.year)["net_pct"].mean()
+        wins, losses = net[net > 0], net[net <= 0]
+        skew = float(net.skew()) if len(net) > 2 else 0.0
+        kurt = float(net.kurt()) + 3 if len(net) > 3 else 3.0
+        n_min = 9 * (sd / mean) ** 2 if mean and np.isfinite(sd) else float("inf")
         rows.append({
             "setup": setup, "side": side, "horizon": hz, "trades": len(g),
             "win_rate": round(float((net > 0).mean() * 100), 1),
             "avg_gross_pct": round(float(g["gross_pct"].mean()), 2),
-            "avg_net_pct": round(float(net.mean()), 2), "median_net_pct": round(float(net.median()), 2),
+            "avg_net_pct": round(mean, 2), "median_net_pct": round(float(net.median()), 2),
             "t_stat": round(t, 2), "avg_days": round(float(g["days"].mean()), 1),
             "oos_trades": len(oos), "oos_avg_net_pct": round(float(oos.mean()), 2) if len(oos) else None,
             "first_date": str(g["entry_date"].min().date()), "last_date": str(g["entry_date"].max().date()),
+            "alpha_pct": round(float((g["gross_pct"] - g["bench_pct"]).mean()), 2),
+            "net_2x_pct": round(float((g["gross_pct"] - 2 * g["cost_pct"]).mean()), 2),
+            "sharpe": round(sr, 3),
+            "dsr": round(deflated_sharpe(sr, len(net), skew, kurt, sharpes), 3),
+            "n_min": round(min(n_min, 1e7), 0),
+            "pos_years": f"{int((years > 0).sum())}/{len(years)}",
+            "avg_win_pct": round(float(wins.mean()), 2) if len(wins) else 0.0,
+            "avg_loss_pct": round(float(-losses.mean()), 2) if len(losses) else 0.0,
         })
     return pd.DataFrame(rows).sort_values(["side", "setup", "horizon"])
 
 
+def robust(r: dict) -> bool:
+    """Annahmekriterien: positiv, t ≥ 3, DSR > 0,95, genug Trades, Mehrheit der Jahre positiv, OOS positiv."""
+    try:
+        pos, total = (int(x) for x in str(r.get("pos_years") or "0/0").split("/"))
+    except ValueError:
+        pos, total = 0, 0
+    return (r["avg_net_pct"] > 0 and r["t_stat"] >= 3 and (r.get("dsr") or 0) > 0.95
+            and r["trades"] >= max(100, r.get("n_min") or 0) and (total == 0 or pos * 2 > total)
+            and (r.get("oos_avg_net_pct") is None or r["oos_avg_net_pct"] > 0))
+
+
+_STAT_COLS = ["setup", "side", "horizon", "broker", "trades", "win_rate", "avg_net_pct", "median_net_pct", "t_stat",
+              "avg_days", "oos_trades", "oos_avg_net_pct", "first_date", "last_date", "computed", "avg_gross_pct",
+              "alpha_pct", "dsr", "n_min", "pos_years", "avg_win_pct", "avg_loss_pct", "net_2x_pct", "sharpe"]
+
+
 def save_stats(conn: sqlite3.Connection, table: pd.DataFrame, broker_key: str) -> None:
     now = datetime.now().isoformat(timespec="seconds")
+    conn.execute("DELETE FROM backtest_stats WHERE broker=?", (broker_key,))
     for r in table.to_dict("records"):
-        conn.execute(
-            "INSERT OR REPLACE INTO backtest_stats (setup, side, horizon, broker, trades, win_rate, avg_net_pct, "
-            "median_net_pct, t_stat, avg_days, oos_trades, oos_avg_net_pct, first_date, last_date, computed, "
-            "avg_gross_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (r["setup"], r["side"], r["horizon"], broker_key, r["trades"], r["win_rate"], r["avg_net_pct"],
-             r["median_net_pct"], r["t_stat"], r["avg_days"], r["oos_trades"], r["oos_avg_net_pct"],
-             r["first_date"], r["last_date"], now, r["avg_gross_pct"]),
-        )
+        r = {**r, "broker": broker_key, "computed": now}
+        conn.execute(f"INSERT OR REPLACE INTO backtest_stats ({', '.join(_STAT_COLS)}) "
+                     f"VALUES ({', '.join('?' * len(_STAT_COLS))})", [r.get(c) for c in _STAT_COLS])
     conn.commit()
 
 

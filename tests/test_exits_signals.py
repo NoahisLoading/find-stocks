@@ -11,9 +11,11 @@ from tests.conftest import make_prices
 
 def test_levels_long_short(home):
     lv = initial_levels(100, 2, 2.5, "long", "swing")
-    assert lv.stop == 95 and lv.tp1 == 110 and lv.tp2 == 117.5
-    sv = initial_levels(100, 2, 2.5, "short", "swing")
-    assert sv.stop == 105 and sv.tp1 == 90
+    assert lv.stop == 95 and lv.tp1 is None and lv.tp2 is None   # Swing: kein festes Ziel, Trailing
+    kv = initial_levels(100, 2, 2.0, "long", "kurz")
+    assert kv.stop == 96 and kv.tp2 == 108                        # Kurz: optionales Ziel +2 R
+    sv = initial_levels(100, 2, 2.0, "short", "kurz")
+    assert sv.stop == 104 and sv.tp2 == 92
     mv = initial_levels(100, 2, 3, "long", "mittel")
     assert mv.tp2 is None
 

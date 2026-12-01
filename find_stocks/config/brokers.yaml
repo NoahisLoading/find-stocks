@@ -56,3 +56,4 @@ us_spread_extra_pct: 0.05
 knockout:
   financing_margin_pa: 2.5   # Emittenten-Marge p.a. in %, steckt im Produktpreis
   spread_pct: 0.4            # typischer Spread auf das Zertifikat in %
+  financing_floor_pa: 0.5    # Finanzierung Turbo Put mindestens 0,5 % p. a. (Marge − Zins, nach unten begrenzt)

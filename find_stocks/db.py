@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 
 from .config import home_dir
+from .sectors import SCHEMA as FUNDAMENTALS_SCHEMA
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS prices (
@@ -80,12 +81,16 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    conn.executescript(FUNDAMENTALS_SCHEMA)
     _migrate(conn)
     return conn
 
 
 # Spalten, die nach der ersten Version dazugekommen sind: (Tabelle, Spalte, Typ)
-_ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL")]
+_ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL")] + [
+    ("backtest_stats", c, "REAL") for c in ("alpha_pct", "dsr", "n_min", "pos_years", "avg_win_pct", "avg_loss_pct",
+                                            "net_2x_pct", "sharpe")
+]
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

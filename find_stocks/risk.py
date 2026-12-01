@@ -52,17 +52,25 @@ class Sizing:
 
 
 def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float, risk_setting: str,
-                  cls: str, fm: FeeModel, gap_buffer_pct: float = 0.0) -> Sizing:
+                  cls: str, fm: FeeModel, gap_buffer_pct: float = 0.0, risk_mult: float = 1.0,
+                  max_risk_pct: float | None = None) -> Sizing:
     """Stückzahl so, dass beim Stop höchstens das eingestellte Risiko verloren geht.
 
     risk_setting: Prozentzahl als Text (z. B. "1.5") oder "auto" (Risiko nach Risikoklasse).
     gap_buffer_pct: zusätzlicher Abstand für Kurslücken über den Stop hinaus.
+    risk_mult: Abschläge (Vol-Spike, Drawdown, Short halbe Größe, Earnings …), multiplikativ.
+    max_risk_pct: Obergrenze, z. B. ¼-Kelly aus dem Backtest.
+
+    Kernformel: Stück = floor( Kapital × r / (|Einstieg − Stop| + Gap-Puffer) )
     """
     s = config.settings()
     if risk_setting == "auto":
         risk_pct = s["default_risk_pct"] * risk_factor(cls)
     else:
         risk_pct = float(risk_setting)
+    risk_pct *= risk_mult
+    if max_risk_pct is not None and max_risk_pct > 0:
+        risk_pct = min(risk_pct, max_risk_pct)
     risk_eur = capital * risk_pct / 100
     per_share_risk = abs(entry_eur - stop_eur) + entry_eur * gap_buffer_pct / 100
     if per_share_risk <= 0 or entry_eur <= 0:

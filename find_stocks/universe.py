@@ -12,6 +12,8 @@ from datetime import date
 
 import pandas as pd
 
+from .sectors import normalize as normalize_sector
+
 INDEX_SOURCES = {
     "sp500": ("us", "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"),
     "nasdaq100": ("us", "https://en.wikipedia.org/wiki/Nasdaq-100"),
@@ -123,7 +125,7 @@ def refresh(conn: sqlite3.Connection, markets: list[str], log=print) -> int:
             "market=excluded.market, currency=excluded.currency, "
             "sector=COALESCE(NULLIF(excluded.sector,''), securities.sector), "
             "indices=excluded.indices, updated=excluded.updated",
-            (tk, e["name"], e["market"], currency, e.get("sector", ""), ",".join(sorted(e["indices"])), today),
+            (tk, e["name"], e["market"], currency, normalize_sector(e.get("sector", "")), ",".join(sorted(e["indices"])), today),
         )
     conn.commit()
     return len(found)

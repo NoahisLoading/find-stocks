@@ -1,9 +1,12 @@
 """Stop-Loss, Take-Profit, Trailing ATR Stop (Chandelier) und Ausstiegsprüfung.
 
-Der ATR-Multiplikator k wird pro Aktie kalibriert: Wie weit laufen Gewinner-Trades dieser Aktie
-typischerweise erst gegen einen (Maximum Adverse Excursion, in ATR gemessen)? Der Stop kommt
-knapp jenseits des 95. Perzentils. Die Schätzung wird zum Standardwert des Horizonts gezogen
-(Schrumpfung) und auf k_min..k_max begrenzt, damit nichts auf Zufall optimiert wird.
+Der ATR-Multiplikator k wird pro Aktie kalibriert: Wie tief setzen Gewinner-Trades dieser Aktie
+typischerweise vom laufenden Hoch zurück (in ATR)? Der Stop kommt jenseits des 85. Perzentils.
+Die Schätzung wird zum Standardwert des Horizonts gezogen (Schrumpfung, w = n/(n+40)) und auf
+k_min..k_max begrenzt, damit nichts auf Zufall optimiert wird.
+
+Stops sind ein Risikowerkzeug, kein Renditewerkzeug (Kaminski/Lo; Trailing-Stop-Studien senken die
+Bruttorendite, verringern aber Verlustspitzen). Darum weit, in ATR, als Chandelier.
 """
 from __future__ import annotations
 
@@ -21,40 +24,53 @@ def atr_col(horizon: str) -> str:
 
 def calibrate_k(df: pd.DataFrame, feats: pd.DataFrame, horizon: str, side: str = "long",
                 step: int = 5) -> tuple[float, int]:
-    """Gibt (k, Anzahl Stichproben) zurück."""
+    """MAE-Kalibrierung des ATR-Multiplikators je Aktie. Gibt (k, Anzahl Gewinner-Stichproben) zurück.
+
+    d_i = größter Rücksetzer vom laufenden Hoch (Short: Anstieg vom laufenden Tief) in ATR während
+          historischer Gewinner-Setups (Trend in Signalrichtung, Kurs am Horizont-Ende besser)
+    k_aktie = Perzentil (Standard 85) von d_i
+    k = w·k_aktie + (1−w)·k_default mit w = n/(n+k_shrink_n), begrenzt auf [k_min, k_max]
+    Die Stichproben überlappen sich (Schritt 5 Tage), daher ist n optimistisch -> starke Schrumpfung.
+    """
     s = config.settings()
     hz = config.horizon(horizon)
     k_default = float(hz["k_default"])
-    days = int(hz["max_days"])
+    days = min(int(hz["max_days"]), 63)
     atr = feats[atr_col(horizon)].to_numpy()
     close = df["Close"].to_numpy()
     low = df["Low"].to_numpy()
     high = df["High"].to_numpy()
     ma50 = feats["ma50"].to_numpy()
     ma200 = feats["ma200"].to_numpy()
-    maes = []
+    depths = []
     for i in range(0, len(df) - days - 1, step):
         if not np.isfinite(atr[i]) or not np.isfinite(ma200[i]) or atr[i] <= 0:
             continue
+        hi = high[i + 1:i + days + 1]
+        lo = low[i + 1:i + days + 1]
         if side == "long":
-            if not (close[i] > ma50[i] > ma200[i]):
+            if not (close[i] > ma50[i] > ma200[i]) or close[i + days] <= close[i]:
                 continue
-            win = close[i + days] > close[i]
-            mae = (close[i] - low[i + 1:i + days + 1].min()) / atr[i]
+            peak = np.maximum.accumulate(np.concatenate([[close[i]], hi]))[1:]
+            d = float(np.max(peak - lo)) / atr[i]
         else:
-            if not (close[i] < ma50[i] < ma200[i]):
+            if not (close[i] < ma50[i] < ma200[i]) or close[i + days] >= close[i]:
                 continue
-            win = close[i + days] < close[i]
-            mae = (high[i + 1:i + days + 1].max() - close[i]) / atr[i]
-        if win:
-            maes.append(max(mae, 0.0))
-    n = len(maes)
-    if n < 10:
+            trough = np.minimum.accumulate(np.concatenate([[close[i]], lo]))[1:]
+            d = float(np.max(hi - trough)) / atr[i]
+        depths.append(max(d, 0.0))
+    n = len(depths)
+    if n < 5:
         return k_default, n
-    k_stock = float(np.percentile(maes, 95)) * 1.05
+    k_stock = float(np.percentile(depths, s.get("k_percentile", 85)))
     w = n / (n + s["k_shrink_n"])
     k = w * k_stock + (1 - w) * k_default
     return round(float(np.clip(k, s["k_min"], s["k_max"])), 2), n
+
+
+def trail_level(highs: np.ndarray, lows: np.ndarray, atr: float, k: float, side: str) -> float:
+    """Chandelier: höchstes Hoch der Rückschau − k·ATR (Short: tiefstes Tief + k·ATR)."""
+    return float(np.max(highs)) - k * atr if side == "long" else float(np.min(lows)) + k * atr
 
 
 @dataclass
@@ -109,6 +125,7 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
     atr = float(f[atr_col(horizon)])
     k = float(pos.get("k") or hz["k_default"])
     stop = float(pos["stop"])
+    sign = 1 if side == "long" else -1
     out: list[ExitCheck] = []
 
     # 1. Stop gerissen?
@@ -116,43 +133,49 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
         fill = min(stop, last["Open"]) if side == "long" else max(stop, last["Open"])
         return [ExitCheck("verkaufen", f"Stop bei {stop:.2f} erreicht", price=float(fill))]
 
-    # 2. Ziele
+    # 2. Ziele (als Alarm; es gibt bei TR/Scalable kein OCO, daher nur der Stop als Order)
     tp1, tp2 = pos.get("tp1"), pos.get("tp2")
     hit = (lambda lvl: last["High"] >= lvl) if side == "long" else (lambda lvl: last["Low"] <= lvl)
     if tp2 and hit(tp2):
-        return [ExitCheck("verkaufen", f"Ziel 2 bei {tp2:.2f} erreicht", price=float(tp2))]
+        return [ExitCheck("verkaufen", f"Ziel bei {tp2:.2f} erreicht", price=float(tp2))]
     if tp1 and not pos.get("tp1_done") and hit(tp1):
         out.append(ExitCheck("teilverkauf", f"Ziel 1 bei {tp1:.2f} erreicht: halbe Position verkaufen",
                              price=float(tp1)))
 
-    # 3. Trailing-Stop und Break-even
+    # 3. Break-even und Chandelier-Trailing
     entry = float(pos["entry_price"])
-    initial_r = abs(entry - float(pos.get("initial_stop") or stop))
-    new_stop = stop
+    initial_r = abs(entry - float(pos.get("initial_stop") or stop)) or 1e-9
     if side == "long":
         extreme = max(float(pos.get("highest") or entry), float(since["High"].max()))
-        if extreme - entry >= initial_r:  # ab +1R: Stop mindestens auf Einstand
-            new_stop = ratchet(new_stop, entry, side)
     else:
         extreme = min(float(pos.get("lowest") or entry), float(since["Low"].min()))
-        if entry - extreme >= initial_r:
-            new_stop = ratchet(new_stop, entry, side)
-    if hz.get("trailing") and np.isfinite(atr):
-        new_stop = ratchet(new_stop, chandelier(extreme, atr, k, side), side)
+    gain_r = sign * (extreme - entry) / initial_r
+    new_stop = stop
+    be = hz.get("breakeven_r")
+    if be is not None and gain_r >= be:
+        new_stop = ratchet(new_stop, entry, side)
+    if hz.get("trailing") and np.isfinite(atr) and gain_r >= float(hz.get("trail_from_r") or 0):
+        lb = int(hz.get("trail_lookback", 22))
+        window = since.iloc[-lb:]
+        new_stop = ratchet(new_stop, trail_level(window["High"].to_numpy(), window["Low"].to_numpy(), atr, k, side),
+                           side)
     if abs(new_stop - stop) > 1e-9:
         out.append(ExitCheck("stop_nachziehen", f"Stop von {stop:.2f} auf {new_stop:.2f} nachziehen",
                              new_stop=round(float(new_stop), 4)))
 
-    # 4. Trendbruch (nur Swing/Mittel)
     close = float(last["Close"])
+    held = len(since) - 1
+    # 4. Trendbruch (optional)
     if hz.get("trend_exit") and np.isfinite(f["ma50"]):
         if side == "long" and close < f["ma50"] and close < entry:
             out.append(ExitCheck("verkaufen", "Trend gebrochen: Schluss unter MA50", price=close))
         if side == "short" and close > f["ma50"] and close > entry:
             out.append(ExitCheck("verkaufen", "Trend gebrochen: Schluss über MA50", price=close))
-
-    # 5. Zeitstop
-    held = len(since) - 1
+    # 5. Zeitstops
+    if hz.get("stall_days") and held >= hz["stall_days"] and gain_r < 1:
+        out.append(ExitCheck("verkaufen", f"Zeitstop: {held} Tage ohne +1 R Fortschritt", price=close))
+    if hz.get("underwater_days") and held >= hz["underwater_days"] and sign * (close - entry) < 0:
+        out.append(ExitCheck("verkaufen", f"Zeitstop: nach {held} Tagen noch unter Einstieg", price=close))
     if held >= hz["max_days"]:
         out.append(ExitCheck("verkaufen", f"Zeitstop: {held} Handelstage gehalten (Horizont {hz['max_days']})",
                              price=close))

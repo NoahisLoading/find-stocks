@@ -49,6 +49,7 @@ def features(df: pd.DataFrame) -> pd.DataFrame:
     out["atr10"] = atr(df, 10)
     out["atr14"] = atr(df, 14)
     out["atr22"] = atr(df, 22)
+    out["atr100"] = atr(df, 100)
     out["atr_pct"] = out["atr14"] / close * 100
     out["rsi14"] = rsi(close, 14)
     out["rsi3"] = rsi(close, 3)
@@ -62,13 +63,18 @@ def features(df: pd.DataFrame) -> pd.DataFrame:
     out["near_low"] = close / out["low_252"]
     out["high_55"] = df["High"].rolling(55, min_periods=55).max().shift(1)
     out["low_55"] = df["Low"].rolling(55, min_periods=55).min().shift(1)
+    out["high_252_prev"] = out["high_252"].shift(1)
+    out["low_20"] = df["Low"].rolling(20, min_periods=20).min().shift(1)
+    out["high_10"] = df["High"].rolling(10, min_periods=10).max()
     out["high_22"] = df["High"].rolling(22, min_periods=22).max()
     out["low_22"] = df["Low"].rolling(22, min_periods=22).min()
+    out["low_10"] = df["Low"].rolling(10, min_periods=10).min()
     vol = df["Volume"].astype(float)
     out["vol_ratio"] = vol / vol.rolling(20, min_periods=20).mean().shift(1)
     out["turnover20"] = (close * vol).rolling(20, min_periods=20).mean()
     daily_ret = close.pct_change()
     out["vol_ann"] = daily_ret.rolling(126, min_periods=60).std() * np.sqrt(252)
+    out["vol60"] = daily_ret.rolling(60, min_periods=40).std() * np.sqrt(252)
     gaps = (df["Open"] / close.shift(1) - 1).abs()
     out["gap_p95"] = gaps.rolling(252, min_periods=120).quantile(0.95) * 100
     return out

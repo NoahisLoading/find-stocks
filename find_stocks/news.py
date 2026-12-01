@@ -128,8 +128,15 @@ def assess(items: list[dict], side: str) -> tuple[bool, str]:
     if not relevant:
         return False, "keine relevanten News"
     want = 1 if side == "long" else -1
+    takeover = [i for i in relevant if i.get("event") == "uebernahme"]
+    relevant = [i for i in relevant if i.get("event") != "uebernahme"]
     against = [i for i in relevant if i["direction"] == -want and i["strength"] >= 2]
     pro = [i for i in relevant if i["direction"] == want]
+    if takeover and side == "short":
+        return True, f"Übernahme-News (Short gefährlich): {takeover[0]['title'][:60]}"
+    if takeover and not against:
+        return False, (f"Übernahme-News – prüfen, ob die Aktie selbst Ziel ist (dann hängt der Kurs am Angebot): "
+                       f"{takeover[0]['title'][:60]}")
     if against:
         top = against[0]
         return True, f"Gegen-News: {top['event'].replace('_', ' ')} – {top['title'][:70]}"

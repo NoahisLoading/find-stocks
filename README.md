@@ -33,7 +33,8 @@ find-stocks profil neu Test --kapital 100 --broker scalable --tarif prime --risi
 find-stocks tarife                       # alle Broker/Tarife
 
 # 2. Indexlisten und Kurse laden (erstes Mal dauert einige Minuten)
-find-stocks daten update                 # US + DE; nur DE: --markt de
+find-stocks daten update                 # US + DE + Zinsen/VIX/Kreditspread; nur DE: --markt de
+find-stocks daten info                   # Sektor, Land, Qualität, Value, Days-to-Cover (monatlich reicht)
 
 # 3. Setups einmal historisch testen (liefert Trefferquoten für den Scan)
 find-stocks backtest --profil Haupt
@@ -41,6 +42,7 @@ find-stocks backtest --profil Haupt
 # 4. Täglich: Kandidaten finden
 find-stocks scan --profil Haupt
 find-stocks scan --profil Haupt --seite long --horizont swing --risiko-max mittel --news
+find-stocks scan --profil Haupt --sektoren   # Sektor-Übersicht je Land mit Trend und Zinsbeta
 
 # 5. Kauf eintragen, dann täglich prüfen, ob halten oder verkaufen
 find-stocks kauf SAP.DE 2 --preis 210.50 --profil Haupt --horizont swing
@@ -67,34 +69,62 @@ Ohne Schlüssel läuft alles, nur ohne diese Extras.
 
 ## Wie die Signale entstehen
 
-Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** robust sind (Details: Recherche-Bericht im Projekt):
+Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** robust sind (Details: Recherche-Bericht im Projekt). Jede Zeile im Scan zeigt die Evidenzstufe.
 
-| Setup | Seite | Horizont | Idee |
-|---|---|---|---|
-| `momentum_trend` | Long | Mittel | Top 10 % Momentum (12-1 und 6-1 Monate) im Markt, nahe 52-Wochen-Hoch, über MA50/MA200 |
-| `pullback` | Long | Swing | Top 20 % Momentum, Rücksetzer an MA20 oder RSI(3) < 30, dreht wieder hoch |
-| `breakout` | Long | Kurz | Neues 55-Tage-Hoch mit 1,5-fachem Volumen bei gutem Momentum |
-| `insider_cluster` | Long | Swing | Mehrere Insider kaufen am Markt (US, Form 4) |
-| `momentum_down` | Short | Mittel | Schwächste 10 % Momentum, unter MA50/MA200, nahe 52-Wochen-Tief |
-| `rebound_fail` | Short | Swing | Erholung im Abwärtstrend scheitert an MA20 |
-| `breakdown` | Short | Kurz | Bruch des 55-Tage-Tiefs mit Volumen |
+| Setup | Seite | Horizont | Idee | Evidenz |
+|---|---|---|---|---|
+| `momentum_trend` | Long | Mittel | Composite im obersten Dezil des Marktes | belegt |
+| `insider_cluster` | Long | Swing | Mehrere Insider kaufen am Markt (US, Form 4) | belegt |
+| `breakout` | Long | Kurz | Neues 52-Wochen-Hoch bei Top-Momentum und Volumen | teilweise |
+| `pullback` | Long | Swing | Rücksetzer an MA20/RSI(3) < 30 bei Top-Momentum | Heuristik |
+| `momentum_down` | Short | Mittel | Composite im untersten Dezil, halbe Größe | belegt |
+| `dtc_short` | Short | Swing | Days-to-Cover 5–15 Tage, negatives 12-1-Momentum, unter MA200 (nur US) | belegt |
+| `rebound_fail` | Short | Swing | Erholung im Abwärtstrend scheitert an MA20 | Heuristik |
+| `breakdown` | Short | Kurz | Bruch des 20-Tage-Tiefs mit Volumen | Heuristik |
 
-- **Marktfilter**: Long nur, wenn der Index (SPY bzw. DAX) über seiner 200-Tage-Linie liegt; Short nur darunter (`--short-im-bullenmarkt` erlaubt strengere Shorts).
-- **Backtest-Filter**: Setups, die im Backtest nach Kosten verloren haben, werden im Scan ausgeblendet (`--alle` zeigt sie).
-- **News** sind nur Veto/Hinweis, weil ihr Effekt nach 1–3 Tagen weg und nach Kosten kaum handelbar ist.
+### Formeln
+
+**Residual-Momentum** (Blitz/Huij/Martens 2011, Sharpe 0,48 statt 0,25): Monatsrenditen jeder Aktie werden über 36 Monate auf Markt und Sektor regressiert, `r = a + b_m·Markt + b_s·Sektor + e`. Signal = Summe der Residuen der Monate t−11 … t−1 geteilt durch ihre Standardabweichung. So zählt nur die firmeneigene Stärke, nicht der Rückenwind von Markt oder Branche.
+
+**Composite** (Mittel-Horizont): Jeder Baustein wird je Land **und Sektor** in einen z-Wert umgerechnet (sektorneutral, auf ±3 begrenzt) und gewichtet gemittelt: Residual-Momentum 35 %, Qualität (ROA, Bruttomarge) 25 %, 52-Wochen-Hoch-Nähe 15 %, niedrige Volatilität 15 %, Value (1/KBV, 1/KGV) 10 %, Sektor-Trend 10 %. Einstieg im obersten Dezil, **Halteband**: halten, bis der Rang unter 80 % fällt (Novy-Marx/Velikov: halbiert die Handelskosten). Qualität und Value gibt es nur im Live-Scan, weil die Fundamentaldaten nicht zeitpunktgenau sind.
+
+**Marktlage je Land**: Index über/unter MA200, 20-Tage-Volatilität (nervös ab 1,25 × Jahresmedian oder 25 %), Marktbreite (Anteil Aktien über MA200, unter 40 % = schmale Rally), Erholung nach Bärenmarkt (24 Monate negativ, letzter Monat positiv → Momentum-Crash-Gefahr, Daniel/Moskowitz). Shorts nur im Abwärtsmarkt und nicht in solchen Erholungen.
+
+**Zinsen und Kredit** (`^TNX`, `^IRX`, `HYG/IEF`, `^VIX`): Zinsrichtung (10J über MA200 und +0,25 PP in 3 Monaten), Zinskurve 10J−3M (invertiert = Rezessions-Vorlauf), Kreditstress (HYG/IEF unter MA200 und −3 % in 3 Monaten), VIX über 25. Sie wirken als Regime-Filter, nicht als Einzelaktien-Signal: vorsichtigere Limits und engere Grenzen für zinsempfindliche Sektoren (Zinsbeta je Sektor). Außerdem rechnen sie als Kosten: Knock-out-Finanzierung = Marge − Referenzzins, und der Cash-Zins ist die Mindestrendite, die ein Trade nach dem Verfall-Abschlag schlagen sollte.
+
+**Übernahme-Filter**: Sprung über 15 % in den letzten 120 Tagen, danach 20-Tage-Volatilität unter 35 % der Jahresvolatilität → der Kurs klebt am Angebotspreis, die Aktie wird ausgeschlossen.
 
 ## Ausstieg
 
-- **Stop** = Einstieg − k × ATR. k wird pro Aktie aus den typischen Gegenbewegungen erfolgreicher Trends (95. Perzentil, in ATR) bestimmt, zum Standardwert gezogen und auf 2–5 begrenzt.
-- **Ziel 1** (Teilverkauf der Hälfte) und **Ziel 2** in Vielfachen des Risikos; bei Mittel läuft der Rest über den Trailing-Stop.
-- **Trailing ATR Stop**: höchster Kurs seit Einstieg − k × ATR, nur nachziehen. Trade Republic (Bestpreis) hat seit Ende Oktober 2026 Trailing-Stop-Orders, Scalable nicht: dort meldet `check`, wohin der Stop gezogen werden muss.
-- **Break-even** ab +1R, **Zeitstop** am Ende des Horizonts, **Trendbruch** unter MA50 (Swing/Mittel).
+| | Kurz | Swing | Mittel |
+|---|---|---|---|
+| Stop | 2 × ATR(14) | 2,5 × ATR(14) | 4 × ATR(22) |
+| Trailing (Chandelier) | ab +1 R: 10-Tage-Hoch − k × ATR | 22-Tage-Hoch − k × ATR | aus (A/B-Variante: 3 × ATR(22)) |
+| Ziel | +2 R als Alarm | keins | keins, Halteband |
+| Break-even | nein | ab +2 R | nein |
+| Zeitstop | 10 Tage ohne +1 R, max. 15 | 25 Tage ohne +1 R, max. 40 | max. 12 Monate |
+
+**k je Aktie (MAE-Methode)**: größter Rücksetzer vom laufenden Hoch (in ATR) in früheren Gewinner-Trends der Aktie, davon das 85. Perzentil. Geschrumpft zum Standardwert mit `w = n/(n+40)` und auf 2–5 begrenzt. Stops sind ein Risikowerkzeug, kein Renditewerkzeug (Kaminski/Lo), deshalb weit. Es gibt bei TR/Scalable kein OCO: Nur der Stop wird als Order gesetzt, Ziele sind Alarme.
 
 ## Positionsgröße und Risiko
 
-- Risiko pro Trade fest (z. B. `--risiko 1` = 1 % des Kapitals) oder `auto` (ruhige Aktien mehr, wilde weniger).
-- Risikoklasse pro Aktie aus Tagesschwankung (ATR %), Kurslücken, Liquidität, Earnings im Horizont; Knock-outs mindestens „hoch“. Filter: `--risiko-max mittel`.
-- Trades werden verworfen, wenn Gebühren mehr als 1 % der Position kosten (Mindestposition ca. 200 €). Kleine Positionen werden auf die Mindestgröße angehoben, solange das Risiko höchstens 3 % des Kapitals beträgt. Konten unter 1.000 € dürfen eine Position bis zum ganzen Kapital und Gebühren bis 2 % nutzen.
+- **Kernformel**: `Stück = floor(Kapital × r / (|Einstieg − Stop| + Gap-Puffer))`, r = Risiko je Trade (`--risiko 1` = 1 % oder `auto` nach Risikoklasse).
+- **Abschläge**: Volatilitätssprung (ATR14/ATR100 > 1,5) halbe Größe; Depot über 10 % im Minus 20 % kleiner (Turtle-Regel); Short-Momentum halbe Größe; Quartalszahlen im Horizont halbe Größe (Kurz-Trades vor Zahlen gar nicht).
+- **¼-Kelly-Obergrenze** aus dem Backtest: `f = p − (1 − p)/b`, b = Ø Gewinn / Ø Verlust; Risiko je Trade höchstens f/4.
+- **Kostenregeln**: Gebühren > 1 % der Position → verwerfen oder auf Mindestgröße anheben (Risiko wird ausgewiesen); Warnung, wenn Kosten > 10 % des Risikos.
+- **Dynamische Klumpenlimits** (je nach Marktlage „Bulle ruhig“, „Bulle nervös“, „Bär“; Kreditstress, inverse Kurve oder VIX > 25 machen eine Stufe vorsichtiger):
+  - max. Positionen nach Kapital (unter 250 € 1, bis 1.000 € 3, bis 5.000 € 5, sonst 8–10) × 1,0 / 0,75 / 0,6
+  - Gesamtrisiko aller offenen Stops 4/6/8 % (je nach Risiko je Trade) × 1,0 / 0,75 / 0,6
+  - je Sektor 2, +1 bei starkem Sektor im ruhigen Markt, −1 bei schwachem Sektor, nervösem Markt oder zinsempfindlichem Sektor bei steigenden Zinsen
+  - je Land höchstens 75 % / 60 % / 40 % der Long-Positionen
+  - 60-Tage-Korrelation zu bestehenden Positionen höchstens 0,80 (nervös 0,70)
+- `depot` zeigt die Aufteilung nach Sektor, Land und Währung.
+
+## Backtest-Protokoll
+
+`find-stocks backtest` zeigt je Setup und Horizont: Netto nach Gebühren und Spread, t-Statistik, **Deflated Sharpe Ratio** (Bailey/López de Prado, korrigiert für die Zahl der getesteten Varianten), **Alpha** gegen den Index im selben Zeitraum, Netto bei **doppelten Kosten**, positive Kalenderjahre, die letzten 30 % als Out-of-Sample-Kontrolle. „Robust“ heißt: netto > 0, t ≥ 3, DSR > 0,95, mindestens 100 Trades und `n ≥ 9·(sd/Ø)²`, Mehrheit der Jahre positiv, letzte 30 % positiv. Plane mit der halben Backtest-Rendite (McLean/Pontiff: −58 % nach Veröffentlichung).
+
+A/B-Tests (werden nicht gespeichert): `--makro` (keine neuen Longs bei Kreditstress), `--mittel-variante chandelier`, `--k 3` (fester Multiplikator, Robustheit über k = 2,5 … 4).
 
 ## Konfiguration
 
@@ -106,6 +136,7 @@ Gebühren, Spreads, Horizonte und Grenzen stehen in `find_stocks/config/brokers.
 - Indexlisten enthalten nur heutige Mitglieder: Backtests sehen dadurch eher zu gut aus (Überlebens-Verzerrung).
 - Die Steuerberechnung ist eine Schätzung; die echte Abrechnung macht der Broker. Die Aktien-Verlustregel liegt beim BVerfG (2 BvL 3/21) und ist in `find_stocks/tax.py` abschaltbar.
 - Knock-out-Produkte (WKN) sucht das Tool nicht, dafür gibt es keine freie Datenquelle. Es nennt die sinnvolle Barriere.
+- Fundamentaldaten und Short-Daten von Yahoo sind nicht zeitpunktgenau und für deutsche Aktien lückenhaft; Zinsdaten gibt es kostenlos nur für die USA (EZB-Satz in `settings.yaml` pflegen).
 
 ## Tests
 

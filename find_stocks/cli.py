@@ -10,7 +10,7 @@ from rich.panel import Panel
 from rich.progress import Progress
 from rich.table import Table
 
-from . import DISCLAIMER, backtest, config, data, db, fees, portfolio, scanner, tax, universe
+from . import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
 from .exits import calibrate_k, initial_levels, atr_col
 from .indicators import features
 from .risk import CLASS_ORDER
@@ -107,11 +107,23 @@ def cmd_daten(args, conn) -> None:
     markets = args.markt
     if args.aktion in ("universum", "update"):
         n = universe.refresh(conn, markets, log=console.print)
+        sectors.normalize_universe(conn)
         console.print(f"Universum: {n} Aktien ({', '.join(markets)}).")
+    if args.aktion == "info":
+        secs = universe.load(conn, markets)
+        console.print(f"Lade Sektor, Land, Qualität, Value und Short-Daten für {len(secs)} Aktien "
+                      "(dauert einige Minuten, wird 30 Tage zwischengespeichert) …")
+        with Progress(console=console) as prog:
+            task = prog.add_task("Fundamentaldaten", total=len(secs))
+            n = sectors.update(conn, [x["ticker"] for x in secs], log=console.print,
+                               progress=lambda k: prog.advance(task, k))
+        console.print(f"[green]{n} Aktien aktualisiert.[/green]")
+        return
     if args.aktion == "update":
         secs = universe.load(conn, markets)
         s = config.settings()
-        tickers = [x["ticker"] for x in secs] + [s["benchmarks"][m] for m in markets] + [data.FX_TICKER]
+        tickers = ([x["ticker"] for x in secs] + [s["benchmarks"][m] for m in markets] + [data.FX_TICKER]
+                   + macro.all_tickers())
         held = [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
         tickers = list(dict.fromkeys(tickers + held))
         with Progress(console=console) as prog:
@@ -122,6 +134,9 @@ def cmd_daten(args, conn) -> None:
         missing = len(tickers) - len(stored)
         if missing:
             console.print(f"[yellow]{missing} Werte ohne neue Daten (Wochenende/Feiertag, delisted oder Yahoo-Limit).[/yellow]")
+        if not sectors.load(conn):
+            console.print("Tipp: [bold]find-stocks daten info[/bold] lädt Sektor, Land, Qualität, Value und Days-to-Cover "
+                          "(einmalig einige Minuten).")
 
 
 # ---------------- Scan ----------------
@@ -129,9 +144,9 @@ def cmd_daten(args, conn) -> None:
 def _cand_table(cands, title: str) -> Table:
     t = Table(title=title, show_lines=False)
     for col, kw in [("#", {"justify": "right"}), ("Aktie", {}), ("Richtung", {}), ("Horizont", {}),
-                    ("Kurs", {"justify": "right"}), ("Stop", {"justify": "right"}), ("Ziel 1", {"justify": "right"}),
-                    ("Risiko", {}), ("Stück / Wert", {"justify": "right"}), ("Kosten", {"justify": "right"}),
-                    ("Chance netto", {"justify": "right"}), ("CRV", {"justify": "right"}),
+                    ("Sektor / Land", {}), ("Kurs", {"justify": "right"}), ("Stop", {"justify": "right"}),
+                    ("Ziel", {"justify": "right"}), ("Risiko", {}), ("Stück / Wert", {"justify": "right"}),
+                    ("Kosten", {"justify": "right"}), ("CRV", {"justify": "right"}),
                     ("Backtest", {}), ("Score", {"justify": "right"})]:
         t.add_column(col, **kw)
     for i, c in enumerate(cands, 1):
@@ -142,28 +157,83 @@ def _cand_table(cands, title: str) -> Table:
             if c.sizing_note:
                 size += f"\n[dim]{c.sizing_note}[/dim]"
         else:
-            size = f"[dim]{c.sizing_note}[/dim]"
+            size = f"[yellow]{c.sizing_note}[/yellow]"
         st = c.stats
-        bt = f"{st['win_rate']:.0f} % Treffer, Ø {_pct(st['avg_net_pct'])} (n={st['trades']})" if st else "[dim]noch kein Backtest[/dim]"
-        t.add_row(str(i), f"{c.ticker}\n[dim]{c.name[:22]}[/dim]", side, config.horizon(c.horizon)["label"],
-                  f"{_num(c.price)} {cur}", f"{_num(c.stop)} {cur}", f"{_num(c.tp1)} {cur}" if c.tp1 else "Trailing",
-                  c.risk_class, size, f"{_eur(c.costs_eur)}\n[dim]{_num(c.costs_pct)} %[/dim]",
-                  _pct(c.net_pct), _num(c.crv_net, 1), bt, _num(c.score, 0))
+        if st:
+            mark = "[green]robust[/green]" if backtest.robust(st) else ("[yellow]unsicher[/yellow]" if st["avg_net_pct"] > 0 else "[red]negativ[/red]")
+            bt = f"{mark} Ø {_pct(st['avg_net_pct'])}\n[dim]{st['win_rate']:.0f} % Treffer, n={st['trades']}[/dim]"
+        else:
+            bt = "[dim]noch kein Backtest[/dim]"
+        target = c.tp1 or c.tp2
+        t.add_row(str(i), f"{c.ticker}\n[dim]{c.name[:22]}[/dim]", side + f"\n[dim]{c.evidence}[/dim]",
+                  config.horizon(c.horizon)["label"], f"{c.sector or '?'}\n[dim]{c.country}[/dim]",
+                  f"{_num(c.price)} {cur}", f"{_num(c.stop)} {cur}",
+                  f"{_num(target)} {cur}" if target else "Trailing", c.risk_class, size,
+                  f"{_eur(c.costs_eur)}\n[dim]{_num(c.costs_pct)} %[/dim]", _num(c.crv_net, 1), bt, _num(c.score, 0))
     return t
 
 
+_FACTOR_NAMES = {"momentum": "Residual-Momentum", "high52": "52W-Hoch", "lowvol": "niedrige Vola",
+                 "quality": "Qualität", "value": "Value", "sector": "Sektor-Trend"}
+
+
 def _cand_details(c) -> None:
-    lines = [f"[bold]{c.setup_text}[/bold] – " + "; ".join(c.reasons)]
+    lines = [f"[bold]{c.setup_text}[/bold] ({c.evidence}) – " + "; ".join(c.reasons)]
+    if c.factors:
+        parts = [f"{_FACTOR_NAMES.get(k, k)} {v:+.1f}" for k, v in c.factors.items()]
+        lines.append("Faktoren (z-Wert, sektorneutral): " + ", ".join(parts))
+    if c.sector_note:
+        lines.append(f"Sektor: {c.sector_note}")
+    if c.expected_note:
+        lines.append(f"Erwartung: {c.expected_note}")
     if c.instrument == "knockout":
         lines.append(f"Umsetzung: Turbo Put / Mini Short auf {c.ticker}, Knock-out-Barriere mindestens {_num(c.ko_barrier)} "
                      f"(über Stop + Puffer). Eigenen Stop auf das Zertifikat setzen, nicht auf den Knock-out verlassen.")
+    hz = config.horizon(c.horizon)
+    stop_txt = (f"Stop {_num(c.stop)} als Stop-Order beim Broker; Chandelier-Trailing "
+                f"{'ab +' + _num(hz.get('trail_from_r'), 0) + ' R ' if hz.get('trail_from_r') else ''}"
+                f"täglich mit 'check' nachziehen" if hz.get("trailing") else f"Stop {_num(c.stop)} als Stop-Order")
+    lines.append(stop_txt + ". Ziele nur als Alarm (kein OCO bei TR/Scalable).")
     if c.earnings:
         lines.append(f"[yellow]Quartalszahlen am {c.earnings} innerhalb des Horizonts (Kurslücken-Risiko)[/yellow]")
+    for w in c.warnings:
+        lines.append(f"[yellow]{w}[/yellow]")
     if c.news:
         lines.append(f"News: {c.news}")
-    if c.tp2:
-        lines.append(f"Ziel 2: {_num(c.tp2)}  |  Trailing-Stop: {'ja' if config.horizon(c.horizon)['trailing'] else 'nein'}")
-    console.print(Panel("\n".join(lines), title=f"{c.ticker} – {c.side} – {config.horizon(c.horizon)['label']}", expand=False))
+    console.print(Panel("\n".join(lines), title=f"{c.ticker} – {c.side} – {hz['label']}", expand=False))
+
+
+def _market_header(info: dict) -> None:
+    for m, st in info.get("states", {}).items():
+        if m not in info["regime"]:
+            continue
+        label = "[green]Bulle[/green]" if st.bull else "[red]Bär[/red]"
+        console.print(f"Marktlage {m.upper()}: {label} – {st.text}")
+    mac = info.get("macro")
+    if mac is not None:
+        console.print(f"Zinsen/Kredit: {mac.text()}")
+        for n in mac.notes:
+            console.print(f"  [yellow]{n}[/yellow]")
+    lim = info.get("limits")
+    if lim is not None:
+        console.print(f"[dim]{lim.summary()}[/dim]")
+
+
+def _sector_table(info: dict) -> None:
+    tbl = info.get("sector_table")
+    if tbl is None or tbl.empty:
+        return
+    betas = info.get("rate_betas", {})
+    t = Table(title="Sektoren (gleichgewichtet je Land)")
+    for col in ("Land", "Sektor", "Aktien", "12-1 Mom.", "3 Mon.", "Rang", "MA200", "Zinsbeta"):
+        t.add_column(col)
+    for (m, sec), r in tbl.sort_values("rank", ascending=False).iterrows():
+        b = betas.get(f"{m}|{sec}")
+        t.add_row(m.upper(), sec, str(int(r["members"])), _pct(r["mom_12_1"] * 100), _pct(r["mom_3m"] * 100),
+                  f"{r['rank']:.0%}", "über" if r["above_ma200"] else "unter", _num(b, 1) if b is not None else "–")
+    console.print(t)
+    console.print("[dim]Zinsbeta = % Sektorbewegung je +1 Prozentpunkt US-10J-Rendite (2 Jahre, wöchentlich). "
+                  "Branchenmomentum allein ist nach Kosten nicht robust; es dient als Rückenwind-Faktor (10 %).[/dim]")
 
 
 def cmd_scan(args, conn) -> None:
@@ -172,11 +242,12 @@ def cmd_scan(args, conn) -> None:
                                max_risk=args.risiko_max, top=args.top, with_news=args.news, use_llm=args.ki,
                                check_insider=args.insider, allow_short_in_bull=args.short_im_bullenmarkt,
                                show_all=args.alle, log=console.print)
-    for m, (bull, text) in info["regime"].items():
-        console.print(f"Marktlage {m.upper()}: {'[green]Bulle[/green]' if bull else '[red]Bär[/red]'} – {text}")
+    _market_header(info)
     if not info["scanned"]:
         console.print("[yellow]Keine Kursdaten. Zuerst: find-stocks daten update[/yellow]")
         return
+    if args.sektoren:
+        _sector_table(info)
     console.print(f"{info['scanned']} Aktien geprüft. Profil {prof['name']}: Cash {_eur(prof['cash'])}.")
     if not info["backtest_available"]:
         console.print("[yellow]Noch kein Backtest für diesen Broker/Tarif: Trefferquoten fehlen. "
@@ -189,10 +260,10 @@ def cmd_scan(args, conn) -> None:
     for c in cands[: args.details]:
         _cand_details(c)
     dropped = []
-    if info["dropped_backtest"]:
-        dropped.append(f"{info['dropped_backtest']} wegen negativem Backtest")
-    if info["dropped_risk"]:
-        dropped.append(f"{info['dropped_risk']} über der Risikoklasse")
+    for key, text in (("dropped_backtest", "wegen negativem Backtest"), ("dropped_risk", "über der Risikoklasse"),
+                      ("dropped_takeover", "mit Übernahme-Muster"), ("dropped_earnings", "Kurz-Trade vor Quartalszahlen")):
+        if info.get(key):
+            dropped.append(f"{info[key]} {text}")
     if dropped:
         console.print("[dim]Ausgeblendet: " + ", ".join(dropped) + " (--alle zeigt alles)[/dim]")
     _disclaimer()
@@ -310,6 +381,23 @@ def cmd_depot(args, conn) -> None:
         console.print(t)
     console.print(f"Depotwert ca. {_eur(p['cash'] + invested)} (Start {_eur(p['capital'])}, "
                   f"{_pct(((p['cash'] + invested) / p['capital'] - 1) * 100)})")
+    if pos:
+        funda = sectors.load(conn)
+        by: dict[str, dict[str, float]] = {"Sektor": {}, "Land": {}, "Währung": {}}
+        total = 0.0
+        for x in pos:
+            sec = universe.ensure_security(conn, x["ticker"])
+            fd = funda.get(x["ticker"]) or {}
+            v = x["shares"] * x["entry_price"] * x["fx_entry"]
+            total += v
+            keys = {"Sektor": sectors.normalize(fd.get("sector") or sec.get("sector")) or "?",
+                    "Land": fd.get("country") or ("Deutschland" if sec["market"] == "de" else "USA"),
+                    "Währung": sec["currency"]}
+            for dim, key in keys.items():
+                by[dim][key] = by[dim].get(key, 0.0) + v
+        for dim, vals in by.items():
+            parts = ", ".join(f"{k} {v / total:.0%}" for k, v in sorted(vals.items(), key=lambda kv: -kv[1]))
+            console.print(f"[dim]Aufteilung nach {dim} (Einstandswert): {parts}[/dim]")
     _show_tax(conn, p, date.today().year)
 
 
@@ -346,40 +434,59 @@ def cmd_backtest(args, conn) -> None:
     if args.max_aktien:
         secs = secs[: args.max_aktien]
     s = config.settings()
-    dfs, mk = {}, {}
+    dfs, mk, sc = {}, {}, {}
+    funda = sectors.load(conn)
     for sec in secs:
         df = data.load_prices(conn, sec["ticker"])
         if len(df) > 300:
             dfs[sec["ticker"]] = df
             mk[sec["ticker"]] = sec["market"]
+            sc[sec["ticker"]] = sectors.normalize((funda.get(sec["ticker"]) or {}).get("sector") or sec.get("sector"))
     if not dfs:
         console.print("[yellow]Keine Kursdaten. Zuerst: find-stocks daten update[/yellow]")
         return
     bench = {m: data.load_prices(conn, s["benchmarks"][m]) for m in args.markt}
+    ms = {k: data.load_prices(conn, t)["Close"] for k, t in macro.TICKERS.items()
+          if not data.load_prices(conn, t).empty}
+    if args.mittel_variante == "chandelier":
+        # A/B-Test der Forschungs-Variante: Chandelier 22-Tage-Hoch − 3×ATR(22) und 8 Wochen unter Einstieg -> raus
+        s["horizons"]["mittel"].update(trailing=True, k_default=3.0, underwater_days=40)
+        args.nicht_speichern = True
+    if args.k or args.makro:
+        args.nicht_speichern = True
     pos_eur = args.positionsgroesse or max(fm.min_position(s["max_fee_pct_of_position"]), prof["capital"] * 0.2)
-    console.print(f"Backtest über {len(dfs)} Aktien, Positionsgröße {_eur(pos_eur)}, Kosten: {fm.name} + Spread.")
+    console.print(f"Backtest über {len(dfs)} Aktien, Positionsgröße {_eur(pos_eur)}, Kosten: {fm.name} + Spread"
+                  f"{', Zinsfilter (Kreditstress) an' if args.makro else ''}{f', k fest {args.k}' if args.k else ''}.")
     with Progress(console=console) as prog:
         task = prog.add_task("Backtest", total=len(dfs))
-        res = backtest.run(dfs, mk, bench, fm, pos_eur, start=args.start, progress=lambda n: prog.advance(task, n))
+        res = backtest.run(dfs, mk, bench, fm, pos_eur, start=args.start, progress=lambda n: prog.advance(task, n),
+                           sectors=sc, macro_series=ms, macro_filter=args.makro, k_override=args.k)
     table = backtest.stats(res)
     if table.empty:
         console.print("Keine Trades im Zeitraum.")
         return
-    backtest.save_stats(conn, table, f"{prof['broker']}:{prof['tariff']}")
+    if not args.nicht_speichern:
+        backtest.save_stats(conn, table, f"{prof['broker']}:{prof['tariff']}")
     t = Table(title="Backtest nach Gebühren und Spread")
-    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø brutto", "Ø netto", "Median", "t", "Ø Tage",
-                "Ø netto letzte 30 %"):
+    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø brutto", "Ø netto", "t", "DSR", "Alpha",
+                "Kosten ×2", "Jahre +", "Ø Tage", "letzte 30 %", "Urteil"):
         t.add_column(col)
     for r in table.to_dict("records"):
-        color = "green" if r["avg_net_pct"] > 0 and r["t_stat"] >= 3 else ("yellow" if r["avg_net_pct"] > 0 else "red")
+        ok = backtest.robust(r)
+        color = "green" if ok else ("yellow" if r["avg_net_pct"] > 0 else "red")
+        verdict = "[green]robust[/green]" if ok else ("[yellow]unsicher[/yellow]" if r["avg_net_pct"] > 0 else "[red]verliert[/red]")
         t.add_row(r["setup"], r["side"], r["horizon"], str(r["trades"]), f"{r['win_rate']:.0f} %",
-                  _pct(r["avg_gross_pct"]), f"[{color}]{_pct(r['avg_net_pct'])}[/{color}]", _pct(r["median_net_pct"]), _num(r["t_stat"]),
-                  _num(r["avg_days"], 0), f"{_pct(r['oos_avg_net_pct'])} (n={r['oos_trades']})")
+                  _pct(r["avg_gross_pct"]), f"[{color}]{_pct(r['avg_net_pct'])}[/{color}]", _num(r["t_stat"]),
+                  _num(r["dsr"]), _pct(r["alpha_pct"]), _pct(r["net_2x_pct"]), r["pos_years"],
+                  _num(r["avg_days"], 0), f"{_pct(r['oos_avg_net_pct'])} (n={r['oos_trades']})", verdict)
     console.print(t)
-    console.print("[dim]Brutto = vor Gebühren/Spread. Ist brutto positiv und netto negativ, liegt es an den Kosten: "
-                  "größere Positionen (--positionsgroesse) oder längere Horizonte helfen.[/dim]")
-    console.print("[dim]Grün = positiv und t ≥ 3 (belastbar), gelb = positiv aber unsicher, rot = verliert nach Kosten "
-                  "(wird im Scan ausgeblendet). Indexlisten enthalten nur heutige Mitglieder: Ergebnisse eher zu gut.[/dim]")
+    console.print("[dim]robust = netto > 0, t ≥ 3, Deflated Sharpe (DSR) > 0,95, genug Trades, Mehrheit der Jahre positiv "
+                  "und letzte 30 % positiv. Alpha = Rendite minus Index im selben Zeitraum (vor Kosten). "
+                  "Kosten ×2 = netto bei doppelten Kosten. Veröffentlichte Effekte verlieren danach im Schnitt rund die "
+                  "Hälfte (McLean/Pontiff): plane mit der halben Rendite. Indexlisten enthalten nur heutige Mitglieder "
+                  "(Survivorship-Bias): Long-Ergebnisse eher zu gut.[/dim]")
+    if args.nicht_speichern:
+        console.print("[dim]Ergebnis nicht gespeichert (A/B-Vergleich).[/dim]")
 
 
 def cmd_journal(args, conn) -> None:
@@ -430,7 +537,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("tarife", help="Broker und Tarife anzeigen")
 
     d = sub.add_parser("daten", help="Kurse und Indexlisten laden")
-    d.add_argument("aktion", choices=["update", "universum"])
+    d.add_argument("aktion", choices=["update", "universum", "info"],
+                   help="update = Kurse, universum = Indexlisten, info = Fundamentaldaten/Sektoren/Länder")
     d.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
     d.add_argument("--jahre", type=int, default=6, help="Historie beim ersten Laden")
 
@@ -447,6 +555,7 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--insider", action="store_true", help="US-Insiderkäufe prüfen (SEC_USER_AGENT nötig)")
     sc.add_argument("--short-im-bullenmarkt", action="store_true", help="Short auch bei steigendem Markt (strenger)")
     sc.add_argument("--alle", action="store_true", help="auch ausgeblendete Signale zeigen")
+    sc.add_argument("--sektoren", action="store_true", help="Sektor-Übersicht je Land mit Trend und Zinsbeta")
 
     pf = sub.add_parser("pruefe", help="einzelne Aktien prüfen")
     pf.add_argument("ticker", nargs="+", help="Yahoo-Ticker, z. B. SAP.DE NVDA")
@@ -493,6 +602,11 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--start", help="ab Datum, z. B. 2021-01-01")
     bt.add_argument("--max-aktien", type=int)
     bt.add_argument("--positionsgroesse", type=float)
+    bt.add_argument("--makro", action="store_true", help="A/B-Test: keine neuen Longs bei Kreditstress")
+    bt.add_argument("--k", type=float, help="Robustheitstest: fester ATR-Multiplikator für alle Horizonte")
+    bt.add_argument("--mittel-variante", choices=["standard", "chandelier"], default="standard",
+                    help="A/B-Test der Exits im Mittel-Horizont (chandelier wird nicht gespeichert)")
+    bt.add_argument("--nicht-speichern", action="store_true", help="Ergebnis nicht als Scan-Grundlage speichern")
 
     sub.add_parser("journal", help="Live-Trefferquote gespeicherter Signale")
     return ap
