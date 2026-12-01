@@ -1,0 +1,58 @@
+# Gebührenmodelle. Stand: Dezember 2026 (Preisverzeichnisse / Factsheets).
+# Werte bei Preisänderungen hier anpassen.
+#
+# fee_rules: Liste von Regeln, die erste passende gilt.
+#   min_order: Ordervolumen ab dem die Regel gilt (EUR)
+#   fee:       Gebühr pro Order (EUR)
+brokers:
+  tr:
+    name: Trade Republic
+    tariffs:
+      bestpreis:
+        name: Bestpreis
+        monthly_fee: 0.0
+        fee_rules: [{min_order: 0, fee: 1.00}]
+        trailing_stop: true      # seit 29./30.10.2026, nur Bestpreis
+        fractional: true
+      direktpreis:
+        name: Direktpreis (Handelsplatz wählbar)
+        monthly_fee: 0.0
+        fee_rules: [{min_order: 0, fee: 2.00}]
+        trailing_stop: false
+        fractional: false
+  scalable:
+    name: Scalable Capital
+    tariffs:
+      free:
+        name: FREE Broker (EIX)
+        monthly_fee: 0.0
+        fee_rules: [{min_order: 0, fee: 0.99}]
+        trailing_stop: false
+        fractional: true
+      prime:
+        name: PRIME+ Broker (EIX)
+        monthly_fee: 4.99
+        fee_rules: [{min_order: 250, fee: 0.0}, {min_order: 0, fee: 0.99}]
+        trailing_stop: false
+        fractional: true
+      free_xetra:
+        name: FREE Broker (gettex/Xetra)
+        monthly_fee: 0.0
+        fee_rules: [{min_order: 0, fee: 1.99}]
+        trailing_stop: false
+        fractional: false
+
+# Geschätzter Spread (Prozent des Kurses, halbe Spanne pro Seite wird je Order berechnet)
+# nach Liquiditätsklasse (durchschnittlicher Tagesumsatz in EUR).
+spread_pct:
+  - {min_turnover: 50000000, spread: 0.05}
+  - {min_turnover: 10000000, spread: 0.15}
+  - {min_turnover: 2000000, spread: 0.40}
+  - {min_turnover: 0, spread: 1.00}
+# Zuschlag für US-Aktien, die in EUR an deutschen Plätzen gehandelt werden
+us_spread_extra_pct: 0.05
+
+# Knock-out (Short via Turbo Put): Annahmen für die Kostenschätzung
+knockout:
+  financing_margin_pa: 2.5   # Emittenten-Marge p.a. in %, steckt im Produktpreis
+  spread_pct: 0.4            # typischer Spread auf das Zertifikat in %

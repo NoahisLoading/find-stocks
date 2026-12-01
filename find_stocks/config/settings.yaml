@@ -1,0 +1,67 @@
+# Horizonte: Haltedauer, ATR-Periode, Stop-Multiplikator, Ziele (in R = Vielfachen des Risikos)
+horizons:
+  kurz:
+    label: "Kurz (3–10 Handelstage)"
+    max_days: 10
+    atr_period: 10
+    k_default: 2.0
+    tp1_r: 1.5
+    tp2_r: 2.5
+    trailing: false
+  swing:
+    label: "Swing (2–6 Wochen)"
+    max_days: 30
+    atr_period: 14
+    k_default: 2.5
+    tp1_r: 2.0
+    tp2_r: 3.5
+    trailing: true
+  mittel:
+    label: "Mittel (2–6 Monate)"
+    max_days: 126
+    atr_period: 22
+    k_default: 3.0
+    tp1_r: 3.0
+    tp2_r: null      # Mittel: Gewinne über Trailing-Stop laufen lassen
+    trailing: true
+
+# Grenzen für den pro Aktie kalibrierten ATR-Multiplikator
+k_min: 2.0
+k_max: 5.0
+k_shrink_n: 100      # Gewicht der Aktien-Schätzung = n / (n + k_shrink_n)
+
+# Universum-Filter
+min_price: 2.0
+min_avg_turnover_eur: 2000000   # durchschnittlicher Tagesumsatz (20 Tage)
+min_history_days: 260
+
+# Marktfilter
+benchmarks:
+  us: "SPY"
+  de: "^GDAXI"
+regime_ma: 200
+
+# Positionsgröße
+default_risk_pct: 1.0          # Prozent des Kapitals, das pro Trade riskiert wird
+max_position_pct: 35.0         # maximale Positionsgröße in % des Kapitals
+max_fee_pct_of_position: 1.0   # Trade verwerfen, wenn Gebühren (hin+zurück) mehr kosten
+max_risk_pct_small_account: 3.0  # kleines Konto: Position bis zur Mindestgröße anheben, wenn Risiko <= 3 %
+max_open_positions: 8
+# Sehr kleine Konten (unter 1.000 €): eine Position darf das ganze Kapital nutzen,
+# Gebühren dürfen bis 2 % der Position ausmachen (sonst wäre gar kein Trade möglich)
+small_account_below: 1000
+small_account_max_fee_pct: 2.0
+max_per_sector: 2
+
+# Risikoklassen nach ATR in % des Kurses (Tageschwankung)
+risk_classes:
+  - {name: niedrig, max_atr_pct: 1.5, risk_factor: 1.25}
+  - {name: mittel, max_atr_pct: 3.0, risk_factor: 1.0}
+  - {name: hoch, max_atr_pct: 5.0, risk_factor: 0.7}
+  - {name: sehr hoch, max_atr_pct: 999, risk_factor: 0.5}
+
+# Steuern (Deutschland)
+tax:
+  rate: 0.25
+  soli: 0.055
+  sparer_pauschbetrag: 1000.0

@@ -1,0 +1,517 @@
+"""Konsolen-Befehle von find-stocks."""
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import date
+
+from rich.console import Console
+from rich.panel import Panel
+from rich.progress import Progress
+from rich.table import Table
+
+from . import DISCLAIMER, backtest, config, data, db, fees, portfolio, scanner, tax, universe
+from .exits import calibrate_k, initial_levels, atr_col
+from .indicators import features
+from .risk import CLASS_ORDER
+
+console = Console()
+HORIZONS = ["kurz", "swing", "mittel"]
+
+
+def _eur(v: float | None) -> str:
+    return "–" if v is None else f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _num(v: float | None, nd: int = 2) -> str:
+    return "–" if v is None else f"{v:,.{nd}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _pct(v: float | None) -> str:
+    if v is None or v != v:  # None oder NaN
+        return "–"
+    return f"{v:+.1f} %".replace(".", ",")
+
+
+def _disclaimer() -> None:
+    console.print(f"[dim]{DISCLAIMER}[/dim]")
+
+
+# ---------------- Profile ----------------
+
+def cmd_profil(args, conn) -> None:
+    if args.aktion == "neu":
+        p = portfolio.create_profile(conn, args.name, args.kapital, args.broker, args.tarif, args.risiko,
+                                     not args.kein_short, args.horizont, args.max_risiko,
+                                     args.kirchensteuer / 100 if args.kirchensteuer else 0.0, args.freibetrag)
+        console.print(f"[green]Profil '{p['name']}' angelegt[/green] mit {_eur(p['capital'])} Startkapital.")
+        _show_profile(conn, p)
+    elif args.aktion == "liste":
+        t = Table(title="Profile")
+        for col in ("Name", "Startkapital", "Cash", "Broker / Tarif", "Risiko/Trade", "Short", "Horizont", "max. Risiko"):
+            t.add_column(col)
+        for p in portfolio.list_profiles(conn):
+            fm = fees.model(p["broker"], p["tariff"])
+            t.add_row(p["name"], _eur(p["capital"]), _eur(p["cash"]), fm.name,
+                      "auto" if p["risk"] == "auto" else f"{p['risk']} %", "ja" if p["allow_short"] else "nein",
+                      p["horizon"], p["max_risk_class"])
+        console.print(t)
+    elif args.aktion == "zeige":
+        _show_profile(conn, portfolio.get_profile(conn, args.name))
+    elif args.aktion == "aendern":
+        changes = {"broker": args.broker, "tariff": args.tarif, "risk": args.risiko, "horizon": args.horizont,
+                   "max_risk_class": args.max_risiko, "allowance": args.freibetrag,
+                   "church_tax": args.kirchensteuer / 100 if args.kirchensteuer is not None else None,
+                   "allow_short": (0 if args.kein_short else 1) if args.kein_short or args.short else None}
+        _show_profile(conn, portfolio.update_profile(conn, args.name, **changes))
+    elif args.aktion == "loeschen":
+        portfolio.delete_profile(conn, args.name)
+        console.print(f"Profil '{args.name}' gelöscht.")
+
+
+def _show_profile(conn, p: dict) -> None:
+    fm = fees.model(p["broker"], p["tariff"])
+    s = config.settings()
+    lines = [
+        f"Startkapital: {_eur(p['capital'])}   Cash: {_eur(p['cash'])}",
+        f"Broker: {fm.name}  (Order: {_eur(fm.order_fee(500))} bei 500 €, Abo {_eur(fm.monthly_fee)}/Monat, "
+        f"Trailing-Stop beim Broker: {'ja' if fm.trailing_stop else 'nein, Tool meldet Nachziehen'})",
+        f"Risiko pro Trade: {'auto (nach Risikoklasse)' if p['risk'] == 'auto' else p['risk'] + ' %'}   "
+        f"max. Risikoklasse: {p['max_risk_class']}   Short: {'ja (über Knock-outs)' if p['allow_short'] else 'nein'}",
+        f"Horizont: {p['horizon']}   Freibetrag hier: {_eur(p['allowance'])}   "
+        f"Kirchensteuer: {p['church_tax'] * 100:.0f} %",
+        f"Sinnvolle Mindest-Position (Gebühren ≤ {s['max_fee_pct_of_position']} %): "
+        f"{_eur(fm.min_position(s['max_fee_pct_of_position']))}",
+    ]
+    if p["capital"] < s.get("small_account_below", 1000):
+        lines.append(f"[yellow]Kleines Konto: Kauf + Verkauf kosten {_eur(fm.round_trip(p['capital']))} "
+                     f"= {fm.round_trip(p['capital']) / p['capital'] * 100:.1f} % des Kapitals. Meist nur 1 Position "
+                     "gleichzeitig sinnvoll, Horizont swing/mittel bevorzugen.[/yellow]")
+    console.print(Panel("\n".join(lines), title=f"Profil {p['name']}"))
+
+
+def cmd_tarife(args, conn) -> None:
+    t = Table(title="Broker und Tarife")
+    for col in ("--broker", "--tarif", "Name", "Order 100 €", "Order 500 €", "Abo/Monat", "Trailing-Stop"):
+        t.add_column(col)
+    for b, tk, name in fees.list_tariffs():
+        fm = fees.model(b, tk)
+        t.add_row(b, tk, name, _eur(fm.order_fee(100)), _eur(fm.order_fee(500)), _eur(fm.monthly_fee),
+                  "ja" if fm.trailing_stop else "nein")
+    console.print(t)
+
+
+# ---------------- Daten ----------------
+
+def cmd_daten(args, conn) -> None:
+    markets = args.markt
+    if args.aktion in ("universum", "update"):
+        n = universe.refresh(conn, markets, log=console.print)
+        console.print(f"Universum: {n} Aktien ({', '.join(markets)}).")
+    if args.aktion == "update":
+        secs = universe.load(conn, markets)
+        s = config.settings()
+        tickers = [x["ticker"] for x in secs] + [s["benchmarks"][m] for m in markets] + [data.FX_TICKER]
+        held = [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
+        tickers = list(dict.fromkeys(tickers + held))
+        with Progress(console=console) as prog:
+            task = prog.add_task("Kurse laden", total=len(tickers))
+            stored = data.update(conn, tickers, years=args.jahre, log=console.print,
+                                 progress=lambda n: prog.advance(task, n))
+        console.print(f"[green]{len(stored)} von {len(tickers)} Werten aktualisiert.[/green]")
+        missing = len(tickers) - len(stored)
+        if missing:
+            console.print(f"[yellow]{missing} Werte ohne neue Daten (Wochenende/Feiertag, delisted oder Yahoo-Limit).[/yellow]")
+
+
+# ---------------- Scan ----------------
+
+def _cand_table(cands, title: str) -> Table:
+    t = Table(title=title, show_lines=False)
+    for col, kw in [("#", {"justify": "right"}), ("Aktie", {}), ("Richtung", {}), ("Horizont", {}),
+                    ("Kurs", {"justify": "right"}), ("Stop", {"justify": "right"}), ("Ziel 1", {"justify": "right"}),
+                    ("Risiko", {}), ("Stück / Wert", {"justify": "right"}), ("Kosten", {"justify": "right"}),
+                    ("Chance netto", {"justify": "right"}), ("CRV", {"justify": "right"}),
+                    ("Backtest", {}), ("Score", {"justify": "right"})]:
+        t.add_column(col, **kw)
+    for i, c in enumerate(cands, 1):
+        cur = "$" if c.currency == "USD" else "€"
+        side = "[green]Long[/green]" if c.side == "long" else "[red]Short[/red] (Turbo Put)"
+        if c.sizing_ok:
+            size = f"{_num(c.shares, 3)} / {_eur(c.position_eur)}"
+            if c.sizing_note:
+                size += f"\n[dim]{c.sizing_note}[/dim]"
+        else:
+            size = f"[dim]{c.sizing_note}[/dim]"
+        st = c.stats
+        bt = f"{st['win_rate']:.0f} % Treffer, Ø {_pct(st['avg_net_pct'])} (n={st['trades']})" if st else "[dim]noch kein Backtest[/dim]"
+        t.add_row(str(i), f"{c.ticker}\n[dim]{c.name[:22]}[/dim]", side, config.horizon(c.horizon)["label"],
+                  f"{_num(c.price)} {cur}", f"{_num(c.stop)} {cur}", f"{_num(c.tp1)} {cur}" if c.tp1 else "Trailing",
+                  c.risk_class, size, f"{_eur(c.costs_eur)}\n[dim]{_num(c.costs_pct)} %[/dim]",
+                  _pct(c.net_pct), _num(c.crv_net, 1), bt, _num(c.score, 0))
+    return t
+
+
+def _cand_details(c) -> None:
+    lines = [f"[bold]{c.setup_text}[/bold] – " + "; ".join(c.reasons)]
+    if c.instrument == "knockout":
+        lines.append(f"Umsetzung: Turbo Put / Mini Short auf {c.ticker}, Knock-out-Barriere mindestens {_num(c.ko_barrier)} "
+                     f"(über Stop + Puffer). Eigenen Stop auf das Zertifikat setzen, nicht auf den Knock-out verlassen.")
+    if c.earnings:
+        lines.append(f"[yellow]Quartalszahlen am {c.earnings} innerhalb des Horizonts (Kurslücken-Risiko)[/yellow]")
+    if c.news:
+        lines.append(f"News: {c.news}")
+    if c.tp2:
+        lines.append(f"Ziel 2: {_num(c.tp2)}  |  Trailing-Stop: {'ja' if config.horizon(c.horizon)['trailing'] else 'nein'}")
+    console.print(Panel("\n".join(lines), title=f"{c.ticker} – {c.side} – {config.horizon(c.horizon)['label']}", expand=False))
+
+
+def cmd_scan(args, conn) -> None:
+    prof = portfolio.get_profile(conn, args.profil)
+    cands, info = scanner.scan(conn, args.profil, markets=args.markt, side=args.seite, horizon=args.horizont,
+                               max_risk=args.risiko_max, top=args.top, with_news=args.news, use_llm=args.ki,
+                               check_insider=args.insider, allow_short_in_bull=args.short_im_bullenmarkt,
+                               show_all=args.alle, log=console.print)
+    for m, (bull, text) in info["regime"].items():
+        console.print(f"Marktlage {m.upper()}: {'[green]Bulle[/green]' if bull else '[red]Bär[/red]'} – {text}")
+    if not info["scanned"]:
+        console.print("[yellow]Keine Kursdaten. Zuerst: find-stocks daten update[/yellow]")
+        return
+    console.print(f"{info['scanned']} Aktien geprüft. Profil {prof['name']}: Cash {_eur(prof['cash'])}.")
+    if not info["backtest_available"]:
+        console.print("[yellow]Noch kein Backtest für diesen Broker/Tarif: Trefferquoten fehlen. "
+                      "Tipp: find-stocks backtest --profil " + prof["name"] + "[/yellow]")
+    if not cands:
+        console.print("Heute keine passenden Signale.")
+        _disclaimer()
+        return
+    console.print(_cand_table(cands, "Kandidaten"))
+    for c in cands[: args.details]:
+        _cand_details(c)
+    dropped = []
+    if info["dropped_backtest"]:
+        dropped.append(f"{info['dropped_backtest']} wegen negativem Backtest")
+    if info["dropped_risk"]:
+        dropped.append(f"{info['dropped_risk']} über der Risikoklasse")
+    if dropped:
+        console.print("[dim]Ausgeblendet: " + ", ".join(dropped) + " (--alle zeigt alles)[/dim]")
+    _disclaimer()
+
+
+def cmd_pruefe(args, conn) -> None:
+    tickers = [t.upper() for t in args.ticker]
+    missing = [t for t in tickers if data.last_date(conn, t) is None]
+    if missing:
+        console.print(f"Lade Kurse für {', '.join(missing)} …")
+        data.update(conn, missing, log=console.print)
+    cands, info = scanner.scan(conn, args.profil, side="beide", tickers=tickers, top=50, with_news=args.news,
+                               show_all=True, allow_short_in_bull=True, log=console.print)
+    for t in tickers:
+        hits = [c for c in cands if c.ticker == t]
+        if not hits:
+            console.print(f"[bold]{t}[/bold]: aktuell kein Long- oder Short-Setup (kein Kauf- oder Short-Signal).")
+            continue
+        console.print(_cand_table(hits, t))
+        for c in hits:
+            _cand_details(c)
+    _disclaimer()
+
+
+# ---------------- Depot ----------------
+
+def _levels_for(conn, ticker: str, side: str, horizon: str) -> tuple[float, float, float | None, float | None, float]:
+    df = data.load_prices(conn, ticker)
+    f = features(df)
+    k, _ = calibrate_k(df, f, horizon, side)
+    lv = initial_levels(float(df["Close"].iloc[-1]), float(f[atr_col(horizon)].iloc[-1]), k, side, horizon)
+    return lv.entry, lv.stop, lv.tp1, lv.tp2, k
+
+
+def cmd_kauf(args, conn) -> None:
+    t = args.ticker.upper()
+    sec = universe.ensure_security(conn, t)
+    if data.last_date(conn, t) is None:
+        data.update(conn, [t], log=console.print)
+    side = "short" if args.short else "long"
+    _entry, stop, tp1, tp2, k = _levels_for(conn, t, side, args.horizont)
+    if args.stop:
+        stop = args.stop
+    fx = data.fx_rate(conn, sec["currency"])
+    pos = portfolio.buy(conn, args.profil, t, args.stueck, args.preis, side=side,
+                        instrument="knockout" if args.short else "aktie", horizon=args.horizont,
+                        setup=args.setup or "manuell", stop=stop, tp1=tp1, tp2=tp2, k=k,
+                        currency=sec["currency"], fx=fx, on=args.datum)
+    console.print(f"[green]Gekauft:[/green] {_num(pos['shares'], 3)} × {t} zu {_num(pos['entry_price'])} "
+                  f"({sec['currency']}), Gebühr {_eur(pos['entry_fee'])}. Stop {_num(stop)}, Ziel 1 {_num(tp1)}.")
+    console.print("Setze die Stop-Order jetzt auch beim Broker.")
+
+
+def cmd_verkauf(args, conn) -> None:
+    t = args.ticker.upper()
+    sec = universe.ensure_security(conn, t)
+    res = portfolio.sell(conn, args.profil, t, args.preis, data.fx_rate(conn, sec["currency"]), args.stueck,
+                         reason=args.grund, on=args.datum)
+    console.print(Panel(
+        f"Verkauft {_num(res['shares'], 3)} × {t} zu {_num(args.preis)}\n"
+        f"Brutto: {_eur(res['gross'])}   Gebühren: {_eur(res['fee'])}   vor Steuer: {_eur(res['net_before_tax'])}\n"
+        f"Steuer: {_eur(res['tax'])} ({res['tax_note']})\n[bold]Netto: {_eur(res['net'])}[/bold]",
+        title="Verkauf"))
+
+
+def cmd_check(args, conn) -> None:
+    checks = scanner.check(conn, args.profil, with_news=args.news)
+    if not checks:
+        console.print("Keine offenen Positionen.")
+        return
+    t = Table(title=f"Offene Positionen – {args.profil}")
+    for col in ("Aktie", "Richtung", "Stück", "Einstieg", "Aktuell", "G/V", "Stop", "Empfehlung"):
+        t.add_column(col)
+    for c in checks:
+        p = c.position
+        main = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
+        if main:
+            rec = f"[red]{main.action.upper()}[/red]: {main.reason}"
+            if c.preview:
+                rec += f"\nnetto nach Gebühren/Steuer: {_eur(c.preview['net'])}"
+        else:
+            rec = "[green]halten[/green]"
+        for a in c.actions:
+            if a.action == "stop_nachziehen":
+                rec += f"\n[yellow]{a.reason}[/yellow] (beim Broker anpassen)"
+        for w in c.warnings:
+            rec += f"\n[yellow]{w}[/yellow]"
+        stop = conn.execute("SELECT stop FROM positions WHERE id=?", (p["id"],)).fetchone()["stop"]
+        t.add_row(p["ticker"], p["side"], _num(p["shares"], 3), _num(p["entry_price"]), _num(c.price),
+                  _pct(c.pnl_pct), _num(stop), rec)
+    console.print(t)
+    _disclaimer()
+
+
+def cmd_depot(args, conn) -> None:
+    p = portfolio.get_profile(conn, args.profil)
+    _show_profile(conn, p)
+    pos = portfolio.open_positions(conn, p["name"])
+    invested = 0.0
+    if pos:
+        t = Table(title="Positionen")
+        for col in ("Aktie", "Richtung", "Stück", "Einstieg", "Wert jetzt", "G/V", "Stop", "Horizont"):
+            t.add_column(col)
+        for x in pos:
+            df = data.load_prices(conn, x["ticker"])
+            sec = universe.ensure_security(conn, x["ticker"])
+            px = float(df["Close"].iloc[-1]) if not df.empty else x["entry_price"]
+            fx = data.fx_rate(conn, sec["currency"])
+            value = x["shares"] * px * fx
+            invested += value if x["side"] == "long" else x["shares"] * x["entry_price"] * x["fx_entry"]
+            sign = 1 if x["side"] == "long" else -1
+            pnl = sign * x["shares"] * (px * fx - x["entry_price"] * x["fx_entry"])
+            t.add_row(x["ticker"], x["side"], _num(x["shares"], 3), _num(x["entry_price"]), _eur(value),
+                      _eur(pnl), _num(x["stop"]), x["horizon"])
+        console.print(t)
+    console.print(f"Depotwert ca. {_eur(p['cash'] + invested)} (Start {_eur(p['capital'])}, "
+                  f"{_pct(((p['cash'] + invested) / p['capital'] - 1) * 100)})")
+    _show_tax(conn, p, date.today().year)
+
+
+def _show_tax(conn, p: dict, year: int) -> None:
+    s = tax.summary(conn, p, year)
+    console.print(Panel(
+        f"Steuersatz: {s['rate'] * 100:.3f} %   gezahlte Steuer {year}: {_eur(s['tax_paid'])}\n"
+        f"Freibetrag genutzt: {_eur(s['allowance_used'])}, übrig: {_eur(s['allowance_left'])}\n"
+        f"Aktien-Verlusttopf: {_eur(s['stock_loss_pot'])}   allgemeiner Verlusttopf: {_eur(s['general_loss_pot'])}\n"
+        "[dim]Schätzung, keine Steuerberatung. Verlustbescheinigung für andere Broker bis 15.12. beantragen.[/dim]",
+        title=f"Steuer {year}"))
+
+
+def cmd_steuer(args, conn) -> None:
+    _show_tax(conn, portfolio.get_profile(conn, args.profil), args.jahr or date.today().year)
+
+
+def cmd_trades(args, conn) -> None:
+    t = Table(title=f"Trades – {args.profil}")
+    for col in ("Datum", "Aktie", "Aktion", "Stück", "Kurs", "Gebühr", "Steuer", "Netto", "Grund"):
+        t.add_column(col)
+    for r in portfolio.trades(conn, args.profil, args.anzahl):
+        t.add_row(r["date"], r["ticker"], r["action"], _num(r["shares"], 3), _num(r["price"]), _eur(r["fee"]),
+                  _eur(r["tax"]), _eur(r["net_pnl"]), r["reason"] or "")
+    console.print(t)
+
+
+# ---------------- Backtest & Journal ----------------
+
+def cmd_backtest(args, conn) -> None:
+    prof = portfolio.get_profile(conn, args.profil)
+    fm = fees.model(prof["broker"], prof["tariff"])
+    secs = universe.load(conn, args.markt)
+    if args.max_aktien:
+        secs = secs[: args.max_aktien]
+    s = config.settings()
+    dfs, mk = {}, {}
+    for sec in secs:
+        df = data.load_prices(conn, sec["ticker"])
+        if len(df) > 300:
+            dfs[sec["ticker"]] = df
+            mk[sec["ticker"]] = sec["market"]
+    if not dfs:
+        console.print("[yellow]Keine Kursdaten. Zuerst: find-stocks daten update[/yellow]")
+        return
+    bench = {m: data.load_prices(conn, s["benchmarks"][m]) for m in args.markt}
+    pos_eur = args.positionsgroesse or max(fm.min_position(s["max_fee_pct_of_position"]), prof["capital"] * 0.2)
+    console.print(f"Backtest über {len(dfs)} Aktien, Positionsgröße {_eur(pos_eur)}, Kosten: {fm.name} + Spread.")
+    with Progress(console=console) as prog:
+        task = prog.add_task("Backtest", total=len(dfs))
+        res = backtest.run(dfs, mk, bench, fm, pos_eur, start=args.start, progress=lambda n: prog.advance(task, n))
+    table = backtest.stats(res)
+    if table.empty:
+        console.print("Keine Trades im Zeitraum.")
+        return
+    backtest.save_stats(conn, table, f"{prof['broker']}:{prof['tariff']}")
+    t = Table(title="Backtest nach Gebühren und Spread")
+    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø netto", "Median", "t", "Ø Tage", "Ø netto letzte 30 %"):
+        t.add_column(col)
+    for r in table.to_dict("records"):
+        color = "green" if r["avg_net_pct"] > 0 and r["t_stat"] >= 3 else ("yellow" if r["avg_net_pct"] > 0 else "red")
+        t.add_row(r["setup"], r["side"], r["horizon"], str(r["trades"]), f"{r['win_rate']:.0f} %",
+                  f"[{color}]{_pct(r['avg_net_pct'])}[/{color}]", _pct(r["median_net_pct"]), _num(r["t_stat"]),
+                  _num(r["avg_days"], 0), f"{_pct(r['oos_avg_net_pct'])} (n={r['oos_trades']})")
+    console.print(t)
+    console.print("[dim]Grün = positiv und t ≥ 3 (belastbar), gelb = positiv aber unsicher, rot = verliert nach Kosten "
+                  "(wird im Scan ausgeblendet). Indexlisten enthalten nur heutige Mitglieder: Ergebnisse eher zu gut.[/dim]")
+
+
+def cmd_journal(args, conn) -> None:
+    df = scanner.evaluate_journal(conn)
+    done = df[df["resolved"] == 1]
+    console.print(f"{len(df)} Signale gespeichert, {len(done)} ausgewertet.")
+    if done.empty:
+        return
+    t = Table(title="Live-Trefferquote der Signale (ohne Gebühren)")
+    for col in ("Setup", "Seite", "Horizont", "Signale", "Treffer", "Ø Ergebnis"):
+        t.add_column(col)
+    for (setup, side, hz), g in done.groupby(["setup", "side", "horizon"]):
+        t.add_row(setup, side, hz, str(len(g)), f"{(g['result_pct'] > 0).mean() * 100:.0f} %", _pct(g["result_pct"].mean()))
+    console.print(t)
+
+
+# ---------------- Parser ----------------
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="find-stocks", description="Aktien-Screener für Long- und Short-Signale. " + DISCLAIMER)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    pr = sub.add_parser("profil", help="Profile mit Startkapital verwalten")
+    prs = pr.add_subparsers(dest="aktion", required=True)
+    neu = prs.add_parser("neu", help="Profil anlegen")
+    neu.add_argument("name")
+    neu.add_argument("--kapital", type=float, required=True, help="Startkapital in Euro, z. B. 1000")
+    for p in (neu, prs.add_parser("aendern", help="Profil ändern")):
+        if p is not neu:
+            p.add_argument("name")
+        p.add_argument("--broker", choices=["tr", "scalable"], default="tr" if p is neu else None)
+        p.add_argument("--tarif", default="bestpreis" if p is neu else None,
+                       help="tr: bestpreis|direktpreis, scalable: free|prime|free_xetra")
+        p.add_argument("--risiko", default="auto" if p is neu else None, help="Risiko pro Trade in %% (z. B. 1) oder auto")
+        p.add_argument("--horizont", choices=["auto"] + HORIZONS, default="auto" if p is neu else None)
+        p.add_argument("--max-risiko", choices=CLASS_ORDER, default="sehr hoch" if p is neu else None)
+        p.add_argument("--kein-short", action="store_true", help="keine Short-Signale")
+        if p is not neu:
+            p.add_argument("--short", action="store_true", help="Short-Signale wieder erlauben")
+        p.add_argument("--kirchensteuer", type=float, choices=[0, 8, 9], default=0 if p is neu else None)
+        p.add_argument("--freibetrag", type=float, default=1000.0 if p is neu else None,
+                       help="Freistellungsauftrag bei diesem Broker in Euro")
+    prs.add_parser("liste", help="alle Profile")
+    for name in ("zeige", "loeschen"):
+        x = prs.add_parser(name)
+        x.add_argument("name")
+
+    sub.add_parser("tarife", help="Broker und Tarife anzeigen")
+
+    d = sub.add_parser("daten", help="Kurse und Indexlisten laden")
+    d.add_argument("aktion", choices=["update", "universum"])
+    d.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
+    d.add_argument("--jahre", type=int, default=6, help="Historie beim ersten Laden")
+
+    sc = sub.add_parser("scan", help="Kauf- und Short-Kandidaten finden")
+    sc.add_argument("--profil", required=True)
+    sc.add_argument("--seite", choices=["long", "short", "beide"], default="beide")
+    sc.add_argument("--horizont", choices=HORIZONS)
+    sc.add_argument("--risiko-max", choices=CLASS_ORDER, help="nur bis zu dieser Risikoklasse")
+    sc.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
+    sc.add_argument("--top", type=int, default=15)
+    sc.add_argument("--details", type=int, default=5, help="für die ersten N Details anzeigen")
+    sc.add_argument("--news", action="store_true", help="News und Earnings-Termine laden (Veto bei Gegen-News)")
+    sc.add_argument("--ki", action="store_true", help="News mit Claude bewerten (ANTHROPIC_API_KEY nötig)")
+    sc.add_argument("--insider", action="store_true", help="US-Insiderkäufe prüfen (SEC_USER_AGENT nötig)")
+    sc.add_argument("--short-im-bullenmarkt", action="store_true", help="Short auch bei steigendem Markt (strenger)")
+    sc.add_argument("--alle", action="store_true", help="auch ausgeblendete Signale zeigen")
+
+    pf = sub.add_parser("pruefe", help="einzelne Aktien prüfen")
+    pf.add_argument("ticker", nargs="+", help="Yahoo-Ticker, z. B. SAP.DE NVDA")
+    pf.add_argument("--profil", required=True)
+    pf.add_argument("--news", action="store_true")
+
+    k = sub.add_parser("kauf", help="Kauf eintragen")
+    k.add_argument("ticker")
+    k.add_argument("stueck", type=float)
+    k.add_argument("--preis", type=float, required=True, help="Kurs in Handelswährung (US: USD)")
+    k.add_argument("--profil", required=True)
+    k.add_argument("--horizont", choices=HORIZONS, default="swing")
+    k.add_argument("--stop", type=float, help="eigener Stop (sonst berechnet)")
+    k.add_argument("--short", action="store_true", help="Short über Knock-out (Kurs/Stück bezogen auf die Aktie)")
+    k.add_argument("--setup")
+    k.add_argument("--datum")
+
+    v = sub.add_parser("verkauf", help="Verkauf eintragen")
+    v.add_argument("ticker")
+    v.add_argument("--preis", type=float, required=True)
+    v.add_argument("--stueck", type=float, help="nur einen Teil verkaufen")
+    v.add_argument("--profil", required=True)
+    v.add_argument("--grund", default="manuell")
+    v.add_argument("--datum")
+
+    c = sub.add_parser("check", help="offene Positionen prüfen: halten oder verkaufen?")
+    c.add_argument("--profil", required=True)
+    c.add_argument("--news", action="store_true")
+
+    dp = sub.add_parser("depot", help="Depotübersicht mit Steuer")
+    dp.add_argument("--profil", required=True)
+
+    st = sub.add_parser("steuer", help="Steuerstand (Freibetrag, Verlusttöpfe)")
+    st.add_argument("--profil", required=True)
+    st.add_argument("--jahr", type=int)
+
+    tr = sub.add_parser("trades", help="Trade-Historie")
+    tr.add_argument("--profil", required=True)
+    tr.add_argument("--anzahl", type=int, default=30)
+
+    bt = sub.add_parser("backtest", help="Setups historisch testen (nach Gebühren)")
+    bt.add_argument("--profil", required=True)
+    bt.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
+    bt.add_argument("--start", help="ab Datum, z. B. 2021-01-01")
+    bt.add_argument("--max-aktien", type=int)
+    bt.add_argument("--positionsgroesse", type=float)
+
+    sub.add_parser("journal", help="Live-Trefferquote gespeicherter Signale")
+    return ap
+
+
+COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
+            "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
+            "trades": cmd_trades, "backtest": cmd_backtest, "journal": cmd_journal}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    conn = db.connect()
+    try:
+        COMMANDS[args.cmd](args, conn)
+    except (portfolio.ProfileError, ValueError) as exc:
+        console.print(f"[red]Fehler:[/red] {exc}")
+        return 1
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

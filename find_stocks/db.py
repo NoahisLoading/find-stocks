@@ -1,0 +1,83 @@
+"""SQLite-Datenbank für Kurs-Cache, Universum, Profile, Positionen, Steuer und News."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from .config import home_dir
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS prices (
+    ticker TEXT NOT NULL, date TEXT NOT NULL,
+    open REAL, high REAL, low REAL, close REAL, volume REAL,
+    PRIMARY KEY (ticker, date)
+);
+CREATE TABLE IF NOT EXISTS securities (
+    ticker TEXT PRIMARY KEY, name TEXT, market TEXT, currency TEXT,
+    sector TEXT, indices TEXT, updated TEXT
+);
+CREATE TABLE IF NOT EXISTS profiles (
+    name TEXT PRIMARY KEY, capital REAL NOT NULL, cash REAL NOT NULL,
+    broker TEXT NOT NULL, tariff TEXT NOT NULL, risk TEXT NOT NULL,
+    allow_short INTEGER NOT NULL DEFAULT 1, horizon TEXT NOT NULL DEFAULT 'auto',
+    max_risk_class TEXT NOT NULL DEFAULT 'sehr hoch',
+    church_tax REAL NOT NULL DEFAULT 0, allowance REAL NOT NULL DEFAULT 1000,
+    created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS positions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL, ticker TEXT NOT NULL,
+    side TEXT NOT NULL, instrument TEXT NOT NULL DEFAULT 'aktie',
+    shares REAL NOT NULL, entry_price REAL NOT NULL, entry_fee REAL NOT NULL,
+    entry_date TEXT NOT NULL, horizon TEXT NOT NULL, setup TEXT,
+    stop REAL, initial_stop REAL, tp1 REAL, tp2 REAL, k REAL,
+    highest REAL, lowest REAL, tp1_done INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'EUR', fx_entry REAL NOT NULL DEFAULT 1.0,
+    open INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL, position_id INTEGER,
+    ticker TEXT NOT NULL, side TEXT NOT NULL, instrument TEXT NOT NULL,
+    action TEXT NOT NULL, shares REAL NOT NULL, price REAL NOT NULL, fee REAL NOT NULL,
+    date TEXT NOT NULL, gross_pnl REAL, tax REAL, net_pnl REAL, reason TEXT
+);
+CREATE TABLE IF NOT EXISTS tax_state (
+    profile TEXT NOT NULL, year INTEGER NOT NULL,
+    allowance_used REAL NOT NULL DEFAULT 0,
+    stock_loss_pot REAL NOT NULL DEFAULT 0,
+    general_loss_pot REAL NOT NULL DEFAULT 0,
+    tax_paid REAL NOT NULL DEFAULT 0,
+    taxed_stock_base REAL NOT NULL DEFAULT 0,
+    taxed_other_base REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (profile, year)
+);
+CREATE TABLE IF NOT EXISTS news (
+    ticker TEXT NOT NULL, uid TEXT NOT NULL, published TEXT, seen TEXT NOT NULL,
+    source TEXT, title TEXT, url TEXT, event TEXT, direction INTEGER, strength INTEGER,
+    PRIMARY KEY (ticker, uid)
+);
+CREATE TABLE IF NOT EXISTS events (
+    ticker TEXT NOT NULL, kind TEXT NOT NULL, date TEXT NOT NULL, detail TEXT,
+    PRIMARY KEY (ticker, kind, date)
+);
+CREATE TABLE IF NOT EXISTS backtest_stats (
+    setup TEXT NOT NULL, side TEXT NOT NULL, horizon TEXT NOT NULL, broker TEXT NOT NULL,
+    trades INTEGER, win_rate REAL, avg_net_pct REAL, median_net_pct REAL,
+    t_stat REAL, avg_days REAL, oos_trades INTEGER, oos_avg_net_pct REAL,
+    first_date TEXT, last_date TEXT, computed TEXT,
+    PRIMARY KEY (setup, side, horizon, broker)
+);
+CREATE TABLE IF NOT EXISTS signal_journal (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, ticker TEXT NOT NULL,
+    side TEXT NOT NULL, setup TEXT NOT NULL, horizon TEXT NOT NULL, entry REAL, stop REAL,
+    tp1 REAL, score REAL, resolved INTEGER NOT NULL DEFAULT 0, result_pct REAL,
+    UNIQUE (date, ticker, side, setup)
+);
+"""
+
+
+def connect(path: Path | None = None) -> sqlite3.Connection:
+    path = path or home_dir() / "find_stocks.db"
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    return conn
