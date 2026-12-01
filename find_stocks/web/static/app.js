@@ -156,6 +156,8 @@ async function renderTV(wrap, days = 255) {
   lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
   lvl(wrap.dataset.stop, "Stop", "#e5544f", 2);
   lvl(wrap.dataset.target, "Ziel", "#86d3a6", 2);
+  lvl(wrap.dataset.above, "Alarm über", "#86d3a6", 1);
+  lvl(wrap.dataset.below, "Alarm unter", "#e48b45", 1);
   // RSI-Pane
   const rsi = line(d.rsi14, "#c9a7ff", 1, { lastValueVisible: true,
     autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) });
@@ -356,7 +358,7 @@ function openSignal(c) {
   const fz = Object.entries(c.factors || {});
   openSheet(`
     <div class="sheet-head"><div><h2>${esc(c.name)}</h2><p>${esc(c.setup_text)}</p></div><button class="close" data-close>${ICON.close}</button></div>
-    <div class="sub copy-row"><span>${esc(c.ticker)} · ${esc(c.sector || "?")} · ${esc(c.country)}</span><button data-copy="${esc(c.ticker)}" aria-label="Ticker kopieren">${ICON.copy}</button></div>
+    <div class="sub copy-row"><span>${esc(c.ticker)} · ${esc(c.sector || "?")} · ${esc(c.country)}</span><span><button class="pill-btn" data-watch="${esc(c.ticker)}">☆ Zur Watchlist</button> <button data-copy="${esc(c.ticker)}" aria-label="Ticker kopieren">${ICON.copy}</button></span></div>
     <div class="sub">
       <div class="sub-title">Einstieg, Stop und Ziel ${ICON.arrow}</div>
       <div class="split" style="margin-top:10px">
@@ -365,6 +367,7 @@ function openSignal(c) {
       </div>
       ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target })}
     </div>
+    ${compareBlock(c.ticker)}
     <div class="sub">
       <div class="sub-title">Order-Vorschlag ${ICON.arrow}</div>
       <div class="rows">
@@ -426,7 +429,9 @@ const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixe
 /* ---------- Depot ---------- */
 
 async function renderDepot() {
-  view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
+  view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
+    <h2 class="section">Risiko</h2><div id="risk"><div class="skeleton"></div></div>`;
+  loadRisk();
   try {
     S.positions = S.positions || await api(`/api/positions?${q()}`);
     const ps = S.positions;
@@ -434,6 +439,134 @@ async function renderDepot() {
     $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
     hydrateCharts($("#plist"));
   } catch (e) { $("#plist").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+async function loadRisk() {
+  const box = $("#risk"); if (!box) return;
+  try {
+    const r = await api(`/api/risk?${q()}`);
+    const col = (i) => ["var(--green)", "#7fb8ff", "#e4c26b", "#c9a7ff", "var(--orange)", "#9ad0c8"][i % 6];
+    const parts = r.positions.map((p, i) => ({ label: `${p.name} · ${p.market.toUpperCase()}, ${p.sector}`, pct: p.weight_pct, c: col(i) }))
+      .concat([{ label: "Cash", pct: r.cash_pct, c: "rgba(255,255,255,.35)" }]);
+    box.innerHTML = `<div class="grid">
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Verteilung</h3><div class="card-sub">${eur(r.equity)} Depotwert${r.usd_pct ? ` · ${num(r.usd_pct, 0)} % in Dollar` : ""}</div></div>${ICON.arrow}</div>
+      <div class="rows">${parts.map((x) => `<div><div class="row"><span class="k">${esc(x.label)}</span><span class="v">${num(x.pct, 0)} %</span></div>
+        <div class="wbar"><i style="width:${Math.max(1, x.pct).toFixed(1)}%;background:${x.c}"></i></div></div>`).join("")}</div>
+      ${r.sectors.length > 1 ? `<p class="reason" style="padding:0">Sektoren: ${r.sectors.map((x) => `${esc(x.sector)} ${num(x.pct, 0)} %`).join(" · ")}</p>` : ""}
+    </article>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Was wäre wenn</h3><div class="card-sub">Stresstest über das Beta jeder Position</div></div>${ICON.arrow}</div>
+      <div class="rows">${r.stress.map((x) => `<div class="row"><span class="k">${esc(x.label)}</span><span class="v ${x.eur < 0 ? "dn" : ""}">${x.eur < 0 ? "−" : ""}${eur(Math.abs(x.eur))} <span class="mut">(${num(Math.abs(x.pct), 1)} %)</span></span></div>`).join("")}</div>
+      ${r.positions.length ? "" : '<p class="reason" style="padding:0">Ohne Positionen ist alles Cash, also kein Marktrisiko.</p>'}
+    </article>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Klumpen-Ampel</h3><div class="card-sub">gegen die Limits der aktuellen Marktlage</div></div>${ICON.arrow}</div>
+      <div class="rows">${r.lights.map((l) => `<div class="row"><span class="k">${esc(l.label)}${l.hint ? `<br><small class="mut">${esc(l.hint)}</small>` : ""}</span><span class="v">${status(l.value, l.color)}</span></div>`).join("")}</div>
+    </article></div>`;
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- Watchlist ---------- */
+
+async function renderWatch() {
+  view.innerHTML = `<h1 class="page">Watchlist</h1><p class="page-sub">Werte beobachten. Der Tageslauf meldet Kursalarme, neue Signale und Quartalszahlen.</p>
+    <article class="card"><h3 class="card-title">Hinzufügen</h3>
+      <div class="inline-form">
+        <div class="field"><label>Ticker (z. B. RHM.DE, NVDA)</label><input id="w-t" autocapitalize="characters" placeholder="Ticker"></div>
+        <div class="field"><label>Alarm über</label><input id="w-a" inputmode="decimal" placeholder="optional"></div>
+        <div class="field"><label>Alarm unter</label><input id="w-b" inputmode="decimal" placeholder="optional"></div>
+        <button class="btn" id="w-go">Hinzufügen</button>
+      </div></article>
+    <div id="wl"><div class="skeleton"></div></div>
+    <h2 class="section">Termine</h2><div id="cal"><div class="skeleton"></div></div>`;
+  $("#w-go").addEventListener("click", async () => {
+    const t = $("#w-t").value.trim().toUpperCase(); if (!t) return;
+    $("#w-go").disabled = true;
+    try { await api("/api/watch/add", { body: { profil: S.profile, ticker: t, above: $("#w-a").value, below: $("#w-b").value } }); toast(`${t} beobachtet`); renderWatch(); }
+    catch (e) { toast(e.message); $("#w-go").disabled = false; }
+  });
+  $("#w-t").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#w-go").click(); });
+  try {
+    const ws = await api(`/api/watchlist?${q()}`);
+    $("#wl").innerHTML = ws.length ? `<article class="card"><div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th>Rang</th><th>RSI</th><th>Signal</th><th>Alarm</th><th></th></tr></thead><tbody>
+      ${ws.map((w, i) => `<tr class="tap" data-w="${i}"><td>${esc(w.name).slice(0, 26)} <span class="mut">${esc(w.ticker)}</span></td>
+        <td>${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}</td>
+        <td class="${(w.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
+        <td>${w.comp_rank == null ? "–" : num(w.comp_rank * 100, 0) + " %"}</td>
+        <td>${w.rsi14 == null ? "–" : num(w.rsi14, 0)}</td>
+        <td>${w.signal ? status("Signal", "green") : status("kein", "grey")}</td>
+        <td>${w.triggered ? status("erreicht", "orange") : [w.above ? "über " + num(w.above) : "", w.below ? "unter " + num(w.below) : ""].filter(Boolean).join(" · ") || (w.earnings ? "Zahlen " + new Date(w.earnings).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) : "–")}</td>
+        <td><button class="pill-btn" data-del="${esc(w.ticker)}" title="Entfernen">✕</button></td></tr>`).join("")}
+      </tbody></table></div></article>` : '<div class="empty">Noch nichts auf der Watchlist. Füge oben einen Ticker hinzu oder tippe bei einem Signal auf „Zur Watchlist“.</div>';
+    $("#wl").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async (e) => {
+      e.stopPropagation(); await api("/api/watch/remove", { body: { profil: S.profile, ticker: b.dataset.del } }); renderWatch(); }));
+    $("#wl").querySelectorAll("[data-w]").forEach((tr) => tr.addEventListener("click", () => openWatch(ws[+tr.dataset.w])));
+  } catch (e) { $("#wl").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  loadCalendar($("#cal"));
+}
+
+function openWatch(w) {
+  const c = (S.scan?.cands || []).find((x) => x.ticker === w.ticker);
+  if (c) return openSignal(c);
+  openSheet(`<div class="sheet-head"><div><h2>${esc(w.name)}</h2><p>${esc(w.ticker)} · Watchlist</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub">${tvBlock(w.ticker, { above: w.above, below: w.below })}</div>
+    ${compareBlock(w.ticker)}
+    <div class="sub"><div class="sub-title">Alarm ändern</div><div class="form">
+      <div class="field"><label>Alarm über</label><input id="wa" inputmode="decimal" value="${w.above ?? ""}"></div>
+      <div class="field"><label>Alarm unter</label><input id="wb" inputmode="decimal" value="${w.below ?? ""}"></div></div>
+      <div class="btn-row"><button class="btn" id="wsave">Speichern</button></div></div>`);
+  $("#wsave").addEventListener("click", async () => {
+    await api("/api/watch/add", { body: { profil: S.profile, ticker: w.ticker, above: $("#wa").value, below: $("#wb").value } });
+    closeSheet(); toast("Alarm gespeichert"); renderWatch();
+  });
+}
+
+async function loadCalendar(box) {
+  if (!box) return;
+  try {
+    const ev = await api(`/api/calendar?${q()}`);
+    const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey"), makro: status("Termin", "grey") };
+    box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Quartalszahlen und Termine</h3>
+      <div class="card-sub">nächste 45 Tage · Depot, Watchlist und aktuelle Signale</div></div>
+      <button class="pill-btn" id="cal-r" title="Termine neu laden">${ICON.refresh}</button></div>
+      <div class="cal-list">${ev.length ? ev.map((e) => `<div class="ev"><span class="d">${new Date(e.date).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" })}</span>
+        <span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span></span>${tag[e.group] || ""}</div>`).join("")
+        : '<div class="empty">Keine Termine gespeichert. Der Tageslauf lädt sie, oder tippe oben auf Aktualisieren.</div>'}</div></article>`;
+    $("#cal-r").addEventListener("click", async () => {
+      $("#cal-r").disabled = true; toast("Termine werden geladen …");
+      try { await api("/api/earnings/refresh", { body: { profil: S.profile } }); } catch (e) { toast(e.message); }
+      loadCalendar(box);
+    });
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- Vergleich gegen Index und Sektor ---------- */
+
+function compareBlock(ticker) {
+  return `<div class="sub" data-cmp="${esc(ticker)}"><div class="sub-title">Vergleich 1 Jahr ${ICON.arrow}</div>
+    <div class="cmp-chart"></div><div class="cmp-legend"></div></div>`;
+}
+async function renderCompare(wrap) {
+  const LW = window.LightweightCharts; if (!LW) return;
+  let d;
+  try { d = await api(`/api/compare?ticker=${encodeURIComponent(wrap.dataset.cmp)}`); } catch (e) { return; }
+  if (!d.dates?.length) return;
+  const box = wrap.querySelector(".cmp-chart");
+  const chart = LW.createChart(box, { autoSize: true,
+    layout: { background: { type: "solid", color: "transparent" }, textColor: "rgba(255,255,255,.55)", fontFamily: "Outfit, system-ui" },
+    grid: { vertLines: { visible: false }, horzLines: { color: "rgba(255,255,255,.05)" } },
+    rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false }, handleScroll: false, handleScale: false,
+    localization: { locale: "de-DE", priceFormatter: (p) => nf(0).format(p) } });
+  wrap._chart = chart;
+  const series = [[d.stock, "#86d3a6", d.name], [d.index, "#7fb8ff", d.index_name], [d.sector, "#e4c26b", `Sektor ${d.sector_name}`]];
+  const leg = [];
+  for (const [arr, color, name] of series) {
+    if (!arr) continue;
+    const s = chart.addSeries(LW.LineSeries, { color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+    s.setData(d.dates.map((t, i) => (arr[i] == null ? { time: t } : { time: t, value: arr[i] })));
+    const last = arr.filter((v) => v != null).pop();
+    leg.push(`<span><i style="background:${color}"></i>${esc(name)} ${pct(last - 100, 0)}</span>`);
+  }
+  chart.timeScale().fitContent();
+  wrap.querySelector(".cmp-legend").innerHTML = leg.join("");
 }
 
 function actionStatus(p) {
@@ -468,6 +601,7 @@ function openPosition(p) {
       </div>
       ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2 })}
     </div>
+    ${compareBlock(p.ticker)}
     <div class="sub"><div class="sub-title">Empfehlung ${actionStatus(p)}</div>
       <p class="reason" style="padding:0">${esc(p.reason)}</p>
       ${p.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
@@ -590,10 +724,15 @@ function openSheet(html) {
   $("#sheet-body").querySelector("[data-close]")?.addEventListener("click", closeSheet);
   hydrateCharts($("#sheet-body"));
   hydrateTV($("#sheet-body"));
+  $("#sheet-body").querySelectorAll("[data-cmp]").forEach(renderCompare);
+  $("#sheet-body").querySelectorAll("[data-watch]").forEach((b) => b.addEventListener("click", async () => {
+    try { await api("/api/watch/add", { body: { profil: S.profile, ticker: b.dataset.watch } }); toast("Zur Watchlist hinzugefügt"); b.disabled = true; }
+    catch (e) { toast(e.message); }
+  }));
 }
 function closeSheet() {
   $("#sheet").classList.remove("open");
-  $("#sheet-body").querySelectorAll("[data-tv]").forEach((w) => { w._chart?.remove(); w._chart = null; });
+  $("#sheet-body").querySelectorAll("[data-tv],[data-cmp]").forEach((w) => { w._chart?.remove(); w._chart = null; });
 }
 $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
@@ -615,7 +754,7 @@ function go(tab) {
   S.tab = tab; save();
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tab));
   window.scrollTo({ top: 0, behavior: "smooth" });
-  ({ start: renderStart, signale: renderSignale, depot: renderDepot, markt: renderMarkt, profil: renderProfil })[tab]();
+  ({ start: renderStart, signale: renderSignale, watch: renderWatch, depot: renderDepot, markt: renderMarkt, profil: renderProfil })[tab]();
 }
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => go(t.dataset.tab)));

@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 import pandas as pd
 
+from . import extras
 from .. import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT);
 def _conn():
     c = db.connect()
     c.executescript(ALERTS_SCHEMA)
+    extras.ensure_schema(c)
     return c
 
 
@@ -262,6 +264,7 @@ def daily_job(news: bool = False) -> None:
             STATE.set_job(step="Fundamentaldaten (monatlich)")
             sectors.update(conn, [x["ticker"] for x in secs], log=lambda *_: None)
             _kv_set(conn, "fundamentals_refreshed", date.today().isoformat())
+        extras.invalidate()
         mac = macro.state(conn)
         for n in mac.notes:
             add_alert(conn, "markt", n, mac.text(), "warn")
@@ -284,6 +287,14 @@ def daily_job(news: bool = False) -> None:
                 if c["sizing_ok"] and c["ticker"] not in before:
                     add_alert(conn, "signal", f"Neues Signal: {c['ticker']} {c['side']}",
                               f"{c['setup_text']} · {c['horizon_label']}", "buy", name, c["ticker"])
+            STATE.set_job(step=f"Watchlist und Termine ({name})")
+            watch = [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (name,))]
+            own = [p["ticker"] for p in portfolio.open_positions(conn, name)]
+            try:
+                extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in res["cands"]])
+            except Exception:  # noqa: BLE001  (Termine sind Zusatzinfo, Tageslauf nicht abbrechen)
+                traceback.print_exc()
+            extras.watch_alerts(conn, name, res, add_alert)
         _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))
         STATE.set_job(running=False, step="fertig", finished=datetime.now().isoformat(timespec="seconds"))
     except Exception as exc:  # noqa: BLE001
@@ -371,6 +382,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1"))
             if u.path == "/api/backtest":
                 return self._json(backtest_payload(conn, prof))
+            if u.path == "/api/risk":
+                return self._json(extras.risk_payload(conn, prof))
+            if u.path in ("/api/watchlist", "/api/calendar"):
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                fn = extras.watch_payload if u.path == "/api/watchlist" else extras.calendar_payload
+                return self._json(fn(conn, prof, scan))
+            if u.path == "/api/compare":
+                return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
             if u.path == "/api/trades":
                 return self._json(portfolio.trades(conn, prof, 50))
             if u.path == "/api/job":
@@ -416,6 +436,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(p)
             if u.path == "/api/run":
                 threading.Thread(target=daily_job, kwargs={"news": bool(b.get("news"))}, daemon=True).start()
+                return self._json({"ok": True})
+            if u.path == "/api/watch/add":
+                return self._json(extras.watch_add(conn, b["profil"], b["ticker"], b.get("above"), b.get("below"), b.get("note")))
+            if u.path == "/api/watch/remove":
+                return self._json(extras.watch_remove(conn, b["profil"], b["ticker"]))
+            if u.path == "/api/earnings/refresh":
+                with STATE.lock:
+                    scan = STATE.scans.get(b["profil"])
+                own = [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])]
+                watch = [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (b["profil"],))]
+                extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in (scan or {}).get("cands", [])])
                 return self._json({"ok": True})
             if u.path == "/api/alerts/seen":
                 conn.execute("UPDATE alerts SET seen=1")

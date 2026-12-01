@@ -134,8 +134,9 @@ macro:
   vix_high: 25            # VIX darüber = nervös
   min_breadth: 0.40       # weniger als 40 % der Aktien über MA200 im Bullenmarkt = schmale Rally, nervös
   rate_sensitive_beta: -1.0   # Sektor-Zinsbeta darunter = zinsempfindlich (−1 % je +1 PP Zins)
+  # Feste Termine für den Kalender (Zinsentscheide usw.), selbst pflegen; Format: - {date: 2027-01-27, name: "Fed-Zinsentscheid"}
+  events: []
 
-# Übernahme-Muster: Kurs klebt am Angebotspreis -> kein Momentum mehr, ausschließen
 # Einstiegskurs: Limit-Order statt Market. Signal entsteht auf Schlusskurs; gekauft wird am nächsten Handelstag.
 # limit_atr: Limit = Schlusskurs + limit_atr × ATR (Long; Short gespiegelt), damit normale Eröffnungen ausgeführt werden.
 # max_gap_atr: öffnet die Aktie weiter weg, wird nicht hinterhergekauft (der Backtest rechnet genauso).
@@ -147,6 +148,7 @@ entry:
   rsi_block_setups: [breakout]
   rsi_block_level: 80
 
+# Übernahme-Muster: Kurs klebt am Angebotspreis -> kein Momentum mehr, ausschließen
 takeover:
   jump_pct: 15            # Kurssprung über 15 % an einem Tag in den letzten 120 Tagen
   calm_ratio: 0.35        # danach 20-Tage-Volatilität < 35 % der Jahres-Volatilität

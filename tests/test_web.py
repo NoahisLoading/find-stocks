@@ -75,3 +75,30 @@ def test_web_profile_tab_endpoints(home):
     finally:
         httpd.shutdown()
         conn.close()
+
+
+def test_extras_watchlist_risk_calendar(home):
+    from find_stocks import db, portfolio
+    from find_stocks.web import extras, server
+
+    conn = server._conn()
+    portfolio.create_profile(conn, "W", 1000, "tr", "bestpreis")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('AAA','A','us','USD')")
+    import numpy as np, pandas as pd
+    from find_stocks import data
+    idx = pd.bdate_range("2025-01-01", periods=300)
+    px = pd.DataFrame({"Open": np.linspace(10, 20, 300), "High": np.linspace(10, 20, 300) * 1.01,
+                       "Low": np.linspace(10, 20, 300) * .99, "Close": np.linspace(10, 20, 300), "Volume": 1e6}, index=idx)
+    data.store_prices(conn, "AAA", px)
+    extras.watch_add(conn, "W", "AAA", above="15", below=None)
+    w = extras.watch_payload(conn, "W", {"cands": []})
+    assert w and w[0]["ticker"] == "AAA" and w[0]["triggered"]
+    alerts = []
+    n = extras.watch_alerts(conn, "W", {"cands": []}, lambda *a, **k: alerts.append(a))
+    assert n == 1 and extras.watch_alerts(conn, "W", {"cands": []}, lambda *a, **k: alerts.append(a)) == 0
+    conn.execute("INSERT OR REPLACE INTO events VALUES ('AAA','earnings',?, '')",
+                 ((pd.Timestamp.today() + pd.Timedelta(days=5)).date().isoformat(),))
+    cal = extras.calendar_payload(conn, "W", None)
+    assert cal and cal[0]["group"] == "watch"
+    extras.watch_remove(conn, "W", "AAA")
+    assert extras.watch_payload(conn, "W", None) == []
