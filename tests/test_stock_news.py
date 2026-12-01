@@ -91,3 +91,11 @@ def test_heatmap_and_peers(home):
     assert {g["name"] for g in market.heatmap_payload(conn, None, "1T", "land")["groups"]} == {"USA"}
     p = market.peers_payload(conn, "AAA")
     assert p["basis"] == "Branche" and [r["ticker"] for r in p["rows"]] == ["AAA", "CCC", "BBB"]
+
+
+def test_parse_rss_with_byte_order_mark():
+    # Federal Reserve liefert UTF-8 mit BOM ohne charset-Angabe -> früher 0 Meldungen
+    xml = "﻿<?xml version=\"1.0\" encoding=\"utf-8\" ?><rss version=\"2.0\"><channel><item><title>Fed press release</title><link>https://example.org/a</link><pubDate>Tue, 25 Nov 2026 14:00:00 GMT</pubDate></item></channel></rss>"
+    assert [i["title"] for i in newsfeed.parse_rss(xml, "feed:fed")] == ["Fed press release"]
+    mangled = xml.encode("utf-8").decode("latin-1")  # so sah r.text ohne charset aus
+    assert len(newsfeed.parse_rss(mangled, "feed:fed")) == 1

@@ -169,7 +169,8 @@ news_feeds:
   general:
     cnbc: "https://www.cnbc.com/id/100003114/device/rss/rss.html"
     marketwatch: "https://feeds.content.dowjones.io/public/rss/mw_topstories"
-    cnn: "http://rss.cnn.com/rss/money_latest.rss"
+    # CNN pflegt seine RSS-Feeds seit 2018 nicht mehr (money_latest: 1 Meldung von 2018); daher CNN über Google News
+    cnn: "https://news.google.com/rss/search?q=site:cnn.com+business+when:2d&hl=en-US&gl=US&ceid=US:en"
     tagesschau: "https://www.tagesschau.de/wirtschaft/index~rss2.xml"
     handelsblatt: "https://www.handelsblatt.com/contentexport/feed/finanzen"
     adhoc: "https://news.google.com/rss/search?q=%22Ad-hoc%22+Mitteilung+when:2d&hl=de&gl=DE&ceid=DE:de"

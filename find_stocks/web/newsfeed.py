@@ -74,6 +74,8 @@ def feeds_for(conn: sqlite3.Connection, ticker: str | None) -> list[tuple[str, s
 def parse_rss(xml_text: str, feed: str) -> list[dict]:
     """RSS 2.0 und Atom. Gibt title, link, published (UTC ISO), source."""
     items = []
+    # Byte-Order-Mark (z. B. Federal Reserve) bricht sonst den XML-Parser: 0 Meldungen.
+    xml_text = (xml_text or "").lstrip("\ufeff").lstrip("\u00ef\u00bb\u00bf").lstrip()
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError:
@@ -85,7 +87,7 @@ def parse_rss(xml_text: str, feed: str) -> list[dict]:
         src_el = it.find("source")
         source = (src_el.text or "").strip() if src_el is not None else ""
         pub = it.findtext("pubDate") or it.findtext("{http://purl.org/dc/elements/1.1/}date") or ""
-        if feed.startswith("google:") and source and title.endswith(" - " + source):
+        if source and title.endswith(" - " + source):  # Google-News-Stil, auch für feed:cnn
             title = title[: -len(source) - 3]
         items.append({"title": title, "link": link, "published": _ts(pub), "source": source})
     for it in root.findall("a:entry", ns):
@@ -124,7 +126,9 @@ def _get(url: str) -> str:
     r = requests.get(url, headers={"User-Agent": UA, "Accept": "application/rss+xml, application/xml, text/xml"},
                      timeout=15)
     r.raise_for_status()
-    return r.text
+    if "charset=" in (r.headers.get("content-type") or "").lower():
+        return r.text
+    return r.content.decode("utf-8-sig", errors="replace")  # ohne Angabe rät requests Latin-1
 
 
 def refresh(conn: sqlite3.Connection, tickers: list[str], general: bool = True, max_age_min: int = 30,
