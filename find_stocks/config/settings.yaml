@@ -162,6 +162,7 @@ web:
 # News-Tab: kostenlose RSS-Feeds (Überschrift + Link; Artikel öffnet beim Verlag). Feeds ändern sich ab und zu,
 # kaputte Adressen hier ersetzen oder löschen. Reuters/Bloomberg/CNN kommen über die Google-News-Suche.
 news_feeds:
+  live_minutes: 5        # Live-News: so oft im Hintergrund neue Schlagzeilen holen (Depot, Watchlist, Markt)
   google: "https://news.google.com/rss/search?q={q}&hl={hl}&gl={gl}&ceid={gl}:{lang}"
   yahoo: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US"
   market_query_de: "Börse DAX Zinsen when:2d"

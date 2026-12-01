@@ -388,3 +388,12 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .rates-t td, .rates-t th { text-align: right; white-space: nowrap; }
 .rates-t td:first-child, .rates-t th:first-child { text-align: left; color: var(--text-2); }
 .rates-t small { font-size: 11.5px; }
+
+/* Live-News */
+.live { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--text-3); }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 rgba(52,199,89,.6); animation: livepulse 2s infinite; }
+@keyframes livepulse { 0% { box-shadow: 0 0 0 0 rgba(52,199,89,.55); } 70% { box-shadow: 0 0 0 7px rgba(52,199,89,0); } 100% { box-shadow: 0 0 0 0 rgba(52,199,89,0); } }
+.news.fresh { background: rgba(127,184,255,.07); border-radius: 12px; }
+.new-tag { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #7fb8ff;
+  border: 1px solid rgba(127,184,255,.45); border-radius: 6px; padding: 1px 5px; margin-right: 7px; vertical-align: 2px; }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }

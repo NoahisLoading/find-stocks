@@ -663,7 +663,7 @@ function openPosition(p) {
 /* ---------- Markt ---------- */
 
 async function renderMarkt() {
-  view.innerHTML = `<h1 class="page">Markt</h1><p class="page-sub">Heatmap, Sektoren, Limits und Backtest</p><div id="heat"><div class="skeleton" style="height:420px"></div></div><div id="mk">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
+  view.innerHTML = `<h1 class="page">Heatmap</h1><p class="page-sub">Wer steigt, wer fällt. Darunter Sektoren, Limits und Backtest</p><div id="heat"><div class="skeleton" style="height:420px"></div></div><div id="mk">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
   loadHeatmap();
   try {
     S.scan = S.scan || await api(`/api/scan?${q()}`);
@@ -843,9 +843,9 @@ async function renderFin(box, per) {
 function newsRow(n, showTicker = true) {
   const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey") }[n.group] || "";
   const tone = n.strength >= 2 ? (n.direction > 0 ? "var(--green)" : n.direction < 0 ? "var(--red)" : "rgba(255,255,255,.35)") : "rgba(255,255,255,.2)";
-  return `<a class="news" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">
+  return `<a class="news${n.fresh ? " fresh" : ""}" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">
     <span class="dot" style="background:${tone}"></span>
-    <div><div class="t">${esc(n.title)}</div>
+    <div><div class="t">${n.fresh ? '<b class="new-tag">neu</b>' : ""}${esc(n.title)}</div>
       <div class="d">${esc(n.source || "")} · ${when(n.published)}${showTicker && n.ticker ? ` · ${esc(n.name || n.ticker)}` : ""}${n.topic ? ` · ${esc(n.topic)}` : ""}</div></div>
     ${showTicker ? tag : ""}</a>`;
 }
@@ -868,7 +868,7 @@ const NEWS_F = [["alle", "Alle"], ["depot", "Depot"], ["watch", "Watchlist"], ["
 async function renderNews() {
   S.news = S.news || { f: "alle", source: "", topic: "", ticker: "" };
   const n = S.news;
-  view.innerHTML = `<h1 class="page">News</h1><p class="page-sub">Schlagzeilen zu deinen Werten und zum Markt. Tippen öffnet den Artikel beim Verlag.</p>
+  view.innerHTML = `<h1 class="page">News</h1><p class="page-sub">Schlagzeilen zu deinen Werten und zum Markt. Tippen öffnet den Artikel beim Verlag. <span class="live" id="nlive"></span></p>
     <div class="toolbar"><div class="segmented" id="nseg">${NEWS_F.map(([k, l]) => `<button data-f="${k}" class="${n.f === k && !n.ticker ? "on" : ""}">${l}</button>`).join("")}</div>
       <button class="pill-btn icon-btn" id="nref" aria-label="Neu laden" title="Neu laden">${ICON.refresh}</button></div>
     <div class="nfilter" id="nfil"></div>
@@ -878,13 +878,19 @@ async function renderNews() {
   loadNews(false);
 }
 
-async function loadNews(force) {
+async function loadNews(force, live = false) {
   const n = S.news, box = $("#nl");
   if (force) box.innerHTML = '<div class="empty"><span class="spin"></span><br><br>Feeds werden geladen …</div>';
   try {
     const extra = `&f=${n.f}${n.ticker ? "&ticker=" + encodeURIComponent(n.ticker) : ""}${n.source ? "&source=" + encodeURIComponent(n.source) : ""}${n.topic ? "&topic=" + encodeURIComponent(n.topic) : ""}`;
-    const r = await api(`/api/news?${q(extra)}`);
-    if (S.tab !== "news") return;
+    const key = extra;
+    const r = await api(`/api/news?${q(extra + (live ? "&refresh=0" : ""))}`);
+    if (S.tab !== "news" || !$("#nl")) return;
+    // neu = seit dem letzten Anzeigen dieses Filters hinzugekommen
+    const prev = S.newsSeen?.key === key ? S.newsSeen.ids : null;
+    if (live && prev && r.items.every((x) => prev.has(x.id))) { liveStamp(); return; }
+    r.items.forEach((x) => { x.fresh = prev ? !prev.has(x.id) : false; });
+    S.newsSeen = { key, ids: new Set([...(prev || []), ...r.items.map((x) => x.id)]) };
     const chip = (kind, val, label, on) => `<button class="fchip ${on ? "on" : ""}" data-${kind}="${esc(val)}">${esc(label)}</button>`;
     $("#nfil").innerHTML = (n.ticker ? chip("ticker", "", `${n.ticker} ✕`, true) : "") +
       (n.source ? chip("source", "", `${n.source} ✕`, true) : r.sources.map((s) => chip("source", s, s, false)).join("")) +
@@ -893,11 +899,19 @@ async function loadNews(force) {
       for (const k of ["ticker", "source", "topic"]) if (k in b.dataset) n[k] = b.dataset[k];
       renderNews();
     }));
+    const y = window.scrollY, h0 = box.offsetHeight;
     box.innerHTML = r.items.length ? `<article class="card"><div class="news-list">${r.items.map((x) => newsRow(x, !n.ticker)).join("")}</div></article>`
       : `<div class="empty">Keine Schlagzeilen für diesen Filter.${n.f !== "alle" && n.f !== "markt" ? "<br>Ist die Liste leer (kein Depot, keine Watchlist)?" : ""}</div>`;
     if (r.errors?.length) box.insertAdjacentHTML("beforeend", `<p class="foot-note">${r.errors.length} Quelle(n) gerade nicht erreichbar.</p>`);
+    if (live && y > 120) window.scrollTo(0, y + box.offsetHeight - h0);   // beim Lesen nicht springen
+    liveStamp();
     box.insertAdjacentHTML("beforeend", '<p class="foot-note">Quellen: Google News (u. a. Reuters, Bloomberg, CNN, Handelsblatt), Yahoo Finance, CNBC, MarketWatch, Tagesschau. Nur Überschriften, die Einordnung grün/rot ist eine grobe Stichwort-Auswertung.</p>');
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function liveStamp() {
+  const el = $("#nlive"); if (!el) return;
+  el.innerHTML = `<i class="live-dot"></i>Live · Stand ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 /* ---------- Sparpläne ---------- */
@@ -1242,8 +1256,19 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
 $("#profile").addEventListener("change", async (e) => { S.profile = e.target.value; S.scan = null; S.positions = null; S.scrData = null; save(); await refreshOverview(); go(S.tab); });
 $("#gear").addEventListener("click", () => go("profil"));
 // Neue Version auf dem Server (nach Update/Neustart): Seite neu laden, damit nie altes app.js rechnet
+// Live: jede Minute Glocke aktualisieren und im News-Tab neue Schlagzeilen oben einblenden
+// (der Server holt die Feeds alle 5 Minuten im Hintergrund)
 setInterval(async () => {
-  try { const v = await api("/api/version"); if (S.build && v.build !== S.build) location.reload(); } catch (e) {}
+  if (document.hidden) return;
+  try {
+    const v = await api(`/api/version?${q()}`);
+    if (S.build && v.build !== S.build) return location.reload();
+    if (v.unseen != null && S.overview && v.unseen !== S.overview.unseen) {
+      S.overview.unseen = v.unseen; const b = $("#badge"); b.hidden = !v.unseen; b.textContent = v.unseen || "";
+      if (S.tab === "start") refreshOverview();
+    }
+  } catch (e) {}
+  if (S.tab === "news" && $("#nl")) loadNews(false, true);
 }, 60000);
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState !== "visible") return;

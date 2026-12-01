@@ -15,7 +15,7 @@ import math
 import threading
 import time
 import traceback
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -378,6 +378,52 @@ def scheduler(stop: threading.Event) -> None:
             daily_job()
 
 
+class _Skip(Exception):
+    pass
+
+
+def news_loop(stop: threading.Event) -> None:
+    """Live-News: alle paar Minuten neue Schlagzeilen für Depot, Watchlist und Markt holen.
+    Wichtige Meldungen (Stärke >= 3) zu Depot- und Watchlist-Werten werden als Hinweis gemeldet."""
+    while True:
+        minutes = float(config.settings().get("news_feeds", {}).get("live_minutes", 5))
+        start = datetime.now().isoformat(timespec="seconds")
+        conn = None
+        try:
+            if STATE.job.get("running"):   # Tageslauf holt die News selbst
+                raise _Skip
+            conn = _conn()
+            mine: dict[str, set[str]] = {}
+            sigs: set[str] = set()
+            for prof in portfolio.list_profiles(conn):
+                with STATE.lock:
+                    scan = STATE.scans.get(prof["name"])
+                g = newsfeed.groups(conn, prof["name"], scan)
+                mine[prof["name"]] = g["depot"] | g["watch"]
+                sigs |= g["signal"]
+            own = set().union(*mine.values()) if mine else set()
+            newsfeed.refresh(conn, sorted(own), general=True, max_age_min=max(1, minutes - 1))
+            newsfeed.refresh(conn, sorted(sigs - own), general=False, max_age_min=30)
+            for name, tks in mine.items():
+                if not tks:
+                    continue
+                q = ("SELECT * FROM news_items WHERE fetched>=? AND published>=? AND strength>=3 AND ticker IN (%s)"
+                     % ",".join("?" * len(tks)))
+                recent = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+                for r in conn.execute(q, (start, recent, *sorted(tks))):
+                    add_alert(conn, "news", f"{r['ticker']}: {r['title'][:90]}", f"{r['source']} · {r['event']}",
+                              "warn" if (r["direction"] or 0) < 0 else "info", name, r["ticker"])
+        except _Skip:
+            pass
+        except Exception:  # noqa: BLE001  (Netz weg o. Ä.: beim nächsten Durchlauf erneut)
+            traceback.print_exc()
+        finally:
+            if conn is not None:
+                conn.close()
+        if stop.wait(minutes * 60):
+            return
+
+
 def due(last_auto: str, now: datetime, hh: int, mm: int) -> bool:
     """Tageslauf fällig, wenn der letzte Lauf vor der heutigen Startzeit lag.
 
@@ -455,7 +501,10 @@ class Handler(BaseHTTPRequestHandler):
                                                         q.get("source") or None, q.get("topic") or None,
                                                         refresh_now=q.get("refresh", "1") == "1"))
             if u.path == "/api/version":
-                return self._json({"build": BUILD})
+                # leichtgewichtig, jede Minute abgefragt: Build-Kennung und Zahl ungelesener Hinweise (Glocke)
+                unseen = conn.execute("SELECT COUNT(*) FROM (SELECT seen FROM alerts WHERE profile IS NULL OR profile=? "
+                                      "ORDER BY id DESC LIMIT 30) WHERE seen=0", (prof or "",)).fetchone()[0]
+                return self._json({"build": BUILD, "unseen": unseen})
             if u.path == "/api/heatmap":
                 return self._json(market.heatmap_payload(conn, prof, q.get("period", "1T"), q.get("group", "sektor"),
                                                          q.get("market", "alle"), q.get("size", "cap")))
@@ -558,6 +607,7 @@ def serve(host: str = "127.0.0.1", port: int = 8765, auto: bool = True, log=prin
     stop = threading.Event()
     if auto:
         threading.Thread(target=scheduler, args=(stop,), daemon=True).start()
+        threading.Thread(target=news_loop, args=(stop,), daemon=True).start()
     log(f"find-stocks läuft auf http://{'localhost' if host == '127.0.0.1' else host}:{port}  (Strg+C beendet)")
     try:
         httpd.serve_forever()

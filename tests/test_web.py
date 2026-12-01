@@ -126,3 +126,33 @@ def test_buy_in_euro_for_us_stock(home):
     finally:
         httpd.shutdown()
         conn.close()
+
+
+def test_live_news_loop_alerts_new_depot_news(home, monkeypatch):
+    from datetime import datetime, timezone
+    from find_stocks.web import newsfeed
+    conn = db.connect()
+    portfolio.create_profile(conn, "N", 1000, "tr", "bestpreis")
+    newsfeed.ensure_schema(conn)
+    monkeypatch.setattr(newsfeed, "groups", lambda c, p, s: {"depot": {"AAA"}, "watch": set(), "signal": {"BBB"}})
+    calls = []
+
+    def fake_refresh(c, tickers, general=True, max_age_min=30, log=None):
+        calls.append((tuple(tickers), general, max_age_min))
+        now = datetime.now().isoformat(timespec="seconds")
+        pub = datetime.now(timezone.utc).isoformat()
+        if "AAA" in tickers:
+            c.execute("INSERT OR IGNORE INTO news_items VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      ("x1", "AAA", "g", "Reuters", "AAA senkt Prognose", "http://x", pub, "prognose_runter", -1, 3, now))
+            c.execute("INSERT OR IGNORE INTO news_items VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      ("x2", "AAA", "g", "Reuters", "AAA Randnotiz", "http://y", pub, "sonstiges", 0, 0, now))
+            c.commit()
+        return 0
+    monkeypatch.setattr(newsfeed, "refresh", fake_refresh)
+    stop = threading.Event()
+    stop.set()   # nur ein Durchlauf
+    server.news_loop(stop)
+    assert calls[0][0] == ("AAA",) and calls[0][1] is True
+    assert calls[1] == (("BBB",), False, 30)
+    rows = [dict(r) for r in db.connect().execute("SELECT * FROM alerts WHERE kind='news'")]
+    assert len(rows) == 1 and "Prognose" in rows[0]["title"] and rows[0]["level"] == "warn"
