@@ -121,7 +121,8 @@ def context(prof: dict, equity: float, states: dict, macro_state=None, sector_ta
         n = lim["sector_base"]
         if strong and not nervous:
             n += lim["sector_strong_bonus"]
-        if weak or nervous or sec in rate_sensitive:
+        # Bärenmarkt: alle Sektoren enger. Nur nervös: starke Sektoren behalten das Basislimit.
+        if weak or worst == "bear" or (nervous and not strong) or sec in rate_sensitive:
             n -= lim["sector_weak_malus"]
         sector_limits[sec] = max(1, n)
     share = {m: lim["market_max_share"][lv] for m, lv in mlevels.items()}

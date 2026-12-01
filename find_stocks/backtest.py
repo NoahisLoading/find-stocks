@@ -210,11 +210,13 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
     return results
 
 
-def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: list[float]) -> float:
+def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: list[float],
+                    same_basis: bool = False) -> float:
     """Deflated Sharpe Ratio (Bailey & López de Prado 2014): Wahrscheinlichkeit, dass die echte Sharpe Ratio
     > 0 ist, nachdem für die Zahl der getesteten Varianten (N) und nicht-normale Renditen korrigiert wurde.
 
-    SR0 = sqrt(Var[SR_trials]) · ((1−γ)·Φ⁻¹(1−1/N) + γ·Φ⁻¹(1−1/(N·e))),  γ ≈ 0,5772 (Euler-Mascheroni)
+    SR0 = sqrt(V) · …  mit V = 1/(T−1) (Null-Varianz) bzw. Var[SR_trials] bei vergleichbaren Trials;
+    SR0 = sqrt(V) · ((1−γ)·Φ⁻¹(1−1/N) + γ·Φ⁻¹(1−1/(N·e))),  γ ≈ 0,5772 (Euler-Mascheroni)
     DSR = Φ( (SR − SR0)·sqrt(T−1) / sqrt(1 − skew·SR + (kurt−1)/4·SR²) )
     """
     nd = NormalDist()
@@ -222,9 +224,14 @@ def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: 
     if n_obs < 3:
         return 0.0
     if n_trials > 1:
-        var = float(np.var(sr_trials, ddof=1))
+        # Varianz der SR-Schätzer unter der Nullhypothese (≈ 1/(T−1)). Die Streuung der beobachteten
+        # Trial-Sharpes taugt hier nicht: die Trials mischen Long/Short und 8- bis 70-Tage-Trades, deren
+        # Je-Trade-Sharpes nicht vergleichbar sind; das blähte SR0 auf und drückte die DSR immer auf 0.
+        var = 1.0 / (n_obs - 1)
+        if same_basis:  # Trials auf gleicher Basis (z. B. Varianten eines Setups): echte Streuung, mind. Null-Varianz
+            var = max(float(np.var(sr_trials, ddof=1)), var)
         g = 0.5772156649
-        sr0 = math.sqrt(max(var, 0.0)) * ((1 - g) * nd.inv_cdf(1 - 1 / n_trials) + g * nd.inv_cdf(1 - 1 / (n_trials * math.e)))
+        sr0 = math.sqrt(var) * ((1 - g) * nd.inv_cdf(1 - 1 / n_trials) + g * nd.inv_cdf(1 - 1 / (n_trials * math.e)))
     else:
         sr0 = 0.0
     denom = 1 - skew * sr + (kurt - 1) / 4 * sr ** 2

@@ -50,6 +50,14 @@ def test_deflated_sharpe_penalises_many_trials():
     assert one > 0.99 and many < one
 
 
+def test_deflated_sharpe_not_always_zero_for_strong_t():
+    # t ≈ 4 bei 1600 Trades, 18 getestete Varianten -> klar über der Mehrfachtest-Hürde
+    sr = 4.08 / 1618 ** 0.5
+    trials = [sr, -0.3, -0.25, 0.1, -0.2, 0.08, -0.15, -0.1, 0.05] * 2
+    assert backtest.deflated_sharpe(sr, 1618, 0.5, 6.0, trials) > 0.95
+    assert backtest.deflated_sharpe(0.02, 300, 0.0, 3.0, trials) < 0.5
+
+
 def test_kelly_cap():
     st = {"trades": 200, "win_rate": 45.0, "avg_win_pct": 6.0, "avg_loss_pct": 3.0}
     # Kelly = 0,45 − 0,55/2 = 0,175 -> ¼-Kelly = 4,375 %
@@ -79,6 +87,9 @@ def test_dynamic_limits_tighten_in_bear(home):
     assert c1.open_risk_cap_eur > c2.open_risk_cap_eur
     assert c1.sector_limits["Technologie"] == 3 and c1.sector_limits["Versorger"] == 1
     assert c2.sector_limits["Technologie"] == 1
+    nerv = MarketState(True, True, False, 0.3, "")
+    c3 = limits.context(prof, 10_000, {"us": nerv}, None, tbl)
+    assert c3.sector_limits["Technologie"] == 2 and c3.sector_limits["Versorger"] == 1
     assert c1.max_corr > c2.max_corr
 
 
