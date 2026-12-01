@@ -219,6 +219,7 @@ function marketStatus(st) {
 /* ---------- Start ---------- */
 
 function renderStart() {
+  const rt = S.overview?.rates || {};
   const o = S.overview;
   if (!o || !o.profile) {
     view.innerHTML = `<h1 class="page">Willkommen</h1><p class="page-sub">Lege zuerst ein Profil mit Startkapital an.</p>${profileForm()}`;
@@ -257,13 +258,16 @@ function renderStart() {
     </div>
   </article>`).join("")}
   <article class="card">
-    <div class="card-head"><div><h3 class="card-title">Zinsen & Kredit</h3><div class="card-sub">US-Anleihen, Kreditspread, VIX</div></div>${mac.caution ? status("Vorsicht", "orange") : mac.available ? status("ruhig", "green") : status("keine Daten", "grey")}</div>
-    <div class="rows">
-      <div class="row"><span class="k">US 10 Jahre</span><span class="v">${mac.us10y != null ? num(mac.us10y) + " %" : "–"} ${mac.rates_rising ? '<span class="neg">steigend</span>' : ""}</span></div>
-      <div class="row"><span class="k">Zinskurve 10J − 3M</span><span class="v ${mac.curve_inverted ? "neg" : ""}">${mac.curve != null ? (mac.curve > 0 ? "+" : "") + num(mac.curve) + " PP" : "–"}</span></div>
-      <div class="row"><span class="k">Kreditmarkt</span><span class="v ${mac.credit_stress ? "neg" : ""}">${mac.credit_stress ? "Stress" : mac.available ? "ruhig" : "–"}</span></div>
-      <div class="row"><span class="k">VIX</span><span class="v ${mac.vix_high ? "neg" : ""}">${num(mac.vix, 1)}</span></div>
-    </div>
+    <div class="card-head"><div><h3 class="card-title">Zinsen, Kredit, Inflation</h3><div class="card-sub">Euroraum und USA · Quellen: EZB, FRED, Yahoo</div></div>${mac.caution || rt.eu_stress ? status("Vorsicht", "orange") : mac.available || rt.available ? status("ruhig", "green") : status("keine Daten", "grey")}</div>
+    <div class="scroll-x"><table class="t rates-t"><thead><tr><th></th><th>Euroraum</th><th>USA</th></tr></thead><tbody>
+      <tr><td>Leitzins</td><td>${rt.ecb != null ? num(rt.ecb) + " %" : "–"}${rt.ecb_change_6m ? ` <small class="mut">${rt.ecb_change_6m > 0 ? "+" : ""}${num(rt.ecb_change_6m)} in 6 M</small>` : ""}</td><td>${rt.fed != null ? num(rt.fed) + " %" : "–"}</td></tr>
+      <tr><td>Anleihe 10 Jahre</td><td>${rt.eu10 != null ? num(rt.eu10) + " %" : rt.bund10 != null ? num(rt.bund10) + " % <small class=mut>(Bund, Monat)</small>" : "–"}</td><td>${mac.us10y != null ? num(mac.us10y) + " %" : "–"}${mac.rates_rising ? ' <small class="neg">steigend</small>' : ""}</td></tr>
+      <tr><td>Zinskurve 10J − 3M</td><td class="${rt.eu_curve < 0 ? "neg" : ""}">${rt.eu_curve != null ? (rt.eu_curve > 0 ? "+" : "") + num(rt.eu_curve) + " PP" : "–"}</td><td class="${mac.curve_inverted ? "neg" : ""}">${mac.curve != null ? (mac.curve > 0 ? "+" : "") + num(mac.curve) + " PP" : "–"}</td></tr>
+      <tr><td>Hochzins-Spread</td><td class="${rt.eu_stress ? "neg" : ""}">${rt.hy_eu != null ? num(rt.hy_eu) + " PP" : "–"}${rt.hy_eu_change_3m != null ? ` <small class="mut">${rt.hy_eu_change_3m > 0 ? "+" : ""}${num(rt.hy_eu_change_3m)} in 3 M</small>` : ""}</td><td class="${mac.credit_stress ? "neg" : ""}">${rt.hy_us != null ? num(rt.hy_us) + " PP" : mac.credit_stress ? "Stress" : "–"}${rt.hy_us_change_3m != null ? ` <small class="mut">${rt.hy_us_change_3m > 0 ? "+" : ""}${num(rt.hy_us_change_3m)} in 3 M</small>` : ""}</td></tr>
+      <tr><td>Inflation (Vorjahr)</td><td>${rt.infl_eu != null ? num(rt.infl_eu, 1) + " %" : "–"}</td><td>${rt.infl_us != null ? num(rt.infl_us, 1) + " %" : "–"}</td></tr>
+      <tr><td>Angst-Index VIX</td><td>–</td><td class="${mac.vix_high ? "neg" : ""}">${num(mac.vix, 1)}</td></tr>
+    </tbody></table></div>
+    ${rt.available ? "" : '<p class="foot-note" style="margin:8px 0 0">Euro-Zinsen kommen mit dem nächsten Tageslauf (FRED und EZB).</p>'}
   </article>
   <article class="card">
     <div class="card-head"><div><h3 class="card-title">Tageslauf</h3><div class="card-sub" id="job-sub">${job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE") : "noch nicht gelaufen"}</div></div>${job.running ? '<span class="spin"></span>' : ""}</div>

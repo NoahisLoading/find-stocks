@@ -256,3 +256,20 @@ def test_backup_keeps_last(home):
         (folder / f"find_stocks-2020-01-{i + 1:02d}.db").write_bytes(b"")
     t = corporate.backup(conn, keep=14)
     assert t.exists() and len(list(folder.glob("find_stocks-*.db"))) == 14
+
+
+def test_macro_eu_parse_and_state(home):
+    from find_stocks import db, macro, macro_eu
+    fred = "observation_date,ECBDFR\n2026-05-01,2.25\n2026-06-11,2.00\n2026-11-30,.\n2026-12-01,2.00\n"
+    s = macro_eu.parse_fred_csv(fred)
+    assert len(s) == 3 and s.iloc[-1] == 2.0
+    ecb = ("KEY,FREQ,TIME_PERIOD,OBS_VALUE\nYC.B,B,2026-11-27,2.71\nYC.B,B,2026-11-28,2.73\n")
+    e = macro_eu.parse_ecb_csv(ecb)
+    assert e.iloc[-1] == 2.73
+    conn = db.connect()
+    macro_eu._store(conn, "FRED:ECBDFR", s)
+    macro_eu._store(conn, "EZB:EU10Y", e)
+    macro_eu._store(conn, "EZB:EU3M", e - 0.8)
+    r = macro_eu.state(conn)
+    assert r.ecb == 2.0 and abs(r.eu_curve - 0.8) < 1e-9 and r.ecb_change_6m == -0.25
+    assert macro.ref_rate_pa(conn, "EUR") == 2.0

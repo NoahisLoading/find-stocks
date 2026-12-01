@@ -128,7 +128,7 @@ tax:
 
 # Zinsen und Kreditmarkt (macro.py)
 macro:
-  ecb_rate_pa: 2.0        # EZB-Einlagensatz in % (bei Zinsentscheid anpassen)
+  ecb_rate_pa: 2.0        # nur Rückfall: der EZB-Einlagensatz kommt automatisch von FRED (ECBDFR)
   usd_rate_pa: 4.0        # Rückfall, falls ^IRX fehlt
   cash_interest_pa: 2.0   # Zinsen aufs Verrechnungskonto beim Broker (Mindestrendite eines Trades)
   vix_high: 25            # VIX darüber = nervös

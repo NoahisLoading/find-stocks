@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, corporate, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
+from .. import DISCLAIMER, backtest, corporate, macro_eu, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -201,12 +201,15 @@ def overview(conn, profile: str | None) -> dict:
     mac = macro.state(conn)
     alerts = [dict(r) for r in conn.execute(
         "SELECT * FROM alerts WHERE profile IS NULL OR profile=? ORDER BY id DESC LIMIT 30", (prof["name"],))]
-    last_price = conn.execute("SELECT MAX(date) AS d FROM prices").fetchone()["d"]
+    last_price = conn.execute("SELECT MAX(date) AS d FROM prices WHERE ticker NOT LIKE 'FRED:%' "
+                              "AND ticker NOT LIKE 'EZB:%'").fetchone()["d"]
+    rates = macro_eu.state(conn)
     return clean({
         "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name,
         "equity": equity, "invested": invested, "pnl_pct": (equity / prof["capital"] - 1) * 100,
         "positions": len(pos), "tax": tax.summary(conn, prof, year),
         "markets": {m: clean(st) for m, st in states.items()}, "macro": {**clean(mac), "text": mac.text()},
+        "rates": clean(rates), "dividends_year": corporate.dividends_received(conn, prof["name"], year),
         "alerts": alerts, "unseen": sum(1 for a in alerts if not a["seen"]), "job": job,
         "scan_time": scan["time"] if scan else None, "last_price_date": last_price,
         "auto_time": config.settings().get("web", {}).get("auto_time", "22:45"),
@@ -276,9 +279,14 @@ def daily_job(news: bool = False) -> None:
             sectors.update(conn, [x["ticker"] for x in secs], max_age_days=7, log=lambda *_: None)
             _kv_set(conn, "fundamentals_refreshed", date.today().isoformat())
         extras.invalidate()
+        STATE.set_job(step="Zinsen und Inflation (FRED, EZB)")
+        have = conn.execute("SELECT COUNT(*) FROM prices WHERE ticker='FRED:ECBDFR'").fetchone()[0]
+        macro_eu.update(conn, years=2 if have > 400 else 20, log=lambda *_: None)
         mac = macro.state(conn)
         for n in mac.notes:
             add_alert(conn, "markt", n, mac.text(), "warn")
+        for n in macro_eu.state(conn).notes:
+            add_alert(conn, "markt", n, "Quelle: FRED / EZB", "warn")
         try:
             corporate.backup(conn)
         except Exception:  # noqa: BLE001

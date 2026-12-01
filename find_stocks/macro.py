@@ -149,7 +149,10 @@ def ref_rate_pa(conn: sqlite3.Connection | None, currency: str) -> float:
         if len(irx):
             return float(irx.iloc[-1])
         return float(m.get("usd_rate_pa", 4.0))
-    return float(m.get("ecb_rate_pa", 2.0))
+    from . import macro_eu
+
+    ecb = macro_eu.ecb_rate(conn)
+    return ecb if ecb is not None else float(m.get("ecb_rate_pa", 2.0))
 
 
 def cash_hurdle_pct(days: int) -> float:

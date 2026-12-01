@@ -36,7 +36,8 @@ def _returns(conn: sqlite3.Connection) -> pd.DataFrame:
         if _CACHE["key"] == last and time.time() - _CACHE["t"] < 900:
             return _CACHE["val"]
     start = (date.today() - timedelta(days=420)).isoformat()
-    df = pd.read_sql_query("SELECT ticker, date, close FROM prices WHERE date>=?", conn, params=[start],
+    df = pd.read_sql_query("SELECT ticker, date, close FROM prices WHERE date>=? AND ticker NOT LIKE 'FRED:%' "
+                           "AND ticker NOT LIKE 'EZB:%'", conn, params=[start],
                            parse_dates=["date"])
     if df.empty:
         return pd.DataFrame(columns=list(PERIODS))

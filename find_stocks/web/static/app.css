@@ -384,3 +384,7 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 @media (max-width: 460px) { .scr-form { grid-template-columns: 1fr 1fr; } }
 .scr-t td:first-child, .scr-t th:first-child, .peer-t td:first-child, .peer-t th:first-child {
   position: sticky; left: 0; z-index: 1; background: rgb(38, 50, 46); max-width: 150px; white-space: normal; }
+.rates-t { margin-top: 8px; width: 100%; }
+.rates-t td, .rates-t th { text-align: right; white-space: nowrap; }
+.rates-t td:first-child, .rates-t th:first-child { text-align: left; color: var(--text-2); }
+.rates-t small { font-size: 11.5px; }
