@@ -179,6 +179,7 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
         extra = {"rebound": bool(st and st.rebound), "dtc": fund.get("short_ratio") if sec["market"] == "us" else None}
         sigs = detect_row(tk, f.iloc[-1], f.iloc[-2], {"comp": rk["comp"], "mom": rk["mom"]}, bull,
                           allow_short_in_bull, extra)
+        sigs = [x for x in sigs if not backtest.rsi_blocked(f.iloc[-1], x)]
         cluster = news.recent_insider_cluster(conn, tk)
         if cluster and f.iloc[-1]["close"] > f.iloc[-1]["ma200"]:
             sigs.append(Signal(tk, "insider_cluster", "long", "swing", 70.0, [cluster]))

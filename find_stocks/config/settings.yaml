@@ -142,6 +142,10 @@ macro:
 entry:
   limit_atr: 0.25
   max_gap_atr: 0.5
+  # RSI14 > 80 (überkauft) blockiert diese Setups. Echter Backtest 12/2026: breakout mittel +3,5 -> +3,8 %,
+  # t 3,57 -> 3,71, letzte 30 % +4,5 -> +5,5 %; bei momentum_trend/pullback ohne Nutzen, MACD nirgends.
+  rsi_block_setups: [breakout]
+  rsi_block_level: 80
 
 takeover:
   jump_pct: 15            # Kurssprung über 15 % an einem Tag in den letzten 120 Tagen

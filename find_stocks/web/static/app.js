@@ -197,7 +197,7 @@ function techRows(t, cur_) {
     ${row("Volumen vs. 20 Tage", t.vol_ratio == null ? null : nf(1).format(t.vol_ratio) + "×")}
     ${row("ATR (Tagesschwankung)", t.atr_pct == null ? null : nf(1).format(t.atr_pct) + " %")}
   </div>
-  <p class="reason" style="padding:0">RSI und MACD sind Zusatzinfo. Im Ranking zählen sie nicht, weil sie nach Kosten nicht belastbar sind; testen: <code>find-stocks backtest --timing beide</code>.</p></div>
+  <p class="reason" style="padding:0">RSI und MACD zählen nicht im Ranking. Einzige Regel aus dem Backtest: Ausbrüche mit RSI über 80 werden nicht gekauft.</p></div>
   ${["gross_margin","roe","price_to_book","forward_pe","market_cap"].some((k) => t[k] != null) ? `<div class="sub"><div class="sub-title">Fundamental ${ICON.arrow}</div><div class="rows">
     ${row("Bruttomarge", ratio(t.gross_margin))}${row("Eigenkapitalrendite", ratio(t.roe))}${row("Gesamtkapitalrendite", ratio(t.roa))}
     ${row("KGV erwartet", t.forward_pe == null ? null : nf(1).format(t.forward_pe))}${row("Kurs/Buchwert", t.price_to_book == null ? null : nf(1).format(t.price_to_book))}

@@ -178,3 +178,10 @@ def test_entry_rule_skips_gap_open():
     f = features(df)
     assert backtest.simulate(df, f, 280, "long", "swing", max_gap_atr=0.5) is None
     assert backtest.simulate(df, f, 280, "long", "swing") is not None
+
+
+def test_rsi_block_only_for_breakout():
+    from find_stocks.signals import Signal
+    hot = pd.Series({"rsi14": 85.0})
+    assert backtest.rsi_blocked(hot, Signal("X", "breakout", "long", "mittel", 70.0, []))
+    assert not backtest.rsi_blocked(hot, Signal("X", "momentum_trend", "long", "mittel", 70.0, []))

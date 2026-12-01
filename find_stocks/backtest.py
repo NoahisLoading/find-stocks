@@ -172,6 +172,7 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         stress = macro.credit_stress_series(ms["hy"], ms["ig"])
     irx = ms.get("us3m")
     max_gap = float(s.get("entry", {}).get("max_gap_atr", 0.5)) if entry_rule else None
+    rsi_setups = s.get("entry", {}).get("rsi_block_setups") or []
     results: list[TradeResult] = []
     start_ts = pd.Timestamp(start) if start else None
     for tk, f in feats.items():
@@ -199,6 +200,8 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                 sigs = [x for x in sigs if x.side != "long"]
             if timing and sigs:
                 sigs = [x for x in sigs if timing_ok(f.iloc[i], x.side, timing)]
+            elif sigs and rsi_setups:
+                sigs = [x for x in sigs if not rsi_blocked(f.iloc[i], x)]
             for sig in sigs:
                 for hz in horizons:
                     key = (sig.setup, hz)
@@ -223,6 +226,16 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         if progress:
             progress(1)
     return results
+
+
+def rsi_blocked(row, sig) -> bool:
+    """Standardregel: überkaufte Ausbrüche (RSI14 > rsi_block_level) nicht kaufen (Short gespiegelt)."""
+    ent = config.settings().get("entry", {})
+    if sig.setup not in (ent.get("rsi_block_setups") or []):
+        return False
+    lvl = float(ent.get("rsi_block_level", 80))
+    r = row.get("rsi14", np.nan)
+    return bool(np.isfinite(r) and (r > lvl if sig.side == "long" else r < 100 - lvl))
 
 
 def timing_ok(row, side: str, mode: str) -> bool:
