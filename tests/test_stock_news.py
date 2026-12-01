@@ -131,3 +131,11 @@ def test_screener_payload(home):
     r = next(x for x in d["rows"] if x["ticker"] == "ZZZ")
     assert abs(r["price_eur"] - 100) < 1e-6 and r["revenue_growth"] == 0.25 and abs(r["dividend_yield"] - 0.01) < 1e-9
     assert r["signal"] == "long" and abs(r["near_high"] - 100) < 1e-6 and d["fund_v2"] >= 1
+
+
+def test_plan_dates_skip_market_holidays():
+    from find_stocks.web import stock as st
+    # 2027: Karfreitag 26.3., Ostermontag 29.3.; 1.1.2027 ist ein Freitag
+    assert st.plan_dates(date(2026, 12, 1), "monatlich", 1, date(2027, 1, 31)) == [date(2026, 12, 1), date(2027, 1, 4)]
+    assert st.plan_dates(date(2027, 3, 1), "monatlich", 26, date(2027, 3, 31)) == [date(2027, 3, 30)]
+    assert st.plan_dates(date(2026, 12, 1), "monatlich", 24, date(2026, 12, 31)) == [date(2026, 12, 28)]

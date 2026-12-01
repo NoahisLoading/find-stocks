@@ -241,7 +241,7 @@ RHYTHMS = {"woechentlich": "wöchentlich", "zweiwoechentlich": "alle 2 Wochen", 
 
 
 def plan_dates(start: date, rhythm: str, day: int, until: date) -> list[date]:
-    """Ausführungstage eines Sparplans von start bis until (Wochenenden auf den nächsten Werktag)."""
+    """Ausführungstage eines Sparplans von start bis until (Wochenenden und Börsenfeiertage auf den nächsten Handelstag)."""
     out: list[date] = []
     if rhythm in ("woechentlich", "zweiwoechentlich"):
         step = 7 if rhythm == "woechentlich" else 14
@@ -266,8 +266,17 @@ def plan_dates(start: date, rhythm: str, day: int, until: date) -> list[date]:
     return [w for w in map(_workday, out) if w <= until]
 
 
+def market_holidays(year: int) -> set[date]:
+    """Feste Handelsfreie Tage an Xetra/Frankfurt (Deutsche Börse): Neujahr, Karfreitag, Ostermontag, 1. Mai,
+    Heiligabend, 1. und 2. Weihnachtstag, Silvester. Pfingstmontag und 3. Oktober sind Handelstage."""
+    from dateutil.easter import easter
+    e = easter(year)
+    return {date(year, 1, 1), e - timedelta(days=2), e + timedelta(days=1), date(year, 5, 1),
+            date(year, 12, 24), date(year, 12, 25), date(year, 12, 26), date(year, 12, 31)}
+
+
 def _workday(d: date) -> date:
-    while d.weekday() >= 5:
+    while d.weekday() >= 5 or d in market_holidays(d.year):
         d += timedelta(days=1)
     return d
 
