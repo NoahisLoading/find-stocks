@@ -367,6 +367,7 @@ function openSignal(c) {
       </div>
       ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target })}
     </div>
+    ${stockBlock(c.ticker)}
     ${compareBlock(c.ticker)}
     <div class="sub">
       <div class="sub-title">Order-Vorschlag ${ICON.arrow}</div>
@@ -430,8 +431,10 @@ const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixe
 
 async function renderDepot() {
   view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
-    <h2 class="section">Risiko</h2><div id="risk"><div class="skeleton"></div></div>`;
+    <h2 class="section">Risiko</h2><div id="risk"><div class="skeleton"></div></div>
+    <h2 class="section">Sparpläne</h2><div id="plans"><div class="skeleton"></div></div>`;
   loadRisk();
+  loadPlans();
   try {
     S.positions = S.positions || await api(`/api/positions?${q()}`);
     const ps = S.positions;
@@ -508,6 +511,7 @@ function openWatch(w) {
   if (c) return openSignal(c);
   openSheet(`<div class="sheet-head"><div><h2>${esc(w.name)}</h2><p>${esc(w.ticker)} · Watchlist</p></div><button class="close" data-close>${ICON.close}</button></div>
     <div class="sub">${tvBlock(w.ticker, { above: w.above, below: w.below })}</div>
+    ${stockBlock(w.ticker)}
     ${compareBlock(w.ticker)}
     <div class="sub"><div class="sub-title">Alarm ändern</div><div class="form">
       <div class="field"><label>Alarm über</label><input id="wa" inputmode="decimal" value="${w.above ?? ""}"></div>
@@ -601,6 +605,7 @@ function openPosition(p) {
       </div>
       ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2 })}
     </div>
+    ${stockBlock(p.ticker)}
     ${compareBlock(p.ticker)}
     <div class="sub"><div class="sub-title">Empfehlung ${actionStatus(p)}</div>
       <p class="reason" style="padding:0">${esc(p.reason)}</p>
@@ -716,6 +721,227 @@ async function renderProfil() {
   bindProfileForm();
 }
 
+
+/* ---------- Steckbrief: Statistiken, Kennungen, Finanzen, News je Aktie ---------- */
+
+const big = (v, c = "") => {
+  if (v == null) return "–";
+  const a = Math.abs(v);
+  const [d, u] = a >= 1e12 ? [1e12, " Bio."] : a >= 1e9 ? [1e9, " Mrd."] : a >= 1e6 ? [1e6, " Mio."] : [1, ""];
+  return nf(d === 1 ? 0 : 2).format(v / d) + u + (c ? " " + c : "");
+};
+const REC = { strong_buy: "Starker Kauf", buy: "Kaufen", hold: "Halten", underperform: "Untergewichten", sell: "Verkaufen" };
+
+function stockBlock(ticker) {
+  return `<div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+}
+
+async function renderStock(wrap) {
+  const t = wrap.dataset.stock;
+  let p;
+  try { p = await api(`/api/stock?ticker=${encodeURIComponent(t)}`); } catch (e) { wrap.innerHTML = ""; return; }
+  const c = cur(p.currency);
+  const cell = (k, v) => `<div class="stat"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+  const id = (k, v) => (v ? `<div class="row"><span class="k">${k}</span><span class="v">${esc(v)} <button class="ic" data-copy="${esc(v)}" aria-label="${k} kopieren">${ICON.copy}</button></span></div>` : "");
+  wrap.innerHTML = `
+    <div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div>
+      <div class="stats">
+        ${cell("Eröffnung", num(p.open))}${cell("Vortag", num(p.previousClose))}
+        ${cell("Tageshoch", num(p.dayHigh))}${cell("Tagestief", num(p.dayLow))}
+        ${cell("52W-Hoch", num(p.fiftyTwoWeekHigh))}${cell("52W-Tief", num(p.fiftyTwoWeekLow))}
+        ${cell("Marktwert", big(p.marketCap, c))}${cell("Unternehmenswert", big(p.enterpriseValue, c))}
+        ${cell("KGV", num(p.trailingPE, 1))}${cell("KGV erwartet", num(p.forwardPE, 1))}
+        ${cell("Gewinn je Aktie", p.trailingEps != null ? num(p.trailingEps) + " " + c : "–")}${cell("Dividendenrendite", p.dividendYield != null ? num(p.dividendYield * 100, 2) + " %" : "–")}
+        ${cell("Beta", num(p.beta))}${cell("Spread Geld/Brief", p.spread_pct != null ? num(p.spread_pct, 2) + " %" : "–")}
+      </div>
+      <p class="foot-note" style="margin:10px 0 0">Kurse: Tagesdaten vom ${esc(p.date || "–")}, Schlusskurs. Kennzahlen von Yahoo Finance.</p>
+    </div>
+    <div class="sub"><div class="sub-title">Info ${ICON.arrow}</div>
+      <div class="rows">${id("ISIN", p.isin)}${id("WKN", p.wkn)}${id("Ticker", p.symbol)}
+        ${p.sector ? `<div class="row"><span class="k">Sektor</span><span class="v">${esc(p.sector)}${p.industry ? " · " + esc(p.industry) : ""}</span></div>` : ""}
+        ${p.country ? `<div class="row"><span class="k">Land</span><span class="v">${esc(p.country)}</span></div>` : ""}
+        ${p.employees ? `<div class="row"><span class="k">Mitarbeiter</span><span class="v">${nf(0).format(p.employees)}</span></div>` : ""}
+        ${p.target ? `<div class="row"><span class="k">Kursziel Analysten (Ø)</span><span class="v">${num(p.target)} ${c} ${p.close ? `<span class="mut">(${pct((p.target / p.close - 1) * 100, 0)})</span>` : ""}</span></div>` : ""}
+        ${p.recommendation && REC[p.recommendation] ? `<div class="row"><span class="k">Analysten-Urteil</span><span class="v">${REC[p.recommendation]}${p.analysts ? ` <span class="mut">(${p.analysts})</span>` : ""}</span></div>` : ""}
+        ${p.earnings ? `<div class="row"><span class="k">Nächste Zahlen</span><span class="v">${esc(p.earnings)}</span></div>` : ""}
+      </div>
+      ${p.summary ? `<p class="reason" style="padding:0">${esc(p.summary)}${p.summary.length >= 600 ? " …" : ""}</p>` : ""}
+      ${p.isin ? "" : '<p class="foot-note" style="margin:6px 0 0">ISIN/WKN liefert Yahoo für diesen Wert nicht.</p>'}
+    </div>
+    <div class="sub" data-fin="${esc(t)}"><div class="sub-title">Finanzen ${ICON.arrow}</div>
+      <div class="toolbar" style="margin:10px 0 0"><div class="segmented fin-seg"><button data-per="year" class="on">Jährlich</button><button data-per="quarter">Quartal</button></div></div>
+      <div class="fin-body"><div class="skeleton" style="height:140px"></div></div></div>
+    <div class="sub" data-tnews="${esc(t)}"><div class="sub-title">News ${ICON.arrow}</div><div class="tn-body"><div class="skeleton" style="height:80px"></div></div></div>`;
+  wrap.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => { navigator.clipboard?.writeText(b.dataset.copy); toast("kopiert"); }));
+  const fin = wrap.querySelector("[data-fin]");
+  fin.querySelector(".fin-seg").addEventListener("click", (e) => {
+    const per = e.target.dataset.per; if (!per) return;
+    fin.querySelectorAll(".fin-seg button").forEach((b) => b.classList.toggle("on", b.dataset.per === per));
+    renderFin(fin, per);
+  });
+  renderFin(fin, "year");
+  renderTickerNews(wrap.querySelector("[data-tnews]"));
+}
+
+async function renderFin(box, per) {
+  const body = box.querySelector(".fin-body");
+  body.innerHTML = '<div class="skeleton" style="height:140px"></div>';
+  let f;
+  try { f = await api(`/api/financials?ticker=${encodeURIComponent(box.dataset.fin)}&period=${per}`); }
+  catch (e) { body.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (!f.dates?.length) { body.innerHTML = '<div class="empty">Keine Finanzdaten verfügbar (bei Yahoo oft für kleinere deutsche Werte).</div>'; return; }
+  const c = cur(f.currency);
+  const rev = f.rows.find((r) => r.key === "revenue")?.values || [], net = f.rows.find((r) => r.key === "net")?.values || [];
+  const max = Math.max(1, ...rev.map((v) => Math.abs(v || 0)), ...net.map((v) => Math.abs(v || 0)));
+  const lab = (d) => (per === "year" ? d.slice(0, 4) : `Q${Math.floor((+d.slice(5, 7) - 1) / 3) + 1} ${d.slice(2, 4)}`);
+  const bars = f.dates.map((d, i) => `<div class="fb"><div class="fb-bars">
+      <i class="r" style="height:${(Math.abs(rev[i] || 0) / max * 100).toFixed(1)}%" title="Umsatz ${big(rev[i], c)}"></i>
+      <i class="n ${net[i] < 0 ? "neg" : ""}" style="height:${(Math.abs(net[i] || 0) / max * 100).toFixed(1)}%" title="Nettogewinn ${big(net[i], c)}"></i>
+    </div><span>${lab(d)}</span></div>`).join("");
+  const fmt = (r, v) => (v == null ? "–" : r.pct ? pct(v, 1) : r.key === "eps" ? num(v) : big(v));
+  body.innerHTML = `<div class="fin-chart">${bars}</div>
+    <div class="cmp-legend"><span><i style="background:#7fb8ff"></i>Umsatz</span><span><i style="background:var(--green)"></i>Nettogewinn</span></div>
+    <div class="scroll-x"><table class="t fin-t"><thead><tr><th></th>${f.dates.map((d) => `<th>${lab(d)}</th>`).join("")}</tr></thead><tbody>
+      ${f.rows.map((r) => `<tr><td>${esc(r.label)}</td>${r.values.map((v) => `<td class="${r.pct && v != null ? (v >= 0 ? "pos" : "neg") : ""}">${fmt(r, v)}</td>`).join("")}</tr>`).join("")}
+    </tbody></table></div>
+    ${f.surprises?.length ? `<p class="reason" style="padding:0">Letzte Zahlen gegen Erwartung: ${f.surprises.slice(0, 4).map((s) =>
+      `${esc(s.date)} ${s.surprise_pct != null ? pct(s.surprise_pct, 0) : "–"}`).join(" · ")}</p>` : ""}
+    <p class="foot-note" style="margin:6px 0 0">Beträge in ${c === "$" ? "US-Dollar" : "Euro"}, Quelle Yahoo Finance.</p>`;
+}
+
+function newsRow(n, showTicker = true) {
+  const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey") }[n.group] || "";
+  const tone = n.strength >= 2 ? (n.direction > 0 ? "var(--green)" : n.direction < 0 ? "var(--red)" : "rgba(255,255,255,.35)") : "rgba(255,255,255,.2)";
+  return `<a class="news" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">
+    <span class="dot" style="background:${tone}"></span>
+    <div><div class="t">${esc(n.title)}</div>
+      <div class="d">${esc(n.source || "")} · ${when(n.published)}${showTicker && n.ticker ? ` · ${esc(n.name || n.ticker)}` : ""}${n.topic ? ` · ${esc(n.topic)}` : ""}</div></div>
+    ${showTicker ? tag : ""}</a>`;
+}
+
+async function renderTickerNews(box) {
+  const body = box.querySelector(".tn-body");
+  try {
+    const r = await api(`/api/news?${q(`&ticker=${encodeURIComponent(box.dataset.tnews)}`)}`);
+    body.innerHTML = r.items.length ? `<div class="news-list">${r.items.slice(0, 8).map((n) => newsRow(n, false)).join("")}</div>
+      ${r.items.length > 8 ? `<button class="pill-btn" style="margin-top:8px" data-more>Alle ${r.items.length} im News-Tab</button>` : ""}`
+      : '<div class="empty">Keine Schlagzeilen der letzten Wochen.</div>';
+    body.querySelector("[data-more]")?.addEventListener("click", () => { S.news = { ...(S.news || {}), ticker: box.dataset.tnews }; closeSheet(); go("news"); });
+  } catch (e) { body.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- News-Tab ---------- */
+
+const NEWS_F = [["alle", "Alle"], ["depot", "Depot"], ["watch", "Watchlist"], ["signal", "Signale"], ["markt", "Markt"]];
+
+async function renderNews() {
+  S.news = S.news || { f: "alle", source: "", topic: "", ticker: "" };
+  const n = S.news;
+  view.innerHTML = `<h1 class="page">News</h1><p class="page-sub">Schlagzeilen zu deinen Werten und zum Markt. Tippen öffnet den Artikel beim Verlag.</p>
+    <div class="toolbar"><div class="segmented" id="nseg">${NEWS_F.map(([k, l]) => `<button data-f="${k}" class="${n.f === k && !n.ticker ? "on" : ""}">${l}</button>`).join("")}</div>
+      <button class="pill-btn icon-btn" id="nref" aria-label="Neu laden" title="Neu laden">${ICON.refresh}</button></div>
+    <div class="nfilter" id="nfil"></div>
+    <div id="nl">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
+  $("#nseg").addEventListener("click", (e) => { const f = e.target.dataset.f; if (f) { n.f = f; n.ticker = ""; n.source = ""; n.topic = ""; renderNews(); } });
+  $("#nref").addEventListener("click", () => loadNews(true));
+  loadNews(false);
+}
+
+async function loadNews(force) {
+  const n = S.news, box = $("#nl");
+  if (force) box.innerHTML = '<div class="empty"><span class="spin"></span><br><br>Feeds werden geladen …</div>';
+  try {
+    const extra = `&f=${n.f}${n.ticker ? "&ticker=" + encodeURIComponent(n.ticker) : ""}${n.source ? "&source=" + encodeURIComponent(n.source) : ""}${n.topic ? "&topic=" + encodeURIComponent(n.topic) : ""}`;
+    const r = await api(`/api/news?${q(extra)}`);
+    if (S.tab !== "news") return;
+    const chip = (kind, val, label, on) => `<button class="fchip ${on ? "on" : ""}" data-${kind}="${esc(val)}">${esc(label)}</button>`;
+    $("#nfil").innerHTML = (n.ticker ? chip("ticker", "", `${n.ticker} ✕`, true) : "") +
+      (n.source ? chip("source", "", `${n.source} ✕`, true) : r.sources.map((s) => chip("source", s, s, false)).join("")) +
+      (n.topic ? chip("topic", "", `${n.topic} ✕`, true) : r.topics.map((t) => chip("topic", t, t, false)).join(""));
+    $("#nfil").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      for (const k of ["ticker", "source", "topic"]) if (k in b.dataset) n[k] = b.dataset[k];
+      renderNews();
+    }));
+    box.innerHTML = r.items.length ? `<article class="card"><div class="news-list">${r.items.map((x) => newsRow(x, !n.ticker)).join("")}</div></article>`
+      : `<div class="empty">Keine Schlagzeilen für diesen Filter.${n.f !== "alle" && n.f !== "markt" ? "<br>Ist die Liste leer (kein Depot, keine Watchlist)?" : ""}</div>`;
+    if (r.errors?.length) box.insertAdjacentHTML("beforeend", `<p class="foot-note">${r.errors.length} Quelle(n) gerade nicht erreichbar.</p>`);
+    box.insertAdjacentHTML("beforeend", '<p class="foot-note">Quellen: Google News (u. a. Reuters, Bloomberg, CNN, Handelsblatt), Yahoo Finance, CNBC, MarketWatch, Tagesschau. Nur Überschriften, die Einordnung grün/rot ist eine grobe Stichwort-Auswertung.</p>');
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- Sparpläne ---------- */
+
+const RHY = [["monatlich", "monatlich"], ["zweiwoechentlich", "alle 2 Wochen"], ["woechentlich", "wöchentlich"], ["vierteljaehrlich", "vierteljährlich"]];
+
+async function loadPlans() {
+  const box = $("#plans"); if (!box) return;
+  let r, etfs;
+  try { [r, etfs] = await Promise.all([api(`/api/plans?${q()}`), api("/api/etfs")]); }
+  catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const day = (d) => new Date(d).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
+  const pr = r.projection;
+  box.innerHTML = `<div class="grid">
+    ${r.plans.length ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${eur(r.value)}</h3>
+      <div class="card-sub">${eur(r.paid)} eingezahlt · ${r.gain_pct != null ? pct(r.gain_pct) : "–"} · ${eur(r.monthly)} im Monat</div></div>${ICON.arrow}</div>
+      <div class="rows">${r.plans.map((p) => `<div class="plan"><div><div class="t">${esc(p.name)}</div>
+          <div class="d">${eur(p.amount)} ${esc(p.rhythm_label)}${p.rhythm === "monatlich" || p.rhythm === "vierteljaehrlich" ? ` am ${p.day}.` : ""} · ${p.executions} Ausführungen · ${eur(p.paid)} → ${eur(p.value)}</div>
+          <div class="d">Nächste Ausführung: <b>${p.next ? day(p.next) : "–"}</b></div></div>
+        <button class="pill-btn" data-pdel="${p.id}" aria-label="Sparplan löschen">✕</button></div>`).join("")}</div>
+      <p class="foot-note" style="margin:10px 0 0">${esc(r.note)}</p></article>` : ""}
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Sparplan anlegen</h3><div class="card-sub">Den Plan beim Broker einrichten, hier zum Mitverfolgen eintragen</div></div></div>
+      <div class="form">
+        <div class="field full"><label>ETF</label><select id="sp-etf">${etfs.map((e) => `<option value="${esc(e.ticker)}">${esc(e.name)} · TER ${num(e.ter, 2)} %</option>`).join("")}<option value="">anderer (Yahoo-Kürzel) …</option></select></div>
+        <div class="field full" id="sp-own" hidden><label>Yahoo-Kürzel, z. B. EUNL.DE</label><input id="sp-tk" autocapitalize="characters"></div>
+        <div class="field"><label>Betrag (€)</label><input id="sp-amt" inputmode="decimal" placeholder="50"></div>
+        <div class="field"><label>Rhythmus</label><select id="sp-rh">${RHY.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+        <div class="field"><label>Erste Ausführung</label><input id="sp-start" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+        <div class="field"><label>Tag im Monat</label><select id="sp-day">${Array.from({ length: 28 }, (_, i) => `<option ${i === 1 ? "selected" : ""}>${i + 1}</option>`).join("")}</select></div>
+      </div>
+      <div class="btn-row"><button class="btn" id="sp-go">Sparplan speichern</button></div>
+      <p class="foot-note" style="margin:10px 0 0">Wähle denselben Tag wie beim Broker. Fällt er auf ein Wochenende oder einen Feiertag, rechnet die App mit dem nächsten Handelstag. Bei wöchentlich und alle 2 Wochen zählt der Wochentag der ersten Ausführung.</p>
+    </article>
+    ${pr ? `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Hochrechnung 10 Jahre</h3>
+      <div class="card-sub">${eur(r.monthly)} im Monat · Annahme 6,5 % Rendite p. a., Schwankung wie ein Welt-Aktien-ETF</div></div>${ICON.arrow}</div>
+      <div class="proj" id="proj"></div>
+      <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.5)"></i>Eingezahlt ${eur(pr.paid.at(-1))}</span><span><i style="background:var(--green)"></i>Mittel ${eur(pr.p50.at(-1))}</span>
+        <span><i style="background:rgba(134,211,166,.35)"></i>Spanne ${eur(pr.p10.at(-1))} bis ${eur(pr.p90.at(-1))}</span></div>
+      <p class="reason" style="padding:0">In 8 von 10 simulierten Verläufen landet der Wert in der Spanne. Keine Garantie: echte Märkte können auch außerhalb liegen.</p>
+      <p class="reason" style="padding:0">Steuer: Für thesaurierende ETFs fällt jedes Jahr im Januar die Vorabpauschale an (Basiszins ${num(r.basiszins_pct, 2)} %). Bei deinem heutigen Wert grob ${eur(r.vorabpauschale_taxable)} steuerpflichtig, meist durch den Freibetrag gedeckt. Grobe Schätzung, keine Steuerberatung.</p>
+    </article>` : ""}</div>`;
+  const etf = $("#sp-etf"), rh = $("#sp-rh");
+  etf.addEventListener("change", () => { $("#sp-own").hidden = !!etf.value; });
+  const dayVis = () => { $("#sp-day").parentElement.hidden = !["monatlich", "vierteljaehrlich"].includes(rh.value); };
+  rh.addEventListener("change", dayVis); dayVis();
+  $("#sp-go").addEventListener("click", async () => {
+    const b = $("#sp-go"); b.disabled = true;
+    try {
+      const tk = etf.value || $("#sp-tk").value.trim().toUpperCase();
+      await api("/api/plan/add", { body: { profil: S.profile, ticker: tk, amount: parseDe($("#sp-amt").value), rhythm: rh.value,
+        start: $("#sp-start").value, day: rh.value === "monatlich" || rh.value === "vierteljaehrlich" ? +$("#sp-day").value : null } });
+      toast("Sparplan gespeichert"); loadPlans();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  });
+  box.querySelectorAll("[data-pdel]").forEach((b) => b.addEventListener("click", async () => {
+    await api("/api/plan/remove", { body: { profil: S.profile, id: b.dataset.pdel } }); toast("Sparplan gelöscht"); loadPlans();
+  }));
+  if (pr) drawProjection($("#proj"), pr);
+}
+
+function drawProjection(el, pr) {
+  const W = 600, H = 200, n = pr.years.length - 1, mx = Math.max(...pr.p90) * 1.05;
+  const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - (v / mx) * (H - 34);
+  const line = (a) => a.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const band = line(pr.p90) + pr.p10.map((v, i) => [i, v]).reverse().map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") + "Z";
+  const ticks = [0, 0.5, 1].map((f) => mx * f / 1.05);
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+    ${ticks.map((t) => `<line x1="0" x2="${W - 46}" y1="${y(t)}" y2="${y(t)}" stroke="rgba(255,255,255,.06)"/><text x="${W - 42}" y="${y(t) + 4}" fill="rgba(255,255,255,.45)" font-size="11">${big(t)}</text>`).join("")}
+    <path d="${band}" fill="rgba(134,211,166,.16)"/>
+    <path d="${line(pr.paid)}" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <path d="${line(pr.p50)}" fill="none" stroke="var(--green)" stroke-width="2.2"/>
+    ${pr.years.filter((v) => v % 2 === 0).map((v) => `<text x="${x(v)}" y="${H - 4}" fill="rgba(255,255,255,.45)" font-size="11" text-anchor="${v ? "middle" : "start"}">${v ? v + " J" : "heute"}</text>`).join("")}
+  </svg>`;
+}
+
 /* ---------- Gerüst ---------- */
 
 function openSheet(html) {
@@ -725,6 +951,7 @@ function openSheet(html) {
   hydrateCharts($("#sheet-body"));
   hydrateTV($("#sheet-body"));
   $("#sheet-body").querySelectorAll("[data-cmp]").forEach(renderCompare);
+  $("#sheet-body").querySelectorAll("[data-stock]").forEach(renderStock);
   $("#sheet-body").querySelectorAll("[data-watch]").forEach((b) => b.addEventListener("click", async () => {
     try { await api("/api/watch/add", { body: { profil: S.profile, ticker: b.dataset.watch } }); toast("Zur Watchlist hinzugefügt"); b.disabled = true; }
     catch (e) { toast(e.message); }
@@ -732,7 +959,7 @@ function openSheet(html) {
 }
 function closeSheet() {
   $("#sheet").classList.remove("open");
-  $("#sheet-body").querySelectorAll("[data-tv],[data-cmp]").forEach((w) => { w._chart?.remove(); w._chart = null; });
+  $("#sheet-body").querySelectorAll("[data-tv],[data-cmp],[data-fin]").forEach((w) => { w._chart?.remove(); w._chart = null; });
 }
 $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
@@ -754,11 +981,12 @@ function go(tab) {
   S.tab = tab; save();
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tab));
   window.scrollTo({ top: 0, behavior: "smooth" });
-  ({ start: renderStart, signale: renderSignale, watch: renderWatch, depot: renderDepot, markt: renderMarkt, profil: renderProfil })[tab]();
+  ({ start: renderStart, signale: renderSignale, watch: renderWatch, news: renderNews, depot: renderDepot, markt: renderMarkt, profil: renderProfil })[tab]();
 }
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => go(t.dataset.tab)));
 $("#profile").addEventListener("change", async (e) => { S.profile = e.target.value; S.scan = null; S.positions = null; save(); await refreshOverview(); go(S.tab); });
+$("#gear").addEventListener("click", () => go("profil"));
 $("#bell").addEventListener("click", () => { go("start"); markSeen(); });
 
 (async () => {

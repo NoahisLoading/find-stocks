@@ -1,0 +1,69 @@
+"""Steckbrief, Sparplan und News-Feed (ohne Netz)."""
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from find_stocks import data, portfolio
+from find_stocks.web import newsfeed, server, stock
+
+
+def test_wkn_from_isin():
+    assert stock.wkn_from_isin("DE0007164600") == "716460"
+    assert stock.wkn_from_isin("US0378331005") is None
+    assert stock.wkn_from_isin(None) is None
+
+
+def test_plan_dates_monthly_weekend_shift():
+    ds = stock.plan_dates(date(2026, 1, 1), "monatlich", 2, date(2026, 6, 30))
+    assert len(ds) == 6
+    assert all(d.weekday() < 5 for d in ds)
+    assert date(2026, 5, 4) in ds  # 2. Mai 2026 ist ein Samstag
+    assert stock.plan_dates(date(2026, 1, 5), "zweiwoechentlich", 0, date(2026, 2, 28)) == [
+        date(2026, 1, 5), date(2026, 1, 19), date(2026, 2, 2), date(2026, 2, 16)]
+    assert len(stock.plan_dates(date(2026, 1, 1), "vierteljaehrlich", 15, date(2026, 12, 31))) == 4
+    # Verschiebung über das Ende hinaus zählt nicht als ausgeführt
+    assert stock.plan_dates(date(2026, 5, 2), "monatlich", 2, date(2026, 5, 3)) == []
+
+
+GOOGLE = """<?xml version="1.0"?><rss><channel>
+<item><title>SAP hebt Prognose an - Reuters</title><link>https://news.google.com/a</link>
+<pubDate>Tue, 01 Dec 2026 08:00:00 GMT</pubDate><source url="https://reuters.com">Reuters</source></item>
+<item><title>SAP hebt Prognose an - Handelsblatt</title><link>https://news.google.com/b</link>
+<pubDate>Tue, 01 Dec 2026 09:00:00 GMT</pubDate><source url="https://handelsblatt.com">Handelsblatt</source></item>
+</channel></rss>"""
+
+
+def test_parse_rss_google_strips_source():
+    items = newsfeed.parse_rss(GOOGLE, "google:SAP.DE")
+    assert items[0]["title"] == "SAP hebt Prognose an" and items[0]["source"] == "Reuters"
+    assert items[0]["published"].startswith("2026-12-01T08:00")
+    assert newsfeed.parse_rss("kaputt", "x") == []
+
+
+def test_news_payload_dedupes(home, monkeypatch):
+    conn = server._conn()
+    portfolio.create_profile(conn, "N", 1000, "tr", "bestpreis")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('SAP.DE','SAP SE','de','EUR')")
+    monkeypatch.setattr(newsfeed, "_get", lambda url: GOOGLE if "google" in url else "<rss/>")
+    r = newsfeed.news_payload(conn, "N", None, ticker="SAP.DE")
+    assert len(r["items"]) == 1 and r["items"][0]["ticker"] == "SAP.DE"
+    assert r["items"][0]["topic"] == "Prognose"
+
+
+def test_plans_payload(home):
+    conn = server._conn()
+    portfolio.create_profile(conn, "S", 1000, "tr", "bestpreis")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('EUNL.DE','World','de','EUR')")
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
+    px = np.linspace(80, 100, 300)
+    data.store_prices(conn, "EUNL.DE", pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": 1e5}, index=idx))
+    start = (pd.Timestamp.today() - pd.DateOffset(months=6)).date().isoformat()
+    stock.plan_add(conn, "S", {"ticker": "EUNL.DE", "amount": "50", "rhythm": "monatlich", "day": 2, "start": start})
+    r = stock.plans_payload(conn, "S")
+    p = r["plans"][0]
+    assert 5 <= p["executions"] <= 7 and p["paid"] == 50 * p["executions"]
+    assert p["value"] > p["paid"]  # steigende Kurse
+    assert p["next"] and r["projection"]["p90"][-1] > r["projection"]["p10"][-1]
+    stock.plan_remove(conn, "S", p["id"])
+    assert stock.plans_payload(conn, "S")["plans"] == []

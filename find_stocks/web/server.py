@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 import pandas as pd
 
-from . import extras
+from . import extras, newsfeed, stock
 from .. import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
@@ -43,6 +43,8 @@ def _conn():
     c = db.connect()
     c.executescript(ALERTS_SCHEMA)
     extras.ensure_schema(c)
+    stock.ensure_schema(c)
+    newsfeed.ensure_schema(c)
     return c
 
 
@@ -295,6 +297,19 @@ def daily_job(news: bool = False) -> None:
             except Exception:  # noqa: BLE001  (Termine sind Zusatzinfo, Tageslauf nicht abbrechen)
                 traceback.print_exc()
             extras.watch_alerts(conn, name, res, add_alert)
+            stock.plan_reminders(conn, name, add_alert)
+            STATE.set_job(step=f"News ({name})")
+            try:
+                g = newsfeed.groups(conn, name, res)
+                newsfeed.refresh(conn, list(g["depot"] | g["watch"] | g["signal"]), general=True, max_age_min=0)
+                since = (datetime.now() - timedelta(days=1)).astimezone().isoformat()
+                for tk in g["depot"] | g["watch"]:
+                    for r in conn.execute("SELECT * FROM news_items WHERE ticker=? AND strength>=3 AND published>=?",
+                                          (tk, since)):
+                        add_alert(conn, "news", f"{tk}: {r['title'][:90]}", f"{r['source']} · {r['event']}",
+                                  "warn" if r["direction"] < 0 else "info", name, tk)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))
         STATE.set_job(running=False, step="fertig", finished=datetime.now().isoformat(timespec="seconds"))
     except Exception as exc:  # noqa: BLE001
@@ -389,6 +404,20 @@ class Handler(BaseHTTPRequestHandler):
                     scan = STATE.scans.get(prof)
                 fn = extras.watch_payload if u.path == "/api/watchlist" else extras.calendar_payload
                 return self._json(fn(conn, prof, scan))
+            if u.path == "/api/stock":
+                return self._json(stock.profile_payload(conn, q["ticker"]))
+            if u.path == "/api/financials":
+                return self._json(stock.financials_payload(conn, q["ticker"], q.get("period", "year")))
+            if u.path == "/api/news":
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                return self._json(newsfeed.news_payload(conn, prof, scan, q.get("f", "alle"), q.get("ticker") or None,
+                                                        q.get("source") or None, q.get("topic") or None,
+                                                        refresh_now=q.get("refresh", "1") == "1"))
+            if u.path == "/api/plans":
+                return self._json(stock.plans_payload(conn, prof))
+            if u.path == "/api/etfs":
+                return self._json(stock.etf_list())
             if u.path == "/api/compare":
                 return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
             if u.path == "/api/trades":
@@ -439,6 +468,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/watch/add":
                 return self._json(extras.watch_add(conn, b["profil"], b["ticker"], b.get("above"), b.get("below"), b.get("note")))
+            if u.path == "/api/plan/add":
+                return self._json(stock.plan_add(conn, b["profil"], b))
+            if u.path == "/api/plan/remove":
+                return self._json(stock.plan_remove(conn, b["profil"], int(b["id"])))
             if u.path == "/api/watch/remove":
                 return self._json(extras.watch_remove(conn, b["profil"], b["ticker"]))
             if u.path == "/api/earnings/refresh":
