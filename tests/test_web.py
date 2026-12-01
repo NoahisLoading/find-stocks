@@ -167,5 +167,5 @@ def test_snapshot_write(home):
     path = snapshot.write(conn, {"S": res})
     d = json.loads(path.read_text())
     p = d["profiles"]["S"]
-    assert set(p) >= {"overview", "signals", "positions", "watchlist", "news", "heatmap", "calendar"}
-    assert len(p["signals"]) == len(res["cands"][:25]) and "1T" in p["heatmap"]
+    assert set(p) >= {"overview", "signals", "positions", "watchlist", "news", "screener", "details", "calendar", "risk", "plans", "backtest"}
+    assert len(p["signals"]) == len(res["cands"][:25]) and p["screener"] and "r1d" in p["screener"][0]

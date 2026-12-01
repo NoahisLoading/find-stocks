@@ -11,13 +11,21 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from .. import config, portfolio
+from .. import config, portfolio  # noqa: F401
 
 CAND_KEYS = ("ticker", "name", "market", "currency", "side", "setup_text", "horizon_label", "instrument", "price",
              "price_eur", "stop", "tp1", "entry_limit", "entry_max", "entry_note", "shares", "position_eur", "risk_eur",
              "costs_eur", "net_pct", "crv_net", "score", "reasons", "risk_class", "sector", "country", "warnings",
              "robust", "news", "news_veto", "earnings", "expected_note", "fx")
 STAT_KEYS = ("trades", "win_rate", "avg_net_pct", "pos_years", "oos_avg_net_pct", "first_date")
+SCR_KEYS = ("ticker", "name", "market", "currency", "sector", "industry", "country", "indices", "price", "price_eur",
+            "cap_eur", "near_high", "trailing_pe", "forward_pe", "revenue_growth", "earnings_growth", "profit_margin",
+            "operating_margin", "roe", "dividend_yield", "payout_ratio", "debt_to_equity", "beta", "price_to_book",
+            "r1d", "r1w", "r1m", "r3m", "ytd", "r1y", "mom", "signal", "own", "watch")
+PROFILE_KEYS = ("name", "currency", "close", "date", "previousClose", "dayHigh", "dayLow", "fiftyTwoWeekHigh",
+                "fiftyTwoWeekLow", "marketCap", "trailingPE", "forwardPE", "trailingEps", "dividendYield", "beta",
+                "spread_pct", "isin", "wkn", "sector", "industry", "country", "employees", "website", "summary",
+                "target", "analysts", "recommendation", "earnings")
 NEWS_KEYS = ("ticker", "name", "source", "title", "link", "published", "topic", "group", "direction", "strength")
 
 
@@ -25,8 +33,46 @@ def _pick(d: dict, keys) -> dict:
     return {k: d.get(k) for k in keys if k in d}
 
 
+def _round(v, d=4):
+    return round(v, d) if isinstance(v, float) else v
+
+
+def _detail(conn: sqlite3.Connection, ticker: str) -> dict:
+    """Steckbrief einer Aktie: Kennzahlen, 1 Jahr Schlusskurse, Jahreszahlen, Konkurrenten. Fehler je Teil überspringen."""
+    from datetime import date, timedelta
+
+    from .. import data
+    from . import market, stock
+
+    out: dict = {}
+    try:
+        out["profile"] = _pick(stock.profile_payload(conn, ticker), PROFILE_KEYS)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        df = data.load_prices(conn, ticker, (date.today() - timedelta(days=370)).isoformat())
+        out["closes"] = [[d.strftime("%Y-%m-%d"), round(float(c), 4)] for d, c in df["Close"].dropna().items()]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        f = stock.financials_payload(conn, ticker, "year")
+        out["fin"] = {"dates": f.get("dates"), "currency": f.get("currency"),
+                      "rows": [{"label": r["label"], "key": r.get("key"), "pct": r.get("pct"), "values": r["values"]}
+                               for r in f.get("rows", [])]}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        pp = market.peers_payload(conn, ticker)
+        out["peers"] = [{k: _round(v) for k, v in r.items()} for r in pp.get("rows") or []]
+        out["peer_group"] = pp.get("group")
+        out["peer_basis"] = pp.get("basis")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def build(conn: sqlite3.Connection, profile: str, scan: dict | None) -> dict:
-    from . import extras, market, newsfeed, server
+    from . import extras, market, newsfeed, server, stock
 
     o = server.overview(conn, profile)
     cands = []
@@ -35,16 +81,31 @@ def build(conn: sqlite3.Connection, profile: str, scan: dict | None) -> dict:
         x["stats"] = _pick(c.get("stats") or {}, STAT_KEYS)
         cands.append(x)
     news = newsfeed.news_payload(conn, profile, scan, refresh_now=False, limit=60)
-    heat = {}
-    for per in ("1T", "1M", "YTD"):
-        h = market.heatmap_payload(conn, profile, per, "sektor")
-        heat[per] = {"label": h.get("period_label"), "n": h.get("n"), "up": h.get("up"), "down": h.get("down"),
-                     "median": h.get("median"),
-                     "groups": [{"name": g["name"], "ret": g.get("ret"), "w": g.get("w"),
-                                 "items": [{"t": i["ticker"], "n": (i.get("name") or "")[:40], "r": i.get("ret"),
-                                            "w": i.get("w"), "own": i.get("own")} for i in g["items"]]}
-                                for g in h.get("groups", [])]}
+    scr = market.screener_payload(conn, profile, scan)
+    screener = [{k: _round(r.get(k)) for k in SCR_KEYS} for r in scr["rows"]]
+    positions = server.positions_payload(conn, profile)
+    watch = extras.watch_payload(conn, profile, scan)
+    tickers = list(dict.fromkeys([c["ticker"] for c in cands] + [p["ticker"] for p in positions]
+                                 + [w["ticker"] for w in watch]))
+    details = {t: _detail(conn, t) for t in tickers}
+    extra = {}
+    for key, fn in (("risk", lambda: extras.risk_payload(conn, profile)), ("plans", lambda: stock.plans_payload(conn, profile)),
+                    ("backtest", lambda: server.backtest_payload(conn, profile))):
+        try:
+            extra[key] = fn()
+        except Exception:  # noqa: BLE001
+            extra[key] = None
+    from .. import config, signals
+    for b in extra.get("backtest") or []:
+        b["setup_text"] = (signals.SETUPS.get(b.get("setup")) or (None, None, b.get("setup")))[2]
+        try:
+            b["horizon_label"] = config.horizon(b.get("horizon"))["label"]
+        except Exception:  # noqa: BLE001
+            b["horizon_label"] = b.get("horizon")
+    info = (scan or {}).get("info") or {}
     return server.clean({
+        "screener": screener, "screener_meta": {"fund_date": scr.get("fund_date"), "eurusd": scr.get("eurusd")},
+        "details": details, **extra, "sectors": info.get("sectors"), "limits": info.get("limits"),
         "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "scan_time": (scan or {}).get("time"),
         "profile": profile,
@@ -52,11 +113,10 @@ def build(conn: sqlite3.Connection, profile: str, scan: dict | None) -> dict:
                                             "markets", "rates", "dividends_year")}
         | {"macro_text": (o.get("macro") or {}).get("text"), "alerts": (o.get("alerts") or [])[:12]},
         "signals": cands,
-        "positions": server.positions_payload(conn, profile),
-        "watchlist": extras.watch_payload(conn, profile, scan),
+        "positions": positions,
+        "watchlist": watch,
         "calendar": extras.calendar_payload(conn, profile, scan)[:30],
         "news": [_pick(n, NEWS_KEYS) for n in news["items"]],
-        "heatmap": heat,
     })
 
 

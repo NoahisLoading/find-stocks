@@ -217,7 +217,8 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             "cap_eur": f("market_cap") * fx if f("market_cap") and fx else None,
             "near_high": (price / float(hi[tk]) * 100) if price and tk in hi.index and hi[tk] else None,
             **{k: f(k) for k in SCREEN_COLS},
-            "r1m": f("1M"), "r3m": f("3M"), "ytd": f("YTD"), "r1y": f("1J"), "mom": f("12-1"),
+            "r1d": f("1T"), "r1w": f("1W"), "r1m": f("1M"), "r3m": f("3M"), "ytd": f("YTD"), "r1y": f("1J"), "mom": f("12-1"),
+            "indices": x.get("indices") if "indices" in x else None,
             "signal": sig.get(tk), "own": tk in own, "watch": tk in watch,
         })
     upd = conn.execute("SELECT MAX(updated), SUM(v>=2), COUNT(*) FROM fundamentals").fetchone()
