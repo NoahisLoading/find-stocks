@@ -176,6 +176,33 @@ def _fetch_tables(url: str) -> list[pd.DataFrame]:
     return pd.read_html(io.StringIO(resp.text))
 
 
+NASDAQ_API = "https://api.nasdaq.com/api/quote/list-type/nasdaq100"
+
+
+def parse_nasdaq_api(js: dict) -> list[dict]:
+    """Offizielle Nasdaq-100-Liste (api.nasdaq.com, JSON): data.data.rows[{symbol, companyName}]."""
+    rows = (((js or {}).get("data") or {}).get("data") or {}).get("rows") or []
+    out = []
+    for r in rows:
+        tk = _norm_ticker(str(r.get("symbol") or ""), "us")
+        if tk:
+            name = re.sub(r"\s+(Common Stock|Class [A-C] .*|American Depositary Shares.*|Ordinary Shares.*)$", "",
+                          str(r.get("companyName") or tk)).strip()
+            out.append({"ticker": tk, "name": name or tk, "sector": ""})
+    return out
+
+
+def _fetch_nasdaq_api() -> list[dict]:
+    import requests
+
+    resp = requests.get(NASDAQ_API, timeout=30, headers={
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15",
+        "Accept": "application/json, text/plain, */*", "Origin": "https://www.nasdaq.com",
+        "Referer": "https://www.nasdaq.com/"})
+    resp.raise_for_status()
+    return parse_nasdaq_api(resp.json())
+
+
 def fetch_index(index: str, log=print) -> list[dict]:
     market, url = INDEX_SOURCES[index]
     want = EXPECTED.get(index, 1)
@@ -191,6 +218,13 @@ def fetch_index(index: str, log=print) -> list[dict]:
             best = rows
         if len(best) >= want:
             break
+    if index == "nasdaq100" and len(best) < want:   # Wikipedia-Seite umbenannt/umgebaut: offizielle Nasdaq-Liste
+        try:
+            rows = _fetch_nasdaq_api()
+            if len(rows) > len(best):
+                best = rows
+        except Exception as exc:  # noqa: BLE001
+            log(f"[yellow]nasdaq100: {NASDAQ_API} nicht lesbar ({exc})[/yellow]")
     if len(best) < want:
         log(f"[yellow]{index}: nur {len(best)} Werte gefunden (erwartet ca. {want}).[/yellow]")
     return best

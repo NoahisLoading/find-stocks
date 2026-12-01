@@ -131,6 +131,35 @@ def test_screener_payload(home):
     r = next(x for x in d["rows"] if x["ticker"] == "ZZZ")
     assert abs(r["price_eur"] - 100) < 1e-6 and r["revenue_growth"] == 0.25 and abs(r["dividend_yield"] - 0.01) < 1e-9
     assert r["signal"] == "long" and abs(r["near_high"] - 100) < 1e-6 and d["fund_v2"] >= 1
+    assert abs(r["cap_eur"] - 2e9 / 1.1) < 1
+
+
+def test_screener_one_row_per_company(home):
+    from find_stocks import sectors
+    from find_stocks.web import market
+    conn = server._conn()
+    sectors.ensure_table(conn)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
+    data.store_prices(conn, data.FX_TICKER, pd.DataFrame({"Open": 1.1, "High": 1.1, "Low": 1.1, "Close": 1.1, "Volume": 0}, index=idx))
+    for tk, nm, cap in (("GGA", "Alphabet Inc. (Class A)", 2e12), ("GGC", "Alphabet Inc. (Class C)", 1.9e12)):
+        conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices) VALUES (?,?,'us','USD','Technologie','sp500')", (tk, nm))
+        px = np.linspace(50, 110, 300)
+        data.store_prices(conn, tk, pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": 1e5}, index=idx))
+        sectors.store(conn, tk, sectors.parse_info({"sector": "Technology", "marketCap": cap, "quoteType": "EQUITY"}))
+    market._CACHE["key"] = None
+    tks = {r["ticker"] for r in market.screener_payload(conn, None, None)["rows"]}
+    assert "GGA" in tks and "GGC" not in tks
+    market._CACHE["key"] = None
+    tks = {r["ticker"] for r in market.screener_payload(conn, None, {"cands": [{"ticker": "GGC", "side": "long"}]})["rows"]}
+    assert {"GGA", "GGC"} <= tks
+
+
+def test_parse_nasdaq_api():
+    from find_stocks import universe
+    js = {"data": {"data": {"rows": [{"symbol": "AAPL", "companyName": "Apple Inc. Common Stock"},
+                                     {"symbol": "BRK.B", "companyName": "X"}, {"symbol": "", "companyName": "leer"}]}}}
+    rows = universe.parse_nasdaq_api(js)
+    assert rows[0] == {"ticker": "AAPL", "name": "Apple Inc.", "sector": ""} and rows[1]["ticker"] == "BRK-B" and len(rows) == 2
 
 
 def test_plan_dates_skip_market_holidays():

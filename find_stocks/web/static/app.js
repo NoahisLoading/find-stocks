@@ -1107,7 +1107,7 @@ async function renderPeers(box) {
 /* ---------- Filter-Screener ---------- */
 
 const SCR_DEFAULT = { market: "alle", sector: "", country: "", cap: 0, pe_max: "", rev_min: "", margin_min: "", roe_min: "",
-  div_min: "", r1y_min: "", near_high: "", signal: false, sort: "market_cap", dir: -1 };
+  div_min: "", r1y_min: "", near_high: "", signal: false, sort: "cap_eur", dir: -1 };
 const SCR_PRESETS = [
   ["Alle", {}],
   ["Wachstum", { rev_min: 20, cap: 1e9 }],
@@ -1118,13 +1118,14 @@ const SCR_PRESETS = [
   ["Large Caps", { cap: 1e10 }],
 ];
 const SCR_COLS = [
-  ["name", "Firma"], ["price_eur", "Kurs €"], ["market_cap", "Marktwert"], ["trailing_pe", "KGV"], ["forward_pe", "KGV erw."],
+  ["name", "Firma"], ["price_eur", "Kurs €"], ["cap_eur", "Marktwert €"], ["trailing_pe", "KGV"], ["forward_pe", "KGV erw."],
   ["revenue_growth", "Umsatz +"], ["profit_margin", "Nettomarge"], ["roe", "EK-Rendite"], ["dividend_yield", "Div.-Rendite"],
   ["r1m", "1 M"], ["ytd", "seit 1.1."], ["r1y", "1 J"], ["near_high", "vom 52W-Hoch"],
 ];
 
 function scrLoad() {
   if (!S.scr) { try { S.scr = { ...SCR_DEFAULT, ...JSON.parse(localStorage.getItem("fs.scr") || "{}") }; } catch (e) { S.scr = { ...SCR_DEFAULT }; } }
+  if (S.scr.sort === "market_cap") S.scr.sort = "cap_eur";
   return S.scr;
 }
 function scrSave() { try { localStorage.setItem("fs.scr", JSON.stringify(S.scr)); } catch (e) {} }
@@ -1166,7 +1167,7 @@ function scrFilter(rows, f) {
   const num_ = (v) => v !== "" && v != null && Number.isFinite(+v);
   return rows.filter((r) =>
     (f.market === "alle" || r.market === f.market) && (!f.sector || r.sector === f.sector) && (!f.country || r.country === f.country) &&
-    (!f.cap || (r.market_cap != null && r.market_cap * (r.currency === "EUR" ? 1 : 0.9) >= f.cap)) &&
+    (!f.cap || (r.cap_eur != null && r.cap_eur >= f.cap)) &&
     (!num_(f.pe_max) || (r.trailing_pe != null && r.trailing_pe > 0 && r.trailing_pe <= f.pe_max)) &&
     (!num_(f.rev_min) || (r.revenue_growth != null && r.revenue_growth * 100 >= f.rev_min)) &&
     (!num_(f.margin_min) || (r.profit_margin != null && r.profit_margin * 100 >= f.margin_min)) &&
@@ -1189,18 +1190,23 @@ function drawScreener() {
   const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
   const cell = {
     name: (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`,
-    price_eur: (r) => num(r.price_eur), market_cap: (r) => big(r.market_cap, cur(r.currency)),
+    price_eur: (r) => num(r.price_eur), cap_eur: (r) => big(r.cap_eur, "€"),
     trailing_pe: (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–"), forward_pe: (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–"),
     revenue_growth: (r) => `<span class="${cl(r.revenue_growth)}">${p0(r.revenue_growth)}</span>`,
     profit_margin: (r) => p0(r.profit_margin), roe: (r) => p0(r.roe), dividend_yield: (r) => (r.dividend_yield == null ? "–" : nf(2).format(r.dividend_yield * 100) + " %"),
     r1m: (r) => `<span class="${cl(r.r1m)}">${pct(r.r1m, 0)}</span>`, ytd: (r) => `<span class="${cl(r.ytd)}">${pct(r.ytd, 0)}</span>`,
     r1y: (r) => `<span class="${cl(r.r1y)}">${pct(r.r1y, 0)}</span>`, near_high: (r) => (r.near_high == null ? "–" : num(r.near_high, 0) + " %"),
   };
+  // Spalten, nach denen gefiltert oder sortiert wird, direkt hinter "Firma" (auf dem iPhone ohne Wischen sichtbar)
+  const FKEY = { pe_max: "trailing_pe", rev_min: "revenue_growth", margin_min: "profit_margin", roe_min: "roe", div_min: "dividend_yield", r1y_min: "r1y", near_high: "near_high" };
+  const act = Object.entries(FKEY).filter(([k]) => f[k] !== "" && f[k] != null).map(([, c]) => c);
+  if (f.sort !== "name" && !act.includes(f.sort)) act.push(f.sort);
+  const cols = [SCR_COLS[0], ...SCR_COLS.filter(([k]) => act.includes(k)), ...SCR_COLS.slice(1).filter(([k]) => !act.includes(k))];
   const missing = d.fund_n && d.fund_v2 < d.fund_n * 0.8;
   box.innerHTML = `<p class="page-sub" style="margin-top:14px">${rows.length} von ${d.rows.length} Aktien${d.eurusd ? ` · Euro-Kurse umgerechnet mit 1 € = ${num(d.eurusd, 4)} $` : ""}</p>
     ${missing ? `<div class="warn-line">Umsatzwachstum, Marge und Dividende werden gerade erst geladen (${d.fund_v2} von ${d.fund_n} Aktien). Der nächste Tageslauf holt den Rest.</div>` : ""}
-    <article class="card"><div class="scroll-x"><table class="t scr-t"><thead><tr>${SCR_COLS.map(([k, l]) => `<th data-sort="${k}" class="${f.sort === k ? "on" : ""}">${l}${f.sort === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
-    <tbody>${rows.slice(0, 200).map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${SCR_COLS.map(([k]) => `<td>${cell[k](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    <article class="card"><div class="scroll-x"><table class="t scr-t"><thead><tr>${cols.map(([k, l]) => `<th data-sort="${k}" class="${f.sort === k ? "on" : act.includes(k) ? "act" : ""}">${l}${f.sort === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
+    <tbody>${rows.slice(0, 200).map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${cols.map(([k]) => `<td>${cell[k](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
     ${rows.length > 200 ? `<p class="foot-note">Die ersten 200 angezeigt. Filter enger stellen für mehr Übersicht.</p>` : ""}</article>
     <p class="foot-note">Kennzahlen von Yahoo Finance, Stand ${esc(d.fund_date || "–")}, wöchentlich aktualisiert. Umsatzwachstum = letztes Quartal gegen Vorjahresquartal. Kurse vom letzten Schlusskurs. Ein Filter blendet Aktien ohne diesen Wert aus.</p>`;
   box.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {

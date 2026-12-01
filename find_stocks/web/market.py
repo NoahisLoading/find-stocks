@@ -190,6 +190,10 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
         except Exception:  # noqa: BLE001
             pass
     sig = {c["ticker"]: c.get("side") for c in (scan or {}).get("cands", [])}
+    # Aktiengattungen (GOOG/GOOGL) nur einmal, außer die kleinere liegt im Depot, auf der Watchlist oder hat ein Signal
+    keep = own | watch | set(sig)
+    m = m.assign(_b=m["name"].fillna("").map(_base_name), _c=m["market_cap"].fillna(0)).sort_values("_c", ascending=False)
+    m = m[~(m["_b"].duplicated() & (m["_b"] != "") & ~m.index.isin(keep))]
     try:
         usd = _data.fx_rate(conn, "USD")
     except RuntimeError:
@@ -203,6 +207,7 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             "ticker": tk, "name": x["name"] or tk, "market": x["market"], "currency": x["currency"],
             "sector": x["sector"], "industry": x["industry"], "country": x["country"],
             "price": price, "price_eur": price * fx if price and fx else None,
+            "cap_eur": f("market_cap") * fx if f("market_cap") and fx else None,
             "near_high": (price / float(hi[tk]) * 100) if price and tk in hi.index and hi[tk] else None,
             **{k: f(k) for k in SCREEN_COLS},
             "r1m": f("1M"), "r3m": f("3M"), "ytd": f("YTD"), "r1y": f("1J"), "mom": f("12-1"),
