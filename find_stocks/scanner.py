@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, sectors, universe
+from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, sectors, tr_universe, universe
 from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
@@ -184,12 +184,17 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                   "rate_betas": ctx.rate_betas, "dropped_data": 0, "data_issues": {},
                   "data_warning": data_age_warning({m: ctx.benches.get(m) for m in markets})}
 
+    tr_filter = tr_universe.active(prof["broker"])
+    info["dropped_broker"] = 0
     if tickers:
         pool = {tk: v for tk, v in ctx.loaded.items() if tk in tickers}
     else:
         pool = {}
         for tk, (sec, df, f) in ctx.loaded.items():
             if sec["market"] not in markets:
+                continue
+            if tr_filter and tr_universe.tradable(tk) is not True:
+                info["dropped_broker"] += 1   # bei Trade Republic nicht handelbar (oder nicht abgeglichen)
                 continue
             last = f.iloc[-1]
             fx = data.fx_rate(conn, sec["currency"])

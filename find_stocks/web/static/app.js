@@ -346,11 +346,13 @@ function drawSignals() {
   let cs = scan.cands || [];
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
   const buy = cs.filter((c) => c.sizing_ok), blocked = S.filter === "kaufbar" ? [] : cs.filter((c) => !c.sizing_ok);
-  const lim = scan.info?.limits, dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0;
+  const lim = scan.info?.limits, dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0,
+    db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
   list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") +
     (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben. Nur mit Absicht und kleinem Geld handeln.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
+    (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
     (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
       : `<div class="empty"><b>Heute nichts kaufen.</b><br>${cs.length ? "Es gibt Signale, aber jedes reißt ein Limit oder wäre zu klein (siehe unten)." : "Keine passenden Signale."}</div>`) +
