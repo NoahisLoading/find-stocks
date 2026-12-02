@@ -66,6 +66,23 @@ def test_stop_hit_with_gap(home):
     assert res[0].price == 92  # Lücke: Eröffnung unter dem Stop
 
 
+def test_position_without_stop_is_held(home):
+    """Langfristige Position ohne Stop (ETF aus Sparplan) darf nicht abstürzen und kein Verkaufssignal geben."""
+    hist = make_prices(260, drift=0.001, seed=4, end=pd.Timestamp("2026-01-02"))
+    df = pd.concat([hist, _frame([[100, 101, 99, 100], [92, 93, 90, 91]])])
+    pos = _pos(entry_date="2026-01-05", stop=None, initial_stop=None, tp1=None, tp2=None)
+    res = check_position(pos, df, features(df))
+    assert [r.action for r in res] == ["halten"]
+
+
+def test_ensure_security_euro_exchanges(conn):
+    from find_stocks import universe
+    for t in ("3GOL.MI", "CW8.PA", "ASML.AS", "EUNL.DE"):
+        sec = universe.ensure_security(conn, t)
+        assert sec["currency"] == "EUR" and sec["market"] == "de", t
+    assert universe.ensure_security(conn, "CSX")["currency"] == "USD"
+
+
 def test_trailing_moves_stop_up(home):
     hist = make_prices(260, drift=0.001, seed=5, end=pd.Timestamp("2026-01-02"))
     rows = [[100 + i, 101 + i, 99.5 + i, 100.5 + i] for i in range(8)]

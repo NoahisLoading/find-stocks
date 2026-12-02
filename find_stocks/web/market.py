@@ -23,7 +23,7 @@ COUNTRY = {"United States": "USA", "Germany": "Deutschland", "Ireland": "Irland"
            "Bermuda": "Bermuda", "Singapore": "Singapur", "Canada": "Kanada", "France": "Frankreich",
            "Austria": "Österreich", "China": "China", "Israel": "Israel", "Jersey": "Jersey", "Sweden": "Schweden"}
 INDEX = {"sp500": "S&P 500", "nasdaq100": "Nasdaq 100", "dax": "DAX", "mdax": "MDAX", "sdax": "SDAX",
-         "tecdax": "TecDAX", "fallback": "Sonstige"}
+         "tecdax": "TecDAX", "eurostoxx50": "Euro Stoxx 50", "fallback": "Sonstige"}
 
 _CACHE: dict = {"t": 0.0, "key": None, "val": None}
 _LOCK = threading.Lock()
@@ -181,7 +181,7 @@ def peers_payload(conn: sqlite3.Connection, ticker: str, n: int = 8) -> dict:
     basis, same = "Branche", m[(m["industry"] == me["industry"]) & (me["industry"] != "Unbekannt")]
     if len(same) < 3:
         basis, same = "Sektor", m[m["sector"] == me["sector"]]
-    same = same.assign(_cap=same["market_cap"].fillna(0)).sort_values("_cap", ascending=False)
+    same = same.assign(_cap=pd.to_numeric(same["market_cap"], errors="coerce").fillna(0)).sort_values("_cap", ascending=False)
     pick = [t for t in same.index if t != ticker][: n - 1]
     rows = []
     for tk in [ticker] + pick:
@@ -206,7 +206,7 @@ def _one_class(conn: sqlite3.Connection, m: pd.DataFrame, keep: set | None = Non
     turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker",
                              conn, params=[start]).set_index("ticker")["t"]
     m = m.assign(_b=m["name"].fillna("").map(_base_name), _t=turn.reindex(m.index).fillna(0).values,
-                 _c=m["market_cap"].fillna(0)).sort_values(["_t", "_c"], ascending=False)
+                 _c=pd.to_numeric(m["market_cap"], errors="coerce").fillna(0)).sort_values(["_t", "_c"], ascending=False)
     keep = keep or set()
     return m[~(m["_b"].duplicated() & (m["_b"] != "") & ~m.index.isin(keep))]
 

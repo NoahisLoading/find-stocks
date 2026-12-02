@@ -120,6 +120,10 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
     since = df[df.index >= pd.Timestamp(pos["entry_date"])]
     if since.empty:
         return [ExitCheck("halten", "noch keine neuen Kurse")]
+    if pos.get("stop") is None:
+        # Langfristig gehaltene Position ohne Stop (z. B. ETF aus Sparplan, Round up, Saveback):
+        # keine Swing-Ausstiegsregeln anwenden, sonst gäbe es Verkaufssignale für ein Dauerinvestment.
+        return [ExitCheck("halten", "langfristig gehalten, kein Stop hinterlegt")]
     last = since.iloc[-1]
     f = feats.loc[since.index[-1]]
     atr = float(f[atr_col(horizon)])

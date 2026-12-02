@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, sectors, universe
+from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, sectors, tr_universe, universe
 from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
@@ -184,12 +184,17 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                   "rate_betas": ctx.rate_betas, "dropped_data": 0, "data_issues": {},
                   "data_warning": data_age_warning({m: ctx.benches.get(m) for m in markets})}
 
+    tr_filter = tr_universe.active(prof["broker"])
+    info["dropped_broker"] = 0
     if tickers:
         pool = {tk: v for tk, v in ctx.loaded.items() if tk in tickers}
     else:
         pool = {}
         for tk, (sec, df, f) in ctx.loaded.items():
             if sec["market"] not in markets:
+                continue
+            if tr_filter and tr_universe.tradable(tk) is not True:
+                info["dropped_broker"] += 1   # bei Trade Republic nicht handelbar (oder nicht abgeglichen)
                 continue
             last = f.iloc[-1]
             fx = data.fx_rate(conn, sec["currency"])
@@ -615,6 +620,48 @@ def evaluate_journal(conn: sqlite3.Connection, fallback_fm: fees.FeeModel | None
     return pd.read_sql_query("SELECT * FROM signal_journal", conn)
 
 
+def journal_running(conn: sqlite3.Connection) -> dict:
+    """Zwischenstand der noch laufenden Signale: Rendite seit Einstieg (nächste Eröffnung nach dem Signal)
+    gegen den Index des Markts im selben Zeitraum, vor Kosten.
+
+    Mittel-Signale laufen bis zu 12 Monate; bis die ersten fertig sind, ist das der einzige Live-Hinweis,
+    ob die Auswahl besser als der Markt ist. Wenige Wochen sind vor allem Zufall, deshalb nur ein Zwischenstand.
+    """
+    rows = conn.execute("SELECT * FROM signal_journal WHERE net_pct IS NULL AND exit_reason IS NULL").fetchall()
+    benches: dict[str, pd.DataFrame] = {}
+    out = []
+    for r in rows:
+        df = data.load_prices(conn, r["ticker"])
+        if df is None or df.empty:
+            continue
+        pos = int(df.index.searchsorted(pd.Timestamp(r["bar_date"] or r["date"]), side="right")) - 1
+        if pos < 0 or pos + 1 >= len(df):
+            continue   # noch kein Einstiegstag
+        entry_day = df.index[pos + 1]
+        entry, last = float(df["Open"].iloc[pos + 1]), float(df["Close"].iloc[-1])
+        if not (entry > 0 and last > 0):
+            continue
+        sign = 1 if r["side"] == "long" else -1
+        market = _journal_market(conn, r)
+        if market not in benches:
+            benches[market] = _bench(conn, market)
+        b = benches[market]
+        bench = None
+        if not b.empty:
+            bi = int(b.index.searchsorted(entry_day))
+            if bi < len(b) and float(b["Open"].iloc[bi]) > 0:
+                bench = sign * (float(b["Close"].iloc[-1]) / float(b["Open"].iloc[bi]) - 1) * 100
+        out.append({"ret": sign * (last / entry - 1) * 100, "bench": bench, "days": len(df) - 1 - pos})
+    if not out:
+        return {"n": 0}
+    rets = [o["ret"] for o in out]
+    paired = [o for o in out if o["bench"] is not None]
+    return {"n": len(out), "avg_pct": float(np.mean(rets)), "win_rate": float(np.mean([x > 0 for x in rets]) * 100),
+            "avg_bench_pct": float(np.mean([o["bench"] for o in paired])) if paired else None,
+            "beat_rate": float(np.mean([o["ret"] > o["bench"] for o in paired]) * 100) if paired else None,
+            "avg_days": float(np.mean([o["days"] for o in out]))}
+
+
 def _mark_overlaps(conn: sqlite3.Connection) -> None:
     """Ein Signal zählt nur, wenn der vorige gezählte Trade derselben Aktie/Seite/Setup schon beendet war."""
     rows = conn.execute("SELECT id, ticker, side, setup, COALESCE(bar_date, date) AS d, exit_date FROM signal_journal "
@@ -633,7 +680,7 @@ def journal_summary(df: pd.DataFrame, stats_map: dict | None = None) -> pd.DataF
     cols = ["setup", "side", "horizon", "n", "win_rate", "avg_net_pct", "avg_gross_pct", "bt_avg_net_pct", "bt_trades"]
     if df.empty or "net_pct" not in df:
         return pd.DataFrame(columns=cols)
-    done = df[df["net_pct"].notna() & (df["overlap"].fillna(0) == 0)]
+    done = df[df["net_pct"].notna() & (pd.to_numeric(df["overlap"], errors="coerce").fillna(0) == 0)]
     out = []
     for (setup, side, hz), g in done.groupby(["setup", "side", "horizon"]):
         bt = (stats_map or {}).get((setup, hz)) or {}

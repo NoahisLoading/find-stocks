@@ -54,3 +54,17 @@ def test_carry_forward_pots(conn):
     s = tax.summary(conn, prof, 2026)
     assert s["stock_loss_pot"] == 500
     assert s["allowance_used"] == 0
+
+
+def test_etf_partial_exemption_and_general_pot(conn):
+    """Aktien-ETF: 30 % Teilfreistellung, Verluste in den allgemeinen Topf (nicht Aktien-Topf). ETP: voll, allgemein."""
+    from find_stocks import portfolio, tax
+    assert tax.taxable_part(100.0, "etf") == 70.0 and tax.taxable_part(100.0, "etp") == 100.0
+    portfolio.create_profile(conn, "E", 10_000, "tr", "bestpreis")
+    pos = portfolio.buy(conn, "E", "EUNL.DE", 10, 100.0, horizon="mittel")
+    assert portfolio.find_position(conn, "E", "EUNL.DE")["instrument"] == "etf"
+    pv = portfolio.preview_sell(conn, portfolio.find_position(conn, "E", "EUNL.DE"), 80.0)
+    assert pv["is_stock"] is False and pv["net_before_tax"] == -202.0
+    portfolio.sell(conn, "E", "EUNL.DE", 80.0)
+    st = tax.summary(conn, portfolio.get_profile(conn, "E"), __import__("datetime").date.today().year)
+    assert st["stock_loss_pot"] == 0 and abs(st["general_loss_pot"] - 202.0 * 0.7) < 1e-6
