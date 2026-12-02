@@ -160,8 +160,13 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
 def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None = None, side: str = "beide",
          horizon: str | None = None, max_risk: str | None = None, top: int = 15, with_news: bool = False,
          use_llm: bool = False, check_insider: bool = False, allow_short_in_bull: bool = False,
-         tickers: list[str] | None = None, show_all: bool = False, log=print) -> tuple[list[Candidate], dict]:
-    """Findet Kandidaten. Gibt (Kandidaten, Infos) zurück."""
+         tickers: list[str] | None = None, show_all: bool = False, log=print,
+         include_negative: bool = False) -> tuple[list[Candidate], dict]:
+    """Findet Kandidaten. Gibt (Kandidaten, Infos) zurück.
+
+    include_negative: Setups, die im Backtest für diesen Horizont nach Kosten verlieren, nicht ausblenden,
+    sondern mit deutlicher Warnung zeigen (Horizont-Wähler in der App).
+    """
     s = config.settings()
     prof = portfolio.get_profile(conn, profile_name)
     fm = fees.model(prof["broker"], prof["tariff"])
@@ -228,14 +233,19 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                 hz = backtest.best_horizon(stats_map, sig.setup) or sig.horizon
             elif horizon != sig.horizon:
                 usable = backtest.setup_usable(stats_map, sig.setup, horizon)
-                if not usable:
+                if not usable and not (include_negative and usable is False):
                     continue
                 hz = horizon
             usable = backtest.setup_usable(stats_map, sig.setup, hz)
-            if usable is False and not show_all:
+            if usable is False and not show_all and not include_negative:
                 info["dropped_backtest"] += 1
                 continue
             cand = build_candidate(conn, prof, fm, sec, df, f, sig, hz, stats_map.get((sig.setup, hz)), ctx, held_pos)
+            if usable is False:
+                st = stats_map.get((sig.setup, hz)) or {}
+                cand.warnings.insert(0, f"Backtest negativ: dieses Setup verlor im Horizont {hz} im Schnitt "
+                                        f"{st.get('avg_net_pct', 0):+.1f} % je Trade nach Kosten ({st.get('trades', 0)} Trades). "
+                                        "Erwartung ist ein Verlust.")
             if not class_allowed(cand.risk_class, max_risk):
                 info["dropped_risk"] += 1
                 continue
@@ -298,7 +308,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     if not show_all:
         info["dropped_size"] = sum(1 for c in ranked if not c.sizing_ok)
     ranked = ranked[:top]
-    journal(conn, ranked, f"{prof['broker']}:{prof['tariff']}")
+    if not include_negative:   # Vorwärtstest nur für den normalen Scan, sonst doppelte Einträge je Horizont
+        journal(conn, ranked, f"{prof['broker']}:{prof['tariff']}")
     return ranked, info
 
 

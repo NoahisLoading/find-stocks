@@ -317,14 +317,21 @@ async function renderSignale(force = false) {
     return renderScreener($("#scr"));
   }
   view.innerHTML = `<h1 class="page">Signale</h1><p class="page-sub">Kandidaten nach Composite-Score, nach Kosten und Limits</p>${modeSeg}
+    <div class="toolbar"><div class="segmented" id="hzseg">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<button data-h="${h}" class="${(S.hz || "") === h ? "on" : ""}">${l}</button>`).join("")}</div></div>
     <div class="toolbar"><div class="segmented" id="seg">${["alle", "long", "short", "kaufbar"].map((f) => `<button data-f="${f}" class="${S.filter === f ? "on" : ""}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div>
     <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
     <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
   $("#seg").addEventListener("click", (e) => { const f = e.target.dataset.f; if (f) { S.filter = f; drawSignals(); $("#seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.f === f)); } });
   $("#rescan").addEventListener("click", () => renderSignale(true));
+  $("#hzseg").addEventListener("click", (e) => { const h = e.target.dataset.h; if (h == null) return; S.hz = h; S.hscan = null; renderSignale(); });
   $("#mode").addEventListener("click", (e) => { if (e.target.dataset.m) { S.sigmode = e.target.dataset.m; renderSignale(); } });
   try {
-    if (!S.scan || force) {
+    if (S.hz) {   // gewählter Horizont: eigener Scan, Standard-Scan (S.scan) bleibt unberührt
+      if (!S.hscan || S.hscan.horizon !== S.hz || force) {
+        ($("#list") || {}).innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan für ${esc(S.hz)} läuft, etwa eine halbe Minute …</div>`;
+        S.hscan = await api(`/api/scan?${q(`&horizont=${S.hz}` + (force ? "&refresh=1" : ""))}`);
+      }
+    } else if (!S.scan || force) {
       if (force) ($("#list") || {}).innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan läuft, das dauert bei 600 Aktien etwa eine halbe Minute …</div>`;
       S.scan = await api(`/api/scan?${q(force ? "&refresh=1" : "")}`);
     }
@@ -334,12 +341,15 @@ async function renderSignale(force = false) {
 }
 
 function drawSignals() {
-  const list = $("#list"); if (!list || !S.scan) return;
-  let cs = S.scan.cands || [];
+  const scan = S.hz ? S.hscan : S.scan;
+  const list = $("#list"); if (!list || !scan) return;
+  let cs = scan.cands || [];
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
   const buy = cs.filter((c) => c.sizing_ok), blocked = S.filter === "kaufbar" ? [] : cs.filter((c) => !c.sizing_ok);
-  const lim = S.scan.info?.limits, dw = S.scan.info?.data_warning, dd = S.scan.info?.dropped?.dropped_data || 0;
+  const lim = scan.info?.limits, dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0;
+  const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
   list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") +
+    (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben. Nur mit Absicht und kleinem Geld handeln.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
@@ -347,7 +357,7 @@ function drawSignals() {
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
-    `<p class="foot-note">Stand ${when(S.scan.time)} · ${S.scan.info?.scanned ?? 0} Aktien geprüft</p>`;
+    `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(buy[+el.dataset.i])));
   list.querySelectorAll("[data-b]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.b])));
   hydrateCharts(list);
