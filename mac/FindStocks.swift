@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var retryButton: NSButton!
     private var starting = false
     private var startupProcess: Process?
+    private var loadedBuild: String?
     private let logURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/find-stocks/startup.log")
 
@@ -38,6 +39,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         buildMenu()
         buildWindow()
         start()
+    }
+
+    /// Beim Zurückholen des Fensters prüfen, ob der Server eine neue Version hat (nach Update oder Docker-Neubau),
+    /// und dann ohne Cache neu laden. So zeigt das Fenster nie eine alte Seite.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard !starting, overlay != nil, overlay.isHidden else { return }
+        checkBuild(reloadIfChanged: true)
+    }
+
+    private func checkBuild(reloadIfChanged: Bool) {
+        var request = URLRequest(url: applicationURL.appendingPathComponent("api/version"))
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 3
+        URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+            guard let self, let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let build = obj["build"] as? String else { return }
+            DispatchQueue.main.async {
+                if reloadIfChanged, let old = self.loadedBuild, old != build { self.webView.reloadFromOrigin() }
+                self.loadedBuild = build
+            }
+        }.resume()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -304,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // MARK: WebKit
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        checkBuild(reloadIfChanged: false)
         overlay.isHidden = true
         spinner.stopAnimation(nil)
     }
@@ -368,7 +392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc private func retry() { start() }
     @objc private func reload() {
-        if !starting && !overlay.isHidden { start() } else if overlay.isHidden { webView.reload() }
+        if !starting && !overlay.isHidden { start() } else if overlay.isHidden { webView.reloadFromOrigin() }
     }
     @objc private func openBrowser() { NSWorkspace.shared.open(applicationURL) }
     @objc private func openLog() {
