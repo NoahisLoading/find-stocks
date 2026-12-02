@@ -56,8 +56,9 @@ def test_variants_run_and_sparplan_saves_buy_fee(home):
         nxt = prep.feats[r.ticker].index.get_loc(r.entry_date) + 1
         assert prep.feats[r.ticker].index[nxt] in plan
     # Halteband-Override wird nach dem Lauf zurückgesetzt
-    research.run_variant(prep, vs["E2_band60"], fm, 200.0)
-    assert config.settings()["horizons"]["mittel"]["rank_exit"] == 0.80
+    before = config.settings()["horizons"]["mittel"]["rank_exit"]
+    research.run_variant(prep, vs["E1_band70"], fm, 200.0)
+    assert config.settings()["horizons"]["mittel"]["rank_exit"] == before
     table = research.evaluate({"basis": base, "A1_sparplan": a1}, split=str(data["T0"].index[500].date()))
     assert set(table["part"]) <= {"dev", "lockbox"}
     assert "diff_vs_basis_pct" in table.columns

@@ -685,9 +685,11 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         if rk is not None:
             band = hz_band or 0.5
             out_long = pos["side"] == "long" and pos["setup"] in ("momentum_trend", "pullback", "breakout") and rk < band
-            out_short = pos["side"] == "short" and rk > 1 - band
+            band_s = config.horizon(pos["horizon"]).get("rank_exit_short") or band
+            out_short = pos["side"] == "short" and rk > 1 - band_s
             if (out_long or out_short) and hz_band:
-                actions = [ExitCheck("verkaufen", f"Halteband verlassen: Composite-Rang {rk:.0%} (Grenze {band:.0%})",
+                lim = band if pos["side"] == "long" else 1 - band_s
+                actions = [ExitCheck("verkaufen", f"Halteband verlassen: Composite-Rang {rk:.0%} (Grenze {lim:.0%})",
                                      price=price)] + [a for a in actions if a.action != "halten"]
             elif out_long:
                 warnings.append(f"Signal gekippt: Momentum-Rang nur noch {rk:.0%} – Verkauf erwägen")

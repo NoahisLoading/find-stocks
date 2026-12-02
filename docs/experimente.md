@@ -89,3 +89,26 @@ Entwicklung bis Ende 2024, Prüfung 2025–2026. Gepaarte Differenz je Trade geg
 
 Damit sind die Jahre 2021–2026 gesehen. Für den 20-Jahre-Lauf gilt deshalb **2006–2020 als unberührte Prüfung**
 (`--lockbox 2021-01-01` und nur den Teil `dev` als Prüfung lesen).
+
+**Lauf 2, 2. 12. 2026, echte Datenbank auf Noahs Mac (657 Aktien, Kurse ab Dezember 2006).** Prüfung = 2006–2020
+(vorher nicht angesehen), 2021–2026 schon aus Lauf 1 bekannt. Gepaarte Differenz je Trade gegen die Basis (t):
+
+| Variante | 2006–2020 (Prüfung) | 2021–2026 | Ø Haltetage | Jahresrendite grob, 4 Plätze (06–20 / 21–26) | Urteil |
+|---|---|---|---|---|---|
+| basis (Ø netto) | +2,28 % | +3,12 % | 67 | 1,3 % / 6,8 % | |
+| A1_sparplan | +0,88 (1,6) | −0,43 (−0,6) | 71 | 9,8 / 14,3 | offen |
+| A0_nur_termine | +0,38 (0,7) | −0,93 (−1,3) | 71 | 8,3 / 12,8 | |
+| A2_sparplan_lag3 | +0,23 (0,5) | −0,25 (−0,3) | 68 | 8,2 / 14,9 | |
+| B1_fip_gewicht | +0,51 (1,5) | +0,05 (0,1) | 70 | 11,1 / 5,7 | nicht belegt |
+| B2_fip_filter | +0,20 (0,8) | −0,28 (−0,5) | 68 | 4,7 / 9,2 | nein |
+| E1_band70 | +1,12 (4,6) | +0,60 (1,7) | 86 | 7,2 / 13,9 | bestanden |
+| **E2_band60** | **+1,81 (4,8)** | **+1,07 (2,4)** | 101 | **16,4 / 19,4** | **bestanden, neuer Standard** |
+| E3_min63 | +0,64 (2,9) | +0,90 (2,6) | 80 | 7,1 / 8,9 | bestanden |
+| C1_stmom_gewicht | −0,86 (−3,0) | −1,02 (−1,7) | 53 | 2,4 / 35,3 | nein, schadet |
+| C2_stmom_filter | +0,24 (0,8) | −0,46 (−1,3) | 68 | 4,5 / 16,6 | nein |
+| S1_saison_gewicht | −0,82 (−3,2) | −1,41 (−2,4) | 52 | 6,0 / 16,1 | nein, schadet |
+
+Folge: `rank_exit` im Mittel-Horizont für Long von 0,80 auf 0,60 (E2 ist damit die neue Basis). Shorts bleiben über `rank_exit_short` bei 0,80, weil E2 nur für Long getestet wurde. Offen: Alpha gegen den Index
+(längeres Halten nimmt mehr Marktrendite mit), Kombination E2 + E3 als neuer, eigener Versuch, Tausch-Schwelle in
+einer Depot-Simulation. Die groben Jahresrenditen mit 4 Plätzen schwanken stark (2008: −62 % statt −81 %) und
+enthalten den Survivorship-Bias der heutigen Indexlisten.
