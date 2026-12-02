@@ -314,3 +314,56 @@ def compare_payload(conn: sqlite3.Connection, ticker: str, days: int = 255) -> d
            "index_name": "S&P 500" if sec["market"] == "us" else "DAX",
            "sector": norm(sect).tolist() if sect is not None else None, "sector_name": sector, "peers": len(peers)}
     return out
+
+
+# ------------------------------------------------------------------ Kauf-Prüfung
+
+def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, shares: float, price: float,
+              stop: float | None, fx: float) -> list[str]:
+    """Prüft einen geplanten Kauf gegen die eigenen Limits (Positionen, Sektor, Gesamtrisiko, Korrelation).
+
+    Gibt Warnungen als Text zurück. Leer = passt. Preise in Handelswährung, fx = EUR je Einheit.
+    Gleiche Rechnung wie im Scanner: Risiko = Abstand Einstieg bis Stop × Stück.
+    """
+    prof = portfolio.get_profile(conn, profile)
+    pos = portfolio.open_positions(conn, profile)
+    fund = fundamentals_db(conn)
+    sec = universe.ensure_security(conn, ticker)
+    ctx = context(conn)
+    equity = scanner._equity(conn, prof, pos)
+    lctx = limits.context(prof, equity, ctx.states, ctx.macro, ctx.panel.sector_table, ctx.rate_betas)
+    de = lambda v, d=1: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
+    out: list[str] = []
+    if any(p["ticker"] == ticker for p in pos):
+        out.append(f"{ticker} ist schon im Depot. Ein zweiter Kauf erhöht das Risiko in derselben Aktie.")
+    if len(pos) + 1 > lctx.max_positions:
+        out.append(f"Positionslimit: danach {len(pos) + 1} Positionen, erlaubt sind {lctx.max_positions} "
+                   f"({limits.LEVEL_TEXT[lctx.level]}).")
+    my_sec = _sector(fund, sec)
+    if my_sec != "?":
+        same = [p["ticker"] for p in pos if _sector(fund, universe.ensure_security(conn, p["ticker"])) == my_sec]
+        lim = lctx.sector_limits.get(my_sec, config.settings()["limits"]["sector_base"])
+        if len(same) + 1 > lim:
+            out.append(f"Sektorlimit {my_sec}: danach {len(same) + 1}, erlaubt {lim}"
+                       + (f" (schon im Depot: {', '.join(same)})." if same else "."))
+    fxmap = {p["ticker"]: data.fx_rate(conn, p["currency"]) for p in pos}
+    held_risk = limits.open_risk_eur(pos, fxmap)
+    sign = 1 if side == "long" else -1
+    new_risk = max(0.0, sign * (price - stop)) * shares * fx if stop else 0.0
+    if not stop:
+        out.append("Kein Stop angegeben. Ohne Stop ist das Risiko nicht begrenzt.")
+    if held_risk + new_risk > lctx.open_risk_cap_eur + 1e-6 and equity > 0:
+        out.append(f"Gesamtrisiko bis zu den Stops: danach {de((held_risk + new_risk) / equity * 100)} % "
+                   f"({de(held_risk + new_risk, 0)} €), erlaubt {de(lctx.open_risk_cap_pct)} % ({de(lctx.open_risk_cap_eur, 0)} €).")
+    rets = {}
+    for t in [ticker] + [p["ticker"] for p in pos]:
+        cl = _closes(conn, t, 120)
+        if len(cl) > 60:
+            rets[t] = cl.pct_change()
+    for p in pos:
+        if p["ticker"] == ticker:
+            continue
+        rho = limits._corr(rets.get(ticker), rets.get(p["ticker"]))
+        if rho is not None and rho > lctx.max_corr:
+            out.append(f"Läuft stark mit {p['ticker']} (Korrelation {de(rho, 2)}, Limit {de(lctx.max_corr, 2)}).")
+    return out

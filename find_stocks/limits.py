@@ -166,7 +166,13 @@ def apply(cands: list, held: list[dict], ctx: LimitContext, returns: dict[str, p
     risk = held_risk_eur
     held_set = set(accepted)
     for c in cands:
-        if not c.sizing_ok or c.ticker in held_set:
+        if c.ticker in held_set:
+            # Schon im Depot: kein zweiter Kauf über den Scanner (Klumpen und doppeltes Risiko)
+            if c.sizing_ok:
+                c.sizing_ok = False
+                c.sizing_note = "bereits im Depot"
+            continue
+        if not c.sizing_ok:
             continue
         why = None
         sec = c.sector or "?"

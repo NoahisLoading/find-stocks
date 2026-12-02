@@ -342,7 +342,7 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
         entry_note += (f" In Euro beim Broker (Euro-Dollar {1 / fx:.4f}".replace(".", ",") +
                        f"): Limit {de(entry_limit * fx)} €, nicht über {de(entry_max * fx)} €, Stop {de(lv.stop * fx)} €.")
     sz = size_position(equity, prof["cash"], entry_limit * fx, lv.stop * fx, prof["risk"], cls, fm,
-                       gap_buffer_pct=gap / 2, risk_mult=mult, max_risk_pct=kcap)
+                       gap_buffer_pct=gap / 2, risk_mult=mult, max_risk_pct=kcap, account_size=prof["capital"])
     days = hzc["max_days"]
     pos_val = sz.position_value if sz.position_value > 0 else max(fm.min_position(s["max_fee_pct_of_position"]), 100)
     ref_rate = macro.ref_rate_pa(conn, sec["currency"]) if instrument == "knockout" else None

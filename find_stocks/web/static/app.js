@@ -446,6 +446,7 @@ function openSignal(c) {
         <div class="field full"><label>Stop (${usd ? "€, so beim Broker setzen" : cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${deIn(c.stop * k)}"></div>
       </div>
       <p class="reason" id="b-sum" style="padding:0"></p>
+      <div id="b-warn"></div>
       <div class="btn-row"><button class="btn" id="b-go">Kauf eintragen</button></div>
     </div>`);
   const fxc = 1;   // Kaufkurs-Feld ist immer in Euro (US-Werte) bzw. Euro-Aktie
@@ -454,12 +455,24 @@ function openSignal(c) {
     const v = parseDe($("#b-shares").value) * parseDe($("#b-price").value) * (fxc || NaN);
     $("#b-sum").innerHTML = Number.isFinite(v) ? `Ordervolumen ≈ <b>${eur(v)}</b>${cash != null ? ` · frei ${eur(cash)}` : ""}${cash != null && v > cash ? ' <span class="neg">· zu wenig Cash</span>' : ""}` : "";
   };
+  // Erst prüfen: reißt der Kauf eigene Limits (Sektor, Anzahl, Gesamtrisiko)? Dann Warnung zeigen, zweiter Klick trägt ein.
+  let confirm = false;
+  const resetConfirm = () => { if (!confirm) return; confirm = false; $("#b-warn").innerHTML = ""; $("#b-go").textContent = "Kauf eintragen"; };
   ["#b-shares", "#b-price"].forEach((id) => $(id).addEventListener("input", upd)); upd();
+  ["#b-shares", "#b-price", "#b-stop"].forEach((id) => $(id).addEventListener("input", resetConfirm));
   $("#b-go").addEventListener("click", async () => {
     try {
-      await api("/api/buy", { body: { profil: S.profile, ticker: c.ticker, side: c.side, horizon: c.horizon, setup: c.setup,
+      const r = await api("/api/buy", { body: { profil: S.profile, ticker: c.ticker, side: c.side, horizon: c.horizon, setup: c.setup,
         shares: parseDe($("#b-shares").value), price: parseDe($("#b-price").value), stop: parseDe($("#b-stop").value), tp1: c.tp1, tp2: c.tp2, k: c.k,
-        price_currency: usd ? "EUR" : c.currency } });
+        price_currency: usd ? "EUR" : c.currency, confirm } });
+      if (r && r.needs_confirm) {
+        if (!$("#b-warn")) return;
+        $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Achtung, das reißt deine eigenen Limits:</b></p>`
+          + r.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("");
+        $("#b-go").textContent = "Trotzdem eintragen";
+        confirm = true;
+        return;
+      }
       closeSheet(); toast(`${c.ticker} eingetragen. Stop beim Broker setzen!`); S.positions = null; await refreshOverview();
     } catch (e) { toast(e.message); }
   });

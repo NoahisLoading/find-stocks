@@ -53,13 +53,15 @@ class Sizing:
 
 def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float, risk_setting: str,
                   cls: str, fm: FeeModel, gap_buffer_pct: float = 0.0, risk_mult: float = 1.0,
-                  max_risk_pct: float | None = None) -> Sizing:
+                  max_risk_pct: float | None = None, account_size: float | None = None) -> Sizing:
     """Stückzahl so, dass beim Stop höchstens das eingestellte Risiko verloren geht.
 
     risk_setting: Prozentzahl als Text (z. B. "1.5") oder "auto" (Risiko nach Risikoklasse).
     gap_buffer_pct: zusätzlicher Abstand für Kurslücken über den Stop hinaus.
     risk_mult: Abschläge (Vol-Spike, Drawdown, Short halbe Größe, Earnings …), multiplikativ.
     max_risk_pct: Obergrenze, z. B. ¼-Kelly aus dem Backtest.
+    account_size: Startkapital des Profils für die Kleinkonto-Regel. Ohne Angabe zählt `capital`.
+        Grund: Der Depotwert schwankt. Fällt er knapp unter die Grenze, sprang die Mindestgröße sonst um.
 
     Kernformel: Stück = floor( Kapital × r / (|Einstieg − Stop| + Gap-Puffer) )
     """
@@ -76,7 +78,7 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
     if per_share_risk <= 0 or entry_eur <= 0:
         return Sizing(False, 0, 0, 0, risk_pct, "Stop ungültig")
     shares = risk_eur / per_share_risk
-    small = capital < s.get("small_account_below", 1000)
+    small = (account_size if account_size is not None else capital) < s.get("small_account_below", 1000)
     max_pos_pct = 100.0 if small else s["max_position_pct"]
     fee_limit = s.get("small_account_max_fee_pct", 2.0) if small else s["max_fee_pct_of_position"]
     max_value = min(cash, capital * max_pos_pct / 100)

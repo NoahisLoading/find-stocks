@@ -120,6 +120,19 @@ def test_limits_apply_sector_and_correlation(home):
     assert cands[3].sizing_ok
 
 
+def test_limits_apply_marks_held_ticker(home):
+    class C:
+        def __init__(self, tk, sector):
+            self.ticker, self.sector, self.side, self.market = tk, sector, "long", "us"
+            self.sizing_ok, self.sizing_note, self.risk_eur = True, "", 10
+    ctx = limits.LimitContext("bull_calm", {"us": "bull_calm"}, 5, 1000, 10, {}, {"us": 1.0}, 0.8)
+    held = [{"ticker": "A", "side": "long"}]
+    cands = [C("A", "Tech"), C("B", "Energie")]
+    limits.apply(cands, held, ctx, {}, {"A": "Tech"}, {"A": "us"}, 0.0)
+    assert not cands[0].sizing_ok and cands[0].sizing_note == "bereits im Depot"
+    assert cands[1].sizing_ok
+
+
 def test_takeover_pattern(home):
     df = make_prices(400, drift=0.0, vol=0.02, seed=4)
     assert takeover_pattern(df) is None

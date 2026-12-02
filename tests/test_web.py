@@ -119,10 +119,43 @@ def test_buy_in_euro_for_us_stock(home):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         _post(port, "/api/buy", {"profil": "E", "ticker": "UUU", "shares": 2, "price": 200, "stop": 180,
-                                 "price_currency": "EUR"})
+                                 "price_currency": "EUR", "confirm": True})
         p = portfolio.open_positions(conn, "E")[0]
         assert abs(p["entry_price"] - 250) < 1e-6 and abs(p["stop"] - 225) < 1e-6   # 200 € × 1,25 $/€
         assert portfolio.get_profile(conn, "E")["cash"] < 1000 - 399
+    finally:
+        httpd.shutdown()
+        conn.close()
+
+
+def test_buy_warns_when_limits_broken(home, monkeypatch):
+    """Kauf reißt Sektorlimit und Gesamtrisiko: erst Warnung, Buchung erst mit confirm."""
+    from types import SimpleNamespace
+    from find_stocks.web import extras
+    monkeypatch.setattr(extras, "context", lambda conn: SimpleNamespace(
+        states={}, macro=None, panel=SimpleNamespace(sector_table=None), rate_betas=None))
+    conn = db.connect()
+    portfolio.create_profile(conn, "L", 1000, "tr", "bestpreis")
+    for tk in ("AAA", "BBB", "CCC"):
+        conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector) "
+                     "VALUES (?,?,'us','EUR','Industrials')", (tk, tk))
+    conn.commit()
+    portfolio.buy(conn, "L", "AAA", 2, 100, stop=80, currency="EUR")      # 40 € Risiko = 4 %
+    portfolio.buy(conn, "L", "CCC", 1, 100, stop=99, currency="EUR")      # Sektor Industrie dann voll (2)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        body = {"profil": "L", "ticker": "BBB", "shares": 2, "price": 100, "stop": 85}
+        r = _post(port, "/api/buy", body)
+        assert r["needs_confirm"]
+        text = " ".join(r["warnings"])
+        assert "Sektorlimit" in text and "Gesamtrisiko" in text
+        assert len(portfolio.open_positions(conn, "L")) == 2                   # noch nicht gebucht
+        _post(port, "/api/buy", body | {"confirm": True})
+        assert len(portfolio.open_positions(conn, "L")) == 3
+        r = _post(port, "/api/buy", {"profil": "L", "ticker": "AAA", "shares": 0.1, "price": 100, "stop": 99})
+        assert any("schon im Depot" in w for w in r["warnings"])
     finally:
         httpd.shutdown()
         conn.close()

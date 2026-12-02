@@ -556,6 +556,14 @@ class Handler(BaseHTTPRequestHandler):
                     b["price"], b["stop"] = float(b["price"]) / fx, float(b["stop"]) / fx   # Broker-Kurs in Euro
                 if not 0.3 < fx < 3:
                     raise ValueError(f"Wechselkurs {sec['currency']}→EUR unplausibel ({fx:.4f}). Bitte 'find-stocks daten update' laufen lassen.")
+                if not b.get("confirm"):
+                    try:
+                        warn = extras.buy_check(conn, b["profil"], sec["ticker"], b.get("side", "long"), float(b["shares"]),
+                                                float(b["price"]), float(b["stop"]) if b.get("stop") else None, fx)
+                    except Exception:  # noqa: BLE001  Prüfung ist nur ein Hinweis, Kauf nicht blockieren
+                        warn = []
+                    if warn:
+                        return self._json({"needs_confirm": True, "warnings": warn})
                 pos = portfolio.buy(conn, b["profil"], b["ticker"], float(b["shares"]), float(b["price"]),
                                     side=b.get("side", "long"),
                                     instrument="knockout" if b.get("side") == "short" else "aktie",

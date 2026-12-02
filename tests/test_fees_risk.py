@@ -88,3 +88,13 @@ def test_tiny_account_one_position(home):
     fm = fees.model("tr", "bestpreis")
     sz = size_position(100, 100, entry_eur=20, stop_eur=19.6, risk_setting="1", cls="mittel", fm=fm)
     assert sz.ok and sz.position_value == pytest.approx(100)  # auf 100 € (Gebühren 2 %) angehoben
+
+
+def test_small_account_rule_uses_start_capital(home):
+    """Depot fällt knapp unter 1000 €: Kleinkonto-Regel hängt am Startkapital, nicht am Depotwert."""
+    fm = fees.model("tr", "bestpreis")
+    ref = size_position(1000, 1000, entry_eur=100, stop_eur=93, risk_setting="1", cls="mittel", fm=fm)
+    dip = size_position(993, 993, entry_eur=100, stop_eur=93, risk_setting="1", cls="mittel", fm=fm, account_size=1000)
+    old = size_position(993, 993, entry_eur=100, stop_eur=93, risk_setting="1", cls="mittel", fm=fm)
+    assert dip.position_value == pytest.approx(ref.position_value) == pytest.approx(200)
+    assert old.position_value < 200          # ohne Startkapital sprang die Größe auf 100 €
