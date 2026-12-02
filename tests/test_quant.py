@@ -301,3 +301,16 @@ def test_macro_eu_fallback_parsers():
     es = macro_eu.parse_eurostat({"dimension": {"time": {"category": {"index": {"2026-10": 0, "2026-11": 1}}}},
                                   "value": {"0": 134.93}})
     assert len(es) == 1 and es.index[0].month == 10
+
+
+def test_select_top_respects_slots_and_score():
+    import pandas as pd
+    from find_stocks.backtest import TradeResult, select_top
+    d0 = pd.Timestamp("2024-01-02")
+    rs = [TradeResult("A", "s", "long", "kurz", d0, 5, 1, 1, "x", score=50),
+          TradeResult("B", "s", "long", "kurz", d0, 5, 1, 1, "x", score=90),
+          TradeResult("C", "s", "long", "kurz", d0, 5, 1, 1, "x", score=70),
+          TradeResult("D", "s", "long", "kurz", d0 + pd.Timedelta(days=2), 5, 1, 1, "x", score=99),   # Plätze belegt
+          TradeResult("E", "s", "long", "kurz", d0 + pd.Timedelta(days=30), 5, 1, 1, "x", score=10)]  # wieder frei
+    got = [r.ticker for r in select_top(rs, max_positions=2)]
+    assert got == ["B", "C", "E"]

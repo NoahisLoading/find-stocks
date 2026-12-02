@@ -44,6 +44,7 @@ class TradeResult:
     reason: str
     cost_pct: float = 0.0
     bench_pct: float = 0.0     # Indexrendite im selben Zeitraum (in Trade-Richtung)
+    score: float = float("nan")  # Signal-Score am Einstiegstag (für die Auswahl der besten Signale)
 
 
 def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, horizon: str,
@@ -229,10 +230,44 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                         if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
                             bench_ret = (1 if sig.side == "long" else -1) * (b1 / b0 - 1) * 100
                     results.append(TradeResult(tk, sig.setup, sig.side, hz, d, days, gross * 100,
-                                               gross * 100 - c, reason, c, bench_ret))
+                                               gross * 100 - c, reason, c, bench_ret, float(sig.score)))
         if progress:
             progress(1)
     return results
+
+
+def select_top(results: list[TradeResult], max_positions: int = 2) -> list[TradeResult]:
+    """Nur die Trades, die man real nehmen würde: je Horizont höchstens `max_positions` gleichzeitig offen,
+    an jedem Tag mit freiem Platz die Signale mit dem höchsten Score zuerst (ein Signal je Aktie).
+
+    Prüft den Einwand "man nimmt ja nicht jeden Trade": Ist die Auswahl nach Score besser als der Schnitt?
+    Haltedauer in Handelstagen wird mit 1,45 in Kalendertage umgerechnet (wie im Journal).
+    """
+    out: list[TradeResult] = []
+    by_hz: dict[str, list[TradeResult]] = {}
+    for r in results:
+        by_hz.setdefault(r.horizon, []).append(r)
+    for hz, rs in by_hz.items():
+        by_day: dict[pd.Timestamp, list[TradeResult]] = {}
+        for r in rs:
+            by_day.setdefault(pd.Timestamp(r.entry_date), []).append(r)
+        open_until: list[pd.Timestamp] = []
+        for d in sorted(by_day):
+            open_until = [x for x in open_until if x > d]
+            free = max_positions - len(open_until)
+            if free <= 0:
+                continue
+            seen: set[str] = set()
+            for r in sorted(by_day[d], key=lambda x: -(x.score if np.isfinite(x.score) else -1e9)):
+                if r.ticker in seen:
+                    continue
+                seen.add(r.ticker)
+                out.append(r)
+                open_until.append(d + pd.Timedelta(days=int(r.days * 1.45) + 1))
+                free -= 1
+                if free <= 0:
+                    break
+    return out
 
 
 def rsi_blocked(row, sig) -> bool:
