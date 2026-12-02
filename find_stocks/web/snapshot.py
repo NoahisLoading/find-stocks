@@ -17,7 +17,7 @@ CAND_KEYS = ("ticker", "name", "market", "currency", "side", "setup_text", "hori
              "price_eur", "stop", "tp1", "entry_limit", "entry_max", "entry_note", "shares", "position_eur", "risk_eur",
              "costs_eur", "net_pct", "crv_net", "score", "reasons", "risk_class", "sector", "country", "warnings",
              "robust", "news", "news_veto", "earnings", "expected_note", "fx")
-STAT_KEYS = ("trades", "win_rate", "avg_net_pct", "pos_years", "oos_avg_net_pct", "first_date")
+STAT_KEYS = ("trades", "win_rate", "avg_net_pct", "pos_years", "oos_avg_net_pct", "first_date", "avg_win_pct", "avg_loss_pct")
 SCR_KEYS = ("ticker", "name", "market", "currency", "sector", "industry", "country", "indices", "price", "price_eur",
             "cap_eur", "near_high", "trailing_pe", "forward_pe", "revenue_growth", "earnings_growth", "profit_margin",
             "operating_margin", "roe", "dividend_yield", "payout_ratio", "debt_to_equity", "beta", "price_to_book",

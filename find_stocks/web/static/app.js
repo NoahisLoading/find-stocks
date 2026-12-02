@@ -58,7 +58,15 @@ function bigNumber(v, unit = "%", d = 1) {
 
 function status(text, color) { return `<span class="status ${color}">${esc(text)}</span>`; }
 
-function rangeBar(stop, price, target, side, labels = ["Stop", "Ziel"]) {
+// Chance-Risiko-Verhältnis (R:R): Abstand zum Ziel geteilt durch Abstand zum Stop, ab dem Einstiegs- bzw. aktuellen Kurs
+function rr(entry, stop, target) {
+  if (entry == null || stop == null || target == null) return null;
+  const risk = Math.abs(entry - stop), reward = Math.abs(target - entry);
+  return risk > 0 ? reward / risk : null;
+}
+const rrText = (v) => (v == null || !Number.isFinite(v) ? null : `1 : ${num(v, 1)}`);
+
+function rangeBar(stop, price, target, side, labels = ["Stop", "Ziel"], note = "") {
   if (stop == null || price == null) return "";
   const t = target ?? (side === "long" ? price + 2 * Math.abs(price - stop) : price - 2 * Math.abs(price - stop));
   const lo = Math.min(stop, t), hi = Math.max(stop, t);
@@ -67,7 +75,7 @@ function rangeBar(stop, price, target, side, labels = ["Stop", "Ziel"]) {
   const fillW = side === "long" ? p : 1 - p;
   return `<div class="range"><div class="range-labels"><span>${labels[0]}</span><span>${labels[1]}</span></div>
     <div class="range-track"><div class="range-fill ${posFromStop > 0.33 ? "ok" : ""}" style="width:${(fillW * 100).toFixed(1)}%"></div>
-    <div class="range-dot" style="left:${(fillW * 100).toFixed(1)}%"></div></div><div class="range-ticks"></div></div>`;
+    <div class="range-dot" style="left:${(fillW * 100).toFixed(1)}%"></div></div><div class="range-ticks"></div>${note ? `<div class="range-note">${note}</div>` : ""}</div>`;
 }
 
 function sparkSVG(closes, stop, target) {
@@ -338,6 +346,19 @@ function drawSignals() {
   hydrateCharts(list);
 }
 
+function sigRR(c, short = false) {
+  const target = c.tp1 ?? c.tp2, entry = c.entry_limit ?? c.price, st = c.stats || {};
+  if (target != null) {   // festes Ziel: Abstand Ziel / Abstand Stop, dazu nach Kosten
+    const g = rrText(rr(entry, c.stop, target)), n = rrText(c.crv_net);
+    if (short) return g ? `R:R ${g}` : "";
+    return [g ? `Chance-Risiko <b>${g}</b>` : "", n ? `nach Kosten <b>${n}</b>` : ""].filter(Boolean).join(" · ");
+  }
+  // ohne festes Ziel (Trailing/Halteband): erwartetes Verhältnis aus dem Backtest, Ø Gewinn zu Ø Verlust
+  const e = st.avg_win_pct != null && st.avg_loss_pct ? Math.abs(st.avg_win_pct / st.avg_loss_pct) : null;
+  if (short) return e ? `R:R ${rrText(e)} erw.` : "";
+  return e ? `Kein festes Ziel (Trailing-Stop). Erwartetes Chance-Risiko laut Backtest <b>${rrText(e)}</b> (Ø Gewinn ${pct(st.avg_win_pct)} zu Ø Verlust ${pct(-Math.abs(st.avg_loss_pct))})` : "Kein festes Ziel (Trailing-Stop)";
+}
+
 function signalCard(c, i) {
   const long = c.side === "long";
   const target = c.tp1 ?? c.tp2;
@@ -360,7 +381,7 @@ function signalCard(c, i) {
     </div>
     <div class="sig-foot">
       <div><div class="k">${esc(c.sector || "Sektor ?")} · ${esc(c.country)}</div><div class="v">${esc(c.horizon_label)}</div></div>
-      <div style="text-align:right"><div class="k">Stop ${num(c.stop)} ${cur(c.currency)}</div>
+      <div style="text-align:right"><div class="k">Stop ${num(c.stop)}${target ? ` · Ziel ${num(target)}` : ""} ${cur(c.currency)}${sigRR(c, true) ? ` · ${sigRR(c, true)}` : ""}</div>
         <div class="v">${c.sizing_ok ? `${num(c.shares, c.shares % 1 ? 3 : 0)} Stk · ${eur(c.position_eur)}` : `<span style="color:var(--orange)">${esc(c.sizing_note)}</span>`}</div></div>
     </div>
   </article>`;
@@ -378,7 +399,8 @@ function openSignal(c) {
     <div class="sub">
       <div class="sub-title">Einstieg, Stop und Ziel ${ICON.arrow}</div>
       <div class="split" style="margin-top:10px">
-        <div>${rangeBar(c.stop, c.price, target, c.side, ["Stop " + num(c.stop), target ? "Ziel " + num(target) : "Trailing"])}</div>
+        <div>${rangeBar(c.stop, c.price, target, c.side, ["Stop " + num(c.stop), target ? "Ziel " + num(target) : "Trailing"],
+          sigRR(c))}</div>
         <div style="text-align:right">${bigNumber(c.comp_rank != null ? c.comp_rank * 100 : null, "%", 1)}<div class="big-label">Composite-Rang</div></div>
       </div>
       ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target })}
@@ -628,7 +650,9 @@ function openPosition(p) {
     <div class="sub copy-row"><span>${esc(p.ticker)} · Einstieg ${px2(p.entry, p.currency, p.fx_entry)} am ${esc(p.entry_date)}</span><button data-copy="${esc(p.ticker)}">${ICON.copy}</button></div>
     <div class="sub"><div class="sub-title">Position ${ICON.arrow}</div>
       <div class="split" style="margin-top:10px">
-        <div>${rangeBar(p.stop, p.price, p.tp1 || p.tp2, p.side, ["Stop " + num(p.stop), (p.tp1 || p.tp2) ? "Ziel " + num(p.tp1 || p.tp2) : "Trailing"])}</div>
+        <div>${rangeBar(p.stop, p.price, p.tp1 || p.tp2, p.side, ["Stop " + num(p.stop), (p.tp1 || p.tp2) ? "Ziel " + num(p.tp1 || p.tp2) : "Trailing"],
+          [rrText(rr(p.price, p.stop, p.tp1 || p.tp2)) ? `R:R ab jetzt <b>${rrText(rr(p.price, p.stop, p.tp1 || p.tp2))}</b>` : "",
+           rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2)) ? `beim Einstieg ${rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2))}` : ""].filter(Boolean).join(" · "))}</div>
         <div style="text-align:right">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">Gewinn/Verlust</div></div>
       </div>
       ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2 })}
