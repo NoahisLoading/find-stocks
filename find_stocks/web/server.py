@@ -560,8 +560,8 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         warn = extras.buy_check(conn, b["profil"], sec["ticker"], b.get("side", "long"), float(b["shares"]),
                                                 float(b["price"]), float(b["stop"]) if b.get("stop") else None, fx)
-                    except Exception:  # noqa: BLE001  Prüfung ist nur ein Hinweis, Kauf nicht blockieren
-                        warn = []
+                    except Exception as exc:  # noqa: BLE001  nie stillschweigend buchen, wenn die Prüfung scheitert
+                        warn = [f"Limits konnten nicht geprüft werden ({exc}). Bitte selbst prüfen."]
                     if warn:
                         return self._json({"needs_confirm": True, "warnings": warn})
                 pos = portfolio.buy(conn, b["profil"], b["ticker"], float(b["shares"]), float(b["price"]),
