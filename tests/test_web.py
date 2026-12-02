@@ -236,6 +236,26 @@ def test_journal_endpoint_and_data_warning(home):
         conn.close()
 
 
+def test_long_term_fund_without_stop_labels(home):
+    """ETF im Depot ohne Stop: Horizont 'langfristig', Sektor 'ETF/ETP' statt 'Mittel 2–12 Monate' und '?'."""
+    import numpy as np, pandas as pd
+    from find_stocks import data
+    from find_stocks.web import extras
+
+    conn = server._conn()
+    seed_universe(conn, 3)
+    portfolio.create_profile(conn, "L", 2000, "tr", "bestpreis")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('ETF.DE','Welt-ETF','de','EUR')")
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
+    line = np.linspace(100, 120, 300)
+    data.store_prices(conn, "ETF.DE", pd.DataFrame({"Open": line, "High": line * 1.01, "Low": line * .99,
+                                                    "Close": line, "Volume": 1e6}, index=idx))
+    portfolio.buy(conn, "L", "ETF.DE", 2, 110.0, horizon="mittel")
+    pos = server.positions_payload(conn, "L")
+    assert pos[0]["horizon_label"].startswith("Langfristig") and pos[0]["action"] == "halten"
+    risk = extras.risk_payload(conn, "L")
+    assert risk["positions"][0]["sector"] == "ETF/ETP"
+
 def test_public_snapshot_has_no_depot(home):
     """Ansicht zum Teilen: keine Positionen, kein Cash, keine Größen, keine Depot-Gründe."""
     from find_stocks.web import snapshot

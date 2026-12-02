@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime
 
-from . import fees, tax
+from . import config, fees, tax
 from .risk import CLASS_ORDER
 
 
@@ -85,6 +85,8 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
     """Eröffnet eine Position. `price` in Handelswährung, `fx` = EUR je Einheit Handelswährung."""
     p = get_profile(conn, profile)
     fm = fees.model(p["broker"], p["tariff"])
+    if instrument == "aktie" and ticker in {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}:
+        instrument = "etf"   # Aktien-ETF: steuerlich ein Fonds (Teilfreistellung, allgemeiner Verlusttopf)
     value_eur = shares * price * fx
     fee = fm.order_fee(value_eur)
     if value_eur + fee > p["cash"] + 1e-6:
@@ -132,7 +134,7 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
     net_before_tax = gross - fee - pos["entry_fee"] * frac
     is_stock = pos["instrument"] == "aktie"
     year = date.today().year
-    t = tax.estimate(conn, p, year, net_before_tax, is_stock)
+    t = tax.estimate(conn, p, year, tax.taxable_part(net_before_tax, pos["instrument"]), is_stock)
     # Cash-Rückfluss: Long = Verkaufserlös; Short (über Zertifikat, vereinfacht) = Einsatz + Ergebnis
     cash_back = (value if pos["side"] == "long" else shares * entry_eur + gross) - fee
     return {"shares": shares, "fee": round(fee, 2), "gross": round(gross, 2),
@@ -147,7 +149,7 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
     pv = preview_sell(conn, pos, price, fx, shares)
     p = get_profile(conn, profile)
     on = on or date.today().isoformat()
-    t = tax.realize(conn, p, int(on[:4]), pv["net_before_tax"], pv["is_stock"])
+    t = tax.realize(conn, p, int(on[:4]), tax.taxable_part(pv["net_before_tax"], pos["instrument"]), pv["is_stock"])
     remaining = pos["shares"] - pv["shares"]
     if remaining <= 1e-9:
         conn.execute("UPDATE positions SET open=0, shares=0 WHERE id=?", (pos["id"],))

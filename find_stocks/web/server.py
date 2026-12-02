@@ -175,11 +175,11 @@ def journal_payload(conn, profile: str) -> dict:
     df = scanner.evaluate_journal(conn, fm)
     done = df[df["net_pct"].notna()] if "net_pct" in df else df.iloc[0:0]
     unfilled = int((df["exit_reason"] == "Eröffnung zu weit weg, Limit nicht ausgeführt").sum()) if "exit_reason" in df else 0
-    overlaps = int((done["overlap"].fillna(0) == 1).sum()) if len(done) else 0
+    overlaps = int((pd.to_numeric(done["overlap"], errors="coerce").fillna(0) == 1).sum()) if len(done) else 0
     stats_map = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}")
     summ = scanner.journal_summary(df, stats_map)
     return clean({"saved": len(df), "evaluated": len(done), "unfilled": unfilled, "overlaps": overlaps,
-                  "rows": summ.to_dict("records")})
+                  "rows": summ.to_dict("records"), "running": scanner.journal_running(conn)})
 
 
 def _sectors(tbl, betas) -> list[dict]:
@@ -207,7 +207,9 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "id": p["id"], "ticker": p["ticker"], "name": sec.get("name"), "side": p["side"], "shares": p["shares"],
             "entry": p["entry_price"], "entry_date": p["entry_date"], "price": c.price, "price_eur": c.price_eur,
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
-            "tp2": p["tp2"], "horizon": p["horizon"], "horizon_label": config.horizon(p["horizon"])["label"],
+            "tp2": p["tp2"], "horizon": p["horizon"],
+            "horizon_label": ("Langfristig gehalten (kein Stop)" if p["stop"] is None
+                              else config.horizon(p["horizon"])["label"]),
             "currency": p["currency"], "setup": p["setup"],
             "action": main.action if main else ("stop" if trail else "halten"),
             "reason": main.reason if main else (trail.reason if trail else "alles im Plan"),

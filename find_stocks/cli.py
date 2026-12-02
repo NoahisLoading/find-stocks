@@ -424,8 +424,12 @@ def cmd_depot(args, conn) -> None:
             fd = funda.get(x["ticker"]) or {}
             v = x["shares"] * x["entry_price"] * x["fx_entry"]
             total += v
-            keys = {"Sektor": sectors.normalize(fd.get("sector") or sec.get("sector")) or "?",
-                    "Land": fd.get("country") or ("Deutschland" if sec["market"] == "de" else "USA"),
+            sector = sectors.normalize(fd.get("sector") or sec.get("sector"))
+            # ohne Sektor/Land meist ETF/ETP (z. B. MSCI World an Xetra): nicht als "Deutschland" zählen
+            land = fd.get("country") or (None if not sector else "Germany" if x["ticker"].endswith(".DE")
+                                         else "United States" if sec["market"] == "us" else "Europa")
+            keys = {"Sektor": sector or "ETF/ohne Sektor",
+                    "Land": land or "ETF/ohne Land",
                     "Währung": sec["currency"]}
             for dim, key in keys.items():
                 by[dim][key] = by[dim].get(key, 0.0) + v

@@ -64,6 +64,21 @@ def test_scan_end_to_end(conn):
     assert conn.execute("SELECT COUNT(*) FROM signal_journal").fetchone()[0] == len(cands)
 
 
+def test_scan_only_trade_republic_stocks(conn, home):
+    """Mit TR-Liste scannt ein TR-Profil nur handelbare Aktien; ungeprüfte Ticker fallen auch raus."""
+    import json
+    seed_universe(conn)
+    tick = {f"T{i:02d}.DE": {"isin": f"DE{i:010d}", "tradable": i < 10} for i in range(25)}  # T25..T29 fehlen
+    (home / "tr_stocks.json").write_text(json.dumps({"generated": "2026-12-02", "tickers": tick}))
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    cands, info = scanner.scan(conn, "P", markets=["de"], show_all=True)
+    assert info["scanned"] == 10 and info["dropped_broker"] == 20
+    assert all(int(c.ticker[1:3]) < 10 for c in cands)
+    portfolio.create_profile(conn, "S", 10_000, "scalable", "free")
+    _, info_s = scanner.scan(conn, "S", markets=["de"], show_all=True)
+    assert info_s["scanned"] == 30 and info_s["dropped_broker"] == 0
+
+
 def test_scan_respects_risk_filter(conn):
     seed_universe(conn)
     portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis", max_risk_class="niedrig")
