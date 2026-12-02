@@ -20,6 +20,16 @@ from . import config
 
 STOCK_LOSS_RESTRICTION = True
 
+# Teilfreistellung nach § 20 InvStG: bei Aktienfonds (mind. 51 % Aktien) sind 30 % der Gewinne steuerfrei,
+# entsprechend zählen auch Verluste nur zu 70 %. ETFs und ETPs (z. B. Gold-ETCs) fallen nicht unter die
+# Aktien-Verlustverrechnung, ihre Verluste gehen in den allgemeinen Topf (is_stock=False).
+FUND_EXEMPTION = {"etf": 0.30}
+
+
+def taxable_part(pnl: float, instrument: str) -> float:
+    """Steuerlich zählender Teil eines realisierten Ergebnisses je Instrument."""
+    return pnl * (1 - FUND_EXEMPTION.get(instrument, 0.0))
+
 
 def combined_rate(church_tax: float = 0.0) -> float:
     """Gesamtbelastung inkl. Soli und Kirchensteuer, z. B. 0.26375 ohne Kirchensteuer."""

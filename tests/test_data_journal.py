@@ -231,3 +231,11 @@ def test_journal_running_vs_index(conn):
     assert run["avg_pct"] == pytest.approx((df["Close"].iloc[-1] / df["Open"].iloc[281] - 1) * 100)
     assert run["avg_bench_pct"] == pytest.approx((bench["Close"].iloc[-1] / bench["Open"].iloc[281] - 1) * 100)
     assert run["beat_rate"] in (0.0, 100.0)
+
+
+def test_store_prices_drops_non_positive_for_securities(conn):
+    df = make_prices(10, seed=3)
+    df.iloc[:3, :4] = -2.5   # Yahoo: negative bereinigte Kurse in der frühen Historie
+    assert data.store_prices(conn, "ABI.BR", df) == 7
+    rate = df.copy(); rate.iloc[:, :4] = -0.5
+    assert data.store_prices(conn, "FRED:ECBDFR", rate) == 10   # negative Zinsen sind echt

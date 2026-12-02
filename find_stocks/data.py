@@ -95,6 +95,11 @@ def quality_issue(df: pd.DataFrame, bench_index: pd.Index | None, max_lag: int =
 
 def store_prices(conn: sqlite3.Connection, ticker: str, df: pd.DataFrame) -> int:
     df = df.dropna(subset=["Close"])
+    if ":" not in ticker and not ticker.startswith("^"):
+        # Wertpapiere haben keine Kurse <= 0. Yahoo liefert bei manchen Euro-Werten in der frühen Historie
+        # negative "bereinigte" Kurse (z. B. ABI.BR bis 11/2008), die Renditen und Faktoren zerstören.
+        # Zinsreihen (FRED:/EZB:) und Indizes (^…) dürfen negativ bzw. bleiben unangetastet.
+        df = df[(df[["Open", "High", "Low", "Close"]] > 0).all(axis=1)]
     rows = [
         (ticker, idx.strftime("%Y-%m-%d"), float(r.Open), float(r.High), float(r.Low),
          float(r.Close), float(r.Volume) if pd.notna(r.Volume) else 0.0)
