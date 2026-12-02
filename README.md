@@ -128,6 +128,10 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** robus
 
 **Übernahme-Filter**: Sprung über 15 % in den letzten 120 Tagen, danach 20-Tage-Volatilität unter 35 % der Jahresvolatilität → der Kurs klebt am Angebotspreis, die Aktie wird ausgeschlossen.
 
+**Datenprüfung (fail closed)**: Jede Kursreihe wird gegen den Handelskalender ihres Index geprüft. Hängt sie mehr als 2 Handelstage hinterher, fehlen in den letzten 60 Handelstagen mehr als 3 Tage oder steht der Kurs 5 Tage ohne Umsatz still, meldet der Scan die Aktie nicht (mit `--alle` sichtbar, aber ohne Größe). Bei offenen Positionen erscheint eine Warnung, weil der Stop-Check sonst auf alten Kursen beruht. Sind die Indexkurse selbst älter als 2 Werktage, warnt der Scan vor dem Ergebnis.
+
+**Vorwärtstest (`find-stocks journal`)**: Jedes gemeldete Signal wird mit Kursdatum, k, Positionsgröße und Tarif gespeichert und nach Ablauf mit denselben Regeln wie der Backtest ausgewertet (Einstieg zur nächsten Eröffnung, keine Ausführung bei Lücke > 0,5 ATR, Stop, Trailing, Zeitstops), nach Gebühren, Spread und Knock-out-Kosten. Ein Signal, das mehrere Tage hintereinander erscheint, zählt einmal. Die Tabelle stellt das Live-Ergebnis neben den Backtest. Grenzen: im Mittel-Horizont fehlt der Halteband-Ausstieg, und unter etwa 30 Signalen je Setup ist das Ergebnis vor allem Zufall.
+
 ## Ausstieg
 
 | | Kurz | Swing | Mittel |
