@@ -1,0 +1,23 @@
+services:
+  find-stocks:
+    build: .
+    image: find-stocks:latest
+    container_name: find_stocks
+    ports:
+      # Nur lokal. Für das iPhone im WLAN FIND_STOCKS_BIND_ADDRESS=0.0.0.0 in .env setzen.
+      - "${FIND_STOCKS_BIND_ADDRESS:-127.0.0.1}:8765:8765"
+    volumes:
+      # Bind-Mount statt Named Volume: CLI auf dem Mac und Container sehen dieselben
+      # Profile, Positionen und Kurse. Pfad in .env über FIND_STOCKS_HOME änderbar.
+      - "${FIND_STOCKS_HOME:-${HOME}/.find_stocks}:/data"
+    environment:
+      - TZ=Europe/Berlin  # Tageslauf werktags 22:45 deutscher Zeit
+      - FIND_STOCKS_HOME=/data
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - SEC_USER_AGENT=${SEC_USER_AGENT:-}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8765/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s

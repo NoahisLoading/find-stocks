@@ -1,1 +1,179 @@
 # find-stocks
+
+Konsolen-Screener, der US- und deutsche Aktien täglich nach **Long- und Short-Signalen** durchsucht und für jedes Signal einen kompletten Trade-Plan liefert:
+
+- **Horizont**: Kurz (3–10 Tage), Swing (2–6 Wochen) oder Mittel (2–6 Monate), einstellbar oder automatisch nach Backtest
+- **Stop-Loss, Ziele und Trailing ATR Stop (Chandelier)**, der ATR-Multiplikator wird **pro Aktie kalibriert**
+- **Ordergröße** aus dem Profil (Startkapital, freies Cash, Risiko pro Trade oder `auto` nach Risikoklasse)
+- **Gebühren** von Trade Republic (Bestpreis 1 €, Direktpreis 2 €) und Scalable Capital (FREE, PRIME+, gettex/Xetra) plus geschätzter Spread
+- **Steuern** (Abgeltungssteuer, Soli, Kirchensteuer, Sparer-Pauschbetrag, Aktien- und allgemeiner Verlusttopf)
+- **Verkaufsmeldungen** für offene Positionen (Stop, Ziel, Trendbruch, Signal gekippt, Zeitstop, Earnings)
+- **News** als Veto, Earnings-Warnung, US-Insiderkäufe (SEC Form 4)
+- **Backtest** nach Kosten mit Trefferquote pro Setup und Horizont
+
+> **Wichtig:** Keine Anlage- oder Steuerberatung. Die Signale beruhen auf historischen Mustern und sind **keine Garantie**. Short läuft bei TR und Scalable nur über Knock-outs/Faktor-Zertifikate, die wertlos verfallen können. Laut BaFin verlieren rund drei von vier Turbo-Tradern Geld.
+
+## Installation
+
+```bash
+git clone https://github.com/NoahisLoading/find-stocks.git
+cd find-stocks
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+```
+
+Daten und Profile liegen in `~/.find_stocks/` (änderbar mit der Umgebungsvariable `FIND_STOCKS_HOME`).
+
+## Schnellstart
+
+```bash
+# 1. Profil mit Startkapital anlegen
+find-stocks profil neu Haupt --kapital 1000 --broker tr --tarif bestpreis
+find-stocks profil neu Test --kapital 100 --broker scalable --tarif prime --risiko 1 --max-risiko mittel
+find-stocks tarife                       # alle Broker/Tarife
+
+# 2. Indexlisten und Kurse laden (erstes Mal dauert einige Minuten)
+find-stocks daten update                 # US + DE + Zinsen/VIX/Kreditspread; nur DE: --markt de
+find-stocks daten historie               # einmalig 20 Jahre Kurse für Backtests über mehrere Crashs (2008, 2011, 2020, 2022)
+find-stocks daten info                   # Sektor, Land, Qualität, Value, Days-to-Cover (monatlich reicht)
+
+# 3. Setups einmal historisch testen (liefert Trefferquoten für den Scan)
+find-stocks backtest --profil Haupt
+
+# 4. Täglich: Kandidaten finden
+find-stocks scan --profil Haupt
+find-stocks scan --profil Haupt --seite long --horizont swing --risiko-max mittel --news
+find-stocks scan --profil Haupt --sektoren   # Sektor-Übersicht je Land mit Trend und Zinsbeta
+
+# 5. Kauf eintragen, dann täglich prüfen, ob halten oder verkaufen
+find-stocks kauf SAP.DE 2 --preis 210.50 --profil Haupt --horizont swing
+find-stocks check --profil Haupt --news
+find-stocks verkauf SAP.DE --preis 230 --profil Haupt
+
+# Einzelne Aktien prüfen, Depot, Steuer, Live-Trefferquote
+find-stocks pruefe NVDA RHM.DE --profil Haupt
+find-stocks depot --profil Haupt
+find-stocks steuer --profil Haupt
+find-stocks journal
+```
+
+Ticker sind Yahoo-Ticker: deutsche Aktien mit `.DE` (z. B. `SAP.DE`), US-Aktien ohne Endung (`AAPL`). Kurse von US-Aktien sind in USD, alle Beträge in Euro werden mit dem EUR/USD-Kurs umgerechnet.
+
+## App im Browser und auf dem iPhone
+
+```bash
+find-stocks web          # öffnet http://localhost:8765
+find-stocks web --lan    # zusätzlich im WLAN, Adresse wird angezeigt
+```
+
+Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Positionen mit Empfehlung (halten, Stop nachziehen, verkaufen), Sektoren, Klumpenlimits und Backtest. Käufe und Verkäufe kannst du direkt eintragen. Auf dem iPhone die angezeigte Adresse in Safari öffnen und „Teilen › Zum Home-Bildschirm“ wählen, dann startet sie wie eine App.
+
+Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = verkaufen, orange = Stop nachziehen oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
+
+## Mac-App mit Docker (dauerhaft im Hintergrund)
+
+Wie der bisherige Aktien Screener: Der Server läuft als Docker-Container `find_stocks` (`restart: unless-stopped`, Zeitzone Europe/Berlin für den 22:45-Tageslauf), die Mac-App ist ein natives Fenster darum.
+
+```bash
+# Datenordner festlegen (Profile, Positionen, Kurse); sonst ~/.find_stocks
+echo "FIND_STOCKS_HOME=$HOME/.find_stocks" > .env
+bash run.sh                    # Image bauen und Container starten (nur 127.0.0.1:8765)
+bash mac/build.sh --install    # App nach ~/Applications/FindStocks.app
+open ~/Applications/FindStocks.app
+```
+
+- Die App prüft beim Start, ob find-stocks antwortet. Wenn nicht, öffnet sie Docker Desktop, wartet bis zu 90 s und startet den Container über `run.sh --app` (ohne Neubau, wenn das Image existiert). Startprotokoll: `~/Library/Logs/find-stocks/startup.log`.
+- Fenster schließen beendet die App nicht, Klick aufs Dock-Symbol holt das Fenster zurück. Den Container beendet die App nie, der Tageslauf läuft weiter, solange Docker läuft.
+- Menü „Ansicht“: Neu laden (⌘R), Im Browser öffnen, Startprotokoll öffnen. Externe Links öffnen im Browser.
+- Im Dock behalten: App starten, Rechtsklick aufs Dock-Symbol › Optionen › Im Dock behalten.
+- **Update:** `git pull && docker compose build && docker compose up -d` (oder einfach `bash run.sh`). Ändert sich `mac/FindStocks.swift`, zusätzlich `bash mac/build.sh --install`.
+- **Daten und Backup:** Alles liegt in einer SQLite-Datei, standardmäßig `~/.find_stocks/find_stocks.db` (Profile, Positionen, Trades, Steuerstand, Kurse). Für ein Backup diese Datei kopieren, am besten bei gestopptem Container (`docker compose stop`). Die Kurse lassen sich jederzeit neu laden, Trades und Steuerstand nicht.
+- **Docker Desktop** muss in den Anmeldeobjekten stehen (Docker › Settings › General › „Start Docker Desktop when you sign in“), dann läuft der Tageslauf auch ohne geöffnete App.
+- Die Konsole im Container: `docker exec -it find_stocks find-stocks scan --profil Haupt`.
+- Für das iPhone im WLAN `FIND_STOCKS_BIND_ADDRESS=0.0.0.0` in `.env` setzen und `bash run.sh` ausführen. Es gibt keinen Login, also nur im eigenen WLAN.
+
+## Optionale Schlüssel
+
+| Variable | Wofür | Kosten |
+|---|---|---|
+| `SEC_USER_AGENT` | US-Insiderkäufe über SEC EDGAR (`scan --insider`), Wert z. B. `"Max Muster max@example.com"` | kostenlos |
+| `ANTHROPIC_API_KEY` | News mit Claude bewerten statt mit Stichwörtern (`scan --news --ki`) | wenige Cent pro Tag |
+
+Ohne Schlüssel läuft alles, nur ohne diese Extras.
+
+## Wie die Signale entstehen
+
+Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** robust sind (Details: Recherche-Bericht im Projekt). Jede Zeile im Scan zeigt die Evidenzstufe.
+
+| Setup | Seite | Horizont | Idee | Evidenz |
+|---|---|---|---|---|
+| `momentum_trend` | Long | Mittel | Composite im obersten Dezil des Marktes | belegt |
+| `insider_cluster` | Long | Swing | Mehrere Insider kaufen am Markt (US, Form 4) | belegt |
+| `breakout` | Long | Kurz | Neues 52-Wochen-Hoch bei Top-Momentum und Volumen | teilweise |
+| `pullback` | Long | Swing | Rücksetzer an MA20/RSI(3) < 30 bei Top-Momentum | Heuristik |
+| `momentum_down` | Short | Mittel | Composite im untersten Dezil, halbe Größe | belegt |
+| `dtc_short` | Short | Swing | Days-to-Cover 5–15 Tage, negatives 12-1-Momentum, unter MA200 (nur US) | belegt |
+| `rebound_fail` | Short | Swing | Erholung im Abwärtstrend scheitert an MA20 | Heuristik |
+| `breakdown` | Short | Kurz | Bruch des 20-Tage-Tiefs mit Volumen | Heuristik |
+
+### Formeln
+
+**Residual-Momentum** (Blitz/Huij/Martens 2011, Sharpe 0,48 statt 0,25): Monatsrenditen jeder Aktie werden über 36 Monate auf Markt und Sektor regressiert, `r = a + b_m·Markt + b_s·Sektor + e`. Signal = Summe der Residuen der Monate t−11 … t−1 geteilt durch ihre Standardabweichung. So zählt nur die firmeneigene Stärke, nicht der Rückenwind von Markt oder Branche.
+
+**Composite** (Mittel-Horizont): Jeder Baustein wird je Land **und Sektor** in einen z-Wert umgerechnet (sektorneutral, auf ±3 begrenzt) und gewichtet gemittelt: Residual-Momentum 35 %, Qualität (ROA, Bruttomarge) 25 %, 52-Wochen-Hoch-Nähe 15 %, niedrige Volatilität 15 %, Value (1/KBV, 1/KGV) 10 %, Sektor-Trend 10 %. Einstieg im obersten Dezil, **Halteband**: halten, bis der Rang unter 80 % fällt (Novy-Marx/Velikov: halbiert die Handelskosten). Qualität und Value gibt es nur im Live-Scan, weil die Fundamentaldaten nicht zeitpunktgenau sind.
+
+**Marktlage je Land**: Index über/unter MA200, 20-Tage-Volatilität (nervös ab 1,25 × Jahresmedian oder 25 %), Marktbreite (Anteil Aktien über MA200, unter 40 % = schmale Rally), Erholung nach Bärenmarkt (24 Monate negativ, letzter Monat positiv → Momentum-Crash-Gefahr, Daniel/Moskowitz). Shorts nur im Abwärtsmarkt und nicht in solchen Erholungen.
+
+**Zinsen und Kredit** (`^TNX`, `^IRX`, `HYG/IEF`, `^VIX`): Zinsrichtung (10J über MA200 und +0,25 PP in 3 Monaten), Zinskurve 10J−3M (invertiert = Rezessions-Vorlauf), Kreditstress (HYG/IEF unter MA200 und −3 % in 3 Monaten), VIX über 25. Sie wirken als Regime-Filter, nicht als Einzelaktien-Signal: vorsichtigere Limits und engere Grenzen für zinsempfindliche Sektoren (Zinsbeta je Sektor). Außerdem rechnen sie als Kosten: Knock-out-Finanzierung = Marge − Referenzzins, und der Cash-Zins ist die Mindestrendite, die ein Trade nach dem Verfall-Abschlag schlagen sollte.
+
+**Übernahme-Filter**: Sprung über 15 % in den letzten 120 Tagen, danach 20-Tage-Volatilität unter 35 % der Jahresvolatilität → der Kurs klebt am Angebotspreis, die Aktie wird ausgeschlossen.
+
+## Ausstieg
+
+| | Kurz | Swing | Mittel |
+|---|---|---|---|
+| Stop | 2 × ATR(14) | 2,5 × ATR(14) | 4 × ATR(22) |
+| Trailing (Chandelier) | ab +1 R: 10-Tage-Hoch − k × ATR | 22-Tage-Hoch − k × ATR | aus (A/B-Variante: 3 × ATR(22)) |
+| Ziel | +2 R als Alarm | keins | keins, Halteband |
+| Break-even | nein | ab +2 R | nein |
+| Zeitstop | 10 Tage ohne +1 R, max. 15 | 25 Tage ohne +1 R, max. 40 | max. 12 Monate |
+
+**k je Aktie (MAE-Methode)**: größter Rücksetzer vom laufenden Hoch (in ATR) in früheren Gewinner-Trends der Aktie, davon das 85. Perzentil. Geschrumpft zum Standardwert mit `w = n/(n+40)` und auf 2–5 begrenzt. Stops sind ein Risikowerkzeug, kein Renditewerkzeug (Kaminski/Lo), deshalb weit. Es gibt bei TR/Scalable kein OCO: Nur der Stop wird als Order gesetzt, Ziele sind Alarme.
+
+## Positionsgröße und Risiko
+
+- **Kernformel**: `Stück = floor(Kapital × r / (|Einstieg − Stop| + Gap-Puffer))`, r = Risiko je Trade (`--risiko 1` = 1 % oder `auto` nach Risikoklasse).
+- **Abschläge**: Volatilitätssprung (ATR14/ATR100 > 1,5) halbe Größe; Depot über 10 % im Minus 20 % kleiner (Turtle-Regel); Short-Momentum halbe Größe; Quartalszahlen im Horizont halbe Größe (Kurz-Trades vor Zahlen gar nicht).
+- **¼-Kelly-Obergrenze** aus dem Backtest: `f = p − (1 − p)/b`, b = Ø Gewinn / Ø Verlust; Risiko je Trade höchstens f/4.
+- **Kostenregeln**: Gebühren > 1 % der Position → verwerfen oder auf Mindestgröße anheben (Risiko wird ausgewiesen); Warnung, wenn Kosten > 10 % des Risikos.
+- **Dynamische Klumpenlimits** (je nach Marktlage „Bulle ruhig“, „Bulle nervös“, „Bär“; Kreditstress, inverse Kurve oder VIX > 25 machen eine Stufe vorsichtiger):
+  - max. Positionen nach Kapital (unter 250 € 1, bis 1.000 € 3, bis 5.000 € 5, sonst 8–10) × 1,0 / 0,75 / 0,6
+  - Gesamtrisiko aller offenen Stops 4/6/8 % (je nach Risiko je Trade) × 1,0 / 0,75 / 0,6
+  - je Sektor 2, +1 bei starkem Sektor im ruhigen Markt, −1 bei schwachem Sektor, nervösem Markt oder zinsempfindlichem Sektor bei steigenden Zinsen
+  - je Land höchstens 75 % / 60 % / 40 % der Long-Positionen
+  - 60-Tage-Korrelation zu bestehenden Positionen höchstens 0,80 (nervös 0,70)
+- `depot` zeigt die Aufteilung nach Sektor, Land und Währung.
+
+## Backtest-Protokoll
+
+`find-stocks backtest` zeigt je Setup und Horizont: Netto nach Gebühren und Spread, t-Statistik, **Deflated Sharpe Ratio** (Bailey/López de Prado, korrigiert für die Zahl der getesteten Varianten), **Alpha** gegen den Index im selben Zeitraum, Netto bei **doppelten Kosten**, positive Kalenderjahre, die letzten 30 % als Out-of-Sample-Kontrolle. „Robust“ heißt: netto > 0, t ≥ 3, DSR > 0,95, mindestens 100 Trades und `n ≥ 9·(sd/Ø)²`, Mehrheit der Jahre positiv, letzte 30 % positiv. Plane mit der halben Backtest-Rendite (McLean/Pontiff: −58 % nach Veröffentlichung).
+
+A/B-Tests (werden nicht gespeichert): `--makro` (keine neuen Longs bei Kreditstress), `--mittel-variante chandelier`, `--k 3` (fester Multiplikator, Robustheit über k = 2,5 … 4).
+
+## Konfiguration
+
+Gebühren, Spreads, Horizonte und Grenzen stehen in `find_stocks/config/brokers.yaml` und `settings.yaml`. Eigene Werte kannst du in `~/.find_stocks/brokers.yaml` bzw. `settings.yaml` überschreiben, z. B. wenn ein Broker die Preise ändert.
+
+## Grenzen
+
+- yfinance ist inoffiziell und wurde zeitweise von Yahoo gedrosselt; das Tool cacht lokal und lädt nur fehlende Tage nach.
+- Indexlisten enthalten nur heutige Mitglieder: Backtests sehen dadurch eher zu gut aus (Überlebens-Verzerrung).
+- Die Steuerberechnung ist eine Schätzung; die echte Abrechnung macht der Broker. Die Aktien-Verlustregel liegt beim BVerfG (2 BvL 3/21) und ist in `find_stocks/tax.py` abschaltbar.
+- Knock-out-Produkte (WKN) sucht das Tool nicht, dafür gibt es keine freie Datenquelle. Es nennt die sinnvolle Barriere.
+- Fundamentaldaten und Short-Daten von Yahoo sind nicht zeitpunktgenau und für deutsche Aktien lückenhaft; Zinsdaten gibt es kostenlos nur für die USA (EZB-Satz in `settings.yaml` pflegen).
+
+## Tests
+
+```bash
+pytest
+```

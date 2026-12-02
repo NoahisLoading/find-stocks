@@ -1,0 +1,210 @@
+"""Kursdaten laden (yfinance) und lokal in SQLite zwischenspeichern.
+
+yfinance ist inoffiziell und wurde zeitweise von Yahoo blockiert. Deshalb: lokaler Cache,
+nur fehlende Tage nachladen, kleine Pakete, Wiederholungen mit Wartezeit.
+"""
+from __future__ import annotations
+
+import sqlite3
+import time
+from datetime import date, timedelta
+
+import pandas as pd
+
+FX_TICKER = "EURUSD=X"
+
+
+def load_prices(conn: sqlite3.Connection, ticker: str, start: str | None = None, clean: bool = True) -> pd.DataFrame:
+    q = "SELECT date, open, high, low, close, volume FROM prices WHERE ticker=?"
+    args: list = [ticker]
+    if start:
+        q += " AND date>=?"
+        args.append(start)
+    df = pd.read_sql_query(q + " ORDER BY date", conn, params=args, parse_dates=["date"])
+    if df.empty:
+        return pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"])
+    df = df.set_index("date")
+    df.columns = ["Open", "High", "Low", "Close", "Volume"]
+    return clean_prices(df) if clean else df
+
+
+def clean_prices(df: pd.DataFrame, spike: float = 0.35) -> pd.DataFrame:
+    """Offensichtliche Datenfehler von Yahoo entschärfen (Quarantäne-Regeln).
+
+    - doppelte Tage, Kurse <= 0 und Zeilen ohne Schlusskurs entfernen
+    - High/Low an Open/Close anpassen, falls vertauscht
+    - Einzeltages-Ausreißer: Sprung > spike (35 %) und am Folgetag fast vollständig zurück
+      (Rückweg > 80 % des Sprungs) -> der Tag wird durch den Vortag ersetzt. Echte Kurssprünge
+      (Übernahme, Gewinnwarnung) bleiben stehen, weil sie nicht sofort zurücklaufen.
+    """
+    if df.empty:
+        return df
+    df = df[~df.index.duplicated(keep="last")]
+    df = df[(df["Close"] > 0) & df["Close"].notna()].copy()
+    if len(df) < 3:
+        return df
+    for col in ("Open", "High", "Low"):
+        df[col] = df[col].where(df[col] > 0, df["Close"])
+    df["High"] = df[["High", "Open", "Close"]].max(axis=1)
+    df["Low"] = df[["Low", "Open", "Close"]].min(axis=1)
+    c = df["Close"].to_numpy(copy=True)
+    bad = []
+    for i in range(1, len(c) - 1):
+        up = c[i] / c[i - 1] - 1
+        back = c[i + 1] / c[i] - 1
+        if abs(up) > spike and abs(back) > abs(up) / (1 + up) * 0.8 and (up > 0) != (back > 0):
+            bad.append(i)
+    if bad:
+        idx = df.index
+        for i in bad:
+            prev = df.iloc[i - 1]
+            df.loc[idx[i], ["Open", "High", "Low", "Close"]] = [prev["Close"]] * 4
+    return df
+
+
+def store_prices(conn: sqlite3.Connection, ticker: str, df: pd.DataFrame) -> int:
+    df = df.dropna(subset=["Close"])
+    rows = [
+        (ticker, idx.strftime("%Y-%m-%d"), float(r.Open), float(r.High), float(r.Low),
+         float(r.Close), float(r.Volume) if pd.notna(r.Volume) else 0.0)
+        for idx, r in df.iterrows()
+    ]
+    conn.executemany("INSERT OR REPLACE INTO prices VALUES (?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    return len(rows)
+
+
+def last_date(conn: sqlite3.Connection, ticker: str) -> str | None:
+    row = conn.execute("SELECT MAX(date) AS d FROM prices WHERE ticker=?", (ticker,)).fetchone()
+    return row["d"] if row else None
+
+
+def _split(raw: pd.DataFrame, tickers: list[str]) -> dict[str, pd.DataFrame]:
+    out = {}
+    if raw is None or raw.empty:
+        return out
+    if isinstance(raw.columns, pd.MultiIndex):
+        lvl0 = set(raw.columns.get_level_values(0))
+        for tk in tickers:
+            if tk in lvl0:
+                sub = raw[tk]
+            elif tk in set(raw.columns.get_level_values(1)):
+                sub = raw.xs(tk, axis=1, level=1)
+            else:
+                continue
+            out[tk] = sub[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+    else:
+        out[tickers[0]] = raw[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+    return out
+
+
+def download(tickers: list[str], start: str, retries: int = 3, log=print) -> dict[str, pd.DataFrame]:
+    import yfinance as yf
+
+    for attempt in range(retries):
+        try:
+            raw = yf.download(
+                tickers, start=start, auto_adjust=True, progress=False,
+                group_by="ticker", threads=True,
+            )
+            return _split(raw, tickers)
+        except Exception as exc:  # noqa: BLE001
+            wait = 5 * (attempt + 1)
+            log(f"[yellow]Download-Fehler ({exc}), neuer Versuch in {wait}s[/yellow]")
+            time.sleep(wait)
+    return {}
+
+
+def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: int = 40,
+           log=print, progress=None) -> dict[str, int]:
+    """Lädt fehlende Kurse nach. Erstbefüllung: `years` Jahre Historie."""
+    default_start = (date.today() - timedelta(days=365 * years)).isoformat()
+    groups: dict[str, list[str]] = {}
+    for tk in tickers:
+        last = last_date(conn, tk)
+        start = (pd.Timestamp(last) - pd.Timedelta(days=5)).strftime("%Y-%m-%d") if last else default_start
+        groups.setdefault(start, []).append(tk)
+    stored: dict[str, int] = {}
+    reload: list[str] = []
+    for start, tks in groups.items():
+        for i in range(0, len(tks), batch):
+            chunk = tks[i:i + batch]
+            for tk, df in download(chunk, start, log=log).items():
+                if _adjustment_changed(conn, tk, df):
+                    reload.append(tk)   # Split/Dividende: alte bereinigte Kurse passen nicht mehr
+                    continue
+                n = store_prices(conn, tk, df)
+                if n:
+                    stored[tk] = n
+            if progress:
+                progress(len(chunk))
+            time.sleep(1.0)
+    if reload:
+        log(f"{len(reload)} Werte mit Split/Dividenden-Anpassung komplett neu geladen: {', '.join(reload[:10])}")
+        for tk in reload:
+            first = conn.execute("SELECT MIN(date) AS d FROM prices WHERE ticker=?", (tk,)).fetchone()["d"]
+            full = download([tk], first or default_start, log=log).get(tk)
+            if full is not None and len(full):
+                conn.execute("DELETE FROM prices WHERE ticker=?", (tk,))
+                stored[tk] = store_prices(conn, tk, full)
+    return stored
+
+
+def _adjustment_changed(conn: sqlite3.Connection, ticker: str, new: pd.DataFrame, tol: float = 0.02) -> bool:
+    """Weicht der neu geladene Kurs an schon gespeicherten Tagen um mehr als 2 % ab, hat Yahoo die
+    Historie rückwirkend bereinigt (Split, Sonderdividende). Dann muss die ganze Reihe neu geladen werden,
+    sonst entsteht ein falscher Kurssprung (z. B. −50 % bei einem 2:1-Split)."""
+    if new is None or new.empty:
+        return False
+    old = load_prices(conn, ticker, new.index.min().strftime("%Y-%m-%d"), clean=False)
+    if old.empty:
+        return False
+    both = pd.concat([old["Close"].rename("o"), new["Close"].rename("n")], axis=1).dropna()
+    if both.empty:
+        return False
+    return bool(((both["n"] / both["o"] - 1).abs() > tol).any())
+
+
+def backfill(conn: sqlite3.Connection, tickers: list[str], years: int = 20, log=print, progress=None) -> int:
+    """Längere Historie nachladen (für Backtests über mehrere Marktzyklen: 2008, 2011, 2018, 2020, 2022)."""
+    target = date.today() - timedelta(days=int(365.25 * years))
+    n = 0
+    for tk in tickers:
+        first = conn.execute("SELECT MIN(date) AS d FROM prices WHERE ticker=?", (tk,)).fetchone()["d"]
+        if first and pd.Timestamp(first).date() <= target + timedelta(days=30):
+            if progress:
+                progress(1)
+            continue
+        full = download([tk], target.isoformat(), log=log).get(tk)
+        if full is not None and len(full) and (not first or full.index.min().date() < pd.Timestamp(first).date()):
+            conn.execute("DELETE FROM prices WHERE ticker=?", (tk,))
+            store_prices(conn, tk, full)
+            n += 1
+        if progress:
+            progress(1)
+        time.sleep(0.5)
+    return n
+
+
+def fx_series(conn: sqlite3.Connection) -> pd.Series:
+    """EUR/USD-Kurs (USD je EUR). Leer, wenn nicht geladen."""
+    df = load_prices(conn, FX_TICKER)
+    if df.empty:
+        return pd.Series(dtype=float)
+    # Schutz gegen kaputte Zeilen (falsch zugeordnete Downloads, Ausreißer): EUR/USD lag seit 1999 zwischen 0,82 und 1,60
+    c = df["Close"]
+    return c[(c > 0.7) & (c < 1.8)]
+
+
+def fx_rate(conn: sqlite3.Connection, currency: str, on: pd.Timestamp | None = None) -> float:
+    """Faktor, mit dem ein Kurs in `currency` multipliziert wird, um EUR zu erhalten."""
+    if currency == "EUR":
+        return 1.0
+    fx = fx_series(conn)
+    if fx.empty:
+        raise RuntimeError("Euro-Dollar-Kurs (EURUSD=X) fehlt in der Datenbank. Bitte 'find-stocks daten update' ausführen.")
+    if on is not None:
+        fx = fx[fx.index <= on]
+        if fx.empty:
+            fx = fx_series(conn)
+    return 1.0 / float(fx.iloc[-1])

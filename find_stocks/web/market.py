@@ -1,0 +1,227 @@
+"""Markt-Heatmap (Sektor, Branche, Land, Index; Zeitraum wählbar) und Konkurrenten-Vergleich je Aktie.
+
+Alles aus der eigenen Datenbank: Kurse aus `prices`, Branche/Land/Marktwert aus `fundamentals`.
+"""
+from __future__ import annotations
+
+import re
+import sqlite3
+import threading
+import time
+from datetime import date, timedelta
+
+import numpy as np
+import pandas as pd
+
+from .. import portfolio, sectors
+
+PERIODS = {"1T": "1 Tag", "1W": "1 Woche", "1M": "1 Monat", "3M": "3 Monate", "YTD": "seit Jahresanfang",
+           "1J": "1 Jahr", "12-1": "12-1-Momentum"}
+GROUPS = {"sektor": "Sektor", "branche": "Branche", "land": "Land", "index": "Index"}
+COUNTRY = {"United States": "USA", "Germany": "Deutschland", "Ireland": "Irland", "Switzerland": "Schweiz",
+           "Netherlands": "Niederlande", "United Kingdom": "Großbritannien", "Luxembourg": "Luxemburg",
+           "Bermuda": "Bermuda", "Singapore": "Singapur", "Canada": "Kanada", "France": "Frankreich",
+           "Austria": "Österreich", "China": "China", "Israel": "Israel", "Jersey": "Jersey", "Sweden": "Schweden"}
+INDEX = {"sp500": "S&P 500", "nasdaq100": "Nasdaq 100", "dax": "DAX", "mdax": "MDAX", "sdax": "SDAX",
+         "tecdax": "TecDAX", "fallback": "Sonstige"}
+
+_CACHE: dict = {"t": 0.0, "key": None, "val": None}
+_LOCK = threading.Lock()
+
+
+def _returns(conn: sqlite3.Connection) -> pd.DataFrame:
+    """Renditen je Aktie und Zeitraum in Prozent. 15 Minuten zwischengespeichert."""
+    last = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+    with _LOCK:
+        if _CACHE["key"] == last and time.time() - _CACHE["t"] < 900:
+            return _CACHE["val"]
+    start = (date.today() - timedelta(days=420)).isoformat()
+    df = pd.read_sql_query("SELECT ticker, date, close FROM prices WHERE date>=? AND ticker NOT LIKE 'FRED:%' "
+                           "AND ticker NOT LIKE 'EZB:%'", conn, params=[start],
+                           parse_dates=["date"])
+    if df.empty:
+        return pd.DataFrame(columns=list(PERIODS))
+    px = df.pivot_table(index="date", columns="ticker", values="close").sort_index().ffill(limit=5)
+    lastp = px.iloc[-1]
+
+    def back(n):
+        return px.iloc[-1 - n] if len(px) > n else pd.Series(np.nan, index=px.columns)
+
+    jan = px[px.index < pd.Timestamp(px.index[-1].year, 1, 1)]
+    out = pd.DataFrame({
+        "1T": lastp / back(1) - 1, "1W": lastp / back(5) - 1, "1M": lastp / back(21) - 1, "3M": lastp / back(63) - 1,
+        "YTD": lastp / (jan.iloc[-1] if len(jan) else px.iloc[0]) - 1, "1J": lastp / back(252) - 1,
+        "12-1": back(21) / back(252) - 1,
+    }) * 100
+    # Aktien ohne aktuellen Kurs (älter als 7 Tage) nicht zeigen
+    fresh = px.apply(lambda s: s.last_valid_index()) >= px.index[-1] - pd.Timedelta(days=7)
+    out = out[fresh.reindex(out.index).fillna(False)]
+    out.loc[:, "price"] = lastp
+    with _LOCK:
+        _CACHE.update(t=time.time(), key=last, val=out)
+    return out
+
+
+def _meta(conn: sqlite3.Connection, market: str | None) -> pd.DataFrame:
+    sec = pd.read_sql_query("SELECT ticker, name, market, currency, sector, indices FROM securities", conn)
+    fund = pd.DataFrame(list(sectors.load(conn).values()))
+    if fund.empty:
+        fund = pd.DataFrame(columns=["ticker", "sector", "industry", "country", "market_cap", "forward_pe",
+                                     "gross_margin", "roe"])
+    m = sec.merge(fund.drop(columns=["sector"], errors="ignore").rename(columns={}), on="ticker", how="left",
+                  suffixes=("", "_f"))
+    fs = {r["ticker"]: r.get("sector") for r in sectors.load(conn).values()}
+    m["sector"] = [sectors.normalize(fs.get(t) or s) or "Unbekannt" for t, s in zip(m["ticker"], m["sector"])]
+    m["industry"] = m["industry"].fillna("").replace("", "Unbekannt")
+    m["country"] = [COUNTRY.get(c, c) if isinstance(c, str) and c else ("USA" if mk == "us" else "Deutschland")
+                    for c, mk in zip(m["country"], m["market"])]
+    m = m[m["indices"].notna() & ~m["indices"].astype(str).isin(["", "ausgeschieden"])]   # Sparplan-ETFs u. Ä. nicht mitzählen
+    if market in ("us", "de"):
+        m = m[m["market"] == market]
+    return m.set_index("ticker")
+
+
+def _base_name(n: str) -> str:
+    n = re.sub(r"\(?\b(Class|Klasse|Series)\s+[A-Z]\b\)?|\b(Vz|Vorzug\w*|St|Stamm\w*|Pref\w*)\b\.?", "", n or "", flags=re.I)
+    n = re.sub(r"\b(Inc|Corp|Corporation|AG|SE|plc|Ltd|Co|KGaA|N\.V)\b\.?|[,&]", " ", n, flags=re.I)
+    return re.sub(r"\s+", " ", n).strip().lower()
+
+
+def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str = "1T", group: str = "sektor",
+                    market: str = "alle", size: str = "cap") -> dict:
+    period = period if period in PERIODS else "1T"
+    group = group if group in GROUPS else "sektor"
+    r = _returns(conn)
+    m = _meta(conn, market).join(r, how="inner")
+    m = m[m[period].notna()]
+    own = set()
+    if profile:
+        try:
+            own = {p["ticker"] for p in portfolio.open_positions(conn, profile)}
+        except Exception:  # noqa: BLE001
+            pass
+    m = _one_class(conn, m)
+    cap = m["market_cap"].astype(float)
+    med = cap.median() if cap.notna().any() else 1.0
+    m["w"] = 1.0 if size == "gleich" else cap.fillna(med * 0.3).clip(lower=1)
+    rows = []
+    if group == "index":
+        for tk, row in m.iterrows():
+            for ix in str(row["indices"]).split(","):
+                rows.append((INDEX.get(ix, ix), tk, row))
+    else:
+        col = {"sektor": "sector", "branche": "industry", "land": "country"}[group]
+        rows = [(row[col], tk, row) for tk, row in m.iterrows()]
+        if group == "branche":
+            # Branchen mit weniger als 3 Aktien sind Rauschen: je Sektor, notfalls gesamt, zu "Sonstige" bündeln
+            cnt = pd.Series([g for g, _, _ in rows]).value_counts()
+            rows = [(g if cnt[g] >= 3 else f"Sonstige {row['sector']}", tk, row) for g, tk, row in rows]
+            cnt = pd.Series([g for g, _, _ in rows]).value_counts()
+            rows = [(g if cnt[g] >= 3 else "Sonstige", tk, row) for g, tk, row in rows]
+    groups: dict[str, dict] = {}
+    for g, tk, row in rows:
+        e = groups.setdefault(g, {"name": g, "items": []})
+        e["items"].append({"ticker": tk, "name": row["name"] or tk, "ret": round(float(row[period]), 2),
+                           "w": float(row["w"]), "cap": None if pd.isna(row["market_cap"]) else float(row["market_cap"]),
+                           "own": tk in own})
+    out = []
+    for e in groups.values():
+        e["items"].sort(key=lambda x: -x["w"])
+        w = sum(i["w"] for i in e["items"])
+        e["w"] = w
+        e["ret"] = round(sum(i["ret"] * i["w"] for i in e["items"]) / w, 2) if w else None
+        e["n"] = len(e["items"])
+        out.append(e)
+    out.sort(key=lambda e: -e["w"])
+    rets = m[period]
+    return {"period": period, "period_label": PERIODS[period], "group": group, "groups": out,
+            "periods": PERIODS, "group_names": GROUPS, "n": int(len(m)),
+            "up": int((rets > 0).sum()), "down": int((rets < 0).sum()),
+            "median": None if rets.empty else round(float(rets.median()), 2),
+            "has_cap": bool(m["market_cap"].notna().any()), "has_industry": bool((m["industry"] != "Unbekannt").any())}
+
+
+def peers_payload(conn: sqlite3.Connection, ticker: str, n: int = 8) -> dict:
+    """Konkurrenten: gleiche Branche (sonst gleicher Sektor) im eigenen Universum, nach Marktwert."""
+    m = _meta(conn, None).join(_returns(conn), how="left")
+    if ticker not in m.index:
+        return {"ticker": ticker, "basis": None, "rows": []}
+    me = m.loc[ticker]
+    basis, same = "Branche", m[(m["industry"] == me["industry"]) & (me["industry"] != "Unbekannt")]
+    if len(same) < 3:
+        basis, same = "Sektor", m[m["sector"] == me["sector"]]
+    same = same.assign(_cap=same["market_cap"].fillna(0)).sort_values("_cap", ascending=False)
+    pick = [t for t in same.index if t != ticker][: n - 1]
+    rows = []
+    for tk in [ticker] + pick:
+        r = m.loc[tk]
+        f = lambda k: None if k not in r or pd.isna(r[k]) else float(r[k])  # noqa: E731
+        rows.append({"ticker": tk, "name": r["name"] or tk, "self": tk == ticker, "currency": r["currency"],
+                     "cap": f("market_cap"), "pe": f("forward_pe"), "margin": f("gross_margin"), "roe": f("roe"),
+                     "m1": f("1M"), "ytd": f("YTD"), "y1": f("1J")})
+    return {"ticker": ticker, "basis": basis,
+            "group": me["industry"] if basis == "Branche" else me["sector"], "rows": rows}
+
+
+SCREEN_COLS = ("market_cap", "trailing_pe", "forward_pe", "revenue_growth", "earnings_growth", "gross_margin",
+               "profit_margin", "operating_margin", "roe", "dividend_yield", "payout_ratio", "debt_to_equity",
+               "free_cashflow", "ev_to_ebitda", "beta", "price_to_book")
+
+
+def _one_class(conn: sqlite3.Connection, m: pd.DataFrame, keep: set | None = None) -> pd.DataFrame:
+    """Mehrere Aktiengattungen einer Firma (GOOG/GOOGL, FOX/FOXA, NWS/NWSA) nur einmal: die mit dem höchsten
+    Börsenumsatz der letzten 30 Tage (liquideste), Marktwert als Ersatz. Gattungen in `keep` bleiben immer."""
+    start = (date.today() - timedelta(days=30)).isoformat()
+    turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker",
+                             conn, params=[start]).set_index("ticker")["t"]
+    m = m.assign(_b=m["name"].fillna("").map(_base_name), _t=turn.reindex(m.index).fillna(0).values,
+                 _c=m["market_cap"].fillna(0)).sort_values(["_t", "_c"], ascending=False)
+    keep = keep or set()
+    return m[~(m["_b"].duplicated() & (m["_b"] != "") & ~m.index.isin(keep))]
+
+
+def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | None) -> dict:
+    """Alle Aktien des Universums mit Kennzahlen; gefiltert und sortiert wird in der App."""
+    from .. import data as _data
+
+    sectors.ensure_table(conn)
+    m = _meta(conn, None)
+    r = _returns(conn)
+    m = m.join(r, how="inner")
+    start = (date.today() - timedelta(days=380)).isoformat()
+    hi = pd.read_sql_query("SELECT ticker, MAX(high) AS hi FROM prices WHERE date>=? GROUP BY ticker", conn,
+                           params=[start]).set_index("ticker")["hi"]
+    own, watch = set(), set()
+    if profile:
+        try:
+            own = {p["ticker"] for p in portfolio.open_positions(conn, profile)}
+            watch = {x["ticker"] for x in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (profile,))}
+        except Exception:  # noqa: BLE001
+            pass
+    sig = {c["ticker"]: c.get("side") for c in (scan or {}).get("cands", [])}
+    # Aktiengattungen (GOOG/GOOGL) nur einmal, außer die kleinere liegt im Depot, auf der Watchlist oder hat ein Signal
+    m = _one_class(conn, m, keep=own | watch | set(sig))
+    try:
+        usd = _data.fx_rate(conn, "USD")
+    except RuntimeError:
+        usd = None
+    rows = []
+    for tk, x in m.iterrows():
+        f = lambda k: None if k not in x or pd.isna(x[k]) else float(x[k])  # noqa: E731
+        fx = 1.0 if x["currency"] == "EUR" else usd
+        price = f("price")
+        rows.append({
+            "ticker": tk, "name": x["name"] or tk, "market": x["market"], "currency": x["currency"],
+            "sector": x["sector"], "industry": x["industry"], "country": x["country"],
+            "price": price, "price_eur": price * fx if price and fx else None,
+            "cap_eur": f("market_cap") * fx if f("market_cap") and fx else None,
+            "near_high": (price / float(hi[tk]) * 100) if price and tk in hi.index and hi[tk] else None,
+            **{k: f(k) for k in SCREEN_COLS},
+            "r1d": f("1T"), "r1w": f("1W"), "r1m": f("1M"), "r3m": f("3M"), "ytd": f("YTD"), "r1y": f("1J"), "mom": f("12-1"),
+            "indices": x.get("indices") if "indices" in x else None,
+            "signal": sig.get(tk), "own": tk in own, "watch": tk in watch,
+        })
+    upd = conn.execute("SELECT MAX(updated), SUM(v>=2), COUNT(*) FROM fundamentals").fetchone()
+    return {"rows": rows, "fund_date": upd[0], "fund_v2": upd[1] or 0, "fund_n": upd[2] or 0,
+            "sectors": sorted({r["sector"] for r in rows}), "countries": sorted({r["country"] for r in rows}),
+            "eurusd": 1 / usd if usd else None}

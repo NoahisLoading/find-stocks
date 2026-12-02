@@ -1,0 +1,176 @@
+"""Profile mit Startkapital, offene Positionen, Käufe und Verkäufe (inkl. Gebühren und Steuer)."""
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime
+
+from . import fees, tax
+from .risk import CLASS_ORDER
+
+
+class ProfileError(ValueError):
+    pass
+
+
+def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: str, tariff: str,
+                   risk: str = "auto", allow_short: bool = True, horizon: str = "auto",
+                   max_risk_class: str = "sehr hoch", church_tax: float = 0.0, allowance: float = 1000.0) -> dict:
+    fees.model(broker, tariff)  # prüft Broker/Tarif
+    if capital <= 0:
+        raise ProfileError("Startkapital muss größer als 0 sein")
+    if risk != "auto":
+        r = float(risk)
+        if not 0 < r <= 10:
+            raise ProfileError("Risiko pro Trade muss zwischen 0 und 10 % liegen oder 'auto' sein")
+        risk = str(r)
+    if max_risk_class not in CLASS_ORDER:
+        raise ProfileError(f"Risikoklasse muss eine von {', '.join(CLASS_ORDER)} sein")
+    if church_tax not in (0, 0.08, 0.09):
+        raise ProfileError("Kirchensteuer: 0, 0.08 oder 0.09")
+    if conn.execute("SELECT 1 FROM profiles WHERE name=?", (name,)).fetchone():
+        raise ProfileError(f"Profil '{name}' existiert schon")
+    conn.execute(
+        "INSERT INTO profiles VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (name, capital, capital, broker, tariff, risk, int(allow_short), horizon, max_risk_class,
+         church_tax, allowance, datetime.now().isoformat(timespec="seconds")),
+    )
+    conn.commit()
+    return get_profile(conn, name)
+
+
+def update_profile(conn: sqlite3.Connection, name: str, **changes) -> dict:
+    get_profile(conn, name)
+    allowed = {"broker", "tariff", "risk", "allow_short", "horizon", "max_risk_class", "church_tax", "allowance"}
+    for key, value in changes.items():
+        if value is None:
+            continue
+        if key not in allowed:
+            raise ProfileError(f"Feld {key} kann nicht geändert werden")
+        conn.execute(f"UPDATE profiles SET {key}=? WHERE name=?", (value, name))
+    p = get_profile(conn, name)
+    fees.model(p["broker"], p["tariff"])
+    conn.commit()
+    return p
+
+
+def get_profile(conn: sqlite3.Connection, name: str) -> dict:
+    row = conn.execute("SELECT * FROM profiles WHERE name=?", (name,)).fetchone()
+    if not row:
+        raise ProfileError(f"Profil '{name}' nicht gefunden. Anlegen mit: find-stocks profil neu")
+    return dict(row)
+
+
+def list_profiles(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM profiles ORDER BY name")]
+
+
+def delete_profile(conn: sqlite3.Connection, name: str) -> None:
+    get_profile(conn, name)
+    for table in ("positions", "trades"):
+        conn.execute(f"DELETE FROM {table} WHERE profile=?", (name,))
+    conn.execute("DELETE FROM tax_state WHERE profile=?", (name,))
+    conn.execute("DELETE FROM profiles WHERE name=?", (name,))
+    conn.commit()
+
+
+def open_positions(conn: sqlite3.Connection, profile: str) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM positions WHERE profile=? AND open=1 ORDER BY entry_date", (profile,))]
+
+
+def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, price: float, *,
+        side: str = "long", instrument: str = "aktie", horizon: str = "swing", setup: str = "",
+        stop: float | None = None, tp1: float | None = None, tp2: float | None = None, k: float | None = None,
+        currency: str = "EUR", fx: float = 1.0, on: str | None = None) -> dict:
+    """Eröffnet eine Position. `price` in Handelswährung, `fx` = EUR je Einheit Handelswährung."""
+    p = get_profile(conn, profile)
+    fm = fees.model(p["broker"], p["tariff"])
+    value_eur = shares * price * fx
+    fee = fm.order_fee(value_eur)
+    if value_eur + fee > p["cash"] + 1e-6:
+        de = lambda v, d=2: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
+        sym = "$" if currency == "USD" else currency if currency != "EUR" else "€"
+        raise ProfileError(f"Nicht genug Cash: {de(shares, 3).rstrip('0').rstrip(',')} × {de(price)} {sym} = "
+                           f"{de(value_eur + fee)} € inkl. Gebühr, frei {de(p['cash'])} €")
+    on = on or date.today().isoformat()
+    cur = conn.execute(
+        "INSERT INTO positions (profile, ticker, side, instrument, shares, entry_price, entry_fee, entry_date, "
+        "horizon, setup, stop, initial_stop, tp1, tp2, k, highest, lowest, currency, fx_entry) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (profile, ticker, side, instrument, shares, price, fee, on, horizon, setup, stop, stop, tp1, tp2, k,
+         price, price, currency, fx),
+    )
+    conn.execute("UPDATE profiles SET cash=cash-? WHERE name=?", (value_eur + fee, profile))
+    conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, reason) "
+                 "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                 (profile, cur.lastrowid, ticker, side, instrument, "kauf", shares, price, fee, on, setup))
+    conn.commit()
+    return dict(conn.execute("SELECT * FROM positions WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def find_position(conn: sqlite3.Connection, profile: str, ticker: str) -> dict:
+    row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1 ORDER BY id LIMIT 1",
+                       (profile, ticker)).fetchone()
+    if not row:
+        raise ProfileError(f"Keine offene Position {ticker} im Profil {profile}")
+    return dict(row)
+
+
+def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 1.0,
+                 shares: float | None = None) -> dict:
+    """Ergebnis eines Verkaufs berechnen, ohne zu buchen."""
+    p = get_profile(conn, pos["profile"])
+    fm = fees.model(p["broker"], p["tariff"])
+    shares = pos["shares"] if shares is None else min(shares, pos["shares"])
+    frac = shares / pos["shares"]
+    entry_eur = pos["entry_price"] * pos["fx_entry"]
+    exit_eur = price * fx
+    value = shares * exit_eur
+    fee = fm.order_fee(value)
+    sign = 1 if pos["side"] == "long" else -1
+    gross = sign * shares * (exit_eur - entry_eur)
+    net_before_tax = gross - fee - pos["entry_fee"] * frac
+    is_stock = pos["instrument"] == "aktie"
+    year = date.today().year
+    t = tax.estimate(conn, p, year, net_before_tax, is_stock)
+    # Cash-Rückfluss: Long = Verkaufserlös; Short (über Zertifikat, vereinfacht) = Einsatz + Ergebnis
+    cash_back = (value if pos["side"] == "long" else shares * entry_eur + gross) - fee
+    return {"shares": shares, "fee": round(fee, 2), "gross": round(gross, 2),
+            "net_before_tax": round(net_before_tax, 2), "tax": t.tax, "tax_note": t.note,
+            "net": round(net_before_tax - t.tax, 2), "cash_back": round(cash_back, 2), "is_stock": is_stock,
+            "pct": round(net_before_tax / (shares * entry_eur) * 100, 2) if entry_eur else None}
+
+
+def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: float = 1.0,
+         shares: float | None = None, reason: str = "manuell", on: str | None = None) -> dict:
+    pos = find_position(conn, profile, ticker)
+    pv = preview_sell(conn, pos, price, fx, shares)
+    p = get_profile(conn, profile)
+    on = on or date.today().isoformat()
+    t = tax.realize(conn, p, int(on[:4]), pv["net_before_tax"], pv["is_stock"])
+    remaining = pos["shares"] - pv["shares"]
+    if remaining <= 1e-9:
+        conn.execute("UPDATE positions SET open=0, shares=0 WHERE id=?", (pos["id"],))
+    else:
+        frac_left = remaining / pos["shares"]
+        conn.execute("UPDATE positions SET shares=?, entry_fee=?, tp1_done=1 WHERE id=?",
+                     (remaining, pos["entry_fee"] * frac_left, pos["id"]))
+    conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (pv["cash_back"] - t.tax, profile))
+    conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
+                 "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (profile, pos["id"], ticker, pos["side"], pos["instrument"], "verkauf", pv["shares"], price,
+                  pv["fee"], on, pv["gross"], t.tax, pv["net_before_tax"] - t.tax, reason))
+    conn.commit()
+    return {**pv, "tax": t.tax, "tax_note": t.note, "net": round(pv["net_before_tax"] - t.tax, 2)}
+
+
+def update_stop(conn: sqlite3.Connection, position_id: int, stop: float, highest: float | None = None,
+                lowest: float | None = None) -> None:
+    conn.execute("UPDATE positions SET stop=?, highest=COALESCE(?, highest), lowest=COALESCE(?, lowest) WHERE id=?",
+                 (stop, highest, lowest, position_id))
+    conn.commit()
+
+
+def trades(conn: sqlite3.Connection, profile: str, limit: int = 50) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM trades WHERE profile=? ORDER BY id DESC LIMIT ?", (profile, limit))]
