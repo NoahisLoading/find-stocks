@@ -185,10 +185,20 @@ let sigF = "alle";
 function signale() {
   const all = P.signals || [];
   const s = sigF === "alle" ? all : all.filter((c) => c.side === sigF);
-  $("#view").innerHTML = `<h2>Signale</h2><p class="sub">${all.length} Kandidaten aus dem Scan vom ${dt(P.scan_time)}. Preise in Euro wie beim Broker. Tippen öffnet den Steckbrief.</p>
+  $("#view").innerHTML = `<h2>Signale</h2><p class="sub">${all.length} kaufbare Signale aus dem Scan vom ${dt(P.scan_time)}. Preise in Euro wie beim Broker. Tippen öffnet den Steckbrief.</p>
     <div class="chips">${[["alle", "Alle"], ["long", "Long"], ["short", "Short"]].map(([k, l]) => `<button class="chip ${k === sigF ? "on" : ""}" data-sf="${k}">${l}</button>`).join("")}</div>` +
-    (s.length ? s.map(sigCard).join("") : `<div class="card empty">Keine Signale für diesen Filter.</div>`);
+    (s.length ? s.map(sigCard).join("") : `<div class="card empty">Heute kein kaufbares Signal${sigF === "alle" ? "" : " für diesen Filter"}.</div>`) +
+    blockedList();
   $$("[data-sf]").forEach((b) => b.onclick = () => { sigF = b.dataset.sf; render(); });
+}
+// Gesperrte Signale (Limit, schon im Depot, unter Mindestgröße): nur mit Grund zeigen, nie als Kaufsignal.
+function blockedList() {
+  const b = (P.signals_blocked || []).filter((c) => sigF === "alle" || c.side === sigF);
+  if (!b.length) return "";
+  return `<h3 style="margin:22px 0 6px">Gesperrt (${b.length})</h3><p class="sub">Signal da, aber nicht kaufen: reißt ein Limit oder ist zu klein.</p>
+    <div class="card">${b.map((c) => `<div style="display:flex;gap:10px;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)">
+      <span><b>${esc(c.ticker)}</b> <span class="muted" style="font-size:12px">${esc(c.name || "")}</span></span>
+      <span class="muted" style="font-size:13px;text-align:right">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div>`;
 }
 function rrOf(c) {
   const t = c.tp1 ?? c.tp2, e = c.entry_limit ?? c.price, st = c.stats || {};

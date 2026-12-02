@@ -184,3 +184,33 @@ def test_cli_journal(home, capsys):
     cli.main(["journal"])
     out = capsys.readouterr().out
     assert "1 ausgewertet" in out and "Zufall" in out
+
+
+@pytest.mark.parametrize("near", [False, True])
+def test_earnings_half_size_only_when_near(conn, monkeypatch, near):
+    """Zahlen irgendwann im Horizont: volle Größe mit Hinweis. Zahlen in den nächsten 10 Handelstagen: halbe Größe."""
+    from find_stocks import news
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 100_000, "tr", "bestpreis")
+    base, _ = scanner.scan(conn, "P", markets=["de"], show_all=True)
+    assert base
+    conn.execute("DELETE FROM signal_journal")
+
+    def fake(c, ticker, trading_days):
+        if trading_days <= 10:
+            return "2026-12-10" if near else None
+        return "2027-02-01"
+    monkeypatch.setattr(news, "earnings_within", fake)
+    cands, _ = scanner.scan(conn, "P", markets=["de"], show_all=True)
+    by = {(c.ticker, c.setup): c for c in base}
+    checked = [c for c in cands if c.horizon != "kurz"]
+    assert checked
+    for c in checked:
+        text = " ".join(c.reasons)
+        if near:
+            assert "halbe Größe" in text and "(bald)" in text
+        else:
+            assert "volle Größe" in text and "(bald)" not in text
+            ref = by.get((c.ticker, c.setup))
+            if ref and ref.sizing_ok and c.sizing_ok:
+                assert c.risk_eur == pytest.approx(ref.risk_eur, rel=0.05)
