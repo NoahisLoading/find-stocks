@@ -385,6 +385,7 @@ def daily_job(news: bool = False) -> None:
             with STATE.lock:
                 scans = dict(STATE.scans)
             snapshot.write(conn, scans)
+            snapshot.write_public(conn, scans)   # Ansicht zum Teilen, ohne Depot
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
         _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))

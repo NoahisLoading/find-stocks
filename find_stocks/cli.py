@@ -721,6 +721,9 @@ def cmd_snapshot(args, conn) -> None:
     scans = {p["name"]: server.run_scan(p["name"]) for p in portfolio.list_profiles(conn)}
     path = snapshot.write(conn, scans)
     console.print(f"Datenstand geschrieben: {path} ({path.stat().st_size // 1024} KB)")
+    pub = snapshot.write_public(conn, scans)
+    if pub:
+        console.print(f"Ansicht zum Teilen (ohne Depot): {pub} ({pub.stat().st_size // 1024} KB)")
 
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
