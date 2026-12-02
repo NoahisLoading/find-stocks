@@ -214,3 +214,20 @@ def test_earnings_half_size_only_when_near(conn, monkeypatch, near):
             ref = by.get((c.ticker, c.setup))
             if ref and ref.sizing_ok and c.sizing_ok:
                 assert c.risk_eur == pytest.approx(ref.risk_eur, rel=0.05)
+
+
+def test_journal_running_vs_index(conn):
+    """Laufende Signale: Rendite ab der Eröffnung nach dem Signal, daneben der Index im selben Zeitraum."""
+    df = make_prices(300, drift=0.002, vol=0.01, seed=7, end=pd.Timestamp("2026-06-30"))
+    bench = make_prices(300, drift=0.0, vol=0.005, seed=8, end=pd.Timestamp("2026-06-30"))
+    data.store_prices(conn, "Y.DE", df)
+    data.store_prices(conn, "^GDAXI", bench)
+    d = df.index[280].strftime("%Y-%m-%d")
+    _insert(conn, "Y.DE", d, horizon="mittel")
+    _insert(conn, "Y.DE", df.index[-1].strftime("%Y-%m-%d"), setup="pullback", horizon="mittel")  # noch kein Einstieg
+    conn.commit()
+    run = scanner.journal_running(conn)
+    assert run["n"] == 1 and run["avg_days"] == 19
+    assert run["avg_pct"] == pytest.approx((df["Close"].iloc[-1] / df["Open"].iloc[281] - 1) * 100)
+    assert run["avg_bench_pct"] == pytest.approx((bench["Close"].iloc[-1] / bench["Open"].iloc[281] - 1) * 100)
+    assert run["beat_rate"] in (0.0, 100.0)

@@ -316,7 +316,7 @@ async function renderSignale(force = false) {
     $("#mode").addEventListener("click", (e) => { if (e.target.dataset.m) { S.sigmode = e.target.dataset.m; renderSignale(); } });
     return renderScreener($("#scr"));
   }
-  view.innerHTML = `<h1 class="page">Signale</h1><p class="page-sub">Kandidaten nach Composite-Score, nach Kosten und Limits</p>${modeSeg}
+  view.innerHTML = `<h1 class="page">Signale</h1><p class="page-sub">Kandidaten nach Kosten und Limits, sortiert nach Composite-Score</p>${modeSeg}
     <div class="toolbar"><div class="segmented" id="hzseg">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<button data-h="${h}" class="${(S.hz || "") === h ? "on" : ""}">${l}</button>`).join("")}</div></div>
     <div class="toolbar"><div class="segmented" id="seg">${["alle", "long", "short", "kaufbar"].map((f) => `<button data-f="${f}" class="${S.filter === f ? "on" : ""}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div>
     <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
@@ -354,6 +354,7 @@ function drawSignals() {
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
     (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
+    (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Backtest (18.000 Mittel-Trades seit 2007) lief der Kandidat mit dem höchsten Score nicht besser als die anderen. Der Vorteil entsteht über viele Signale, also lieber auf mehrere verteilen als nur den obersten kaufen.</p>` : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
       : `<div class="empty"><b>Heute nichts kaufen.</b><br>${cs.length ? "Es gibt Signale, aber jedes reißt ein Limit oder wäre zu klein (siehe unten)." : "Keine passenden Signale."}</div>`) +
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
@@ -774,6 +775,7 @@ async function renderMarkt() {
     </article>
     <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Vorwärtstest</h3><div class="card-sub">echte Signale seit dem Start, nach Kosten, gleiche Regeln wie der Backtest · unter ~30 Signalen je Zeile vor allem Zufall</div></div>${ICON.arrow}</div>
       ${jr ? `<p class="reason" style="padding:0">${jr.saved} Signale gespeichert, ${jr.evaluated} ausgewertet, ${jr.unfilled} nicht ausgeführt (Kurslücke), ${jr.overlaps} überlappend (zählen nicht)</p>` : ""}
+      ${jr && jr.running && jr.running.n ? `<p class="reason" style="padding:0">Laufend: ${jr.running.n} Signale, im Schnitt ${num(jr.running.avg_days, 0)} Handelstage alt, Ø ${pct(jr.running.avg_pct)} seit Einstieg${jr.running.avg_bench_pct == null ? "" : ` gegen ${pct(jr.running.avg_bench_pct)} beim Index; ${num(jr.running.beat_rate, 0)} % liegen vor dem Index`} (vor Kosten, Zwischenstand, über wenige Wochen vor allem Zufall).</p>` : ""}
       ${jr && jr.rows.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Signale</th><th>Treffer</th><th>Ø netto</th><th>Ø brutto</th><th>Backtest Ø netto</th></tr></thead><tbody>
         ${jr.rows.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.n}</td>
           <td>${num(r.win_rate, 0)} %</td><td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${pct(r.avg_gross_pct)}</td><td>${r.bt_avg_net_pct == null ? "–" : pct(r.bt_avg_net_pct)}</td></tr>`).join("")}

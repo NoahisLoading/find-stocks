@@ -620,6 +620,48 @@ def evaluate_journal(conn: sqlite3.Connection, fallback_fm: fees.FeeModel | None
     return pd.read_sql_query("SELECT * FROM signal_journal", conn)
 
 
+def journal_running(conn: sqlite3.Connection) -> dict:
+    """Zwischenstand der noch laufenden Signale: Rendite seit Einstieg (nächste Eröffnung nach dem Signal)
+    gegen den Index des Markts im selben Zeitraum, vor Kosten.
+
+    Mittel-Signale laufen bis zu 12 Monate; bis die ersten fertig sind, ist das der einzige Live-Hinweis,
+    ob die Auswahl besser als der Markt ist. Wenige Wochen sind vor allem Zufall, deshalb nur ein Zwischenstand.
+    """
+    rows = conn.execute("SELECT * FROM signal_journal WHERE net_pct IS NULL AND exit_reason IS NULL").fetchall()
+    benches: dict[str, pd.DataFrame] = {}
+    out = []
+    for r in rows:
+        df = data.load_prices(conn, r["ticker"])
+        if df is None or df.empty:
+            continue
+        pos = int(df.index.searchsorted(pd.Timestamp(r["bar_date"] or r["date"]), side="right")) - 1
+        if pos < 0 or pos + 1 >= len(df):
+            continue   # noch kein Einstiegstag
+        entry_day = df.index[pos + 1]
+        entry, last = float(df["Open"].iloc[pos + 1]), float(df["Close"].iloc[-1])
+        if not (entry > 0 and last > 0):
+            continue
+        sign = 1 if r["side"] == "long" else -1
+        market = _journal_market(conn, r)
+        if market not in benches:
+            benches[market] = _bench(conn, market)
+        b = benches[market]
+        bench = None
+        if not b.empty:
+            bi = int(b.index.searchsorted(entry_day))
+            if bi < len(b) and float(b["Open"].iloc[bi]) > 0:
+                bench = sign * (float(b["Close"].iloc[-1]) / float(b["Open"].iloc[bi]) - 1) * 100
+        out.append({"ret": sign * (last / entry - 1) * 100, "bench": bench, "days": len(df) - 1 - pos})
+    if not out:
+        return {"n": 0}
+    rets = [o["ret"] for o in out]
+    paired = [o for o in out if o["bench"] is not None]
+    return {"n": len(out), "avg_pct": float(np.mean(rets)), "win_rate": float(np.mean([x > 0 for x in rets]) * 100),
+            "avg_bench_pct": float(np.mean([o["bench"] for o in paired])) if paired else None,
+            "beat_rate": float(np.mean([o["ret"] > o["bench"] for o in paired]) * 100) if paired else None,
+            "avg_days": float(np.mean([o["days"] for o in out]))}
+
+
 def _mark_overlaps(conn: sqlite3.Connection) -> None:
     """Ein Signal zählt nur, wenn der vorige gezählte Trade derselben Aktie/Seite/Setup schon beendet war."""
     rows = conn.execute("SELECT id, ticker, side, setup, COALESCE(bar_date, date) AS d, exit_date FROM signal_journal "

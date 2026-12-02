@@ -179,7 +179,7 @@ def journal_payload(conn, profile: str) -> dict:
     stats_map = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}")
     summ = scanner.journal_summary(df, stats_map)
     return clean({"saved": len(df), "evaluated": len(done), "unfilled": unfilled, "overlaps": overlaps,
-                  "rows": summ.to_dict("records")})
+                  "rows": summ.to_dict("records"), "running": scanner.journal_running(conn)})
 
 
 def _sectors(tbl, betas) -> list[dict]:
