@@ -520,6 +520,10 @@ class Handler(BaseHTTPRequestHandler):
                 with STATE.lock:
                     scan = STATE.scans.get(prof)
                 return self._json(market.screener_payload(conn, prof, scan))
+            if u.path == "/api/search":
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                return self._json(market.search_payload(conn, prof, scan))
             if u.path == "/api/peers":
                 return self._json(market.peers_payload(conn, q["ticker"]))
             if u.path == "/api/plans":
