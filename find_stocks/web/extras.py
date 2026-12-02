@@ -319,10 +319,13 @@ def compare_payload(conn: sqlite3.Connection, ticker: str, days: int = 255) -> d
 # ------------------------------------------------------------------ Kauf-Prüfung
 
 def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, shares: float, price: float,
-              stop: float | None, fx: float) -> list[str]:
+              stop: float | None, fx: float) -> dict[str, list[str]]:
     """Prüft einen geplanten Kauf gegen die eigenen Limits (Positionen, Sektor, Gesamtrisiko, Korrelation).
 
-    Gibt Warnungen als Text zurück. Leer = passt. Preise in Handelswährung, fx = EUR je Einheit.
+    Rückgabe {"block": [...], "warn": [...]}. "block" sind harte Limits (schon im Depot, Positions-, Sektor-,
+    Gesamtrisiko-Limit, kein Stop): der Kauf wird nicht gebucht, auch nicht nach Rückfrage. Früher waren das nur
+    Warnungen, ein zweiter Klick buchte trotzdem (so kamen 3 Industrie-Werte bei Sektorlimit 1 ins Depot).
+    "warn" (Korrelation) braucht eine Bestätigung. Preise in Handelswährung, fx = EUR je Einheit.
     Gleiche Rechnung wie im Scanner: Risiko = Abstand Einstieg bis Stop × Stück.
     """
     prof = portfolio.get_profile(conn, profile)
@@ -333,7 +336,8 @@ def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, sh
     equity = scanner._equity(conn, prof, pos)
     lctx = limits.context(prof, equity, ctx.states, ctx.macro, ctx.panel.sector_table, ctx.rate_betas)
     de = lambda v, d=1: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
-    out: list[str] = []
+    out: list[str] = []      # harte Limits
+    warn: list[str] = []
     if any(p["ticker"] == ticker for p in pos):
         out.append(f"{ticker} ist schon im Depot. Ein zweiter Kauf erhöht das Risiko in derselben Aktie.")
     if len(pos) + 1 > lctx.max_positions:
@@ -365,5 +369,5 @@ def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, sh
             continue
         rho = limits._corr(rets.get(ticker), rets.get(p["ticker"]))
         if rho is not None and rho > lctx.max_corr:
-            out.append(f"Läuft stark mit {p['ticker']} (Korrelation {de(rho, 2)}, Limit {de(lctx.max_corr, 2)}).")
-    return out
+            warn.append(f"Läuft stark mit {p['ticker']} (Korrelation {de(rho, 2)}, Limit {de(lctx.max_corr, 2)}).")
+    return {"block": out, "warn": warn}

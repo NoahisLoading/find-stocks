@@ -340,9 +340,13 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     lv = initial_levels(price, atr, k, sig.side, hz)
     instrument = "knockout" if sig.side == "short" else "aktie"
     earnings = news.earnings_within(conn, sec["ticker"], hzc["max_days"])
+    # Quartalszahlen sind nicht schlecht (im Mittel eher leicht positiv, Earnings-Announcement-Premium), aber sie
+    # bringen Kurslücken über den Stop hinaus. Kleiner wird die Position nur, wenn die Zahlen bald kommen. Bei
+    # 2–12 Monaten Haltedauer liegen fast immer Zahlen im Horizont; bis dahin hat der Trade Puffer oder ist raus.
+    earnings_near = news.earnings_within(conn, sec["ticker"], int(s.get("earnings_half_days", 10))) if earnings else None
     gap = float(last["gap_p95"]) if np.isfinite(last["gap_p95"]) else 0.0
     turnover_eur = float(last["turnover20"]) * fx if np.isfinite(last["turnover20"]) else None
-    cls = risk_class(float(last["atr_pct"]), gap, turnover_eur, bool(earnings), instrument)
+    cls = risk_class(float(last["atr_pct"]), gap, turnover_eur, bool(earnings_near), instrument)
     held_pos = held_pos if held_pos is not None else portfolio.open_positions(conn, prof["name"])
     equity = _equity(conn, prof, held_pos)
 
@@ -359,9 +363,11 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     if sig.setup == "momentum_down":
         mult *= 0.5
         notes.append("Short-Momentum: halbe Größe (Crash-Risiko des Short-Beins)")
-    if earnings and hz != "kurz":
+    if earnings_near and hz != "kurz":
         mult *= 0.5
-        notes.append("Quartalszahlen im Horizont: halbe Größe")
+        notes.append(f"Quartalszahlen am {earnings_near} (bald): halbe Größe")
+    elif earnings:
+        notes.append(f"Quartalszahlen am {earnings} im Horizont: volle Größe, Kurslücke über den Stop möglich")
     kcap = kelly_cap_pct(stat)
     # Einstiegskurs: Limit leicht jenseits des Schlusskurses, Stop bleibt am Preis fest -> Größe auf Limit rechnen
     ent = s.get("entry", {})
@@ -391,7 +397,7 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     score = sig.score
     if stat and stat["trades"] >= 30:
         score += max(-15.0, min(15.0, stat["avg_net_pct"] * 3)) + (5 if backtest.robust(stat) else 0)
-    if earnings:
+    if earnings_near:
         score -= 5
     warnings: list[str] = []
     fee_warn = s.get("fee_vs_risk_warn_pct", 10)
@@ -485,8 +491,9 @@ def journal(conn: sqlite3.Connection, cands: list[Candidate], broker_key: str | 
                                  (c.ticker, c.side, c.setup)).fetchone()
         if open_same:
             continue
-        pos = c.position_eur if c.position_eur and c.position_eur > 0 else (
-            c.costs_eur / c.costs_pct * 100 if c.costs_pct else None)
+        # Nur kaufbare Signale haben eine echte Größe. Bei gesperrten/Mini-Positionen (z. B. 4 €) würden die
+        # Gebühren sonst 50–90 % "Kosten" ergeben: dann wie der Backtest mit Standardgröße rechnen (None).
+        pos = c.position_eur if c.sizing_ok and c.position_eur and c.position_eur > 0 else None
         conn.execute("INSERT OR IGNORE INTO signal_journal (date, ticker, side, setup, horizon, entry, stop, tp1, score, "
                      "bar_date, k, market, position_eur, broker) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (today, c.ticker, c.side, c.setup, c.horizon, c.price, c.stop, c.tp1, c.score,

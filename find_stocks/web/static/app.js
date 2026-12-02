@@ -35,7 +35,7 @@ const ICON = {
 async function api(path, opts = {}) {
   const r = await fetch(path, opts.body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts.body) } : {});
   const j = await r.json().catch(() => ({ error: "Antwort unlesbar" }));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) { const e = new Error(j.error || r.statusText); e.data = j; throw e; }
   return j;
 }
 const q = (extra = "") => `profil=${encodeURIComponent(S.profile || "")}${extra}`;
@@ -338,8 +338,10 @@ function drawSignals() {
   let cs = S.scan.cands || [];
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
   if (S.filter === "kaufbar") cs = cs.filter((c) => c.sizing_ok);
-  const lim = S.scan.info?.limits;
-  list.innerHTML = (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
+  const lim = S.scan.info?.limits, dw = S.scan.info?.data_warning, dd = S.scan.info?.dropped?.dropped_data || 0;
+  list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") +
+    (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
+    (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
     (cs.length ? `<div class="cards">${cs.map(signalCard).join("")}</div>` : '<div class="empty">Heute keine passenden Signale.</div>') +
     `<p class="foot-note">Stand ${when(S.scan.time)} · ${S.scan.info?.scanned ?? 0} Aktien geprüft</p>`;
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.i])));
@@ -455,7 +457,8 @@ function openSignal(c) {
     const v = parseDe($("#b-shares").value) * parseDe($("#b-price").value) * (fxc || NaN);
     $("#b-sum").innerHTML = Number.isFinite(v) ? `Ordervolumen ≈ <b>${eur(v)}</b>${cash != null ? ` · frei ${eur(cash)}` : ""}${cash != null && v > cash ? ' <span class="neg">· zu wenig Cash</span>' : ""}` : "";
   };
-  // Erst prüfen: reißt der Kauf eigene Limits (Sektor, Anzahl, Gesamtrisiko)? Dann Warnung zeigen, zweiter Klick trägt ein.
+  // Erst prüfen: harte Limits (Sektor, Anzahl, Gesamtrisiko, schon im Depot, kein Stop) blockieren den Kauf.
+  // Nur weiche Hinweise (Korrelation) lassen sich mit einem zweiten Klick bestätigen.
   let confirm = false;
   const resetConfirm = () => { if (!confirm) return; confirm = false; $("#b-warn").innerHTML = ""; $("#b-go").textContent = "Kauf eintragen"; };
   ["#b-shares", "#b-price"].forEach((id) => $(id).addEventListener("input", upd)); upd();
@@ -467,14 +470,23 @@ function openSignal(c) {
         price_currency: usd ? "EUR" : c.currency, confirm } });
       if (r && r.needs_confirm) {
         if (!$("#b-warn")) return;
-        $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Achtung, das reißt deine eigenen Limits:</b></p>`
+        $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Achtung, bitte prüfen:</b></p>`
           + r.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("");
         $("#b-go").textContent = "Trotzdem eintragen";
         confirm = true;
         return;
       }
       closeSheet(); toast(`${c.ticker} eingetragen. Stop beim Broker setzen!`); S.positions = null; await refreshOverview();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (e.data?.blocked && $("#b-warn")) {
+        confirm = false; $("#b-go").textContent = "Kauf eintragen";
+        $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Nicht eingetragen, das reißt deine Limits:</b></p>`
+          + e.data.errors.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")
+          + `<p class="reason" style="padding:0">Schon beim Broker gekauft? Im Terminal: find-stocks kauf … --trotzdem</p>`;
+        return;
+      }
+      toast(e.message);
+    }
   });
 }
 // Eingaben deutsch („1.234,56“) oder mit Punkt als Dezimaltrenner („0.913“) lesen.
@@ -709,6 +721,7 @@ async function renderMarkt() {
   try {
     S.scan = S.scan || await api(`/api/scan?${q()}`);
     const bt = await api(`/api/backtest?${q()}`);
+    const jr = await api(`/api/journal?${q()}`).catch(() => null);
     if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
     ($("#mk") || {}).innerHTML = `<div class="grid">
@@ -734,6 +747,13 @@ async function renderMarkt() {
           <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td><td>${pct(r.alpha_pct)}</td>
           <td>${r.robust ? status("robust", "green") : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td></tr>`).join("")}
       </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Im Terminal: find-stocks backtest --profil ' + esc(S.profile) + "</div>"}
+    </article>
+    <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Vorwärtstest</h3><div class="card-sub">echte Signale seit dem Start, nach Kosten, gleiche Regeln wie der Backtest · unter ~30 Signalen je Zeile vor allem Zufall</div></div>${ICON.arrow}</div>
+      ${jr ? `<p class="reason" style="padding:0">${jr.saved} Signale gespeichert, ${jr.evaluated} ausgewertet, ${jr.unfilled} nicht ausgeführt (Kurslücke), ${jr.overlaps} überlappend (zählen nicht)</p>` : ""}
+      ${jr && jr.rows.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Signale</th><th>Treffer</th><th>Ø netto</th><th>Ø brutto</th><th>Backtest Ø netto</th></tr></thead><tbody>
+        ${jr.rows.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.n}</td>
+          <td>${num(r.win_rate, 0)} %</td><td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${pct(r.avg_gross_pct)}</td><td>${r.bt_avg_net_pct == null ? "–" : pct(r.bt_avg_net_pct)}</td></tr>`).join("")}
+      </tbody></table></div>` : '<div class="empty">Noch keine ausgewerteten Signale. Sie erscheinen, sobald der Horizont der ersten Signale abgelaufen ist.</div>'}
     </article></div>`;
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }

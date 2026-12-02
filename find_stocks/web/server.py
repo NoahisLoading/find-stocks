@@ -151,8 +151,24 @@ def _info(info: dict) -> dict:
         "limits": {**clean(lim), "summary": lim.summary()} if lim else None,
         "scanned": info.get("scanned"), "backtest_available": info.get("backtest_available"),
         "dropped": {k: v for k, v in info.items() if k.startswith("dropped_")},
+        "data_warning": info.get("data_warning"),
+        "data_issues": info.get("data_issues") or {},
         "sectors": _sectors(info.get("sector_table"), info.get("rate_betas") or {}),
     }
+
+
+def journal_payload(conn, profile: str) -> dict:
+    """Vorwärtstest der Signale (wie 'find-stocks journal'): Live-Ergebnis nach Kosten neben dem Backtest."""
+    prof = portfolio.get_profile(conn, profile)
+    fm = fees.model(prof["broker"], prof["tariff"])
+    df = scanner.evaluate_journal(conn, fm)
+    done = df[df["net_pct"].notna()] if "net_pct" in df else df.iloc[0:0]
+    unfilled = int((df["exit_reason"] == "Eröffnung zu weit weg, Limit nicht ausgeführt").sum()) if "exit_reason" in df else 0
+    overlaps = int((done["overlap"].fillna(0) == 1).sum()) if len(done) else 0
+    stats_map = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}")
+    summ = scanner.journal_summary(df, stats_map)
+    return clean({"saved": len(df), "evaluated": len(done), "unfilled": unfilled, "overlaps": overlaps,
+                  "rows": summ.to_dict("records")})
 
 
 def _sectors(tbl, betas) -> list[dict]:
@@ -491,6 +507,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1"))
             if u.path == "/api/backtest":
                 return self._json(backtest_payload(conn, prof))
+            if u.path == "/api/journal":
+                return self._json(journal_payload(conn, prof))
             if u.path == "/api/risk":
                 return self._json(extras.risk_payload(conn, prof))
             if u.path in ("/api/watchlist", "/api/calendar"):
@@ -560,14 +578,17 @@ class Handler(BaseHTTPRequestHandler):
                     b["price"], b["stop"] = float(b["price"]) / fx, float(b["stop"]) / fx   # Broker-Kurs in Euro
                 if not 0.3 < fx < 3:
                     raise ValueError(f"Wechselkurs {sec['currency']}→EUR unplausibel ({fx:.4f}). Bitte 'find-stocks daten update' laufen lassen.")
-                if not b.get("confirm"):
-                    try:
-                        warn = extras.buy_check(conn, b["profil"], sec["ticker"], b.get("side", "long"), float(b["shares"]),
-                                                float(b["price"]), float(b["stop"]) if b.get("stop") else None, fx)
-                    except Exception as exc:  # noqa: BLE001  nie stillschweigend buchen, wenn die Prüfung scheitert
-                        warn = [f"Limits konnten nicht geprüft werden ({exc}). Bitte selbst prüfen."]
-                    if warn:
-                        return self._json({"needs_confirm": True, "warnings": warn})
+                # Harte Limits blockieren immer (auch mit confirm). Nur weiche Hinweise brauchen eine Bestätigung.
+                try:
+                    chk = extras.buy_check(conn, b["profil"], sec["ticker"], b.get("side", "long"), float(b["shares"]),
+                                           float(b["price"]), float(b["stop"]) if b.get("stop") else None, fx)
+                except Exception as exc:  # noqa: BLE001  nie stillschweigend buchen, wenn die Prüfung scheitert
+                    chk = {"block": [], "warn": [f"Limits konnten nicht geprüft werden ({exc}). Bitte selbst prüfen."]}
+                if chk["block"]:
+                    return self._json({"blocked": True, "errors": chk["block"],
+                                       "error": "Kauf nicht eingetragen: " + " ".join(chk["block"])}, 409)
+                if chk["warn"] and not b.get("confirm"):
+                    return self._json({"needs_confirm": True, "warnings": chk["warn"]})
                 pos = portfolio.buy(conn, b["profil"], b["ticker"], float(b["shares"]), float(b["price"]),
                                     side=b.get("side", "long"),
                                     instrument="knockout" if b.get("side") == "short" else "aktie",

@@ -14,6 +14,15 @@ def _get(port, path):
         return json.loads(r.read())
 
 
+def _post_raw(port, path, body):
+    """Wie _post, liefert aber (Statuscode, JSON) auch bei Fehlercodes."""
+    import urllib.error
+    try:
+        return 200, _post(port, path, body)
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
 def _post(port, path, body):
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
@@ -128,8 +137,8 @@ def test_buy_in_euro_for_us_stock(home):
         conn.close()
 
 
-def test_buy_warns_when_limits_broken(home, monkeypatch):
-    """Kauf reißt Sektorlimit und Gesamtrisiko: erst Warnung, Buchung erst mit confirm."""
+def test_buy_blocked_when_limits_broken(home, monkeypatch):
+    """Kauf reißt Sektorlimit und Gesamtrisiko: wird blockiert, auch mit confirm (früher buchte der zweite Klick)."""
     from types import SimpleNamespace
     from find_stocks.web import extras
     monkeypatch.setattr(extras, "context", lambda conn: SimpleNamespace(
@@ -147,15 +156,15 @@ def test_buy_warns_when_limits_broken(home, monkeypatch):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         body = {"profil": "L", "ticker": "BBB", "shares": 2, "price": 100, "stop": 85}
-        r = _post(port, "/api/buy", body)
-        assert r["needs_confirm"]
-        text = " ".join(r["warnings"])
+        code, r = _post_raw(port, "/api/buy", body)
+        assert code == 409 and r["blocked"]
+        text = " ".join(r["errors"])
         assert "Sektorlimit" in text and "Gesamtrisiko" in text
-        assert len(portfolio.open_positions(conn, "L")) == 2                   # noch nicht gebucht
-        _post(port, "/api/buy", body | {"confirm": True})
-        assert len(portfolio.open_positions(conn, "L")) == 3
-        r = _post(port, "/api/buy", {"profil": "L", "ticker": "AAA", "shares": 0.1, "price": 100, "stop": 99})
-        assert any("schon im Depot" in w for w in r["warnings"])
+        code, r = _post_raw(port, "/api/buy", body | {"confirm": True})
+        assert code == 409
+        assert len(portfolio.open_positions(conn, "L")) == 2                   # nie gebucht
+        code, r = _post_raw(port, "/api/buy", {"profil": "L", "ticker": "AAA", "shares": 0.1, "price": 100, "stop": 99})
+        assert code == 409 and any("schon im Depot" in w for w in r["errors"])
     finally:
         httpd.shutdown()
         conn.close()
@@ -201,4 +210,27 @@ def test_snapshot_write(home):
     d = json.loads(path.read_text())
     p = d["profiles"]["S"]
     assert set(p) >= {"overview", "signals", "positions", "watchlist", "news", "screener", "details", "calendar", "risk", "plans", "backtest"}
-    assert len(p["signals"]) == len(res["cands"][:25]) and isinstance(p["screener"], list)
+    ok = [c for c in res["cands"] if c["sizing_ok"]]
+    assert len(p["signals"]) == len(ok[:25]) and isinstance(p["screener"], list)
+    assert all(c["sizing_ok"] for c in p["signals"])                     # gesperrte/Mini-Positionen nicht als Signal
+    assert len(p["signals_blocked"]) == min(25, len(res["cands"]) - len(ok))
+    assert all(c["sizing_note"] for c in p["signals_blocked"])
+
+
+def test_journal_endpoint_and_data_warning(home):
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "J", 10_000, "tr", "bestpreis")
+    res = server.run_scan("J")
+    assert "data_warning" in res["info"] and "data_issues" in res["info"]
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/journal?profil=J") as r:
+            j = json.loads(r.read())
+        assert j["saved"] >= 0 and isinstance(j["rows"], list) and "overlaps" in j
+    finally:
+        httpd.shutdown()
+        conn.close()

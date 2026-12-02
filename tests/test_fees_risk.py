@@ -98,3 +98,20 @@ def test_small_account_rule_uses_start_capital(home):
     old = size_position(993, 993, entry_eur=100, stop_eur=93, risk_setting="1", cls="mittel", fm=fm)
     assert dip.position_value == pytest.approx(ref.position_value) == pytest.approx(200)
     assert old.position_value < 200          # ohne Startkapital sprang die Größe auf 100 €
+
+
+def test_half_size_not_bumped_back_to_min_position(home):
+    """Earnings/Short-Momentum halbieren die Größe. Die Kleinkonto-Regel darf das nicht wieder auf 200 € heben."""
+    fm = fees.model("tr", "bestpreis")
+    full = size_position(1000, 1000, entry_eur=100, stop_eur=93, risk_setting="1", cls="mittel", fm=fm)
+    half = size_position(1000, 1000, entry_eur=100, stop_eur=93, risk_setting="1", cls="mittel", fm=fm, risk_mult=0.5)
+    assert full.ok and full.position_value == pytest.approx(200)
+    assert not half.ok and "Mindestgröße" in half.reason
+
+
+def test_half_size_ok_when_still_above_min_position(home):
+    """Großes Konto: halbe Größe bleibt halb und über der Mindestgröße, nichts wird angehoben."""
+    fm = fees.model("tr", "bestpreis")
+    full = size_position(10_000, 10_000, entry_eur=100, stop_eur=95, risk_setting="1", cls="mittel", fm=fm)
+    half = size_position(10_000, 10_000, entry_eur=100, stop_eur=95, risk_setting="1", cls="mittel", fm=fm, risk_mult=0.5)
+    assert half.ok and half.position_value == pytest.approx(full.position_value / 2, rel=0.02)
