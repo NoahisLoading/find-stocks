@@ -283,12 +283,18 @@ def load(conn: sqlite3.Connection, markets: list[str]) -> list[dict]:
     return [dict(r) for r in conn.execute(q, markets)]
 
 
+EUR_SUFFIXES = (".DE", ".F", ".MU", ".SG", ".DU", ".HM", ".BE", ".HA", ".MI", ".PA", ".AS", ".BR", ".MC",
+                ".VI", ".LS", ".HE", ".IR")
+
+
 def ensure_security(conn: sqlite3.Connection, ticker: str) -> dict:
     """Legt eine einzelne Aktie an (für 'pruefe' mit Aktien außerhalb des Universums)."""
     row = conn.execute("SELECT * FROM securities WHERE ticker=?", (ticker,)).fetchone()
     if row:
         return dict(row)
-    market = "de" if ticker.endswith((".DE", ".F")) else "us"
+    # Euro-Börsen (Xetra, Frankfurt, Mailand, Paris, Amsterdam, ...) handeln in EUR. Vorher galt nur .DE/.F
+    # als Euro, z. B. 3GOL.MI wurde als US-Dollar geführt und Kurs, Gewinn und Kauf falsch umgerechnet.
+    market = "de" if ticker.upper().endswith(EUR_SUFFIXES) else "us"
     currency = "EUR" if market == "de" else "USD"
     conn.execute(
         "INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) VALUES (?,?,?,?,?,?,?)",
