@@ -90,6 +90,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL")] + [
     ("backtest_stats", c, "REAL") for c in ("alpha_pct", "dsr", "n_min", "pos_years", "avg_win_pct", "avg_loss_pct",
                                             "net_2x_pct", "sharpe")
+] + [
+    # Vorwärtstest der Signale: Balkendatum, Regeln wie im Backtest, Kosten, überlappende Signale
+    ("signal_journal", c, t) for c, t in (
+        ("bar_date", "TEXT"), ("k", "REAL"), ("market", "TEXT"), ("position_eur", "REAL"), ("broker", "TEXT"),
+        ("net_pct", "REAL"), ("cost_pct", "REAL"), ("exit_reason", "TEXT"), ("exit_date", "TEXT"),
+        ("days", "INTEGER"), ("overlap", "INTEGER"))
 ]
 
 

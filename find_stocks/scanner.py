@@ -68,6 +68,7 @@ class Candidate:
     entry_note: str = ""
     tech: dict = field(default_factory=dict)
     fx: float = 1.0                    # EUR je Einheit Handelswährung (Euro-Dollar vom selben Tag)
+    bar_date: str = ""                 # Datum des Kursbalkens, auf dem das Signal beruht
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
@@ -100,6 +101,28 @@ class Context:
     macro: macro.MacroState
     fundamentals: dict[str, dict]
     rate_betas: dict[str, float]
+    benches: dict[str, pd.DataFrame] = field(default_factory=dict)
+
+    def data_issue(self, market: str, df: pd.DataFrame) -> str | None:
+        """Datenprüfung gegen den Handelskalender des Index (siehe data.quality_issue)."""
+        bench = self.benches.get(market)
+        return data.quality_issue(df, bench.index if bench is not None and not bench.empty else None)
+
+
+def data_age_warning(benches: dict[str, pd.DataFrame], today: date | None = None) -> str | None:
+    """Warnung, wenn die Index-Kurse selbst alt sind (Tageslauf/Update lief nicht)."""
+    today = today or date.today()
+    old = []
+    for m, b in benches.items():
+        if b is None or b.empty:
+            old.append(f"{m.upper()}: keine Indexkurse")
+            continue
+        last = b.index[-1].date()
+        if np.busday_count(last, today) > 2:
+            old.append(f"{m.upper()}: letzter Kurs {last:%d.%m.%Y}")
+    if not old:
+        return None
+    return "Kursdaten nicht aktuell (" + ", ".join(old) + "). Erst 'find-stocks daten update' ausführen."
 
 
 def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str] | None = None) -> Context:
@@ -131,7 +154,7 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
                  if sec["market"] == m and np.isfinite(f.iloc[-1]["ma200"])]
         if len(flags) >= 20:
             st.add_breadth(sum(flags) / len(flags), min_b)
-    return Context(loaded, panel, states, mstate, funda, betas)
+    return Context(loaded, panel, states, mstate, funda, betas, benches)
 
 
 def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None = None, side: str = "beide",
@@ -153,7 +176,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                   "states": ctx.states, "macro": ctx.macro, "dropped_backtest": 0, "dropped_risk": 0,
                   "dropped_size": 0, "dropped_takeover": 0, "dropped_earnings": 0, "scanned": 0,
                   "backtest_available": bool(stats_map), "sector_table": ctx.panel.sector_table,
-                  "rate_betas": ctx.rate_betas}
+                  "rate_betas": ctx.rate_betas, "dropped_data": 0, "data_issues": {},
+                  "data_warning": data_age_warning({m: ctx.benches.get(m) for m in markets})}
 
     if tickers:
         pool = {tk: v for tk, v in ctx.loaded.items() if tk in tickers}
@@ -166,6 +190,12 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
             fx = data.fx_rate(conn, sec["currency"])
             if last["close"] < s["min_price"] or (last["turnover20"] or 0) * fx < s["min_avg_turnover_eur"]:
                 continue
+            issue = ctx.data_issue(sec["market"], df)
+            if issue:
+                info["data_issues"][tk] = issue
+                if not show_all:
+                    info["dropped_data"] += 1
+                    continue
             pool[tk] = (sec, df, f)
     info["scanned"] = len(pool)
 
@@ -213,6 +243,11 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                 cand.warnings.append(takeover)
                 cand.sizing_ok = False
                 cand.sizing_note = "Übernahme-Muster"
+            issue = info["data_issues"].get(tk) or (ctx.data_issue(sec["market"], df) if tickers else None)
+            if issue:
+                cand.warnings.append(f"Datenproblem: {issue}. Signal, Stop und Größe nicht verlässlich.")
+                cand.sizing_ok = False
+                cand.sizing_note = "Datenproblem"
             if tk in held:
                 cand.reasons.append("bereits im Depot")
             out.append(cand)
@@ -263,7 +298,7 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     if not show_all:
         info["dropped_size"] = sum(1 for c in ranked if not c.sizing_ok)
     ranked = ranked[:top]
-    journal(conn, ranked)
+    journal(conn, ranked, f"{prof['broker']}:{prof['tariff']}")
     return ranked, info
 
 
@@ -408,7 +443,7 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     return Candidate(
         ticker=sec["ticker"], name=sec.get("name") or sec["ticker"], market=sec["market"], currency=sec["currency"],
         side=sig.side, setup=sig.setup, setup_text=SETUPS[sig.setup][2], horizon=hz, instrument=instrument,
-        price=price, price_eur=price * fx, fx=fx, stop=lv.stop, tp1=lv.tp1, tp2=lv.tp2, k=k, k_samples=k_n,
+        price=price, price_eur=price * fx, fx=fx, bar_date=f.index[-1].strftime("%Y-%m-%d"), stop=lv.stop, tp1=lv.tp1, tp2=lv.tp2, k=k, k_samples=k_n,
         atr_pct=float(last["atr_pct"]), risk_class=cls, shares=sz.shares, position_eur=sz.position_value,
         risk_eur=sz.risk_eur, sizing_ok=sz.ok, sizing_note=sz.reason, costs_eur=costs["total"],
         costs_pct=costs["pct"], gross_pct=round(gross_pct, 2), net_pct=round(net_pct, 2), crv_net=round(crv, 2),
@@ -437,41 +472,158 @@ def technicals(last: pd.Series) -> dict:
     return {k: v for k, v in out.items() if v is not None}
 
 
-def journal(conn: sqlite3.Connection, cands: list[Candidate]) -> None:
+def journal(conn: sqlite3.Connection, cands: list[Candidate], broker_key: str | None = None) -> None:
+    """Speichert die gemeldeten Signale für die Live-Auswertung (Vorwärtstest).
+
+    Ein Signal, das an mehreren Tagen hintereinander erscheint, ist derselbe Trade: solange ein gleiches Signal
+    (Aktie, Seite, Setup) noch nicht ausgewertet ist, wird kein neues gespeichert. Sonst zählt ein Treffer
+    mehrfach und die Trefferquote wirkt sicherer, als sie ist (überlappende Beobachtungen).
+    """
     today = date.today().isoformat()
     for c in cands:
-        conn.execute("INSERT OR IGNORE INTO signal_journal (date, ticker, side, setup, horizon, entry, stop, tp1, score) "
-                     "VALUES (?,?,?,?,?,?,?,?,?)", (today, c.ticker, c.side, c.setup, c.horizon, c.price, c.stop, c.tp1, c.score))
+        open_same = conn.execute("SELECT 1 FROM signal_journal WHERE ticker=? AND side=? AND setup=? AND exit_reason IS NULL",
+                                 (c.ticker, c.side, c.setup)).fetchone()
+        if open_same:
+            continue
+        pos = c.position_eur if c.position_eur and c.position_eur > 0 else (
+            c.costs_eur / c.costs_pct * 100 if c.costs_pct else None)
+        conn.execute("INSERT OR IGNORE INTO signal_journal (date, ticker, side, setup, horizon, entry, stop, tp1, score, "
+                     "bar_date, k, market, position_eur, broker) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (today, c.ticker, c.side, c.setup, c.horizon, c.price, c.stop, c.tp1, c.score,
+                      c.bar_date or None, c.k, c.market, pos, broker_key))
     conn.commit()
 
 
-def evaluate_journal(conn: sqlite3.Connection) -> pd.DataFrame:
-    """Wertet gespeicherte Signale aus, deren Horizont abgelaufen ist (Live-Trefferquote)."""
-    rows = conn.execute("SELECT * FROM signal_journal WHERE resolved=0").fetchall()
+JOURNAL_FALLBACK_POSITION_EUR = 1000.0   # alte Einträge ohne gespeicherte Größe: wie der Backtest-Standard
+
+
+def _journal_market(conn: sqlite3.Connection, row) -> str:
+    if row["market"]:
+        return row["market"]
+    sec = conn.execute("SELECT market FROM securities WHERE ticker=?", (row["ticker"],)).fetchone()
+    if sec and sec["market"]:
+        return sec["market"]
+    return "de" if row["ticker"].endswith(".DE") else "us"
+
+
+def _journal_fee_model(conn: sqlite3.Connection, row, fallback: fees.FeeModel | None) -> fees.FeeModel:
+    if row["broker"]:
+        try:
+            return fees.model(*row["broker"].split(":", 1))
+        except ValueError:
+            pass
+    if fallback is not None:
+        return fallback
+    profs = portfolio.list_profiles(conn)
+    return fees.model(profs[0]["broker"], profs[0]["tariff"]) if profs else fees.model("tr", "bestpreis")
+
+
+def evaluate_one(df: pd.DataFrame, row, today: pd.Timestamp | None = None) -> dict | None:
+    """Wertet ein gespeichertes Signal mit denselben Regeln wie der Backtest aus (backtest.simulate):
+    Einstieg zur nächsten Eröffnung, nicht hinterherkaufen bei Lücke > max_gap_atr × ATR, Stop mit k je Aktie,
+    Trailing, Zeitstops. Alles wird aus der aktuellen Kursreihe neu berechnet, deshalb verfälschen spätere
+    Split- oder Dividendenbereinigungen das Ergebnis nicht.
+
+    None = noch offen (Horizont nicht abgelaufen oder Kurse fehlen).
+    """
+    if df is None or len(df) < 30:
+        return None
+    feats = features(df)
+    sig_day = pd.Timestamp(row["bar_date"] or row["date"])
+    pos = int(df.index.searchsorted(sig_day, side="right")) - 1
+    if pos < 0:
+        return None
+    # Alte Einträge ohne Balkendatum: Signal-Tag = letzter Kursbalken bis zum Scan-Datum (Näherung).
+    if pos + 1 >= len(df):
+        return None
+    hz = config.horizon(row["horizon"])
+    gap_atr = config.settings().get("entry", {}).get("max_gap_atr", 0.5)
+    a = feats[atr_col(row["horizon"])].iloc[pos]
+    if not np.isfinite(a) or a <= 0:
+        return {"status": "ungueltig", "reason": "keine ATR am Signaltag"}
+    sign = 1 if row["side"] == "long" else -1
+    if sign * (float(df["Open"].iloc[pos + 1]) - float(df["Close"].iloc[pos])) > gap_atr * a:
+        return {"status": "nicht_gefuellt", "reason": "Eröffnung zu weit weg, Limit nicht ausgeführt",
+                "exit_date": df.index[pos + 1].strftime("%Y-%m-%d")}
+    res = backtest.simulate(df, feats, pos, row["side"], row["horizon"], k=row["k"] or None, rank=None,
+                            max_gap_atr=gap_atr)
+    if res is None:
+        return None
+    days, ret, reason, partial = res
+    if reason == "Zeitstop" and pos + 1 + hz["max_days"] > len(df) - 1:
+        return None   # Horizont noch nicht vorbei: Trade läuft noch
+    exit_i = min(len(df) - 1, pos + 1 + days)
+    turnover = feats["turnover20"].iloc[pos] if "turnover20" in feats else None
+    return {"status": "fertig", "gross_pct": ret * 100, "days": days, "reason": reason, "partial": partial,
+            "exit_date": df.index[exit_i].strftime("%Y-%m-%d"),
+            "turnover": float(turnover) if turnover is not None and np.isfinite(turnover) else None}
+
+
+def evaluate_journal(conn: sqlite3.Connection, fallback_fm: fees.FeeModel | None = None) -> pd.DataFrame:
+    """Wertet gespeicherte Signale aus, deren Horizont abgelaufen ist (Live-Trefferquote nach Kosten).
+
+    Kosten wie im Backtest (Gebühren des Profils, Spread, bei Short Knock-out-Kosten) für die beim Signal
+    geplante Positionsgröße. Überlappende Signale (gleiche Aktie/Seite/Setup, solange der erste Trade noch
+    lief) werden markiert und zählen in der Statistik nicht.
+    """
+    rows = conn.execute("SELECT * FROM signal_journal WHERE net_pct IS NULL AND (exit_reason IS NULL)").fetchall()
+    cache: dict[str, pd.DataFrame] = {}
     for r in rows:
-        df = data.load_prices(conn, r["ticker"], r["date"])
-        hz = config.horizon(r["horizon"])
-        if len(df) < 2:
+        if r["ticker"] not in cache:
+            cache[r["ticker"]] = data.load_prices(conn, r["ticker"])
+        out = evaluate_one(cache[r["ticker"]], r)
+        if out is None:
             continue
-        window = df.iloc[1: hz["max_days"] + 2]
-        if len(window) < hz["max_days"] + 1 and pd.Timestamp(r["date"]) > pd.Timestamp.today() - pd.Timedelta(days=hz["max_days"] * 1.5):
+        if out["status"] != "fertig":
+            conn.execute("UPDATE signal_journal SET resolved=1, result_pct=NULL, exit_reason=?, exit_date=? WHERE id=?",
+                         (out["reason"], out.get("exit_date"), r["id"]))
             continue
-        entry = float(window["Open"].iloc[0])
-        sign = 1 if r["side"] == "long" else -1
-        result = None
-        for _, bar in window.iterrows():
-            if (sign == 1 and bar["Low"] <= r["stop"]) or (sign == -1 and bar["High"] >= r["stop"]):
-                result = sign * (r["stop"] / entry - 1) * 100
-                break
-            if r["tp1"] and ((sign == 1 and bar["High"] >= r["tp1"]) or (sign == -1 and bar["Low"] <= r["tp1"])):
-                result = sign * (r["tp1"] / entry - 1) * 100
-                break
-        if result is None:
-            result = sign * (float(window["Close"].iloc[-1]) / entry - 1) * 100
-        conn.execute("UPDATE signal_journal SET resolved=1, result_pct=? WHERE id=?", (result, r["id"]))
+        market = _journal_market(conn, r)
+        fm = _journal_fee_model(conn, r, fallback_fm)
+        pos_eur = r["position_eur"] or JOURNAL_FALLBACK_POSITION_EUR
+        rate = None
+        if r["side"] == "short":
+            try:
+                rate = macro.ref_rate_pa(conn, "USD" if market == "us" else "EUR")
+            except Exception:  # noqa: BLE001
+                rate = None
+        cost = backtest.cost_pct(fm, pos_eur, out["turnover"], market, r["side"], out["days"], out["partial"], rate)
+        conn.execute("UPDATE signal_journal SET resolved=1, result_pct=?, net_pct=?, cost_pct=?, exit_reason=?, "
+                     "exit_date=?, days=?, market=?, position_eur=COALESCE(position_eur, ?) WHERE id=?",
+                     (out["gross_pct"], out["gross_pct"] - cost, cost, out["reason"], out["exit_date"], out["days"],
+                      market, None if r["position_eur"] else pos_eur, r["id"]))
+    _mark_overlaps(conn)
     conn.commit()
-    df = pd.read_sql_query("SELECT * FROM signal_journal", conn)
-    return df
+    return pd.read_sql_query("SELECT * FROM signal_journal", conn)
+
+
+def _mark_overlaps(conn: sqlite3.Connection) -> None:
+    """Ein Signal zählt nur, wenn der vorige gezählte Trade derselben Aktie/Seite/Setup schon beendet war."""
+    rows = conn.execute("SELECT id, ticker, side, setup, COALESCE(bar_date, date) AS d, exit_date FROM signal_journal "
+                        "WHERE exit_date IS NOT NULL ORDER BY ticker, side, setup, d, id").fetchall()
+    last_exit: dict[tuple, str] = {}
+    for r in rows:
+        key = (r["ticker"], r["side"], r["setup"])
+        overlap = key in last_exit and r["d"] < last_exit[key]
+        conn.execute("UPDATE signal_journal SET overlap=? WHERE id=?", (1 if overlap else 0, r["id"]))
+        if not overlap:
+            last_exit[key] = r["exit_date"]
+
+
+def journal_summary(df: pd.DataFrame, stats_map: dict | None = None) -> pd.DataFrame:
+    """Live-Ergebnis je Setup/Seite/Horizont, nur unabhängige, ausgeführte Signale, neben dem Backtest."""
+    cols = ["setup", "side", "horizon", "n", "win_rate", "avg_net_pct", "avg_gross_pct", "bt_avg_net_pct", "bt_trades"]
+    if df.empty or "net_pct" not in df:
+        return pd.DataFrame(columns=cols)
+    done = df[df["net_pct"].notna() & (df["overlap"].fillna(0) == 0)]
+    out = []
+    for (setup, side, hz), g in done.groupby(["setup", "side", "horizon"]):
+        bt = (stats_map or {}).get((setup, hz)) or {}
+        out.append({"setup": setup, "side": side, "horizon": hz, "n": len(g),
+                    "win_rate": float((g["net_pct"] > 0).mean() * 100), "avg_net_pct": float(g["net_pct"].mean()),
+                    "avg_gross_pct": float(g["result_pct"].mean()),
+                    "bt_avg_net_pct": bt.get("avg_net_pct"), "bt_trades": bt.get("trades")})
+    return pd.DataFrame(out, columns=cols)
 
 
 @dataclass
@@ -503,9 +655,12 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         price = float(df["Close"].iloc[-1])
         fx = data.fx_rate(conn, sec["currency"])
         sign = 1 if pos["side"] == "long" else -1
+        issue = ctx.data_issue(sec["market"], df)
         pnl_pct = sign * (price * fx / (pos["entry_price"] * pos["fx_entry"]) - 1) * 100
         actions = check_position(pos, df, f)
         warnings: list[str] = []
+        if issue:
+            warnings.append(f"Datenproblem: {issue}. Stop-Prüfung beruht auf alten Kursen, Kurs beim Broker prüfen.")
         ranks = ctx.panel.last(pos["ticker"])
         hz_band = config.horizon(pos["horizon"]).get("rank_exit")
         rk = ranks["comp"] if hz_band else ranks["mom"]

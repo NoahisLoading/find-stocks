@@ -261,6 +261,8 @@ def cmd_scan(args, conn) -> None:
                                check_insider=args.insider, allow_short_in_bull=args.short_im_bullenmarkt,
                                show_all=args.alle, log=console.print)
     _market_header(info)
+    if info.get("data_warning"):
+        console.print(f"[yellow]{info['data_warning']}[/yellow]")
     if not info["scanned"]:
         console.print("[yellow]Keine Kursdaten. Zuerst: find-stocks daten update[/yellow]")
         return
@@ -279,7 +281,8 @@ def cmd_scan(args, conn) -> None:
         _cand_details(c)
     dropped = []
     for key, text in (("dropped_backtest", "wegen negativem Backtest"), ("dropped_risk", "über der Risikoklasse"),
-                      ("dropped_takeover", "mit Übernahme-Muster"), ("dropped_earnings", "Kurz-Trade vor Quartalszahlen")):
+                      ("dropped_takeover", "mit Übernahme-Muster"), ("dropped_earnings", "Kurz-Trade vor Quartalszahlen"),
+                      ("dropped_data", "wegen Datenproblem (veraltet, Lücken, eingefroren)")):
         if info.get(key):
             dropped.append(f"{info[key]} {text}")
     if dropped:
@@ -511,17 +514,34 @@ def cmd_backtest(args, conn) -> None:
 
 
 def cmd_journal(args, conn) -> None:
-    df = scanner.evaluate_journal(conn)
-    done = df[df["resolved"] == 1]
-    console.print(f"{len(df)} Signale gespeichert, {len(done)} ausgewertet.")
+    prof = portfolio.get_profile(conn, args.profil) if args.profil else None
+    fm = fees.model(prof["broker"], prof["tariff"]) if prof else None
+    df = scanner.evaluate_journal(conn, fm)
+    done = df[df["net_pct"].notna()] if "net_pct" in df else df.iloc[0:0]
+    unfilled = int((df["exit_reason"] == "Eröffnung zu weit weg, Limit nicht ausgeführt").sum()) if "exit_reason" in df else 0
+    overlaps = int((done["overlap"].fillna(0) == 1).sum()) if len(done) else 0
+    console.print(f"{len(df)} Signale gespeichert, {len(done)} ausgewertet, {unfilled} nicht ausgeführt "
+                  f"(Kurslücke), {overlaps} überlappend (zählen nicht).")
     if done.empty:
         return
-    t = Table(title="Live-Trefferquote der Signale (ohne Gebühren)")
-    for col in ("Setup", "Seite", "Horizont", "Signale", "Treffer", "Ø Ergebnis"):
+    key = f"{prof['broker']}:{prof['tariff']}" if prof else None
+    if key is None:
+        profs = portfolio.list_profiles(conn)
+        key = f"{profs[0]['broker']}:{profs[0]['tariff']}" if profs else None
+    stats_map = backtest.load_stats(conn, key) if key else {}
+    summ = scanner.journal_summary(df, stats_map)
+    t = Table(title="Live-Ergebnis der Signale nach Kosten (gleiche Regeln wie der Backtest)")
+    for col in ("Setup", "Seite", "Horizont", "Signale", "Treffer", "Ø netto", "Ø brutto", "Backtest Ø netto"):
         t.add_column(col)
-    for (setup, side, hz), g in done.groupby(["setup", "side", "horizon"]):
-        t.add_row(setup, side, hz, str(len(g)), f"{(g['result_pct'] > 0).mean() * 100:.0f} %", _pct(g["result_pct"].mean()))
+    for _, r in summ.iterrows():
+        bt = _pct(r["bt_avg_net_pct"])
+        t.add_row(r["setup"], r["side"], r["horizon"], str(int(r["n"])), f"{r['win_rate']:.0f} %",
+                  _pct(r["avg_net_pct"]), _pct(r["avg_gross_pct"]), bt)
     console.print(t)
+    console.print("[dim]Kosten: Gebühren des Profils, Spread und bei Short Knock-out-Kosten für die beim Signal geplante "
+                  f"Größe (alte Einträge ohne Größe: {scanner.JOURNAL_FALLBACK_POSITION_EUR:.0f} €). Im Mittel-Horizont "
+                  "fehlt im Vorwärtstest der Halteband-Ausstieg (Rang-Historie wird nicht gespeichert). Unter etwa 30 "
+                  "Signalen je Zeile ist das Ergebnis vor allem Zufall.[/dim]")
 
 
 # ---------------- Web-App ----------------
@@ -664,7 +684,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="A/B-Test der Exits im Mittel-Horizont (chandelier wird nicht gespeichert)")
     bt.add_argument("--nicht-speichern", action="store_true", help="Ergebnis nicht als Scan-Grundlage speichern")
 
-    sub.add_parser("journal", help="Live-Trefferquote gespeicherter Signale")
+    jr = sub.add_parser("journal", help="Live-Ergebnis gespeicherter Signale nach Kosten, neben dem Backtest")
+    jr.add_argument("--profil", help="Gebühren und Backtest dieses Profils (sonst wie beim Signal gespeichert)")
 
     w = sub.add_parser("web", help="App im Browser starten (mit täglichem Automatiklauf)")
     w.add_argument("--port", type=int)

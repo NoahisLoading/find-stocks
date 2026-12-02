@@ -62,6 +62,37 @@ def clean_prices(df: pd.DataFrame, spike: float = 0.35) -> pd.DataFrame:
     return df
 
 
+def quality_issue(df: pd.DataFrame, bench_index: pd.Index | None, max_lag: int = 2, window: int = 60,
+                  max_missing: int = 3, frozen_days: int = 5) -> str | None:
+    """Prüft eine Kursreihe gegen den Handelskalender ihres Index. None = in Ordnung, sonst der Grund.
+
+    Fail closed: Signale, Stops und Positionsgrößen aus veralteten oder lückenhaften Kursen wären falsch,
+    deshalb meldet der Scan solche Werte nicht als Kandidat.
+    - veraltet: der Index hat mehr als `max_lag` Handelstage nach dem letzten Kurs der Aktie
+      (Download hängt, Aktie ausgesetzt oder delistet)
+    - Lücken: in den letzten `window` Index-Handelstagen fehlen mehr als `max_missing` Tage
+      (ATR, Hochs/Tiefs und Gleitende Durchschnitte wären verzerrt)
+    - eingefroren: `frozen_days` Tage gleicher Schlusskurs ohne Umsatz (Handel ausgesetzt)
+    """
+    if df is None or df.empty:
+        return "keine Kurse"
+    last = df.index[-1]
+    if bench_index is not None and len(bench_index):
+        bench_index = pd.DatetimeIndex(bench_index).sort_values()
+        lag = int((bench_index > last).sum())
+        if lag > max_lag:
+            return f"Kurse veraltet: letzter Kurs {last:%d.%m.%Y}, Index {lag} Handelstage weiter"
+        recent = bench_index[bench_index <= last][-window:]
+        recent = recent[recent >= df.index[0]]
+        missing = int((~recent.isin(df.index)).sum())
+        if missing > max_missing:
+            return f"Kurslücken: {missing} von {len(recent)} Handelstagen fehlen"
+    tail = df.iloc[-frozen_days:]
+    if len(tail) == frozen_days and tail["Close"].nunique() == 1 and float(tail["Volume"].sum()) == 0:
+        return f"Kurs seit {tail.index[0]:%d.%m.%Y} eingefroren, kein Umsatz (Handel ausgesetzt?)"
+    return None
+
+
 def store_prices(conn: sqlite3.Connection, ticker: str, df: pd.DataFrame) -> int:
     df = df.dropna(subset=["Close"])
     rows = [

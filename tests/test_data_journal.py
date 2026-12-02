@@ -1,0 +1,165 @@
+"""Datenprüfung (veraltet, Lücken, eingefroren) und Vorwärtstest der Signale nach Kosten."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from find_stocks import data, portfolio, scanner
+from tests.conftest import make_prices
+from tests.test_integration import seed_universe
+
+
+# ---------------- Datenprüfung ----------------
+
+def test_quality_ok():
+    df = make_prices(300, seed=1)
+    assert data.quality_issue(df, df.index) is None
+
+
+def test_quality_stale():
+    bench = make_prices(300, seed=1)
+    df = bench.iloc[:-5]
+    assert "veraltet" in data.quality_issue(df, bench.index)
+    # 2 Tage Rückstand (US-Kurs am Abend noch nicht da) sind erlaubt
+    assert data.quality_issue(bench.iloc[:-2], bench.index) is None
+
+
+def test_quality_gaps():
+    bench = make_prices(300, seed=1)
+    df = bench.drop(bench.index[-30:-24])   # 6 fehlende Tage in den letzten 60
+    assert "Kurslücken" in data.quality_issue(df, bench.index)
+    df3 = bench.drop(bench.index[-30:-27])  # 3 fehlende Tage sind noch ok
+    assert data.quality_issue(df3, bench.index) is None
+
+
+def test_quality_frozen():
+    df = make_prices(300, seed=1)
+    df.iloc[-5:, df.columns.get_loc("Close")] = 50.0
+    df.iloc[-5:, df.columns.get_loc("Volume")] = 0.0
+    assert "eingefroren" in data.quality_issue(df, df.index)
+
+
+def test_scan_drops_stale_stock(conn):
+    seed_universe(conn)
+    # Eine Aktie hat seit 10 Handelstagen keine neuen Kurse
+    last = conn.execute("SELECT date FROM prices WHERE ticker='T29.DE' ORDER BY date DESC LIMIT 10").fetchall()
+    conn.executemany("DELETE FROM prices WHERE ticker='T29.DE' AND date=?", [(r["date"],) for r in last])
+    conn.commit()
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    cands, info = scanner.scan(conn, "P", markets=["de"])
+    assert "T29.DE" in info["data_issues"]
+    assert info["dropped_data"] >= 1
+    assert all(c.ticker != "T29.DE" for c in cands)
+    # Mit --alle sichtbar, aber ohne Größe und mit Warnung
+    cands, _ = scanner.scan(conn, "P", markets=["de"], show_all=True, tickers=["T29.DE"])
+    for c in cands:
+        assert not c.sizing_ok and any("Datenproblem" in w for w in c.warnings)
+
+
+def test_data_age_warning():
+    old = make_prices(100, end=pd.Timestamp("2026-11-02"))
+    assert "nicht aktuell" in scanner.data_age_warning({"de": old}, today=pd.Timestamp("2026-11-20").date())
+    assert scanner.data_age_warning({"de": old}, today=pd.Timestamp("2026-11-03").date()) is None
+
+
+# ---------------- Vorwärtstest ----------------
+
+def _row(**kw):
+    base = {"bar_date": None, "date": None, "side": "long", "horizon": "kurz", "k": 2.0}
+    base.update(kw)
+    return base
+
+
+def _trend(n=400, seed=3, drift=0.0):
+    return make_prices(n, drift=drift, vol=0.01, seed=seed, end=pd.Timestamp("2026-06-30"))
+
+
+def test_evaluate_one_open_until_horizon_over():
+    df = _trend()
+    sig = df.index[-5].strftime("%Y-%m-%d")
+    # Kurz-Horizont max. 15 Tage: nach 4 Tagen noch offen, wenn kein Stop/Zeitstop gegriffen hat
+    out = scanner.evaluate_one(df, _row(bar_date=sig))
+    assert out is None or out["status"] == "fertig" and out["reason"] != "Zeitstop"
+
+
+def test_evaluate_one_stop_and_split_safe():
+    df = _trend()
+    i = 300
+    df = df.copy()
+    # Nach dem Signal fällt die Aktie 20 % -> Stop
+    df.iloc[i + 3:, :4] = df.iloc[i + 3:, :4] * 0.8
+    df.iloc[i + 1, df.columns.get_loc("Open")] = df["Close"].iloc[i]   # keine Eröffnungslücke
+    row = _row(bar_date=df.index[i].strftime("%Y-%m-%d"))
+    out = scanner.evaluate_one(df, row)
+    assert out["status"] == "fertig" and out["reason"] == "Stop" and out["gross_pct"] < 0
+    # Spätere 2:1-Split-Bereinigung der ganzen Reihe ändert das Ergebnis nicht
+    split = df.copy()
+    split.iloc[:, :4] = split.iloc[:, :4] / 2
+    out2 = scanner.evaluate_one(split, row)
+    assert out2["gross_pct"] == pytest.approx(out["gross_pct"])
+
+
+def test_evaluate_one_gap_not_filled():
+    df = _trend().copy()
+    i = 300
+    df.iloc[i + 1, df.columns.get_loc("Open")] = df["Close"].iloc[i] * 1.10   # +10 % Eröffnung
+    out = scanner.evaluate_one(df, _row(bar_date=df.index[i].strftime("%Y-%m-%d")))
+    assert out["status"] == "nicht_gefuellt"
+
+
+def _insert(conn, ticker, bar_date, **kw):
+    vals = {"date": bar_date, "ticker": ticker, "side": "long", "setup": "breakout", "horizon": "kurz",
+            "entry": 1.0, "stop": 0.9, "tp1": None, "score": 50, "bar_date": bar_date, "k": 2.0, "market": "de",
+            "position_eur": 200.0, "broker": "tr:bestpreis"}
+    vals.update(kw)
+    cols = ",".join(vals)
+    conn.execute(f"INSERT INTO signal_journal ({cols}) VALUES ({','.join('?' * len(vals))})", list(vals.values()))
+
+
+def test_evaluate_journal_costs_and_overlap(conn):
+    df = make_prices(400, vol=0.01, seed=5, end=pd.Timestamp("2026-06-30"))
+    data.store_prices(conn, "X.DE", df)
+    d1, d2, d3 = (df.index[j].strftime("%Y-%m-%d") for j in (300, 302, 360))
+    _insert(conn, "X.DE", d1)
+    _insert(conn, "X.DE", d2)   # zwei Tage später, erster Trade läuft noch -> überlappend
+    _insert(conn, "X.DE", d3)
+    conn.commit()
+    res = scanner.evaluate_journal(conn).sort_values("bar_date")
+    done = res[res["net_pct"].notna()]
+    assert len(done) >= 2
+    # 200 € bei TR: 2 € Gebühren = 1 % plus Spread
+    assert (done["cost_pct"] > 1.0).all()
+    assert np.allclose(done["net_pct"], done["result_pct"] - done["cost_pct"])
+    first, second = res.iloc[0], res.iloc[1]
+    assert first["exit_date"] > d2 and first["overlap"] == 0
+    assert second["overlap"] == 1          # lief noch während des ersten Trades -> zählt nicht
+    assert res.iloc[2]["overlap"] == 0
+    summ = scanner.journal_summary(res)
+    assert summ["n"].sum() == int((done["overlap"] == 0).sum())
+
+
+def test_journal_skips_repeated_signal(conn):
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    cands, _ = scanner.scan(conn, "P", markets=["de"], show_all=True)
+    n = conn.execute("SELECT COUNT(*) FROM signal_journal").fetchone()[0]
+    assert n == len(cands)
+    # Gleiches Signal am nächsten Tag: kein zweiter Eintrag, solange der erste nicht ausgewertet ist
+    conn.execute("UPDATE signal_journal SET date='2000-01-01'")
+    scanner.journal(conn, cands, "tr:bestpreis")
+    assert conn.execute("SELECT COUNT(*) FROM signal_journal").fetchone()[0] == n
+    row = conn.execute("SELECT bar_date, broker, position_eur FROM signal_journal LIMIT 1").fetchone()
+    if row:
+        assert row["bar_date"] and row["broker"] == "tr:bestpreis" and row["position_eur"] > 0
+
+
+def test_cli_journal(home, capsys):
+    from find_stocks import cli, db
+    c = db.connect()
+    df = make_prices(400, vol=0.01, seed=5, end=pd.Timestamp("2026-06-30"))
+    data.store_prices(c, "X.DE", df)
+    _insert(c, "X.DE", df.index[300].strftime("%Y-%m-%d"))
+    c.commit()
+    c.close()
+    cli.main(["journal"])
+    out = capsys.readouterr().out
+    assert "1 ausgewertet" in out and "Zufall" in out
