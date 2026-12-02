@@ -147,9 +147,30 @@ def test_journal_skips_repeated_signal(conn):
     conn.execute("UPDATE signal_journal SET date='2000-01-01'")
     scanner.journal(conn, cands, "tr:bestpreis")
     assert conn.execute("SELECT COUNT(*) FROM signal_journal").fetchone()[0] == n
-    row = conn.execute("SELECT bar_date, broker, position_eur FROM signal_journal LIMIT 1").fetchone()
+    row = conn.execute("SELECT bar_date, broker FROM signal_journal LIMIT 1").fetchone()
     if row:
-        assert row["bar_date"] and row["broker"] == "tr:bestpreis" and row["position_eur"] > 0
+        assert row["bar_date"] and row["broker"] == "tr:bestpreis"
+    # Größe nur für kaufbare Signale speichern. Gesperrte/Mini-Positionen (z. B. 4 €) liefen sonst mit
+    # 50–90 % Gebührenkosten in den Vorwärtstest ein.
+    for c in cands:
+        r = conn.execute("SELECT position_eur FROM signal_journal WHERE ticker=? AND side=? AND setup=?",
+                         (c.ticker, c.side, c.setup)).fetchone()
+        if c.sizing_ok:
+            assert r["position_eur"] == pytest.approx(c.position_eur)
+        else:
+            assert r["position_eur"] is None
+
+
+def test_journal_ignores_mini_position_size(conn):
+    from dataclasses import replace
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    cands, _ = scanner.scan(conn, "P", markets=["de"], show_all=True)
+    assert cands
+    conn.execute("DELETE FROM signal_journal")
+    mini = replace(cands[0], sizing_ok=False, position_eur=4.4, sizing_note="Position 4 € < 200 €")
+    scanner.journal(conn, [mini], "tr:bestpreis")
+    assert conn.execute("SELECT position_eur FROM signal_journal").fetchone()["position_eur"] is None
 
 
 def test_cli_journal(home, capsys):

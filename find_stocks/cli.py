@@ -329,6 +329,19 @@ def cmd_kauf(args, conn) -> None:
     if args.stop:
         stop = args.stop
     fx = data.fx_rate(conn, sec["currency"])
+    from .web import extras   # gleiche Limit-Prüfung wie in der App
+    try:
+        chk = extras.buy_check(conn, args.profil, t, side, args.stueck, args.preis, stop, fx)
+    except Exception as exc:  # noqa: BLE001
+        chk = {"block": [], "warn": [f"Limits konnten nicht geprüft werden ({exc})."]}
+    for w in chk["warn"]:
+        console.print(f"[yellow]Hinweis: {w}[/yellow]")
+    if chk["block"]:
+        for w in chk["block"]:
+            console.print(f"[red]Limit: {w}[/red]")
+        if not args.trotzdem:
+            console.print("[red]Nicht eingetragen.[/red] Ist der Kauf beim Broker schon ausgeführt, mit --trotzdem eintragen.")
+            raise SystemExit(1)
     pos = portfolio.buy(conn, args.profil, t, args.stueck, args.preis, side=side,
                         instrument="knockout" if args.short else "aktie", horizon=args.horizont,
                         setup=args.setup or "manuell", stop=stop, tp1=tp1, tp2=tp2, k=k,
@@ -644,6 +657,8 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--short", action="store_true", help="Short über Knock-out (Kurs/Stück bezogen auf die Aktie)")
     k.add_argument("--setup")
     k.add_argument("--datum")
+    k.add_argument("--trotzdem", action="store_true",
+                   help="auch eintragen, wenn der Kauf eigene Limits reißt (nur für Käufe, die beim Broker schon ausgeführt sind)")
 
     v = sub.add_parser("verkauf", help="Verkauf eintragen")
     v.add_argument("ticker")

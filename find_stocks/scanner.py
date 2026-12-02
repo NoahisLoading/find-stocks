@@ -485,8 +485,9 @@ def journal(conn: sqlite3.Connection, cands: list[Candidate], broker_key: str | 
                                  (c.ticker, c.side, c.setup)).fetchone()
         if open_same:
             continue
-        pos = c.position_eur if c.position_eur and c.position_eur > 0 else (
-            c.costs_eur / c.costs_pct * 100 if c.costs_pct else None)
+        # Nur kaufbare Signale haben eine echte Größe. Bei gesperrten/Mini-Positionen (z. B. 4 €) würden die
+        # Gebühren sonst 50–90 % "Kosten" ergeben: dann wie der Backtest mit Standardgröße rechnen (None).
+        pos = c.position_eur if c.sizing_ok and c.position_eur and c.position_eur > 0 else None
         conn.execute("INSERT OR IGNORE INTO signal_journal (date, ticker, side, setup, horizon, entry, stop, tp1, score, "
                      "bar_date, k, market, position_eur, broker) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (today, c.ticker, c.side, c.setup, c.horizon, c.price, c.stop, c.tp1, c.score,

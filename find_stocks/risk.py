@@ -99,7 +99,14 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
             bumped = math.ceil(bumped)
         bumped_value = bumped * entry_eur
         bumped_risk = bumped * per_share_risk
-        max_risk_eur = capital * s.get("max_risk_pct_small_account", 3.0) / 100
+        # Abschläge (halbe Größe bei Earnings, Short-Momentum, Vol-Spike …) gelten auch für die Kleinkonto-Grenze.
+        # Sonst hebt die Mindestgröße eine halbierte Position wieder auf volle 200 € und der Abschlag verpufft.
+        mult = min(1.0, max(0.0, risk_mult))
+        max_risk_eur = capital * s.get("max_risk_pct_small_account", 3.0) / 100 * mult
+        if mult < 1.0 and min_pos > value / mult + 1e-6:
+            return Sizing(False, shares, round(value, 2), round(shares * per_share_risk, 2), risk_pct,
+                          f"verkleinerte Größe ({mult:g}×) {value:.0f} € liegt unter der Mindestgröße {min_pos:.0f} €: "
+                          "aussetzen statt auf volle Größe anheben")
         if bumped_value <= max_value + 1e-6 and bumped_risk <= max_risk_eur:
             return Sizing(True, round(bumped, 3), round(bumped_value, 2), round(bumped_risk, 2),
                           round(bumped_risk / capital * 100, 2),

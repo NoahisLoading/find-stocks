@@ -16,7 +16,7 @@ from .. import config, portfolio  # noqa: F401
 CAND_KEYS = ("ticker", "name", "market", "currency", "side", "setup_text", "horizon_label", "instrument", "price",
              "price_eur", "stop", "tp1", "entry_limit", "entry_max", "entry_note", "shares", "position_eur", "risk_eur",
              "costs_eur", "net_pct", "crv_net", "score", "reasons", "risk_class", "sector", "country", "warnings",
-             "robust", "news", "news_veto", "earnings", "expected_note", "fx")
+             "robust", "news", "news_veto", "earnings", "expected_note", "fx", "sizing_ok", "sizing_note")
 STAT_KEYS = ("trades", "win_rate", "avg_net_pct", "pos_years", "oos_avg_net_pct", "first_date", "avg_win_pct", "avg_loss_pct")
 SCR_KEYS = ("ticker", "name", "market", "currency", "sector", "industry", "country", "indices", "price", "price_eur",
             "cap_eur", "near_high", "trailing_pe", "forward_pe", "revenue_growth", "earnings_growth", "profit_margin",
@@ -76,7 +76,9 @@ def build(conn: sqlite3.Connection, profile: str, scan: dict | None) -> dict:
 
     o = server.overview(conn, profile)
     cands = []
-    for c in (scan or {}).get("cands", [])[:25]:
+    # Nur kaufbare Signale exportieren. Gesperrte (Limit, schon im Depot) und Mini-Positionen unter der
+    # Mindestgröße fehlten früher die Markierung und sahen in der Chat-Ansicht wie Kaufsignale aus.
+    for c in [c for c in (scan or {}).get("cands", []) if c.get("sizing_ok")][:25]:
         x = _pick(c, CAND_KEYS)
         x["stats"] = _pick(c.get("stats") or {}, STAT_KEYS)
         cands.append(x)
@@ -113,6 +115,9 @@ def build(conn: sqlite3.Connection, profile: str, scan: dict | None) -> dict:
                                             "markets", "rates", "dividends_year")}
         | {"macro_text": (o.get("macro") or {}).get("text"), "alerts": (o.get("alerts") or [])[:12]},
         "signals": cands,
+        "signals_blocked": [{"ticker": c.get("ticker"), "name": c.get("name"), "side": c.get("side"),
+                             "sizing_note": c.get("sizing_note")}
+                            for c in (scan or {}).get("cands", []) if not c.get("sizing_ok")][:25],
         "positions": positions,
         "watchlist": watch,
         "calendar": extras.calendar_payload(conn, profile, scan)[:30],
