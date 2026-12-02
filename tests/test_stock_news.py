@@ -194,3 +194,21 @@ def test_search_payload(home):
     r = next(x for x in d["rows"] if x["ticker"] == "UPP")
     assert abs(r["r1d"] - 10) < 1e-9 and r["signal"] == "long" and r["turnover_eur"] > 0
     assert d["etfs"] and all("ticker" in e and "r1d" in e for e in d["etfs"])
+
+
+def test_screener_risk_class(home):
+    from find_stocks import sectors
+    from find_stocks.web import market
+    from tests.conftest import make_prices
+    conn = server._conn()
+    sectors.ensure_table(conn)
+    data.store_prices(conn, data.FX_TICKER, make_prices(300, vol=0.0, start=1.1))
+    for tk, vol in (("CALM", 0.004), ("WILD", 0.06)):
+        conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices) VALUES (?,?,'de','EUR','Technologie','dax')", (tk, tk))
+        data.store_prices(conn, tk, make_prices(300, vol=vol, seed=3, volume=5e6))
+    market._CACHE["key"] = market._RCACHE["key"] = None
+    rows = {r["ticker"]: r for r in market.screener_payload(conn, None, None)["rows"]}
+    assert rows["CALM"]["risk"] == "niedrig" and rows["CALM"]["risk_idx"] == 0
+    assert rows["WILD"]["risk"] == "sehr hoch" and rows["WILD"]["atr_pct"] > 5
+    s = {r["ticker"]: r for r in market.search_payload(conn, None, None)["rows"]}
+    assert s["WILD"]["risk"] == "sehr hoch"

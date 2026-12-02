@@ -465,3 +465,9 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .sfilter svg { width: 22px; height: 22px; }
 @media (max-width: 460px) { .sbar { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 74px); } .sfield, .sfilter { height: 50px; } .sfilter { width: 50px; } }
 @media (max-width: 380px) { .tab { width: 42px; } .tab.active { width: 50px; } .tabbar { gap: 1px; padding: 5px; } }
+.s-risk { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 6px; padding: 0 16px; }
+.s-risk::-webkit-scrollbar { display: none; }
+.s-risk .fchip { flex: none; }
+.rk { font-size: 12.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.rk0 { color: var(--green); background: var(--green-bg); } .rk1 { color: var(--text-2); background: var(--glass-2); }
+.rk2 { color: var(--orange); background: var(--orange-bg); } .rk3 { color: var(--red); background: var(--red-bg); }
