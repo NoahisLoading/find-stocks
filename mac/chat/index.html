@@ -138,10 +138,14 @@ async function boot() {
   sel.hidden = names.length < 2;
   sel.onchange = () => { prof = sel.value; save(); render(); };
   $("#stamp").textContent = "Stand " + dt(D.generated) + (D.example ? " · BEISPIELDATEN" : "");
+  if (D.public) {
+    $$('#nav a[data-v="watchlist"], #nav a[data-v="depot"]').forEach((a) => a.remove());
+    document.querySelector("footer").innerHTML = "Signale nach dem letzten Tageslauf, ohne persönliches Depot. Stückzahl und Einsatz rechnest du mit deinem eigenen Konto.<br>Keine Anlage- oder Steuerberatung. Vergangene Ergebnisse sind keine Garantie.";
+  }
   render();
 }
 const VIEWS = ["start", "signale", "screener", "watchlist", "depot", "news", "heatmap", "markt"];
-const view = () => { const h = location.hash.slice(1); return VIEWS.includes(h) ? h : "start"; };
+const view = () => { const h = location.hash.slice(1); return VIEWS.includes(h) && !(D?.public && (h === "depot" || h === "watchlist")) ? h : "start"; };
 function render() {
   P = D.profiles[prof]; if (!P) return;
   const v = view();
@@ -156,7 +160,15 @@ addEventListener("hashchange", () => { if (D) { closeSheet(); render(); scrollTo
 function start() {
   const o = P.overview || {}, p = o.profile || {}, t = o.tax || {}, mk = o.markets || {}, rt = o.rates || {};
   const rr = (l, eu, us) => `<tr><td>${l}</td><td>${ok(eu) ? num(eu) + " %" : "–"}</td><td>${ok(us) ? num(us) + " %" : "–"}</td></tr>`;
-  $("#view").innerHTML = `
+  const pub = !!P.public;
+  $("#view").innerHTML = pub ? `
+    <h2>find-stocks Signale</h2><p class="sub">Aktien-Signale aus einem Faktor-Scan über S&amp;P 500, Nasdaq 100 und DAX-Indizes. Nur zum Ansehen.</p>
+    <section class="card"><h3>So liest du das</h3><ul class="reasons">
+      <li><b>Signale</b>: heutige Kandidaten mit Einstiegslimit, Stop und Backtest nach Kosten.</li>
+      <li><b>Mittel</b> (2–12 Monate) ist der einzige Horizont, der im Backtest robust positiv war.</li>
+      <li>Positionsgröße selbst rechnen: höchstens ~1 % deines Kontos bis zum Stop riskieren.</li></ul></section>
+    <section class="card"><h3>Marktlage</h3><div class="rows">${["us", "de"].filter((m) => mk[m]).map((m) => `<div class="row"><span class="k">${m === "us" ? "USA" : "Deutschland"}</span><span class="v" style="white-space:normal;max-width:70%">${esc(mk[m].text)}</span></div>`).join("")}</div>
+      ${o.macro_text ? `<p class="note">${esc(o.macro_text)}</p>` : ""}</section>` : `
     <h2>Start</h2><p class="sub">Profil ${esc(p.name)} · ${esc(o.tariff || "")}</p>
     <section class="card"><div class="big">${eur(o.equity)}</div>
       <div class="sub" style="margin:2px 0 10px">Depotwert · <span class="${cls(o.pnl_pct)}">${pct(o.pnl_pct)}</span> seit Start mit ${eur(p.capital)}</div>
@@ -185,10 +197,20 @@ let sigF = "alle";
 function signale() {
   const all = P.signals || [];
   const s = sigF === "alle" ? all : all.filter((c) => c.side === sigF);
-  $("#view").innerHTML = `<h2>Signale</h2><p class="sub">${all.length} Kandidaten aus dem Scan vom ${dt(P.scan_time)}. Preise in Euro wie beim Broker. Tippen öffnet den Steckbrief.</p>
+  $("#view").innerHTML = `<h2>Signale</h2><p class="sub">${all.length} ${P.public ? "Signale" : "kaufbare Signale"} aus dem Scan vom ${dt(P.scan_time)}. Preise in Euro wie beim Broker. Tippen öffnet den Steckbrief.</p>
     <div class="chips">${[["alle", "Alle"], ["long", "Long"], ["short", "Short"]].map(([k, l]) => `<button class="chip ${k === sigF ? "on" : ""}" data-sf="${k}">${l}</button>`).join("")}</div>` +
-    (s.length ? s.map(sigCard).join("") : `<div class="card empty">Keine Signale für diesen Filter.</div>`);
+    (s.length ? s.map(sigCard).join("") : `<div class="card empty">Heute kein ${P.public ? "" : "kaufbares "}Signal${sigF === "alle" ? "" : " für diesen Filter"}.</div>`) +
+    blockedList();
   $$("[data-sf]").forEach((b) => b.onclick = () => { sigF = b.dataset.sf; render(); });
+}
+// Gesperrte Signale (Limit, schon im Depot, unter Mindestgröße): nur mit Grund zeigen, nie als Kaufsignal.
+function blockedList() {
+  const b = (P.signals_blocked || []).filter((c) => sigF === "alle" || c.side === sigF);
+  if (!b.length) return "";
+  return `<h3 style="margin:22px 0 6px">Gesperrt (${b.length})</h3><p class="sub">Signal da, aber nicht kaufen: reißt ein Limit oder ist zu klein.</p>
+    <div class="card">${b.map((c) => `<div style="display:flex;gap:10px;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)">
+      <span><b>${esc(c.ticker)}</b> <span class="muted" style="font-size:12px">${esc(c.name || "")}</span></span>
+      <span class="muted" style="font-size:13px;text-align:right">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div>`;
 }
 function rrOf(c) {
   const t = c.tp1 ?? c.tp2, e = c.entry_limit ?? c.price, st = c.stats || {};
@@ -208,12 +230,13 @@ function sigCard(c) {
       <div class="kv"><div class="k">Kurs</div><div class="v">${eur(c.price_eur)}${usd ? ` <span class="muted">(${px(c.price, c.currency)})</span>` : ""}</div></div>
       <div class="kv"><div class="k">Kauflimit</div><div class="v">${ok(c.entry_limit) ? inEur(c.entry_limit) : "–"}</div></div>
       <div class="kv"><div class="k">Stop</div><div class="v">${inEur(c.stop)}</div></div>
-      <div class="kv"><div class="k">Ziel</div><div class="v">${ok(c.tp1 ?? c.tp2) ? inEur(c.tp1 ?? c.tp2) : "Trailing-Stop"}</div></div>
+      <div class="kv"><div class="k">Ziel</div><div class="v">${ok(c.tp1 ?? c.tp2) ? inEur(c.tp1 ?? c.tp2) : (c.horizon === "mittel" || /Mittel/.test(c.horizon_label || "") ? "Halteband" : "Trailing-Stop")}</div></div>
       <div class="kv"><div class="k">${ok(c.tp1 ?? c.tp2) ? "Chance-Risiko" : "Chance-Risiko erwartet"}</div><div class="v">${rrOf(c)}</div></div>
+      ${P.public ? `<div class="kv"><div class="k">Abstand zum Stop</div><div class="v">${ok(c.stop) && ok(c.entry_limit ?? c.price) ? pct(-Math.abs((c.entry_limit ?? c.price) - c.stop) / (c.entry_limit ?? c.price) * 100) : "–"}</div></div>` : `
       <div class="kv"><div class="k">Stück · Einsatz</div><div class="v">${num(c.shares, c.shares % 1 ? 3 : 0)} · ${eur(c.position_eur)}</div></div>
       <div class="kv"><div class="k">Risiko bis Stop</div><div class="v">${eur(c.risk_eur)}</div></div>
       <div class="kv"><div class="k">Kosten</div><div class="v">${eur(c.costs_eur)}</div></div>
-      <div class="kv"><div class="k">Erwartet netto · CRV</div><div class="v"><span class="${cls(c.net_pct)}">${pct(c.net_pct)}</span> · ${num(c.crv_net, 1)}</div></div>
+      <div class="kv"><div class="k">Erwartet netto · CRV</div><div class="v"><span class="${cls(c.net_pct)}">${pct(c.net_pct)}</span> · ${num(c.crv_net, 1)}</div></div>`}
     </div>
     ${st.trades ? `<p class="note">Historisch: ${num(st.trades, 0)} Trades seit ${esc((st.first_date || "").slice(0, 4))}, Trefferquote ${num((st.win_rate || 0) * (st.win_rate <= 1 ? 100 : 1), 0)} %, im Schnitt ${pct(st.avg_net_pct)} nach Kosten${st.pos_years ? `, ${esc(st.pos_years)} Jahre im Plus` : ""}.</p>` : ""}
     ${c.reasons?.length ? `<ul class="reasons">${c.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
@@ -413,7 +436,8 @@ function newsRow(n) {
 }
 function news() {
   const all = P.news || [];
-  const F = [["alle", "Alle"], ["depot", "Depot"], ["watch", "Watchlist"], ["signal", "Signale"], ["markt", "Markt"]];
+  const F = [["alle", "Alle"], ["depot", "Depot"], ["watch", "Watchlist"], ["signal", "Signale"], ["markt", "Markt"]].filter(([k]) => !(P.public && (k === "depot" || k === "watch")));
+  if (P.public && (ST.newsF === "depot" || ST.newsF === "watch")) ST.newsF = "alle";
   const items = ST.newsF === "alle" ? all : all.filter((n) => n.group === ST.newsF);
   $("#view").innerHTML = `<h2>News</h2><p class="sub">Schlagzeilen zum Zeitpunkt des Tageslaufs. Tippen öffnet den Artikel. Live-News in der App.</p>
     <div class="chips">${F.map(([k, l]) => `<button class="chip ${k === ST.newsF ? "on" : ""}" data-nf="${k}">${l}</button>`).join("")}</div>
@@ -464,7 +488,7 @@ function heatmap() {
   const seg = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button class="chip ${h[k] === v ? "on" : ""}" data-hk="${k}" data-hv="${v}">${l}</button>`).join("")}</div>`;
   $("#view").innerHTML = `<h2>Heatmap</h2><p class="sub">${G.n} Aktien · ${G.up} im Plus, ${G.down} im Minus · Median ${pct(G.median)}</p>
     ${seg("p", HP)}${seg("g", HG)}${seg("m", [["alle", "Alle"], ["us", "USA"], ["de", "DE"]])}${seg("s", [["cap", "Größe nach Marktwert"], ["gleich", "Gleich groß"]])}
-    <section class="card" style="padding:10px"><div class="hm" id="hm"></div><p class="note" style="margin:8px 4px 0">Gelber Rand = im Depot. Tippen öffnet die Aktie.</p></section>`;
+    <section class="card" style="padding:10px"><div class="hm" id="hm"></div><p class="note" style="margin:8px 4px 0">${P.public ? "" : "Gelber Rand = im Depot. "}Tippen öffnet die Aktie.</p></section>`;
   $$("[data-hk]").forEach((b) => b.onclick = () => { h[b.dataset.hk] = b.dataset.hv; save(); heatmap(); });
   const box = $("#hm"), W = box.clientWidth, H = Math.round(Math.max(440, Math.min(980, W * 1.3)));
   box.style.height = H + "px";

@@ -89,6 +89,7 @@ class State:
     def __init__(self):
         self.lock = threading.Lock()
         self.scans: dict[str, dict] = {}      # Profil -> {"time", "cands", "info"}
+        self.hscans: dict[tuple[str, str], dict] = {}   # (Profil, Horizont) -> Scan aus dem Horizont-Wähler
         self.job: dict = {"running": False, "step": "", "started": None, "finished": None, "error": None}
 
     def set_job(self, **kw):
@@ -129,14 +130,24 @@ def _cand(c) -> dict:
     return d
 
 
-def run_scan(profile: str, news: bool = False) -> dict:
+HORIZON_CHOICES = ("kurz", "swing", "mittel")
+
+
+def run_scan(profile: str, news: bool = False, horizon: str | None = None) -> dict:
+    """Normaler Scan (Horizont nach Backtest) oder Scan für einen gewählten Horizont, dann auch Setups mit
+    negativem Backtest, deutlich markiert. Nur der normale Scan landet in STATE.scans (Alarme, Snapshot, Journal)."""
     conn = _conn()
     try:
-        cands, info = scanner.scan(conn, profile, with_news=news, top=25, log=lambda *_: None)
+        hz = horizon if horizon in HORIZON_CHOICES else None
+        cands, info = scanner.scan(conn, profile, with_news=news, top=25, log=lambda *_: None,
+                                   horizon=hz, include_negative=hz is not None)
         res = {"time": datetime.now().isoformat(timespec="seconds"), "cands": [_cand(c) for c in cands],
-               "info": _info(info)}
+               "info": _info(info), "horizon": hz}
         with STATE.lock:
-            STATE.scans[profile] = res
+            if hz is None:
+                STATE.scans[profile] = res
+            else:
+                STATE.hscans[(profile, hz)] = res
         return res
     finally:
         conn.close()
@@ -372,6 +383,7 @@ def daily_job(news: bool = False) -> None:
             with STATE.lock:
                 scans = dict(STATE.scans)
             snapshot.write(conn, scans)
+            snapshot.write_public(conn, scans)   # Ansicht zum Teilen, ohne Depot
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
         _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))
@@ -496,11 +508,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/overview":
                 return self._json(overview(conn, prof))
             if u.path == "/api/scan":
+                hz = q.get("horizont") if q.get("horizont") in HORIZON_CHOICES else None
                 with STATE.lock:
-                    cached = STATE.scans.get(prof)
+                    cached = STATE.hscans.get((prof, hz)) if hz else STATE.scans.get(prof)
                 if cached and q.get("refresh") != "1":
                     return self._json(cached)
-                return self._json(run_scan(prof, news=q.get("news") == "1"))
+                return self._json(run_scan(prof, news=q.get("news") == "1", horizon=hz))
             if u.path == "/api/positions":
                 return self._json(positions_payload(conn, prof))
             if u.path == "/api/chart":

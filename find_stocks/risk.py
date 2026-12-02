@@ -105,8 +105,7 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
         max_risk_eur = capital * s.get("max_risk_pct_small_account", 3.0) / 100 * mult
         if mult < 1.0 and min_pos > value / mult + 1e-6:
             return Sizing(False, shares, round(value, 2), round(shares * per_share_risk, 2), risk_pct,
-                          f"verkleinerte Größe ({mult:g}×) {value:.0f} € liegt unter der Mindestgröße {min_pos:.0f} €: "
-                          "aussetzen statt auf volle Größe anheben")
+                          f"{'halbe' if mult == 0.5 else f'{mult:g}×'} Größe {value:.0f} € < Mindestgröße {min_pos:.0f} €: aussetzen")
         if bumped_value <= max_value + 1e-6 and bumped_risk <= max_risk_eur:
             return Sizing(True, round(bumped, 3), round(bumped_value, 2), round(bumped_risk, 2),
                           round(bumped_risk / capital * 100, 2),

@@ -125,6 +125,78 @@ def build(conn: sqlite3.Connection, profile: str, scan: dict | None) -> dict:
     })
 
 
+# Öffentliche Ansicht zum Teilen mit Freunden: nur Marktdaten und Signale, nichts aus dem eigenen Depot.
+# Keine Stückzahl, kein Einsatz, kein Risiko in Euro (hängt am eigenen Konto), keine Sperrgründe aus dem Depot.
+PUBLIC_CAND_KEYS = ("ticker", "name", "market", "currency", "side", "setup_text", "horizon", "horizon_label", "instrument",
+                    "price", "price_eur", "stop", "tp1", "entry_limit", "entry_max", "score", "risk_class", "sector",
+                    "country", "robust", "earnings", "fx")
+_PRIVATE_HINTS = ("Depot", "Kosten ", "Position ", "Gesamtrisiko", "Sektorlimit", "Länderlimit", "Mindestgröße",
+                  "¼-Kelly", "im Minus")
+
+
+def _public_text(items) -> list[str]:
+    return [t for t in (items or []) if not any(h in t for h in _PRIVATE_HINTS)]
+
+
+def build_public(conn: sqlite3.Connection, profile: str, scan: dict | None) -> dict:
+    """Datenstand ohne Depot, Cash, Watchlist, Limits und eigene Größen. Alle Signale des Scans (auch die,
+    die für das eigene Konto gesperrt sind), weil Freunde mit eigenem Konto rechnen."""
+    from . import market, newsfeed, server
+
+    o = server.overview(conn, profile)
+    sigs = []
+    for c in (scan or {}).get("cands", [])[:25]:
+        x = _pick(c, PUBLIC_CAND_KEYS)
+        x["reasons"] = _public_text(c.get("reasons"))
+        x["warnings"] = _public_text(c.get("warnings"))
+        x["stats"] = _pick(c.get("stats") or {}, STAT_KEYS)
+        sigs.append(x)
+    scr = market.screener_payload(conn, profile, scan)
+    screener = [{k: _round(r.get(k)) for k in SCR_KEYS if k not in ("own", "watch")} for r in scr["rows"]]
+    news = newsfeed.news_payload(conn, profile, scan, refresh_now=False, limit=80)
+    news_items = [_pick(n, NEWS_KEYS) for n in news["items"] if n.get("group") not in ("depot", "watch")]
+    details = {c["ticker"]: _detail(conn, c["ticker"]) for c in sigs}
+    info = (scan or {}).get("info") or {}
+    try:
+        bt = server.backtest_payload(conn, profile)
+    except Exception:  # noqa: BLE001
+        bt = None
+    from .. import signals as _signals
+    for b in bt or []:
+        b["setup_text"] = (_signals.SETUPS.get(b.get("setup")) or (None, None, b.get("setup")))[2]
+        try:
+            b["horizon_label"] = config.horizon(b.get("horizon"))["label"]
+        except Exception:  # noqa: BLE001
+            b["horizon_label"] = b.get("horizon")
+    return server.clean({
+        "public": True,
+        "screener": screener, "screener_meta": {"fund_date": scr.get("fund_date"), "eurusd": scr.get("eurusd")},
+        "details": details, "backtest": bt, "sectors": info.get("sectors"),
+        "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "scan_time": (scan or {}).get("time"),
+        "overview": {k: o.get(k) for k in ("markets", "rates")} | {"macro_text": (o.get("macro") or {}).get("text")},
+        "signals": sigs,
+        "news": news_items,
+    })
+
+
+def write_public(conn: sqlite3.Connection, scans: dict, folder: Path | None = None) -> Path | None:
+    """public.json neben snapshot.json: ein Profil reicht (Signale sind marktweit), das erste mit Scan."""
+    folder = folder or config.home_dir() / "snapshot"
+    folder.mkdir(parents=True, exist_ok=True)
+    names = [p["name"] for p in portfolio.list_profiles(conn)]
+    name = next((n for n in names if scans.get(n)), names[0] if names else None)
+    if name is None:
+        return None
+    out = {"version": 1, "public": True, "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
+           "profiles": {"Signale": build_public(conn, name, scans.get(name))}}
+    tmp = folder / "public.json.tmp"
+    tmp.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    target = folder / "public.json"
+    tmp.replace(target)
+    return target
+
+
 def write(conn: sqlite3.Connection, scans: dict, folder: Path | None = None) -> Path:
     """Alle Profile in eine Datei schreiben (atomar)."""
     folder = folder or config.home_dir() / "snapshot"

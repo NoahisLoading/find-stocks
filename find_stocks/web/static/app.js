@@ -317,14 +317,21 @@ async function renderSignale(force = false) {
     return renderScreener($("#scr"));
   }
   view.innerHTML = `<h1 class="page">Signale</h1><p class="page-sub">Kandidaten nach Composite-Score, nach Kosten und Limits</p>${modeSeg}
+    <div class="toolbar"><div class="segmented" id="hzseg">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<button data-h="${h}" class="${(S.hz || "") === h ? "on" : ""}">${l}</button>`).join("")}</div></div>
     <div class="toolbar"><div class="segmented" id="seg">${["alle", "long", "short", "kaufbar"].map((f) => `<button data-f="${f}" class="${S.filter === f ? "on" : ""}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div>
     <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
     <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
   $("#seg").addEventListener("click", (e) => { const f = e.target.dataset.f; if (f) { S.filter = f; drawSignals(); $("#seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.f === f)); } });
   $("#rescan").addEventListener("click", () => renderSignale(true));
+  $("#hzseg").addEventListener("click", (e) => { const h = e.target.dataset.h; if (h == null) return; S.hz = h; S.hscan = null; renderSignale(); });
   $("#mode").addEventListener("click", (e) => { if (e.target.dataset.m) { S.sigmode = e.target.dataset.m; renderSignale(); } });
   try {
-    if (!S.scan || force) {
+    if (S.hz) {   // gewählter Horizont: eigener Scan, Standard-Scan (S.scan) bleibt unberührt
+      if (!S.hscan || S.hscan.horizon !== S.hz || force) {
+        ($("#list") || {}).innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan für ${esc(S.hz)} läuft, etwa eine halbe Minute …</div>`;
+        S.hscan = await api(`/api/scan?${q(`&horizont=${S.hz}` + (force ? "&refresh=1" : ""))}`);
+      }
+    } else if (!S.scan || force) {
       if (force) ($("#list") || {}).innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan läuft, das dauert bei 600 Aktien etwa eine halbe Minute …</div>`;
       S.scan = await api(`/api/scan?${q(force ? "&refresh=1" : "")}`);
     }
@@ -334,20 +341,33 @@ async function renderSignale(force = false) {
 }
 
 function drawSignals() {
-  const list = $("#list"); if (!list || !S.scan) return;
-  let cs = S.scan.cands || [];
+  const scan = S.hz ? S.hscan : S.scan;
+  const list = $("#list"); if (!list || !scan) return;
+  let cs = scan.cands || [];
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
-  if (S.filter === "kaufbar") cs = cs.filter((c) => c.sizing_ok);
-  const lim = S.scan.info?.limits, dw = S.scan.info?.data_warning, dd = S.scan.info?.dropped?.dropped_data || 0;
+  const buy = cs.filter((c) => c.sizing_ok), blocked = S.filter === "kaufbar" ? [] : cs.filter((c) => !c.sizing_ok);
+  const lim = scan.info?.limits, dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0;
+  const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
   list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") +
+    (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben. Nur mit Absicht und kleinem Geld handeln.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
-    (cs.length ? `<div class="cards">${cs.map(signalCard).join("")}</div>` : '<div class="empty">Heute keine passenden Signale.</div>') +
-    `<p class="foot-note">Stand ${when(S.scan.time)} · ${S.scan.info?.scanned ?? 0} Aktien geprüft</p>`;
-  list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.i])));
+    (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
+      : `<div class="empty"><b>Heute nichts kaufen.</b><br>${cs.length ? "Es gibt Signale, aber jedes reißt ein Limit oder wäre zu klein (siehe unten)." : "Keine passenden Signale."}</div>`) +
+    (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
+      <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
+        <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
+    `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
+  list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(buy[+el.dataset.i])));
+  list.querySelectorAll("[data-b]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.b])));
   hydrateCharts(list);
 }
 
+// Mittel steigt über das Halteband aus (Rang fällt), nicht über einen Trailing-Stop. Kurz/Swing ziehen den Stop nach.
+const exitName = (hz) => (hz === "mittel" ? "Halteband" : "Trailing");
+const brokerStopNote = (hz) => (hz === "mittel"
+  ? "Beim Broker nur einen festen Stop-Loss setzen, keinen Trailing-Stop. Verkauft wird, wenn die App „Halteband verlassen“ meldet."
+  : "Beim Broker einen festen Stop-Loss setzen. Die App meldet, wann du ihn nachziehen sollst (keinen Prozent-Trailing-Stop des Brokers, der folgt einer anderen Regel).");
 function sigRR(c, short = false) {
   const target = c.tp1 ?? c.tp2, entry = c.entry_limit ?? c.price, st = c.stats || {};
   if (target != null) {   // festes Ziel: Abstand Ziel / Abstand Stop, dazu nach Kosten
@@ -358,7 +378,8 @@ function sigRR(c, short = false) {
   // ohne festes Ziel (Trailing/Halteband): erwartetes Verhältnis aus dem Backtest, Ø Gewinn zu Ø Verlust
   const e = st.avg_win_pct != null && st.avg_loss_pct ? Math.abs(st.avg_win_pct / st.avg_loss_pct) : null;
   if (short) return e ? `R:R ${rrText(e)} erw.` : "";
-  return e ? `Kein festes Ziel (Trailing-Stop). Erwartetes Chance-Risiko laut Backtest <b>${rrText(e)}</b> (Ø Gewinn ${pct(st.avg_win_pct)} zu Ø Verlust ${pct(-Math.abs(st.avg_loss_pct))})` : "Kein festes Ziel (Trailing-Stop)";
+  const how = c.horizon === "mittel" ? "Ausstieg über das Halteband" : "Ausstieg über nachgezogenen Stop";
+  return e ? `Kein festes Ziel (${how}). Erwartetes Chance-Risiko laut Backtest <b>${rrText(e)}</b> (Ø Gewinn ${pct(st.avg_win_pct)} zu Ø Verlust ${pct(-Math.abs(st.avg_loss_pct))})` : `Kein festes Ziel (${how})`;
 }
 
 function signalCard(c, i) {
@@ -401,7 +422,7 @@ function openSignal(c) {
     <div class="sub">
       <div class="sub-title">Einstieg, Stop und Ziel ${ICON.arrow}</div>
       <div class="split" style="margin-top:10px">
-        <div>${rangeBar(c.stop, c.price, target, c.side, ["Stop " + num(c.stop), target ? "Ziel " + num(target) : "Trailing"],
+        <div>${rangeBar(c.stop, c.price, target, c.side, ["Stop " + num(c.stop), target ? "Ziel " + num(target) : exitName(c.horizon)],
           sigRR(c))}</div>
         <div style="text-align:right">${bigNumber(c.comp_rank != null ? c.comp_rank * 100 : null, "%", 1)}<div class="big-label">Composite-Rang</div></div>
       </div>
@@ -675,7 +696,7 @@ function openPosition(p) {
     <div class="sub copy-row"><span>${esc(p.ticker)} · Einstieg ${px2(p.entry, p.currency, p.fx_entry)} am ${esc(p.entry_date)}</span><button data-copy="${esc(p.ticker)}">${ICON.copy}</button></div>
     <div class="sub"><div class="sub-title">Position ${ICON.arrow}</div>
       <div class="split" style="margin-top:10px">
-        <div>${rangeBar(p.stop, p.price, p.tp1 || p.tp2, p.side, ["Stop " + num(p.stop), (p.tp1 || p.tp2) ? "Ziel " + num(p.tp1 || p.tp2) : "Trailing"],
+        <div>${rangeBar(p.stop, p.price, p.tp1 || p.tp2, p.side, ["Stop " + num(p.stop), (p.tp1 || p.tp2) ? "Ziel " + num(p.tp1 || p.tp2) : exitName(p.horizon)],
           [rrText(rr(p.price, p.stop, p.tp1 || p.tp2)) ? `R:R ab jetzt <b>${rrText(rr(p.price, p.stop, p.tp1 || p.tp2))}</b>` : "",
            rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2)) ? `beim Einstieg ${rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2))}` : ""].filter(Boolean).join(" · "))}</div>
         <div style="text-align:right">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">Gewinn/Verlust</div></div>
@@ -684,9 +705,10 @@ function openPosition(p) {
     </div>
     ${stockBlock(p.ticker)}
     ${compareBlock(p.ticker)}
-    ${p.currency !== "EUR" ? `<div class="sub"><div class="rows">
-      <div class="row"><span class="k">Kurs</span><span class="v">${px2(p.price, p.currency, p.fx)}</span></div>
-      <div class="row"><span class="k">Stop beim Broker</span><span class="v">${px2(p.stop, p.currency, p.fx)}</span></div></div></div>` : ""}
+    <div class="sub"><div class="sub-title">Beim Broker</div><div class="rows">
+      ${p.currency !== "EUR" ? `<div class="row"><span class="k">Kurs</span><span class="v">${px2(p.price, p.currency, p.fx)}</span></div>` : ""}
+      <div class="row"><span class="k">Stop-Loss (fest)</span><span class="v">${px2(p.stop, p.currency, p.fx)}</span></div></div>
+      <p class="reason" style="padding:0">${esc(brokerStopNote(p.horizon))}</p></div>
     <div class="sub"><div class="sub-title">Empfehlung ${actionStatus(p)}</div>
       <p class="reason" style="padding:0">${esc(p.reason)}</p>
       ${p.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}

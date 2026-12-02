@@ -234,3 +234,28 @@ def test_journal_endpoint_and_data_warning(home):
     finally:
         httpd.shutdown()
         conn.close()
+
+
+def test_public_snapshot_has_no_depot(home):
+    """Ansicht zum Teilen: keine Positionen, kein Cash, keine Größen, keine Depot-Gründe."""
+    from find_stocks.web import snapshot
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "Privat", 10_000, "tr", "bestpreis")
+    res = server.run_scan("Privat")
+    tk = res["cands"][0]["ticker"] if res["cands"] else None
+    if tk:
+        portfolio.buy(conn, "Privat", tk, 1, 100, stop=90, currency="EUR")
+    res = server.run_scan("Privat")
+    path = snapshot.write_public(conn, {"Privat": res})
+    text = path.read_text(encoding="utf-8")
+    data = json.loads(text)
+    p = data["profiles"]["Signale"]
+    assert data["public"] and p["public"] and "Privat" not in text
+    assert not ({"positions", "watchlist", "risk", "plans", "calendar", "limits"} & set(p))
+    assert "profile" not in p["overview"] and "equity" not in p["overview"]
+    for c in p["signals"]:
+        assert not ({"shares", "position_eur", "risk_eur", "costs_eur", "sizing_note"} & set(c))
+        assert not any("Depot" in r for r in c["reasons"] + c["warnings"])
+    assert all("own" not in r and "watch" not in r for r in p["screener"])
+    conn.close()
