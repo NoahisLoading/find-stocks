@@ -82,6 +82,7 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
     stall, under = hz.get("stall_days"), hz.get("underwater_days")
     band = hz.get("rank_exit")
     check_days = hz.get("rank_check_days", 21)
+    min_days = int(hz.get("rank_min_days") or 0)  # Halteband erst ab dieser Haltedauer prüfen (0 = sofort)
     extreme = entry
     part_ret = None  # Rendite der ersten Hälfte, wenn TP1 erreicht
     last_j = min(n - 1, i + hz["max_days"])
@@ -112,7 +113,7 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
             return _finish(held, sign * (c[j] / entry - 1), part_ret, "Zeitstop ohne Fortschritt")
         if under and held >= under and sign * (c[j] - entry) < 0:
             return _finish(held, sign * (c[j] / entry - 1), part_ret, "Zeitstop unter Einstieg")
-        if band and rank is not None and held > 0 and held % check_days == 0:
+        if band and rank is not None and held > 0 and held >= min_days and held % check_days == 0:
             rv = rank[j]
             if np.isfinite(rv) and ((side == "long" and rv < band) or (side == "short" and rv > 1 - band)):
                 return _finish(held, sign * (c[j] / entry - 1), part_ret, "Halteband verlassen")
