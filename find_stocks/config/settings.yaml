@@ -224,3 +224,6 @@ savings:
     - {name: "iShares Core S&P 500", isin: "IE00B5BMR087", ticker: "SXR8.DE", ter: 0.07}
     - {name: "iShares Nasdaq 100", isin: "IE00B53SL201", ticker: "SXRV.DE", ter: 0.33}
     - {name: "iShares Core DAX", isin: "DE0005933931", ticker: "EXS1.DE", ter: 0.16}
+
+# Halbe Größe nur, wenn Quartalszahlen in so vielen Handelstagen kommen (≈ 2 Wochen), nicht irgendwann im Horizont
+earnings_half_days: 10
