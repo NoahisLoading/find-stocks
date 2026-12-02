@@ -42,6 +42,27 @@ Gemeinsame Regeln:
 - **Nicht testbar im Trade-für-Trade-Backtest:** „Tausch nur, wenn der Ersatz die Kosten klar schlägt“ braucht eine
   Depot-Simulation und folgt später, wenn E überhaupt wirkt.
 
+## C: Short-term Momentum nach Umschlag (nachgetragen 2. 12. 2026, nach Lauf 1)
+
+- **Hypothese:** Bei viel gehandelten Aktien ist der Gewinn des Vormonats Information und setzt sich bis zu 12 Monate
+  fort, bei wenig gehandelten ist er Liquiditätsdruck und dreht (Medhat & Schmeling 2022, 22 Industrieländer,
+  übersteht Kosten).
+- **Gegenpartei:** Liquiditätsgeber bei illiquiden Titeln (Umkehr), Unterreaktion auf öffentliche Information bei
+  liquiden Titeln (Fortsetzung).
+- **Messung:** Vormonatsrendite × (2 · Umschlag-Rang − 1), Umschlag = Ø Volumen 21 Tage / Aktienzahl
+  (heutige Marktkapitalisierung / heutiger Kurs).
+- **Varianten:** `C1_stmom_gewicht` (Gewicht 0,15), `C2_stmom_filter` (kein Einstieg bei z < 0).
+
+## S: Saisonalität im selben Kalendermonat (nachgetragen 2. 12. 2026)
+
+- **Hypothese:** Aktien, die in einem Kalendermonat früher überdurchschnittlich liefen, tun das wieder (Heston &
+  Sadka 2008). In Deutschland stammt ein großer Teil der Momentum-Rendite daraus (Hofmann & Keiber 2021).
+  Gegenargument: Bei JKP repliziert das Thema Saisonalität schlecht.
+- **Messung:** Ø Rendite desselben Monats in bis zu 10 Vorjahren (mindestens 3).
+- **Variante:** `S1_saison_gewicht` (Gewicht 0,15).
+
+Versuchszähler damit: 11 Varianten plus Basis.
+
 ## Aufruf
 
 ```

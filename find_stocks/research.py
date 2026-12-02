@@ -36,8 +36,8 @@ class Variant:
     buy_fee_zero: bool = False      # A: Kauf ohne Ordergebühr
     plan_lag: int = 1               # A: Signal so viele Handelstage vor dem Sparplan-Termin prüfen
     plan_price: str = "open"        # A: "open" oder "close" des Sparplan-Tags als Ausführungskurs
-    fip_weight: float = 0.0         # B: Gewicht der Momentum-Qualität im Composite
-    fip_filter: bool = False        # B: nur Aktien mit überdurchschnittlich gleichmäßigem Momentum
+    extra_weights: dict = field(default_factory=dict)  # B/C/S: zusätzliche Composite-Bausteine {name: Gewicht}
+    filter_on: str | None = None    # B/C: Einstieg nur, wenn dieser z-Baustein > 0 ist
     hz_override: dict = field(default_factory=dict)  # E: Änderungen am Mittel-Horizont
 
 
@@ -51,12 +51,20 @@ def variants() -> list[Variant]:
                 plan_entry=True),
         Variant("A2_sparplan_lag3", "A", "wie A1, Signal 3 Handelstage vor dem Termin (Vorlauf beim Anlegen)",
                 plan_entry=True, buy_fee_zero=True, plan_lag=3),
-        Variant("B1_fip_gewicht", "B", "Momentum-Qualität mit Gewicht 0,15 im Composite", fip_weight=0.15),
+        Variant("B1_fip_gewicht", "B", "Momentum-Qualität mit Gewicht 0,15 im Composite",
+                extra_weights={"fip": 0.15}),
         Variant("B2_fip_filter", "B", "nur Einstieg, wenn Momentum gleichmäßiger als der Marktschnitt",
-                fip_filter=True),
+                filter_on="fip"),
         Variant("E1_band70", "E", "Halteband 70 % statt 80 %", hz_override={"rank_exit": 0.70}),
         Variant("E2_band60", "E", "Halteband 60 % statt 80 %", hz_override={"rank_exit": 0.60}),
         Variant("E3_min63", "E", "Halteband erst nach 63 Handelstagen prüfen", hz_override={"rank_min_days": 63}),
+        # nachgetragen am 2. 12. 2026 nach Lauf 1 (zählen als weitere Versuche)
+        Variant("C1_stmom_gewicht", "C", "Short-term Momentum × Umschlag mit Gewicht 0,15 im Composite",
+                extra_weights={"stm": 0.15}),
+        Variant("C2_stmom_filter", "C", "kein Einstieg, wenn der Vormonat bei wenig Umschlag gegen eine "
+                "Fortsetzung spricht (z < 0)", filter_on="stm"),
+        Variant("S1_saison_gewicht", "S", "Saisonalität im selben Kalendermonat mit Gewicht 0,15 im Composite",
+                extra_weights={"season": 0.15}),
     ]
 
 
@@ -113,25 +121,72 @@ def composite_with(panel: factors.Panel, extra: dict[str, pd.DataFrame], extra_w
     return factors.rank_by_market(comp, markets)
 
 
+def short_term_momentum(close: pd.DataFrame, volume: pd.DataFrame, shares: dict[str, float],
+                        markets: dict[str, str], window: int = 21) -> pd.DataFrame:
+    """Medhat & Schmeling (2022): Vormonatsrendite × Umschlag-Rang (Aktienumschlag = Volumen / Aktienzahl).
+
+    Hoher Umschlag: Gewinner laufen weiter (+), niedriger Umschlag: Gewinner drehen (−).
+    Aktienzahl = heutige Marktkapitalisierung / heutiger Kurs (nicht zeitpunktgenau, ändert sich aber langsam);
+    ohne Marktkapitalisierung fällt die Aktie heraus.
+    """
+    r1 = close / close.shift(window) - 1
+    sh = pd.Series({tk: shares.get(tk, np.nan) for tk in close.columns}, dtype=float)
+    turn = volume.rolling(window, min_periods=int(window * 0.8)).mean() / sh
+    tr = factors.rank_by_market(turn, markets)
+    return r1 * (2 * tr - 1)
+
+
+def same_month_seasonality(close: pd.DataFrame, years: int = 10, min_obs: int = 3) -> pd.DataFrame:
+    """Heston & Sadka (2008): Ø Rendite desselben Kalendermonats in den Vorjahren (Lags 12, 24, … Monate).
+
+    Am Tag t im Monat M gilt der Wert für Monat M (nur Monate bis M − 12, also keine Zukunftsdaten).
+    """
+    m = close.resample("ME").last().pct_change(fill_method=None)
+    lags = [m.shift(12 * k) for k in range(1, years + 1)]
+    stack = np.stack([x.to_numpy() for x in lags])
+    cnt = np.isfinite(stack).sum(axis=0)
+    tot = np.where(np.isfinite(stack), stack, 0.0).sum(axis=0)
+    avg = tot / np.maximum(cnt, 1)
+    seas = pd.DataFrame(np.where(cnt >= min_obs, avg, np.nan), index=m.index, columns=m.columns)
+    # Monatswert auf die Handelstage desselben Monats legen
+    per = close.index.to_period("M")
+    seas.index = seas.index.to_period("M")
+    return seas.reindex(per).set_axis(close.index)
+
+
 @dataclass
 class Prepared:
     data: dict[str, pd.DataFrame]
     feats: dict[str, pd.DataFrame]
     markets: dict[str, str]
     panel: factors.Panel
-    fip_z: pd.DataFrame
-    comp_fip: pd.DataFrame
+    extra_z: dict[str, pd.DataFrame]
+    _comp_cache: dict = field(default_factory=dict)
+
+    def comp(self, extra_weights: dict[str, float]) -> pd.DataFrame:
+        if not extra_weights:
+            return self.panel.comp_rank
+        key = tuple(sorted(extra_weights.items()))
+        if key not in self._comp_cache:
+            self._comp_cache[key] = composite_with(self.panel, {k: self.extra_z[k] for k in extra_weights},
+                                                   extra_weights, self.markets)
+        return self._comp_cache[key]
 
 
 def prepare(data: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict[str, str],
-            benchmarks: dict[str, pd.DataFrame]) -> Prepared:
+            benchmarks: dict[str, pd.DataFrame], shares: dict[str, float] | None = None) -> Prepared:
     feats = {tk: features(df) for tk, df in data.items() if len(df) > 260}
     panel = factors.build(feats, markets, sectors, benchmarks)
     idx = panel.comp_rank.index
+    close = pd.DataFrame({tk: f["close"] for tk, f in feats.items()}).reindex(idx)
+    vol = pd.DataFrame({tk: data[tk]["Volume"] for tk in feats}).reindex(idx)
     fip = pd.DataFrame({tk: information_discreteness(f["close"]) for tk, f in feats.items()}).reindex(idx)
-    fip_z = factors.zscore(-fip, sectors, markets)  # hoch = gleichmäßiger
-    comp_fip = composite_with(panel, {"fip": fip_z}, {"fip": 0.15}, markets)
-    return Prepared(data, feats, markets, panel, fip_z, comp_fip)
+    extra = {
+        "fip": factors.zscore(-fip, sectors, markets),  # hoch = gleichmäßiger
+        "stm": factors.zscore(short_term_momentum(close, vol, shares or {}, markets), sectors, markets),
+        "season": factors.zscore(same_month_seasonality(close), sectors, markets),
+    }
+    return Prepared(data, feats, markets, panel, extra)
 
 
 def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
@@ -143,7 +198,7 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
     max_gap = None if v.plan_entry else float(s.get("entry", {}).get("max_gap_atr", 0.5))
     hz_backup = copy.deepcopy(s["horizons"]["mittel"])
     s["horizons"]["mittel"].update(v.hz_override)
-    comp_all = p.comp_fip if v.fip_weight else p.panel.comp_rank
+    comp_all = p.comp(v.extra_weights)
     mom_all = p.panel.mom_rank
     start_ts = pd.Timestamp(start) if start else None
     out: list[TradeResult] = []
@@ -156,7 +211,9 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
             mom = mom_all[tk].reindex(idx).to_numpy() if tk in mom_all.columns else None
             if comp is None or mom is None:
                 continue
-            fipz = p.fip_z[tk].reindex(idx).to_numpy() if tk in p.fip_z.columns else np.full(len(idx), np.nan)
+            fz = p.extra_z[v.filter_on] if v.filter_on else None
+            filt = (fz[tk].reindex(idx).to_numpy() if fz is not None and tk in fz.columns
+                    else np.full(len(idx), np.nan))
             close = f["close"].to_numpy()
             ma200 = f["ma200"].to_numpy()
             ok_cols = f[["ma50", "atr14"]].notna().all(axis=1).to_numpy()
@@ -183,7 +240,9 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                     continue
                 if not (cr >= entry_rank and np.isfinite(ma200[i]) and close[i] > ma200[i]):
                     continue
-                if v.fip_filter and not (np.isfinite(fipz[i]) and fipz[i] > 0):
+                if v.filter_on == "fip" and not (np.isfinite(filt[i]) and filt[i] > 0):
+                    continue
+                if v.filter_on == "stm" and np.isfinite(filt[i]) and filt[i] < 0:
                     continue
                 d0 = df
                 if v.plan_entry and v.plan_price == "close":
@@ -286,16 +345,22 @@ def load(conn, markets: list[str], max_n: int | None = None):
             sc[sec["ticker"]] = sectors.normalize((funda.get(sec["ticker"]) or {}).get("sector") or sec.get("sector"))
     s = config.settings()
     bench = {m: data.load_prices(conn, s["benchmarks"][m]) for m in markets}
-    return dfs, mk, sc, bench
+    shares = {}
+    for tk, df in dfs.items():
+        mc = (funda.get(tk) or {}).get("market_cap")
+        last = float(df["Close"].iloc[-1]) if len(df) else 0.0
+        if mc and last > 0:
+            shares[tk] = float(mc) / last
+    return dfs, mk, sc, bench, shares
 
 
 def run_all(conn, markets: list[str], fm: fees.FeeModel, position_eur: float, lockbox: str, slots: int = 4,
             only: list[str] | None = None, start: str | None = None, max_n: int | None = None, log=print):
-    dfs, mk, sc, bench = load(conn, markets, max_n)
+    dfs, mk, sc, bench, shares = load(conn, markets, max_n)
     first = min(df.index.min() for df in dfs.values())
     log(f"Experimente über {len(dfs)} Aktien ab {first.date()}, Position {position_eur:.0f} €, {fm.name}, "
         f"Lock-box ab {lockbox}.")
-    prep = prepare(dfs, mk, sc, bench)
+    prep = prepare(dfs, mk, sc, bench, shares)
     results = {}
     for v in variants():
         if only and v.name not in only and v.name != "basis":

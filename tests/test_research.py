@@ -73,3 +73,37 @@ def test_min_hold_delays_band_exit(home):
     band = [r for r in e3 if r.reason == "Halteband verlassen"]
     assert all(r.days >= 63 for r in band)
     assert base is not None
+
+
+def test_seasonality_uses_only_past_same_month():
+    idx = pd.bdate_range("2015-01-01", "2020-12-31")
+    # jeder Januar +10 %, sonst flach
+    r = pd.Series(0.0, index=idx)
+    for y in range(2015, 2021):
+        jan = idx[(idx.year == y) & (idx.month == 1)]
+        r[jan] = (1.10 ** (1 / len(jan))) - 1
+    close = pd.DataFrame({"A": 100 * (1 + r).cumprod()})
+    s = research.same_month_seasonality(close)
+    assert np.isnan(s.loc["2016-01-15", "A"])           # erst 1 Vorjahr
+    assert abs(s.loc["2019-01-15", "A"] - 0.10) < 0.01  # 2016–2018 Januar (ab 3 Beobachtungen)
+    assert abs(s.loc["2019-06-14", "A"]) < 1e-9
+
+
+def test_short_term_momentum_sign_by_turnover():
+    idx = pd.bdate_range("2020-01-01", periods=80)
+    up = pd.Series(np.linspace(100, 120, 80), index=idx)
+    close = pd.DataFrame({"HI": up, "LO": up, "MID": pd.Series(100.0, index=idx)})
+    vol = pd.DataFrame({"HI": 5e6, "LO": 1e4, "MID": 1e5}, index=idx)
+    stm = research.short_term_momentum(close, vol, {"HI": 1e7, "LO": 1e7, "MID": 1e7}, {k: "us" for k in close})
+    last = stm.iloc[-1]
+    assert last["HI"] > 0 > last["LO"]
+
+
+def test_new_variants_run(home):
+    data, mk, sc, bench = _universe(seed=3)
+    shares = {tk: 1e7 for tk in data}
+    prep = research.prepare(data, mk, sc, bench, shares)
+    fm = fees.model("tr", "bestpreis")
+    for name in ("C1_stmom_gewicht", "C2_stmom_filter", "S1_saison_gewicht", "B2_fip_filter"):
+        v = next(x for x in research.variants() if x.name == name)
+        assert isinstance(research.run_variant(prep, v, fm, 200.0), list)
