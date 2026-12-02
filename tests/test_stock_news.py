@@ -168,3 +168,29 @@ def test_plan_dates_skip_market_holidays():
     assert st.plan_dates(date(2026, 12, 1), "monatlich", 1, date(2027, 1, 31)) == [date(2026, 12, 1), date(2027, 1, 4)]
     assert st.plan_dates(date(2027, 3, 1), "monatlich", 26, date(2027, 3, 31)) == [date(2027, 3, 30)]
     assert st.plan_dates(date(2026, 12, 1), "monatlich", 24, date(2026, 12, 31)) == [date(2026, 12, 28)]
+
+
+def test_search_payload(home):
+    from find_stocks import sectors
+    from find_stocks.web import market
+    conn = server._conn()
+    sectors.ensure_table(conn)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
+    data.store_prices(conn, data.FX_TICKER, pd.DataFrame({"Open": 1.1, "High": 1.1, "Low": 1.1, "Close": 1.1, "Volume": 0}, index=idx))
+    for tk, mk, cur, last, vol, cap in (("UPP", "us", "USD", 110, 1e6, 3e9), ("DWN", "us", "USD", 80, 1e4, 1e9),
+                                        ("FLT.DE", "de", "EUR", 100, 1e5, 2e9)):
+        conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices) VALUES (?,?,?,?,'Technologie','sp500')",
+                     (tk, f"{tk} Inc.", mk, cur))
+        px = np.full(300, 100.0)
+        px[-1] = last
+        data.store_prices(conn, tk, pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": vol}, index=idx))
+        sectors.store(conn, tk, sectors.parse_info({"sector": "Technology", "marketCap": cap, "quoteType": "EQUITY"}))
+    market._CACHE["key"] = None
+    d = market.search_payload(conn, None, {"cands": [{"ticker": "UPP", "side": "long"}]})
+    assert d["movers"][:2] == ["DWN", "UPP"]          # größte Bewegung zuerst, egal welche Richtung
+    assert d["gainers"][0] == "UPP" and d["losers"][0] == "DWN"
+    assert d["popular"][0] == "UPP"                    # höchster Börsenumsatz
+    assert d["largest_us"] == ["UPP", "DWN"] and d["largest_de"] == ["FLT.DE"]
+    r = next(x for x in d["rows"] if x["ticker"] == "UPP")
+    assert abs(r["r1d"] - 10) < 1e-9 and r["signal"] == "long" and r["turnover_eur"] > 0
+    assert d["etfs"] and all("ticker" in e and "r1d" in e for e in d["etfs"])

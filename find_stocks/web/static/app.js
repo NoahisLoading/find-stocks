@@ -302,7 +302,7 @@ function pollJob() {
   jobTimer = setInterval(async () => {
     const j = await api("/api/job");
     if (S.overview) S.overview.job = j;
-    if (!j.running) { clearInterval(jobTimer); S.scan = null; S.positions = null; S.scrData = null; await refreshOverview(); toast(j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig"); }
+    if (!j.running) { clearInterval(jobTimer); S.scan = null; S.positions = null; S.scrData = null; S.search = null; await refreshOverview(); toast(j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig"); }
     else if (S.tab === "start" && $("#job-sub")) { $("#job-sub").textContent = j.step; }
   }, 2500);
 }
@@ -1116,12 +1116,12 @@ function drawHeat(el, d, period) {
 }
 
 /* Steckbrief für eine beliebige Aktie (Heatmap, Konkurrenten) */
-async function openStock(ticker) {
+async function openStock(ticker, name = null) {
   const c = (S.scan?.cands || []).find((x) => x.ticker === ticker);
   if (c) return openSignal(c);
   const p = (S.positions || []).find((x) => x.ticker === ticker);
   if (p) return openPosition(p);
-  openSheet(`<div class="sheet-head"><div><h2 id="os-name">${esc(ticker)}</h2><p>Kein aktuelles Signal</p></div><button class="close" data-close>${ICON.close}</button></div>
+  openSheet(`<div class="sheet-head"><div><h2 id="os-name">${esc(name ? shortName(name) : ticker)}</h2><p>${name ? esc(ticker) + " · " : ""}Kein aktuelles Signal</p></div><button class="close" data-close>${ICON.close}</button></div>
     <div class="sub copy-row"><span>${esc(ticker)}</span><span><button class="pill-btn" data-watch="${esc(ticker)}">☆ Zur Watchlist</button></span></div>
     <div class="sub">${tvBlock(ticker, {})}</div>
     ${stockBlock(ticker)}
@@ -1256,6 +1256,163 @@ function drawScreener() {
   box.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => openStock(tr.dataset.t)));
 }
 
+/* ---------- Suche ---------- */
+
+const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>';
+const FILTER_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg>';
+const CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6"/></svg>';
+
+// Eigenes Kürzel-Symbol statt Firmenlogo: Initialen auf einer Farbe, die fest am Ticker hängt
+function mono(ticker, name) {
+  let h = 0; for (const ch of String(ticker)) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  const words = String(shortName(name) || ticker).replace(/[^\p{L}\p{N}& ]/gu, " ").split(/\s+/).filter((w) => w && !/^(inc|corp|ag|se|the|co|plc|n\.?v|class)$/i.test(w));
+  const ini = (words.length > 1 && words[1].length > 1 && /^\p{Lu}/u.test(words[1]) ? words[0][0] + words[1][0] : (words[0] || ticker).slice(0, 2)).toUpperCase();
+  return `<span class="mono" style="--h:${h}" aria-hidden="true">${esc(ini)}</span>`;
+}
+const shortName = (n) => String(n || "").replace(/,?\s+(Inc\.?|Corporation|Corp\.?|Incorporated|AG|SE|plc|N\.V\.|Co\.|Holdings?|Ltd\.?|& Co\.? KGaA|KGaA)(\s|$).*$/i, "").replace(/\s*\(Class [A-Z]\)$/i, "").trim() || n;
+const tickShort = (t) => String(t).replace(/\.DE$/, "");
+const chg = (v, d = 2) => (v == null ? '<span class="chg mut">–</span>' : `<span class="chg ${v >= 0 ? "pos" : "neg"}"><i>${v >= 0 ? "▲" : "▼"}</i>${nf(d).format(Math.abs(v))} %</span>`);
+const fold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ß/g, "ss");
+
+function recentGet() { try { return JSON.parse(localStorage.getItem("fs.recent") || "[]"); } catch (e) { return []; } }
+function recentAdd(t) { try { localStorage.setItem("fs.recent", JSON.stringify([t, ...recentGet().filter((x) => x !== t)].slice(0, 10))); } catch (e) {} }
+
+async function renderSuche() {
+  S.sq = S.sq || "";
+  view.innerHTML = `<div class="suche">
+    <h1 class="page">Suche</h1><p class="page-sub" id="sq-sub">Aktien aus S&amp;P 500, Nasdaq 100 und den DAX-Indizes, dazu deine Sparplan-ETFs</p>
+    <div id="sq-body">${'<div class="skeleton" style="height:150px"></div>'.repeat(3)}</div>
+    <div class="sbar">
+      <label class="sfield">${SEARCH_ICON}<input id="sq" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"
+        placeholder="Name, Ticker, ISIN oder Sektor" value="${esc(S.sq)}"><button class="sclear" id="sq-x" aria-label="Suche leeren" ${S.sq ? "" : "hidden"}>${ICON.close}</button></label>
+      <button class="sfilter" id="sq-f" aria-label="Filter-Screener öffnen" title="Filter-Screener">${FILTER_ICON}</button>
+    </div></div>`;
+  const inp = $("#sq");
+  let t;
+  inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { S.sq = inp.value; $("#sq-x").hidden = !S.sq; drawSuche(); }, 90); });
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { const first = $("#sq-body [data-t]"); if (first) first.click(); }
+    if (e.key === "Escape" && inp.value) { e.stopPropagation(); inp.value = ""; S.sq = ""; $("#sq-x").hidden = true; drawSuche(); }
+  });
+  $("#sq-x").addEventListener("click", () => { inp.value = ""; S.sq = ""; $("#sq-x").hidden = true; drawSuche(); inp.focus(); });
+  $("#sq-f").addEventListener("click", () => { S.sigmode = "screener"; go("signale"); });
+  try {
+    S.search = S.search || await api(`/api/search?${q()}`);
+  } catch (e) { ($("#sq-body") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (!$("#sq-body")) return;
+  const d = S.search;
+  if (d.date) $("#sq-sub").textContent = `${nf(0).format(d.rows.length)} Aktien und ${d.etfs.length} ETFs · Kurse vom ${new Date(d.date).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}, Schlusskurs`;
+  drawSuche();
+  if (S.sqFocus) { S.sqFocus = false; inp.focus(); }
+}
+
+function sucheIndex() {
+  const d = S.search;
+  if (!d._by) {
+    d._by = new Map(d.rows.map((r) => [r.ticker, r]));
+    for (const e of d.etfs) if (!d._by.has(e.ticker)) d._by.set(e.ticker, { ...e, etf: true });
+    for (const r of d._by.values()) r._k = fold(`${r.name} ${shortName(r.name)}`);
+  }
+  return d._by;
+}
+
+function drawSuche() {
+  const box = $("#sq-body"); if (!box || !S.search) return;
+  const qs = (S.sq || "").trim();
+  box.innerHTML = qs ? sucheResults(qs) : sucheHome();
+  box.querySelectorAll("[data-t]").forEach((b) => b.addEventListener("click", () => {
+    recentAdd(b.dataset.t);
+    const r = sucheIndex().get(b.dataset.t);
+    openStock(b.dataset.t, r ? r.name : null);
+  }));
+  box.querySelectorAll("[data-cat]").forEach((b) => b.addEventListener("click", () => {
+    S.sq = b.dataset.cat; $("#sq").value = S.sq; $("#sq-x").hidden = false; drawSuche(); window.scrollTo({ top: 0, behavior: "smooth" });
+  }));
+  box.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => {
+    const g = b.dataset.go;
+    if (g === "screener") { S.sigmode = "screener"; go("signale"); }
+    else if (g === "signale") { S.sigmode = "signale"; go("signale"); }
+    else go(g);
+  }));
+  box.querySelector("[data-open-raw]")?.addEventListener("click", (e) => { const tk = e.currentTarget.dataset.openRaw; recentAdd(tk); openStock(tk); });
+  box.querySelector("[data-clear-recent]")?.addEventListener("click", () => { try { localStorage.removeItem("fs.recent"); } catch (e) {} drawSuche(); });
+}
+
+function sHead(title, goTo, extra = "") {
+  return `<h2 class="s-head">${goTo ? `<button data-go="${goTo}">${title}${CHEV}</button>` : `<span>${title}</span>`}${extra}</h2>`;
+}
+function sTag(r) {
+  return r.signal ? `<b class="s-tag sig">${r.signal === "long" ? "Long" : "Short"}</b>` : r.own ? '<b class="s-tag own">Depot</b>' : r.watch ? '<b class="s-tag">★</b>' : "";
+}
+function sRow(r, sub) {
+  return `<button class="s-row" data-t="${esc(r.ticker)}">${mono(r.ticker, r.name)}
+    <span class="s-name"><span>${esc(shortName(r.name))}${sTag(r)}</span><small>${sub ?? esc(tickShort(r.ticker) + (r.sector ? " · " + r.sector : ""))}</small></span>
+    <span class="s-right">${r.price_eur != null || r.price != null ? `<span class="s-px">${num(r.price_eur ?? r.price)} €</span>` : ""}${chg(r.r1d)}</span></button>`;
+}
+function sChip(r, withChg = false) {
+  return `<button class="s-chip" data-t="${esc(r.ticker)}">${mono(r.ticker, r.name)}<span>${esc(shortName(r.name))}</span>${withChg ? chg(r.r1d) : ""}</button>`;
+}
+
+function sucheHome() {
+  const d = S.search, by = sucheIndex();
+  const get = (ts) => ts.map((t) => by.get(t)).filter(Boolean);
+  const recent = get(recentGet());
+  const mine = d.rows.filter((r) => r.own || r.watch);
+  const sig = d.rows.filter((r) => r.signal).sort((a, b) => (b.cap_eur || 0) - (a.cap_eur || 0));
+  const chipRows = (list, withChg) => {
+    const half = Math.ceil(list.length / 2);
+    return `<div class="s-chips"><div>${list.slice(0, half).map((r) => sChip(r, withChg)).join("")}</div><div>${list.slice(half).map((r) => sChip(r, withChg)).join("")}</div></div>`;
+  };
+  let h = "";
+  if (recent.length) h += sHead("Zuletzt angesehen", null, '<button class="s-mini" data-clear-recent>Leeren</button>') + `<div class="s-chips"><div>${recent.map((r) => sChip(r)).join("")}</div></div>`;
+  h += sHead("Top-Bewegungen heute", "markt") + `<div class="s-movers">${get(d.movers).map((r) => `<button class="s-mover" data-t="${esc(r.ticker)}">
+      ${mono(r.ticker, r.name)}<span class="s-mname">${esc(shortName(r.name))}</span>${chg(r.r1d)}</button>`).join("") || '<div class="empty">Noch keine Kurse. Tipp: Tageslauf starten.</div>'}</div>`;
+  if (mine.length) h += sHead("Depot &amp; Watchlist", "watch") + chipRows(mine, true);
+  if (sig.length) h += sHead("Aktuelle Signale", "signale") + chipRows(sig.slice(0, 12), true);
+  h += sHead("Meistgehandelt", "screener", '<small class="s-note">Ø Börsenumsatz 30 Tage</small>') + chipRows(get(d.popular), false);
+  const gl = (title, list) => `<div class="s-col"><div class="s-sub">${title}</div>${get(list).slice(0, 5).map((r) => sRow(r)).join("")}</div>`;
+  h += sHead("Gewinner und Verlierer", "markt") + `<div class="s-cols">${gl("Gewinner", d.gainers)}${gl("Verlierer", d.losers)}</div>`;
+  h += sHead("Aktien", "screener") + `<div class="s-cols"><div class="s-col"><div class="s-sub">Größte in den USA</div>${get(d.largest_us).map((r) => sRow(r)).join("")}</div>
+    <div class="s-col"><div class="s-sub">Größte in Deutschland</div>${get(d.largest_de).map((r) => sRow(r)).join("")}</div></div>`;
+  if (d.etfs.length) h += sHead("ETFs", "depot", '<small class="s-note">aus deiner Sparplan-Liste</small>') + `<div class="s-list">${d.etfs.map((e) =>
+      sRow({ ...e, price_eur: e.price }, `${esc(tickShort(e.ticker))}${e.ter != null ? ` · TER ${num(e.ter, 2)} %` : ""}`)).join("")}</div>`;
+  h += sHead("Sektoren", "markt") + `<div class="s-cats">${d.sectors.filter((s) => s && s !== "Unbekannt").map((s) => `<button class="fchip" data-cat="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
+  return h;
+}
+
+function sucheResults(qs) {
+  const d = S.search, by = sucheIndex();
+  const f = fold(qs), up = qs.toUpperCase();
+  const scored = [];
+  for (const r of by.values()) {
+    const tk = r.ticker.toUpperCase(), ts = tickShort(tk);
+    let s = 0;
+    if (tk === up || ts === up) s = 100;
+    else if (r.isin && r.isin === up) s = 95;
+    else if (r.isin && up.length === 6 && r.isin.startsWith("DE") && r.isin.slice(5, 11) === up) s = 95;  // WKN
+    else if (ts.startsWith(up) && up.length >= 2) s = 70;
+    else if (r._k.startsWith(f) || fold(shortName(r.name)).startsWith(f)) s = 80;
+    else if (r._k.includes(" " + f)) s = 60;
+    else if (r._k.includes(f) && f.length >= 3) s = 40;
+    else if (f.length >= 3 && (fold(r.sector) === f || fold(r.industry) === f)) s = 30;
+    else if (f.length >= 4 && (fold(r.sector).includes(f) || fold(r.industry).includes(f))) s = 20;
+    if (s) scored.push([s + Math.log10((r.cap_eur || 1e8) / 1e8), r]);
+  }
+  scored.sort((a, b) => b[0] - a[0]);
+  const cats = new Map();
+  if (f.length >= 2) for (const r of d.rows) for (const c of [r.sector, r.industry]) if (c && c !== "Unbekannt" && fold(c).includes(f)) cats.set(c, (cats.get(c) || 0) + 1);
+  let h = "";
+  if (cats.size) h += `<div class="s-cats" style="margin-top:4px">${[...cats].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([c, n]) => `<button class="fchip" data-cat="${esc(c)}">${esc(c)} <span class="mut">${n}</span></button>`).join("")}</div>`;
+  if (!scored.length) {
+    const raw = /^[A-Z0-9.\-^=]{1,12}$/.test(up) ? up : null;
+    return h + `<div class="empty">Nichts gefunden für „${esc(qs)}“.<br>Gesucht wird in Namen, Tickern, ISIN/WKN, Sektoren und Branchen.
+      ${raw ? `<br><br><button class="btn ghost" data-open-raw="${esc(raw)}">${esc(raw)} als Yahoo-Ticker öffnen</button>` : ""}</div>`;
+  }
+  const n = scored.length;
+  return h + `<p class="page-sub" style="margin:10px 4px 6px">${n === 1 ? "1 Treffer" : `${n} Treffer`}${n > 60 ? " · die ersten 60" : ""}</p>
+    <div class="s-list">${scored.slice(0, 60).map(([, r]) => sRow(r, r.etf ? `${esc(tickShort(r.ticker))} · ETF` : undefined)).join("")}</div>`;
+}
+
 /* ---------- Gerüst ---------- */
 
 function openSheet(html) {
@@ -1267,7 +1424,7 @@ function openSheet(html) {
   $("#sheet-body").querySelectorAll("[data-cmp]").forEach(renderCompare);
   $("#sheet-body").querySelectorAll("[data-stock]").forEach(renderStock);
   $("#sheet-body").querySelectorAll("[data-watch]").forEach((b) => b.addEventListener("click", async () => {
-    try { await api("/api/watch/add", { body: { profil: S.profile, ticker: b.dataset.watch } }); toast("Zur Watchlist hinzugefügt"); b.disabled = true; }
+    try { await api("/api/watch/add", { body: { profil: S.profile, ticker: b.dataset.watch } }); toast("Zur Watchlist hinzugefügt"); b.disabled = true; S.search = null; }
     catch (e) { toast(e.message); }
   }));
 }
@@ -1297,11 +1454,11 @@ function go(tab) {
   S.tab = tab; save();
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tab));
   window.scrollTo({ top: 0, behavior: "smooth" });
-  ({ start: renderStart, signale: renderSignale, watch: renderWatch, news: renderNews, depot: renderDepot, markt: renderMarkt, profil: renderProfil })[tab]();
+  ({ start: renderStart, suche: renderSuche, signale: renderSignale, watch: renderWatch, news: renderNews, depot: renderDepot, markt: renderMarkt, profil: renderProfil })[tab]();
 }
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => go(t.dataset.tab)));
-$("#profile").addEventListener("change", async (e) => { S.profile = e.target.value; S.scan = null; S.positions = null; S.scrData = null; save(); await refreshOverview(); go(S.tab); });
+$("#profile").addEventListener("change", async (e) => { S.profile = e.target.value; S.scan = null; S.positions = null; S.scrData = null; S.search = null; save(); await refreshOverview(); go(S.tab); });
 $("#gear").addEventListener("click", () => go("profil"));
 // Neue Version auf dem Server (nach Update/Neustart): Seite neu laden, damit nie altes app.js rechnet
 // Live: jede Minute Glocke aktualisieren und im News-Tab neue Schlagzeilen oben einblenden
@@ -1321,6 +1478,13 @@ setInterval(async () => {
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState !== "visible") return;
   try { const v = await api("/api/version"); if (S.build && v.build !== S.build) location.reload(); } catch (e) {}
+});
+document.addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  if ((e.key === "/" && !typing) || (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey))) {
+    e.preventDefault(); closeSheet();
+    if (S.tab === "suche" && $("#sq")) { $("#sq").focus(); $("#sq").select(); } else { S.sqFocus = true; go("suche"); }
+  }
 });
 $("#bell").addEventListener("click", () => { go("start"); markSeen(); });
 
