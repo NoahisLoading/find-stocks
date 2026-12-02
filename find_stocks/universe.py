@@ -1,4 +1,4 @@
-"""Welche Aktien gescannt werden: US (S&P 500, Nasdaq-100) und Deutschland (DAX, MDAX, SDAX, TecDAX).
+"""Welche Aktien gescannt werden: US (S&P 500, Nasdaq-100) und Euro-Raum (DAX, MDAX, SDAX, TecDAX, Euro Stoxx 50).
 
 Quelle sind die Indexlisten auf Wikipedia, lokal gespeichert. Ohne Internet wird eine
 kleine eingebaute Liste genutzt.
@@ -21,6 +21,9 @@ INDEX_SOURCES = {
     "mdax": ("de", "https://en.wikipedia.org/wiki/MDAX"),
     "sdax": ("de", "https://en.wikipedia.org/wiki/SDAX"),
     "tecdax": ("de", "https://en.wikipedia.org/wiki/TecDAX"),
+    # Euro-Großwerte außerhalb Deutschlands (Paris, Amsterdam, Mailand, Madrid, Brüssel, Helsinki ...).
+    # Laufen als Markt "de" (Euro, Marktlage über den DAX als Näherung für Europa).
+    "eurostoxx50": ("de", "https://en.wikipedia.org/wiki/EURO_STOXX_50"),
 }
 # Zweitquellen, falls die erste Seite keine verwertbare Tabelle hat (englische SDAX/TecDAX-Seiten haben
 # z. B. keine Ticker-Spalte). Deutsche Wikipedia-Tabellen führen meist die ISIN; die wird über Yahoo
@@ -31,9 +34,9 @@ ALT_SOURCES = {
     "mdax": ["https://de.wikipedia.org/wiki/MDAX"],
     "dax": ["https://de.wikipedia.org/wiki/DAX"],
 }
-EXPECTED = {"sp500": 480, "nasdaq100": 90, "dax": 38, "mdax": 45, "sdax": 60, "tecdax": 28}
+EXPECTED = {"sp500": 480, "nasdaq100": 90, "dax": 38, "mdax": 45, "sdax": 60, "tecdax": 28, "eurostoxx50": 45}
 
-MARKETS = {"us": ["sp500", "nasdaq100"], "de": ["dax", "mdax", "sdax", "tecdax"]}
+MARKETS = {"us": ["sp500", "nasdaq100"], "de": ["dax", "mdax", "sdax", "tecdax", "eurostoxx50"]}
 
 # Fallback ohne Internet (DAX 40 Auswahl + große US-Werte)
 FALLBACK = {
@@ -47,6 +50,10 @@ FALLBACK = {
            "CRM", "KO", "AMD", "PEP", "ORCL", "ADBE", "WMT", "MRK", "CVX", "CSCO", "TMO",
            "ACN", "MCD", "LIN", "INTU", "QCOM", "TXN", "GE"],
 }
+
+EUR_SUFFIXES = (".DE", ".F", ".MU", ".SG", ".DU", ".HM", ".BE", ".HA", ".MI", ".PA", ".AS", ".BR", ".MC",
+                ".VI", ".LS", ".HE", ".IR")
+
 
 _TICKER_COLS = ("ticker", "symbol", "ticker symbol", "kürzel", "börsenkürzel", "handelssymbol", "tickersymbol")
 _NAME_COLS = ("security", "company", "name", "company name", "unternehmen", "firma")
@@ -63,7 +70,7 @@ def _norm_ticker(raw: str, market: str) -> str | None:
         return None
     if market == "us":
         return t.replace(".", "-")
-    if t.endswith(".DE"):
+    if t.endswith(EUR_SUFFIXES):   # z. B. ASML.AS, MC.PA aus der Euro-Stoxx-Liste
         return t
     if "." in t:  # z. B. "XETRA:SAP" oder andere Suffixe
         t = t.split(".")[0]
@@ -281,10 +288,6 @@ def load(conn: sqlite3.Connection, markets: list[str]) -> list[dict]:
     q = ("SELECT * FROM securities WHERE market IN (%s) AND IFNULL(indices,'') NOT IN ('', 'ausgeschieden') "
          "ORDER BY ticker" % ",".join("?" * len(markets)))
     return [dict(r) for r in conn.execute(q, markets)]
-
-
-EUR_SUFFIXES = (".DE", ".F", ".MU", ".SG", ".DU", ".HM", ".BE", ".HA", ".MI", ".PA", ".AS", ".BR", ".MC",
-                ".VI", ".LS", ".HE", ".IR")
 
 
 def ensure_security(conn: sqlite3.Connection, ticker: str) -> dict:

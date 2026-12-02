@@ -23,7 +23,7 @@ COUNTRY = {"United States": "USA", "Germany": "Deutschland", "Ireland": "Irland"
            "Bermuda": "Bermuda", "Singapore": "Singapur", "Canada": "Kanada", "France": "Frankreich",
            "Austria": "Österreich", "China": "China", "Israel": "Israel", "Jersey": "Jersey", "Sweden": "Schweden"}
 INDEX = {"sp500": "S&P 500", "nasdaq100": "Nasdaq 100", "dax": "DAX", "mdax": "MDAX", "sdax": "SDAX",
-         "tecdax": "TecDAX", "fallback": "Sonstige"}
+         "tecdax": "TecDAX", "eurostoxx50": "Euro Stoxx 50", "fallback": "Sonstige"}
 
 _CACHE: dict = {"t": 0.0, "key": None, "val": None}
 _LOCK = threading.Lock()
