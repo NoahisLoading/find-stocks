@@ -139,7 +139,8 @@ def profile_payload(conn: sqlite3.Connection, ticker: str) -> dict:
         dy = dy / 100
     bid, ask = _num(p.get("bid")), _num(p.get("ask"))
     spread = (ask - bid) / ((ask + bid) / 2) * 100 if bid and ask and ask >= bid > 0 else None
-    isin = p.get("isin") if _valid_isin(p.get("isin")) else isin_lookup(ticker)
+    # Geprüfte Liste zuerst: Yahoos .isin liefert bei Euro-Börsen oft eine fremde ISIN (LVMH -> CA…, ASML -> AR…)
+    isin = isin_lookup(ticker) or (p.get("isin") if _valid_isin(p.get("isin")) else None)
     return {
         "ticker": ticker, "name": p.get("longName") or p.get("shortName") or sec.get("name") or ticker,
         "currency": p.get("currency") or sec["currency"], "close": last.get("close"), "date": last.get("date"),

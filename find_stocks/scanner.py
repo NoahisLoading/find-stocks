@@ -680,7 +680,7 @@ def journal_summary(df: pd.DataFrame, stats_map: dict | None = None) -> pd.DataF
     cols = ["setup", "side", "horizon", "n", "win_rate", "avg_net_pct", "avg_gross_pct", "bt_avg_net_pct", "bt_trades"]
     if df.empty or "net_pct" not in df:
         return pd.DataFrame(columns=cols)
-    done = df[df["net_pct"].notna() & (df["overlap"].fillna(0) == 0)]
+    done = df[df["net_pct"].notna() & (pd.to_numeric(df["overlap"], errors="coerce").fillna(0) == 0)]
     out = []
     for (setup, side, hz), g in done.groupby(["setup", "side", "horizon"]):
         bt = (stats_map or {}).get((setup, hz)) or {}

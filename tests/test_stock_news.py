@@ -212,3 +212,14 @@ def test_screener_risk_class(home):
     assert rows["WILD"]["risk"] == "sehr hoch" and rows["WILD"]["atr_pct"] > 5
     s = {r["ticker"]: r for r in market.search_payload(conn, None, None)["rows"]}
     assert s["WILD"]["risk"] == "sehr hoch"
+
+
+def test_profile_prefers_checked_isin_over_yahoo(conn, home, monkeypatch):
+    """Yahoo liefert bei Euro-Börsen teils fremde ISINs (LVMH -> kanadische): die geprüfte Liste gewinnt."""
+    import json
+    from find_stocks import config
+    (config.home_dir() / "isin.json").write_text(json.dumps({"tickers": {"MC.PA": {"isin": "FR0000121014"}}}))
+    monkeypatch.setattr(stock, "_yf_profile", lambda t: {"longName": "LVMH", "currency": "EUR", "isin": "CA50244Q1037"})
+    assert stock.profile_payload(conn, "MC.PA")["isin"] == "FR0000121014"
+    monkeypatch.setattr(stock, "_yf_profile", lambda t: {"longName": "Other", "currency": "USD", "isin": "US0378331005"})
+    assert stock.profile_payload(conn, "AAPL")["isin"] == "US0378331005"   # nicht in der Liste -> Yahoo

@@ -86,7 +86,8 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
         if beta is None:
             beta = (fund.get(p["ticker"]) or {}).get("beta") or 1.0
         rows.append({"ticker": p["ticker"], "name": sec.get("name") or p["ticker"], "market": sec["market"],
-                     "sector": _sector(fund, sec),
+                     # ohne Sektor ist es im Depot fast immer ein Fonds (ETF/ETP wie MSCI World oder Gold)
+                     "sector": _sector(fund, sec).replace("?", "ETF/ETP"),
                      "currency": p["currency"], "side": p["side"], "value_eur": value, "beta": round(float(beta), 2),
                      "stop_loss_eur": stop_loss, "sign": sign})
         if len(cl) > 60:
