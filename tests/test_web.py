@@ -202,3 +202,20 @@ def test_snapshot_write(home):
     p = d["profiles"]["S"]
     assert set(p) >= {"overview", "signals", "positions", "watchlist", "news", "screener", "details", "calendar", "risk", "plans", "backtest"}
     assert len(p["signals"]) == len(res["cands"][:25]) and isinstance(p["screener"], list)
+
+
+def test_journal_endpoint_and_data_warning(home):
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        sc = _get(port, "/api/scan?profil=P&refresh=1")
+        assert "data_warning" in sc["info"] and "dropped_data" in sc["info"]["dropped"]
+        jr = _get(port, "/api/journal?profil=P")
+        assert jr["stored"] == len(sc["cands"]) and jr["evaluated"] == 0 and jr["rows"] == []
+    finally:
+        httpd.shutdown()
+        conn.close()

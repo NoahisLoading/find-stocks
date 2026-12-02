@@ -338,10 +338,12 @@ function drawSignals() {
   let cs = S.scan.cands || [];
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
   if (S.filter === "kaufbar") cs = cs.filter((c) => c.sizing_ok);
-  const lim = S.scan.info?.limits;
-  list.innerHTML = (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
+  const lim = S.scan.info?.limits, dw = S.scan.info?.data_warning, dd = S.scan.info?.dropped?.dropped_data || 0;
+  list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") +
+    (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
     (cs.length ? `<div class="cards">${cs.map(signalCard).join("")}</div>` : '<div class="empty">Heute keine passenden Signale.</div>') +
-    `<p class="foot-note">Stand ${when(S.scan.time)} · ${S.scan.info?.scanned ?? 0} Aktien geprüft</p>`;
+    `<p class="foot-note">Stand ${when(S.scan.time)} · ${S.scan.info?.scanned ?? 0} Aktien geprüft` +
+    (dd ? ` · ${dd} ausgeblendet wegen Datenproblem (veraltet, Lücken oder eingefroren)` : "") + `</p>`;
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.i])));
   hydrateCharts(list);
 }
@@ -709,6 +711,7 @@ async function renderMarkt() {
   try {
     S.scan = S.scan || await api(`/api/scan?${q()}`);
     const bt = await api(`/api/backtest?${q()}`);
+    const jr = await api(`/api/journal?${q()}`).catch(() => null);
     if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
     ($("#mk") || {}).innerHTML = `<div class="grid">
@@ -734,6 +737,13 @@ async function renderMarkt() {
           <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td><td>${pct(r.alpha_pct)}</td>
           <td>${r.robust ? status("robust", "green") : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td></tr>`).join("")}
       </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Im Terminal: find-stocks backtest --profil ' + esc(S.profile) + "</div>"}
+    </article>
+    <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Vorwärtstest</h3><div class="card-sub">echte Signale seit dem Start, gleiche Regeln wie der Backtest, nach Gebühren, Spread und Knock-out-Kosten</div></div>${ICON.arrow}</div>
+      ${jr ? `<p class="page-sub">${jr.stored} Signale gespeichert · ${jr.evaluated} ausgewertet · ${jr.open} laufen noch · ${jr.unfilled} nicht ausgeführt (Kurslücke) · ${jr.overlap} überlappend, zählen nicht</p>` : ""}
+      ${jr && jr.rows.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Signale</th><th>Treffer</th><th>Ø netto</th><th>Ø brutto</th><th>Backtest Ø netto</th></tr></thead><tbody>
+        ${jr.rows.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.n}</td><td>${num(r.win_rate, 0)} %</td>
+          <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${pct(r.avg_gross_pct)}</td><td>${r.bt_avg_net_pct == null ? "–" : pct(r.bt_avg_net_pct)}</td></tr>`).join("")}
+      </tbody></table></div><div class="warn-line">Unter etwa 30 Signalen je Zeile ist das Ergebnis vor allem Zufall. Im Mittel-Horizont fehlt der Halteband-Ausstieg.</div>` : '<div class="empty">Noch keine abgeschlossenen Signale. Jedes gemeldete Signal wird nach Ablauf seines Horizonts ausgewertet.</div>'}
     </article></div>`;
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }

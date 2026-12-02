@@ -151,6 +151,7 @@ def _info(info: dict) -> dict:
         "limits": {**clean(lim), "summary": lim.summary()} if lim else None,
         "scanned": info.get("scanned"), "backtest_available": info.get("backtest_available"),
         "dropped": {k: v for k, v in info.items() if k.startswith("dropped_")},
+        "data_warning": info.get("data_warning"),
         "sectors": _sectors(info.get("sector_table"), info.get("rate_betas") or {}),
     }
 
@@ -258,6 +259,22 @@ def backtest_payload(conn, profile: str) -> list[dict]:
     for r in rows.values():
         out.append(clean({**r, "robust": backtest.robust(r)}))
     return sorted(out, key=lambda r: (r["side"], -(r.get("avg_net_pct") or 0)))
+
+
+def journal_payload(conn, profile: str) -> dict:
+    """Vorwärtstest: Live-Ergebnis gespeicherter Signale nach Kosten neben dem Backtest."""
+    prof = portfolio.get_profile(conn, profile)
+    df = scanner.evaluate_journal(conn, fees.model(prof["broker"], prof["tariff"]))
+    stats_map = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}")
+    summ = scanner.journal_summary(df, stats_map)
+    done = df[df["net_pct"].notna()] if len(df) else df
+    return clean({
+        "stored": len(df), "evaluated": len(done),
+        "unfilled": int((df["exit_reason"] == "Eröffnung zu weit weg, Limit nicht ausgeführt").sum()) if len(df) else 0,
+        "overlap": int((done["overlap"].fillna(0) == 1).sum()) if len(done) else 0,
+        "open": int(df["exit_reason"].isna().sum()) if len(df) else 0,
+        "rows": summ.to_dict("records"),
+    })
 
 
 # ------------------------------------------------------------------ Tageslauf
@@ -491,6 +508,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1"))
             if u.path == "/api/backtest":
                 return self._json(backtest_payload(conn, prof))
+            if u.path == "/api/journal":
+                return self._json(journal_payload(conn, prof))
             if u.path == "/api/risk":
                 return self._json(extras.risk_payload(conn, prof))
             if u.path in ("/api/watchlist", "/api/calendar"):
