@@ -52,6 +52,12 @@ def test_web_endpoints(home):
         assert ps and ps[0]["ticker"] == c["ticker"]
         ch = _get(port, f"/api/chart?ticker={c['ticker']}")
         assert len(ch["close"]) > 50
+        p0 = ps[0]
+        ct = _get(port, f"/api/chart?ticker={c['ticker']}&full=1&days=130&hz={p0['horizon']}&k={p0['k'] or ''}"
+                        f"&side=long&entry_date={p0['entry_date']}&entry={p0['entry']}&stop={p0['initial_stop']}")
+        assert len(ct["trail"]) == len(ct["dates"]) and "trail_strategy" in ct
+        cs = _get(port, f"/api/chart?ticker={c['ticker']}&full=1&days=130&hz=swing&k=2.5&side=long")
+        assert cs["trail"][-1] is not None and cs["trail_strategy"] is True
         res = _post(port, "/api/sell", {"profil": "P", "ticker": c["ticker"], "price": c["price"] * 1.1})
         assert res["net"] > 0
     finally:
