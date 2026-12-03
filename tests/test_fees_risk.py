@@ -60,7 +60,7 @@ def test_sizing_caps_and_small_account(home):
     sz = size_position(1000, 1000, entry_eur=100, stop_eur=99, risk_setting="2", cls="mittel", fm=fm)
     assert sz.position_value <= 350 + 1e-6       # max. 35 % pro Position
     small = size_position(100, 100, entry_eur=50, stop_eur=45, risk_setting="1", cls="mittel", fm=fm)
-    assert not small.ok and "Gebühren" in small.reason
+    assert not small.ok and "Stop zu weit" in small.reason   # 100 € Mindestposition riskiert 10 % des Depots
 
 
 def test_sizing_auto_uses_risk_class(home):

@@ -588,6 +588,7 @@ async function loadRisk() {
     </article>
     <article class="card"><div class="card-head"><div><h3 class="card-title">Klumpen-Ampel</h3><div class="card-sub">gegen die Limits der aktuellen Marktlage</div></div>${ICON.arrow}</div>
       <div class="rows">${r.lights.map((l) => `<div class="row"><span class="k">${esc(l.label)}${l.hint ? `<br><small class="mut">${esc(l.hint)}</small>` : ""}</span><span class="v">${status(l.value, l.color)}</span></div>`).join("")}</div>
+      ${r.plan?.tradeoff ? `<div class="warn-line">${esc(r.plan.tradeoff)}</div>` : ""}
     </article></div>`;
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
@@ -785,9 +786,12 @@ async function renderMarkt() {
           <div class="mini-bar"><i style="left:${m >= 0 ? 50 : 50 - w}%;width:${w}%;background:${m >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
           <span class="num">${pct(m * 100, 0)}</span></div>`; }).join("") : '<div class="empty">Keine Sektordaten. Tipp: find-stocks daten info</div>'}</div>
     </article>
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Klumpenlimits</h3><div class="card-sub">passen sich der Marktlage an</div></div>${ICON.arrow}</div>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Limits</h3><div class="card-sub">passen sich Depotgröße und Marktlage an</div></div>${ICON.arrow}</div>
       ${lim ? `<div class="rows">
-        <div class="row"><span class="k">Max. Positionen</span><span class="v">${lim.max_positions}</span></div>
+        ${lim.plan?.equity ? `<div class="row"><span class="k">Depot</span><span class="v">${eur(lim.plan.equity)}</span></div>
+        <div class="row"><span class="k">Mindestposition<br><small class="mut">Gebühren höchstens 1 %</small></span><span class="v">${eur(lim.plan.min_position)}</span></div>
+        <div class="row"><span class="k">Risiko je Trade<br><small class="mut">bei typischem Stop ${num(lim.plan.typ_stop_pct, 0)} %</small></span><span class="v">${num(lim.plan.eff_risk_pct, 1)} %</span></div>` : ""}
+        <div class="row"><span class="k">Max. Positionen${lim.plan?.binding ? `<br><small class="mut">begrenzt durch ${esc(lim.plan.binding)}</small>` : ""}</span><span class="v">${lim.max_positions}</span></div>
         <div class="row"><span class="k">Gesamtrisiko offen</span><span class="v">${num(lim.open_risk_cap_pct, 1)} % · ${eur(lim.open_risk_cap_eur)}</span></div>
         <div class="row"><span class="k">Max. Korrelation</span><span class="v">${num(lim.max_corr)}</span></div>
         ${Object.entries(lim.market_share || {}).map(([m, v]) => `<div class="row"><span class="k">Anteil ${m.toUpperCase()}</span><span class="v">${num(v * 100, 0)} %</span></div>`).join("")}

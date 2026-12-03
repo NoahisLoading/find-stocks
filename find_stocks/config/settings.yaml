@@ -87,6 +87,10 @@ regime_ma: 200
 
 # Positionsgröße
 default_risk_pct: 1.0          # Prozent des Kapitals, das pro Trade riskiert wird
+# Risiko "auto" skaliert mit der Depotgröße: so hoch, dass die Gebühr höchstens fee_vs_risk_warn_pct (10 %)
+# des Risikos ist (TR: 2 € Roundtrip -> 20 € Risiko), zwischen default_risk_pct und auto_risk_max_pct.
+# 1.000 € -> 2 % (offensiv), 1.500 € -> 1,33 %, ab 2.000 € -> 1 %. Gesamtrisiko gleitend 6 -> 8 %.
+auto_risk_max_pct: 2.0
 max_position_pct: 35.0         # maximale Positionsgröße in % des Kapitals
 max_fee_pct_of_position: 1.0   # Trade verwerfen, wenn Gebühren (hin+zurück) mehr kosten
 max_risk_pct_small_account: 3.0  # kleines Konto: Position bis zur Mindestgröße anheben, wenn Risiko <= 3 %
@@ -101,7 +105,7 @@ fee_vs_risk_warn_pct: 10.0                          # Warnung, wenn Gebühren > 
 
 # Klumpenlimits, dynamisch nach Marktlage (siehe limits.py)
 limits:
-  sector_base: 2                 # Positionen je Sektor im Normalfall
+  sector_base: 2                 # Positionen je Sektor ab 4 Positionen (bis 3 Positionen: 1)
   sector_strong_bonus: 1         # +1, wenn Sektor stark (Top-Drittel, über MA200) und Markt ruhig
   sector_weak_malus: 1           # −1, wenn Sektor schwach oder Markt nervös (min. 1)
   market_max_share: {bull_calm: 0.75, bull_nervous: 0.6, bear: 0.4}   # Anteil Long-Positionen je Land
