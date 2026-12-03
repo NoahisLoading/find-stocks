@@ -105,7 +105,9 @@ function hydrateCharts(root = view) {
   root.querySelectorAll("[data-chart]").forEach(async (el) => {
     try {
       const closes = await loadChart(el.dataset.chart);
-      el.innerHTML = sparkSVG(closes, el.dataset.stop ? +el.dataset.stop : null, el.dataset.target ? +el.dataset.target : null);
+      // Positionen ohne Stop (ETF langfristig) liefern "null": NaN würde die Skala zerstören, die Kurve wäre flach
+      const lv = (v) => (v == null || v === "" || !isFinite(+v) ? null : +v);
+      el.innerHTML = sparkSVG(closes, lv(el.dataset.stop), lv(el.dataset.target));
     } catch (e) { /* ohne Kurve weiter */ }
   });
 }
@@ -715,10 +717,12 @@ function depotSummary(ps) {
   const rows = (ps || []).map((x) => {
     const val = x.value_eur ?? 0, cost = x.shares * x.entry * (x.fx_entry || 1), fx = x.fx || x.fx_entry || 1;
     const sign = x.side === "long" ? 1 : -1;
-    return { val, cost, stopLoss: Math.max(0, sign * (x.price - x.stop)) * x.shares * fx };
+    // Ohne Stop (langfristig gehalten) gibt es keinen Stop-Verlust, der mitgezählt wird
+    return { val, cost, noStop: x.stop == null, stopLoss: x.stop == null ? 0 : Math.max(0, sign * (x.price - x.stop)) * x.shares * fx };
   });
   const invested = ps ? rows.reduce((a, r) => a + r.val, 0) : o.invested;
   const open = rows.reduce((a, r) => a + r.val - r.cost, 0), stopLoss = rows.reduce((a, r) => a + r.stopLoss, 0);
+  const noStop = rows.filter((r) => r.noStop).length;
   const total = o.equity, since = total - p.capital;
   const cashPct = total ? p.cash / total * 100 : 100;
   return `<article class="card" style="margin-bottom:16px">
@@ -732,7 +736,7 @@ function depotSummary(ps) {
       <div class="row"><span class="k">In Aktien (${o.positions} Position${o.positions === 1 ? "" : "en"})</span><span class="v">${eur(invested)} <span class="mut">(${num(100 - cashPct, 0)} %)</span></span></div>
       <div class="row"><span class="k">Cash (frei zum Kaufen)</span><span class="v">${eur(p.cash)} <span class="mut">(${num(cashPct, 0)} %)</span></span></div>
       ${ps && ps.length ? `<div class="row"><span class="k">Offener Gewinn/Verlust</span><span class="v" style="color:var(${open < 0 ? "--red" : "--green"})">${open >= 0 ? "+" : "−"}${eur(Math.abs(open))}</span></div>
-      <div class="row"><span class="k">Wenn alle Stops greifen</span><span class="v" style="${stopLoss > 0 ? "color:var(--red)" : ""}">${stopLoss > 0 ? "−" : ""}${eur(stopLoss)} <span class="mut">(${num(total ? stopLoss / total * 100 : 0, 1)} %)</span></span></div>` : ""}
+      <div class="row"><span class="k">Wenn alle Stops greifen${noStop ? `<br><small class="mut">${noStop} Position${noStop === 1 ? "" : "en"} ohne Stop nicht gezählt</small>` : ""}</span><span class="v" style="${stopLoss > 0 ? "color:var(--red)" : ""}">${stopLoss > 0 ? "−" : ""}${eur(stopLoss)} <span class="mut">(${num(total ? stopLoss / total * 100 : 0, 1)} %)</span></span></div>` : ""}
     </div>
   </article>`;
 }
@@ -741,7 +745,7 @@ function positionCard(p, i) {
   return `<article class="card tap" data-p="${i}" style="animation-delay:${i * 40}ms">
     <div class="card-head"><div><h3 class="card-title">${esc(p.ticker)}</h3><div class="card-sub">${esc(p.name || "").slice(0, 28)} · ${p.side === "long" ? "Long" : "Short"}</div></div>${ICON.arrow}</div>
     <div class="sig-body">
-      <div data-chart="${esc(p.ticker)}" data-stop="${p.stop}" ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
+      <div data-chart="${esc(p.ticker)}" ${p.stop != null ? `data-stop="${p.stop}"` : ""} ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
       <div class="sig-side">${actionStatus(p)}<div class="big" style="font-size:30px">${pct(p.pnl_pct)}</div></div>
     </div>
     <div class="sig-foot"><div><div class="k">Stop</div><div class="v">${num(p.stop)} ${cur(p.currency)}</div></div>
@@ -749,7 +753,7 @@ function positionCard(p, i) {
     ${p.value_eur != null ? `<div class="sig-foot"><div><div class="k">Wert jetzt</div><div class="v">${eur(p.value_eur)}</div></div>
       <div style="text-align:right"><div class="k">Gewinn/Verlust</div><div class="v" style="color:var(${p.pnl_pct < 0 ? "--red" : "--green"})">${(() => { const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1); return `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`; })()}</div></div></div>` : ""}
     ${p.warnings.length ? `<div class="warn-line">${esc(p.warnings[0])}</div>` : ""}
-    ${Math.abs(p.shares - Math.round(p.shares)) > 1e-6 && S.overview?.profile?.broker === "tr" ? `<div class="warn-line">Bruchstücke: Trade Republic nimmt dafür keine Stop-Order. Fällt der Kurs unter ${num(p.stop)}, selbst verkaufen (die App meldet es).</div>` : ""}
+    ${p.stop != null && Math.abs(p.shares - Math.round(p.shares)) > 1e-6 && S.overview?.profile?.broker === "tr" ? `<div class="warn-line">Bruchstücke: Trade Republic nimmt dafür keine Stop-Order. Fällt der Kurs unter ${num(p.stop)}, selbst verkaufen (die App meldet es).</div>` : ""}
   </article>`;
 }
 
