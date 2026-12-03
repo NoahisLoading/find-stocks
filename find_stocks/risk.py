@@ -136,8 +136,12 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
     else:
         shares = math.floor(shares * 1000) / 1000
     value = shares * entry_eur
-    if shares <= 0 or value <= 0:
+    if max_value <= 0:
         return Sizing(False, 0, 0, 0, risk_pct, "zu wenig freies Kapital")
+    if not fm.fractional and max_value < entry_eur:
+        return Sizing(False, 0, 0, 0, risk_pct,
+                      f"1 Aktie kostet {entry_eur:.0f} €, frei sind nur {max_value:.0f} € (nur ganze Stücke)")
+    # shares == 0 heißt hier: ganze Stücke und das Risiko reicht nicht für eins -> Mindestgröße unten prüfen
     min_pos = fm.min_position(fee_limit)
     if value < min_pos:
         # Kleines Konto: auf die Mindestgröße anheben, wenn das Risiko dann noch vertretbar ist
