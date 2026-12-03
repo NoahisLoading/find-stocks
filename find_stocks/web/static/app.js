@@ -119,7 +119,7 @@ function tvBlock(ticker, lv = {}) {
     <div class="tv-tools">${TV_RANGES.map(([l, d]) => `<button data-days="${d}" class="${d === 255 ? "on" : ""}">${l}</button>`).join("")}
       <a class="tv-open" href="${tvLink(ticker)}" target="_blank" rel="noopener">In TradingView öffnen ↗</a>
       <span class="tv-legend">MA50 <i style="background:#e4c26b"></i> MA200 <i style="background:#7fb8ff"></i></span></div>
-    <div class="tv-chart"></div></div>`;
+    <div class="tv-chart"></div><p class="tv-note" hidden></p></div>`;
 }
 function tvLink(t) {
   const sym = t.endsWith(".DE") ? "XETR:" + t.slice(0, -3) : t.replace("-", ".");
@@ -129,8 +129,12 @@ async function renderTV(wrap, days = 255) {
   const box = wrap.querySelector(".tv-chart");
   if (!window.LightweightCharts) { box.innerHTML = '<p class="reason">Chart-Bibliothek nicht geladen.</p>'; return; }
   const LW = window.LightweightCharts;
+  const ds = wrap.dataset;
+  // Trailing-Linie nur mit Horizont (Signal oder Position); mit Einstiegsdatum = nachgezogener Stop der Position
+  const tq = ds.hz ? "&" + new URLSearchParams(Object.entries({ hz: ds.hz, k: ds.k, side: ds.side, entry_date: ds.entrydate,
+    entry: ds.entrydate ? ds.entry : null, stop: ds.entrydate ? ds.stop0 : null }).filter(([, v]) => v != null && v !== "")).toString() : "";
   let d;
-  try { d = await api(`/api/chart?ticker=${encodeURIComponent(wrap.dataset.tv)}&days=${days}&full=1`); }
+  try { d = await api(`/api/chart?ticker=${encodeURIComponent(ds.tv)}&days=${days}&full=1${tq}`); }
   catch (e) { box.innerHTML = `<p class="reason">${esc(e.message)}</p>`; return; }
   if (!d.dates || !d.dates.length) { box.innerHTML = '<p class="reason">Keine Kurse.</p>'; return; }
   wrap._chart?.remove(); box.innerHTML = "";
@@ -165,7 +169,29 @@ async function renderTV(wrap, days = 255) {
   lvl(wrap.dataset.limit, "Limit", "rgba(255,255,255,.55)", 2);
   lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
   lvl(wrap.dataset.stop, "Stop", "#e5544f", 2);
-  lvl(wrap.dataset.target, "Ziel", "#86d3a6", 2);
+  // Ziel wie im StockScreener mit Abstand in %: festes Ziel, sonst Ø-Gewinn-Trade aus dem Backtest (nur Info)
+  const ref = +(ds.entry || ds.limit || ds.ref || 0), sgn = ds.side === "short" ? -1 : 1;
+  const pctTo = (x) => (ref ? ` ${(x / ref - 1) * 100 >= 0 ? "+" : ""}${nf(1).format((x / ref - 1) * 100)} %` : "");
+  if (ds.target) lvl(ds.target, "Ziel" + pctTo(+ds.target), "#86d3a6", 2);
+  else if (ds.avgwin && ref) {
+    const t = ref * (1 + sgn * +ds.avgwin / 100);
+    lvl(t, "Ø-Ziel Backtest" + pctTo(t), "rgba(134,211,166,.6)", 3);
+  }
+  // Trailing-Stop mit aktuellem Wert an der Preisachse
+  const note = wrap.querySelector(".tv-note");
+  if (d.trail && d.trail.some((v) => v != null)) {
+    const info = !d.trail_strategy, col = info ? "rgba(255,255,255,.45)" : "#e48b45";
+    line(d.trail, col, 0, { lineWidth: 1.5, lineStyle: info ? 1 : 0, lineType: LW.LineType.WithSteps,
+      lastValueVisible: true, title: info ? "Trailing (Info)" : "Trailing" });
+    const now = [...d.trail].reverse().find((v) => v != null);
+    const k = nf(1).format(d.trail_k), cu = ds.cur ? " " + ds.cur : "";
+    note.innerHTML = info
+      ? `<i style="background:${col}"></i>Trailing-Stop ${k} × ATR nur zur Info: aktuell <b>${nf(2).format(now)}${cu}</b>. Deine Strategie (Mittel) nutzt ihn nicht: fester Stop beim Broker, Ausstieg über das Halteband. Im Backtest war der feste Stop hier besser.`
+      : `<i style="background:${col}"></i>Trailing-Stop ${ds.entrydate ? "seit Einstieg" : `(${sgn > 0 ? "Hoch" : "Tief"} der letzten ${d.trail_lookback} Tage ${sgn > 0 ? "−" : "+"} ${k} × ATR)`}: aktuell <b>${nf(2).format(now)}${cu}</b>. ${ds.entrydate
+        ? "Das ist der Stop nach den Regeln der Strategie. Beim Broker als festen Stop nachtragen, wenn die App „Stop nachziehen“ meldet."
+        : `Nach dem Kauf gilt zuerst der feste Stop${ds.stop ? ` (${nf(2).format(+ds.stop)}${cu})` : ""}; die App zieht ihn dann ${d.trail_from_r > 0 ? `ab +${nf(0).format(d.trail_from_r)} R Gewinn ` : ""}zu dieser Linie nach, nie zurück.`}`;
+    note.hidden = false;
+  } else if (note) note.hidden = true;
   lvl(wrap.dataset.above, "Alarm über", "#86d3a6", 1);
   lvl(wrap.dataset.below, "Alarm unter", "#e48b45", 1);
   // RSI-Pane
@@ -429,7 +455,8 @@ function openSignal(c) {
           sigRR(c))}</div>
         <div style="text-align:right">${bigNumber(c.comp_rank != null ? c.comp_rank * 100 : null, "%", 1)}<div class="big-label">Composite-Rang</div></div>
       </div>
-      ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target })}
+      ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target, ref: c.price, hz: c.horizon, k: c.k, side: c.side,
+        avgwin: c.stats?.avg_win_pct, cur: cur(c.currency) })}
     </div>
     ${stockBlock(c.ticker)}
     ${compareBlock(c.ticker)}
@@ -704,7 +731,8 @@ function openPosition(p) {
            rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2)) ? `beim Einstieg ${rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2))}` : ""].filter(Boolean).join(" · "))}</div>
         <div style="text-align:right">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">Gewinn/Verlust</div></div>
       </div>
-      ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2 })}
+      ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2, avgwin: p.avg_win_pct, cur: cur(p.currency),
+        ...(p.stop != null ? { hz: p.horizon, k: p.k, side: p.side, entrydate: p.entry_date, stop0: p.initial_stop ?? p.stop } : {}) })}
     </div>
     ${stockBlock(p.ticker)}
     ${compareBlock(p.ticker)}
