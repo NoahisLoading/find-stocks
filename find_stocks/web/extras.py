@@ -113,7 +113,8 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
 
     # Klumpen-Ampel gegen die dynamischen Limits
     ctx = context(conn)
-    lctx = limits.context(prof, equity, ctx.states, ctx.macro, ctx.panel.sector_table, ctx.rate_betas)
+    lctx = limits.context(prof, equity, ctx.states, ctx.macro, ctx.panel.sector_table, ctx.rate_betas,
+                          typ_stop_pct=limits.typical_stop_pct([(p["entry_price"], p["stop"]) for p in pos]))
     max_corr = None
     if len(rets) >= 2:
         c = pd.DataFrame(rets).corr().to_numpy(copy=True)
@@ -133,7 +134,8 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
         {"label": "Größte Position", "value": f"{biggest:.0f} %",
          "color": light(biggest <= max_w, biggest <= max_w * 1.5), "hint": f"Richtwert bis {max_w:.0f} %"},
         {"label": "Positionen", "value": f"{len(rows)} von max. {lctx.max_positions}",
-         "color": light(len(rows) <= lctx.max_positions, False), "hint": lctx.level},
+         "color": light(len(rows) <= lctx.max_positions, False),
+         "hint": f"bei {lctx.plan.get('equity', equity):,.0f} € Depot, {limits.LEVEL_TEXT[lctx.level]}".replace(",", ".")},
         {"label": "Sektoren", "value": f"{len(by_sector)} verschieden" if rows else "–",
          "color": light(len(by_sector) >= min(len(rows), 2) or len(rows) <= 1, True), "hint": ""},
         {"label": "Korrelation max.", "value": f"{max_corr:.2f}".replace(".", ",") if max_corr is not None else "–",
@@ -146,7 +148,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
             "positions": [{k: v for k, v in r.items() if k != "sign"} for r in rows],
             "sectors": [{"sector": k, "pct": v} for k, v in sorted(by_sector.items(), key=lambda x: -x[1])],
             "usd_pct": usd / equity * 100 if equity else 0.0, "stress": stress, "lights": lights,
-            "limits": lctx.summary()}
+            "limits": lctx.summary(), "plan": lctx.plan}
 
 
 # ------------------------------------------------------------------ Watchlist
@@ -335,19 +337,20 @@ def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, sh
     sec = universe.ensure_security(conn, ticker)
     ctx = context(conn)
     equity = scanner._equity(conn, prof, pos)
-    lctx = limits.context(prof, equity, ctx.states, ctx.macro, ctx.panel.sector_table, ctx.rate_betas)
+    lctx = limits.context(prof, equity, ctx.states, ctx.macro, ctx.panel.sector_table, ctx.rate_betas,
+                          typ_stop_pct=limits.typical_stop_pct([(price, stop)] + [(p["entry_price"], p["stop"]) for p in pos]))
     de = lambda v, d=1: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
     out: list[str] = []      # harte Limits
     warn: list[str] = []
     if any(p["ticker"] == ticker for p in pos):
         out.append(f"{ticker} ist schon im Depot. Ein zweiter Kauf erhöht das Risiko in derselben Aktie.")
     if len(pos) + 1 > lctx.max_positions:
-        out.append(f"Positionslimit: danach {len(pos) + 1} Positionen, erlaubt sind {lctx.max_positions} "
-                   f"({limits.LEVEL_TEXT[lctx.level]}).")
+        out.append(f"Depot voll: danach {len(pos) + 1} Positionen, erlaubt sind {lctx.max_positions} "
+                   f"bei {de(equity, 0)} € Depot ({limits.LEVEL_TEXT[lctx.level]}).")
     my_sec = _sector(fund, sec)
     if my_sec != "?":
         same = [p["ticker"] for p in pos if _sector(fund, universe.ensure_security(conn, p["ticker"])) == my_sec]
-        lim = lctx.sector_limits.get(my_sec, config.settings()["limits"]["sector_base"])
+        lim = lctx.sector_limits.get(my_sec, lctx.sector_base)
         if len(same) + 1 > lim:
             out.append(f"Sektorlimit {my_sec}: danach {len(same) + 1}, erlaubt {lim}"
                        + (f" (schon im Depot: {', '.join(same)})." if same else "."))

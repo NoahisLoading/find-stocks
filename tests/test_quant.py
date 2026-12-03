@@ -314,3 +314,44 @@ def test_select_top_respects_slots_and_score():
           TradeResult("E", "s", "long", "kurz", d0 + pd.Timedelta(days=30), 5, 1, 1, "x", score=10)]  # wieder frei
     got = [r.ticker for r in select_top(rs, max_positions=2)]
     assert got == ["B", "C", "E"]
+
+
+def test_depotplan_small_account_consistent(home):
+    """1.000 € bei TR: Mindestposition 200 €, Risiko auto 2 %, Positionszahl folgt aus dem Gesamtrisiko."""
+    from find_stocks import fees
+    from find_stocks.risk import auto_risk_pct, size_position
+    fm = fees.model("tr", "bestpreis")
+    prof = {"capital": 1000, "risk": "auto", "broker": "tr", "tariff": "bestpreis"}
+    calm = MarketState(True, False, False, 0.12, "")
+    nerv = MarketState(True, True, False, 0.3, "")
+    assert abs(auto_risk_pct(1000, fm) - 2.0) < 1e-9
+    assert abs(auto_risk_pct(1500, fm) - 4 / 3) < 1e-6
+    assert auto_risk_pct(5000, fm) == 1.0
+    c = limits.context(prof, 1000, {"us": calm, "de": calm}, None, None, typ_stop_pct=11.5)
+    assert c.plan["min_position"] == 200 and c.plan["small"]
+    assert abs(c.open_risk_cap_pct - 8.0) < 1e-9
+    assert c.max_positions == 3                      # 80 € / (200 € × 11,5 %) = 3
+    assert c.sector_base == 1
+    n = limits.context(prof, 1000, {"us": nerv, "de": nerv}, None, None, typ_stop_pct=11.5)
+    assert n.max_positions == 2 and n.market_share["us"] == 1.0   # 2 Positionen: kein Länderlimit
+    assert any("Kleines Depot" in x for x in n.notes)
+    # Mindestens ein Trade passt immer: eine Mindestposition mit typischem Stop bleibt unter allen Grenzen
+    sz = size_position(1000, 1000, entry_eur=100, stop_eur=88.5, risk_setting="auto", cls="mittel", fm=fm)
+    assert sz.ok and sz.position_value >= 200 and sz.risk_eur <= n.open_risk_cap_eur
+
+    class C:
+        def __init__(self, tk, sector, market, risk):
+            self.ticker, self.sector, self.side, self.market = tk, sector, "long", market
+            self.sizing_ok, self.sizing_note, self.risk_eur = True, "", risk
+    cands = [C("A", "Industrie", "us", 23), C("B", "Finanzen", "us", 23), C("D", "Energie", "de", 23)]
+    limits.apply(cands, [], n, {}, {}, {}, 0.0)
+    assert cands[0].sizing_ok and cands[1].sizing_ok
+    assert not cands[2].sizing_ok and cands[2].sizing_note.startswith("Depot voll")
+
+
+def test_depotplan_large_account_unchanged(home):
+    prof = {"capital": 10_000, "risk": "1", "broker": "tr", "tariff": "bestpreis"}
+    calm = MarketState(True, False, False, 0.12, "")
+    c = limits.context(prof, 10_000, {"us": calm}, None, None, typ_stop_pct=11.5)
+    assert c.max_positions == 8 and c.sector_base == 2 and not c.plan["small"]
+    assert abs(c.open_risk_cap_pct - 6.0) < 1e-9

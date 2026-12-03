@@ -161,7 +161,7 @@ def test_buy_blocked_when_limits_broken(home, monkeypatch):
     port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
-        body = {"profil": "L", "ticker": "BBB", "shares": 2, "price": 100, "stop": 85}
+        body = {"profil": "L", "ticker": "BBB", "shares": 2, "price": 100, "stop": 70}
         code, r = _post_raw(port, "/api/buy", body)
         assert code == 409 and r["blocked"]
         text = " ".join(r["errors"])
