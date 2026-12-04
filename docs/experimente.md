@@ -260,3 +260,21 @@ zeitpunktgenauen Liste (`find-stocks daten ausgeschiedene`), nicht übernehmen.
 
 Nebenbefund: Die Standardregel liegt nach Steuern im Median der Läufe (11,4 %) etwa beim Welt-ETF (11,7 %) und
 schlägt ihn nur in 41 % der Läufe.
+
+**Nachtest Runde 3 mit zeitpunktgenauer Liste, 4. 12. 2026.** Nach `find-stocks daten ausgeschiedene`: 584 US-Werte
+mit Mitgliedszeiten im S&P 500, davon 84 ausgeschiedene Firmen mit brauchbaren Kursen (195 ohne Kurse bei Yahoo,
+die Verzerrung ist also kleiner, aber nicht weg). US-Werte ohne S&P-500-Historie fallen heraus, zusammen 925 Aktien.
+Vorab galt: Nur `aktie_sperre` zählt (ein Versuch).
+
+| Verfahren | Ø netto je Trade | Differenz (t) | Alpha je Trade | Depot nach Steuern, Median (p10–p90) | schlägt ETF |
+|---|---|---|---|---|---|
+| basis | 4,66 % | – | **−0,36** | 10,8 % (7,0–14,9) | 39 % |
+| aktie_sperre | 4,85 % | +0,27 (1,8) | −0,20 | 9,5 % (6,0–13,7) | 28 % |
+| sektor_sperre | 4,72 % | +0,25 (1,8) | −0,33 | 10,9 % (7,2–14,4) | 43 % |
+| (übrige) | | ≤ +0,15 | | ≤ 10,9 % | ≤ 39 % |
+
+Welt-ETF nach Steuern: 11,7 % pro Jahr.
+
+**Urteil:** `aktie_sperre` besteht nicht (t 1,8, im Depot schlechter als die Basis). Wichtiger: Ohne den größten Teil
+des Survivorship-Bias fällt das Alpha der Standardregel je Trade von +0,69 % auf −0,36 %. Die Trades verdienen im Schnitt
+nicht mehr als der Index im selben Zeitraum, und das Depot liegt nach Steuern im Median unter dem Welt-ETF.
