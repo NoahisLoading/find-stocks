@@ -365,12 +365,18 @@ def daily_job(news: bool = False) -> None:
         tickers += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
         data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
+        # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
+        extra = [x["ticker"] for x in universe.load(conn, ["us", "de"], screener=True) if x["ticker"] not in set(tickers)]
+        if extra:
+            STATE.set_job(step=f"Kurse laden, Screener ({len(extra)} Werte)")
+            data.update(conn, extra, years=2, log=lambda *_: None)
         last_info = _kv_get(conn, "fundamentals_refreshed")
         sectors.ensure_table(conn)
         old_rows = conn.execute("SELECT COUNT(*) FROM fundamentals WHERE IFNULL(v,0)<2").fetchone()[0]
         if not last_info or old_rows or last_info < (date.today() - timedelta(days=7)).isoformat():
             STATE.set_job(step="Fundamentaldaten (wöchentlich)")
-            sectors.update(conn, [x["ticker"] for x in secs], max_age_days=7, log=lambda *_: None)
+            sectors.update(conn, [x["ticker"] for x in universe.load(conn, ["us", "de"], screener=True)],
+                           max_age_days=7, log=lambda *_: None)
             _kv_set(conn, "fundamentals_refreshed", date.today().isoformat())
         extras.invalidate()
         memo_clear()

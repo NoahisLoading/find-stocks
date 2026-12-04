@@ -24,7 +24,20 @@ INDEX_SOURCES = {
     # Euro-Großwerte außerhalb Deutschlands (Paris, Amsterdam, Mailand, Madrid, Brüssel, Helsinki ...).
     # Laufen als Markt "de" (Euro, Marktlage über den DAX als Näherung für Europa).
     "eurostoxx50": ("de", "https://en.wikipedia.org/wiki/EURO_STOXX_50"),
+    # Nur für Screener, Suche und Heatmap (nicht für Signale: der Backtest gilt für die großen Werte oben).
+    # US-Nebenwerte (S&P MidCap 400, SmallCap 600) und Euro-Länderindizes (alle in Euro gehandelt).
+    "sp400": ("us", "https://en.wikipedia.org/wiki/List_of_S%26P_400_companies"),
+    "sp600": ("us", "https://en.wikipedia.org/wiki/List_of_S%26P_600_companies"),
+    "cac40": ("de", "https://en.wikipedia.org/wiki/CAC_40"),
+    "aex": ("de", "https://en.wikipedia.org/wiki/AEX_index"),
+    "amx": ("de", "https://en.wikipedia.org/wiki/AMX_index"),
+    "ftsemib": ("de", "https://en.wikipedia.org/wiki/FTSE_MIB"),
+    "ibex35": ("de", "https://en.wikipedia.org/wiki/IBEX_35"),
+    "omxh25": ("de", "https://en.wikipedia.org/wiki/OMX_Helsinki_25"),
+    "psi": ("de", "https://en.wikipedia.org/wiki/PSI-20"),
 }
+# Börsenkürzel ohne Suffix in der Tabelle: Heimatbörse anhängen (Amsterdam, Lissabon)
+INDEX_SUFFIX = {"amx": ".AS", "psi": ".LS"}
 # Zweitquellen, falls die erste Seite keine verwertbare Tabelle hat (englische SDAX/TecDAX-Seiten haben
 # z. B. keine Ticker-Spalte). Deutsche Wikipedia-Tabellen führen meist die ISIN; die wird über Yahoo
 # in den Börsenkürzel übersetzt (einmalig, danach gespeichert).
@@ -34,9 +47,14 @@ ALT_SOURCES = {
     "mdax": ["https://de.wikipedia.org/wiki/MDAX"],
     "dax": ["https://de.wikipedia.org/wiki/DAX"],
 }
-EXPECTED = {"sp500": 480, "nasdaq100": 90, "dax": 38, "mdax": 45, "sdax": 60, "tecdax": 28, "eurostoxx50": 45}
+EXPECTED = {"sp500": 480, "nasdaq100": 90, "dax": 38, "mdax": 45, "sdax": 60, "tecdax": 28, "eurostoxx50": 45,
+            "sp400": 380, "sp600": 570, "cac40": 38, "aex": 24, "amx": 24, "ftsemib": 38, "ibex35": 33,
+            "omxh25": 24, "psi": 14}
 
 MARKETS = {"us": ["sp500", "nasdaq100"], "de": ["dax", "mdax", "sdax", "tecdax", "eurostoxx50"]}
+# Zusätzliche Indizes nur für Screener und Suche
+SCREENER_MARKETS = {"us": ["sp400", "sp600"], "de": ["cac40", "aex", "amx", "ftsemib", "ibex35", "omxh25", "psi"]}
+SCREENER_ONLY = {i for v in SCREENER_MARKETS.values() for i in v}
 
 # Fallback ohne Internet (DAX 40 Auswahl + große US-Werte)
 FALLBACK = {
@@ -61,7 +79,7 @@ _SECTOR_COLS = ("gics sector", "sector", "industry", "prime standard sector", "i
 _ISIN_COLS = ("isin",)
 
 
-def _norm_ticker(raw: str, market: str) -> str | None:
+def _norm_ticker(raw: str, market: str, suffix: str | None = None) -> str | None:
     if not isinstance(raw, str):
         return None
     t = raw.strip().upper()
@@ -72,13 +90,16 @@ def _norm_ticker(raw: str, market: str) -> str | None:
         return t.replace(".", "-")
     if t.endswith(EUR_SUFFIXES):   # z. B. ASML.AS, MC.PA aus der Euro-Stoxx-Liste
         return t
+    if suffix:
+        return t.split(":")[-1] + suffix
     if "." in t:  # z. B. "XETRA:SAP" oder andere Suffixe
         t = t.split(".")[0]
     t = t.split(":")[-1]
     return f"{t}.DE"
 
 
-def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=None, resolve_name=None) -> list[dict]:
+def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=None, resolve_name=None,
+                       suffix: str | None = None) -> list[dict]:
     """Sucht in den Wikipedia-Tabellen die mit Ticker- (oder ISIN-) Spalte und liefert Einträge."""
     best: list[dict] = []
     for tbl in tables:
@@ -97,7 +118,7 @@ def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=Non
             continue
         rows = []
         for _, r in tbl.iterrows():
-            tk = _norm_ticker(r[tcol], market) if tcol is not None else None
+            tk = _norm_ticker(r[tcol], market, suffix) if tcol is not None else None
             if tk is None and icol is not None and resolve_isin is not None:
                 tk = resolve_isin(str(r[icol]).strip(), market)
             if tk is None and by_name:
@@ -216,7 +237,8 @@ def fetch_index(index: str, log=print) -> list[dict]:
     for u in [url] + ALT_SOURCES.get(index, []):
         try:
             rows = parse_index_tables(_fetch_tables(u), market, resolve_isin=isin_to_ticker,
-                                        resolve_name=name_to_ticker if market == "de" else None)
+                                        resolve_name=name_to_ticker if market == "de" else None,
+                                        suffix=INDEX_SUFFIX.get(index))
         except Exception as exc:  # noqa: BLE001
             log(f"[yellow]{index}: {u} nicht lesbar ({exc})[/yellow]")
             continue
@@ -236,14 +258,17 @@ def fetch_index(index: str, log=print) -> list[dict]:
     return best
 
 
-def refresh(conn: sqlite3.Connection, markets: list[str], log=print) -> int:
-    """Lädt die Indexlisten neu und speichert sie. Gibt die Anzahl Aktien zurück."""
+def refresh(conn: sqlite3.Connection, markets: list[str], log=print, screener: bool = True) -> int:
+    """Lädt die Indexlisten neu und speichert sie. Gibt die Anzahl Aktien zurück.
+
+    screener: auch die Zusatzindizes für Screener und Suche (SCREENER_MARKETS) laden. Ohne sie bleiben deren
+    Werte unverändert stehen, statt fälschlich als ausgeschieden zu gelten."""
     today = date.today().isoformat()
     found: dict[str, dict] = {}
     complete: set[str] = set()   # Indizes, die vollständig geladen wurden
     for market in markets:
         got_any = False
-        for index in MARKETS[market]:
+        for index in MARKETS[market] + (SCREENER_MARKETS.get(market, []) if screener else []):
             try:
                 rows = fetch_index(index, log=log)
             except Exception as exc:  # noqa: BLE001 - Netzwerkfehler sollen den Lauf nicht stoppen
@@ -284,10 +309,18 @@ def refresh(conn: sqlite3.Connection, markets: list[str], log=print) -> int:
     return len(found)
 
 
-def load(conn: sqlite3.Connection, markets: list[str]) -> list[dict]:
+def _screener_only(indices) -> bool:
+    got = {i for i in str(indices or "").split(",") if i}
+    return bool(got) and got <= SCREENER_ONLY
+
+
+def load(conn: sqlite3.Connection, markets: list[str], screener: bool = False) -> list[dict]:
+    """Aktien des Universums. Standard: nur die, die gescannt werden (Signale, Backtest).
+    screener=True: zusätzlich die Werte, die nur in Screener, Suche und Heatmap erscheinen."""
     q = ("SELECT * FROM securities WHERE market IN (%s) AND IFNULL(indices,'') NOT IN ('', 'ausgeschieden') "
          "ORDER BY ticker" % ",".join("?" * len(markets)))
-    return [dict(r) for r in conn.execute(q, markets)]
+    rows = [dict(r) for r in conn.execute(q, markets)]
+    return rows if screener else [r for r in rows if not _screener_only(r["indices"])]
 
 
 def ensure_security(conn: sqlite3.Connection, ticker: str) -> dict:

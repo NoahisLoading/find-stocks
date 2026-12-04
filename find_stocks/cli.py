@@ -112,7 +112,7 @@ def cmd_daten(args, conn) -> None:
         sectors.normalize_universe(conn)
         console.print(f"Universum: {n} Aktien ({', '.join(markets)}).")
     if args.aktion == "info":
-        secs = universe.load(conn, markets)
+        secs = universe.load(conn, markets, screener=True)
         console.print(f"Lade Sektor, Land, Qualität, Value und Short-Daten für {len(secs)} Aktien "
                       "(dauert einige Minuten, wird 30 Tage zwischengespeichert) …")
         with Progress(console=console) as prog:
@@ -160,6 +160,13 @@ def cmd_daten(args, conn) -> None:
             task = prog.add_task("Kurse laden", total=len(tickers))
             stored = data.update(conn, tickers, years=args.jahre, log=console.print,
                                  progress=lambda n: prog.advance(task, n))
+        extra = [x["ticker"] for x in universe.load(conn, markets, screener=True) if x["ticker"] not in set(tickers)]
+        if extra:   # nur Screener und Suche: zwei Jahre Historie reichen
+            with Progress(console=console) as prog:
+                task = prog.add_task("Kurse laden (Screener)", total=len(extra))
+                stored.update(data.update(conn, extra, years=2, log=console.print,
+                                          progress=lambda n: prog.advance(task, n)))
+            tickers = tickers + extra
         console.print(f"[green]{len(stored)} von {len(tickers)} Werten aktualisiert.[/green]")
         missing = len(tickers) - len(stored)
         if missing:
