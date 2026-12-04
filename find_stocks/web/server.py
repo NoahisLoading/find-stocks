@@ -170,6 +170,8 @@ def run_scan(profile: str, news: bool = False, horizon: str | None = None) -> di
                 STATE.scans[profile] = res
             else:
                 STATE.hscans[(profile, hz)] = res
+        if hz is None:   # Screener und Suche zeigen Signale: mit dem neuen Scan gleich vorrechnen
+            threading.Thread(target=_warm_views, args=(profile,), daemon=True).start()
         return res
     finally:
         conn.close()
@@ -753,6 +755,21 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
 
+def _warm_views(profile: str, conn=None) -> None:
+    """Suche, Screener und Journal eines Profils vorrechnen und zwischenspeichern."""
+    own = conn is None
+    conn = conn or _conn()
+    try:
+        for path in ("/api/search", "/api/screener", "/api/journal"):
+            q = {"profil": profile}
+            _memo_store(_memo_key(conn, path, q), _route_get(conn, path, q, profile))
+    except Exception:  # noqa: BLE001  (nur Vorwärmen)
+        traceback.print_exc()
+    finally:
+        if own:
+            conn.close()
+
+
 def warm_up() -> None:
     """Nach dem Start im Hintergrund vorrechnen, was Depot und Risiko brauchen (sonst dauert der erste
     Aufruf rund 10 Sekunden). Ändert nichts an den Daten."""
@@ -762,10 +779,7 @@ def warm_up() -> None:
         for p in portfolio.list_profiles(conn):
             positions_payload(conn, p["name"])
         for p in portfolio.list_profiles(conn):          # danach Suche, Screener, Journal je Profil
-            for path in ("/api/search", "/api/screener", "/api/journal"):
-                q = {"profil": p["name"]}
-                key = _memo_key(conn, path, q)
-                _memo_store(key, _route_get(conn, path, q, p["name"]))
+            _warm_views(p["name"], conn)
     except Exception:  # noqa: BLE001  (nur Vorwärmen; Fehler zeigt dann der echte Aufruf)
         traceback.print_exc()
     finally:
