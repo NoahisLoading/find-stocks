@@ -139,3 +139,21 @@ mit 3 Plätzen, nicht der Ø je Trade.
 ```
 find-stocks experiment --runde 2 --positionsgroesse 530 --plaetze 3 --lockbox 2021-01-01 --lockbox-zeigen
 ```
+
+**Lauf Runde 2, 4. 12. 2026, echte Datenbank (691 Aktien ab Dezember 2006), 3 Plätze à 530 €.**
+
+| Variante | Differenz je Trade 06–20 (t) | 21–26 (t) | Alpha je Trade 06–20 / 21–26 | Jahresrendite 3 Plätze 06–20 / 21–26 | schlechtestes Jahr 06–20 / 21–26 | Urteil |
+|---|---|---|---|---|---|---|
+| basis | (Ø +4,72 %) | (Ø +5,30 %) | 0,53 / 0,81 | 15,8 / 27,7 | −51,1 / +13,7 | |
+| N1_marktampel | −0,91 (−2,2) | −0,40 (−1,0) | 1,05 / 0,80 | 13,7 / 20,2 | **−28,0** (2008: −15,9) / −12,3 | nicht bestanden: Rendite deutlich schlechter |
+| N2_ruhiger_markt | −0,73 (−2,5) | −0,12 (−0,3) | 0,48 / 0,83 | 13,4 / 20,5 | −58,8 / −19,3 | nein |
+| N3_risiko_momentum | +0,83 (2,2) | +1,11 (1,2) | 0,82 / 1,15 | 10,1 / 12,2 | −69,0 / −18,2 | Kandidat: je Trade besser, mit 3 Plätzen schlechter |
+| N4_news_spruenge | +0,79 (1,7) | −0,25 (−0,4) | 0,76 / 0,71 | 10,4 / 3,4 | −73,9 / −11,5 | nein |
+| N5_kauf_am_ruecksetzer | +0,38 (0,7) | +0,51 (0,5) | 0,56 / 0,46 | 13,5 / 15,5 | −43,0 / −14,2 | nein |
+| N6_auswahl_52w | – | – | – | 17,8 / 18,1 | −68,8 / −19,7 | nein, uneinheitlich |
+| N7_auswahl_comp | – | – | – | 13,2 / 22,8 | −55,4 / +5,2 | nein |
+
+Keine Variante erfüllt das vorab festgelegte Kriterium. Auffällig: Mit nur 3 Plätzen entscheiden wenige Trades über
+ein Jahr (Basis 2016: +98 %). Kleine Änderungen an der Auswahl verschieben die Jahresrendite um ±10 Punkte, ohne dass
+sich die Qualität der Signale ändert. Für Entscheidungen zählt deshalb die gepaarte Differenz je Trade, die
+Depot-Zahlen zeigen eher die Streuung, die man mit 3 Positionen tragen muss.
