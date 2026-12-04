@@ -202,3 +202,36 @@ die deutschen Indizes gibt es keine.
 nicht besser als ein Welt-ETF, eher etwas schlechter und mit tieferen Rückgängen. Mit Marktampel sieht es besser
 aus, das hängt aber an wenigen Krisenjahren. Die Entscheidung sollte der Vorwärtstest gegen den ETF liefern
 (`find-stocks vergleich`, App: Heatmap › Screener gegen ETF), nach 12 bis 18 Monaten.
+
+# Runde 3: Eigene Regeln je Sektor oder je Aktie? (festgelegt 4. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Bringt es etwas, für einzelne Sektoren oder Aktien eigene Regeln zu verwenden?
+
+**Warum nicht einfach die beste Regel je Aktie suchen:** Bei rund 700 Aktien und 6 Regeln findet sich für fast jede
+Aktie eine, die im Rückblick glänzt. Das ist reines Overfitting. Eine einzelne Aktie hat in 20 Jahren nur etwa 5 bis
+15 Mittel-Trades. Deshalb wird das *Verfahren* getestet, nicht die Einzelregel: Jedes Jahr ab 2012 wird je Gruppe
+nur mit den Daten davor gewählt (Walk-forward mit wachsendem Fenster), und gezählt wird nur das jeweilige Folgejahr.
+
+**Regel-Menü** (alle schon einzeln getestet, keine neuen Parameter): `basis` (Halteband 60 %), `band70`, `band50`,
+`einstieg95` (Einstieg erst ab Rang 95 %), `risiko_momentum` (N3), `marktampel` (N1).
+
+**Verfahren:**
+
+| Verfahren | Gruppe | Wahl | Mindest-Trades im Training |
+|---|---|---|---|
+| global | alle Aktien | beste Regel des Menüs, jedes Jahr neu (Kontrolle) | 100 |
+| sektor_regel | Markt + Sektor | beste Regel | 30 je Regel |
+| sektor_sperre | Markt + Sektor | Standardregel oder Sektor sperren, wenn bisher netto < 0 | 30 |
+| aktie_regel | Aktie | beste Regel | 8 je Regel |
+| aktie_sperre | Aktie | Standardregel oder Aktie sperren, wenn bisher netto < 0 | 5 |
+
+**Daten:** zeitpunktgenaue S&P-500-Liste mit ausgeschiedenen Firmen (PR 14), sonst heutige Listen. 3 Plätze à
+530 €, TR Bestpreis, Spread. Zusätzlich die Depot-Simulation nach Kosten und **Steuern** (depotsim, 100 Läufe mit
+zufälliger Auswahl unter gleichwertigen Signalen) gegen den Welt-ETF, ab 2012.
+
+**Erfolgskriterium:** gepaarte Differenz je Trade gegen `basis` > 0 mit t > 2 über 2012–2026 **und** Median der
+Depot-Läufe nach Steuern mindestens so gut wie `basis`. Versuchszähler: 5 Verfahren.
+
+```
+python -m find_stocks.spezial --testjahre-ab 2012
+```
