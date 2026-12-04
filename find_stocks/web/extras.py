@@ -10,7 +10,7 @@ import pandas as pd
 import threading
 import time
 
-from .. import config, data, limits, news, portfolio, scanner, sectors, universe
+from .. import config, data, limits, news, portfolio, rules, scanner, sectors, universe
 
 WATCH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -113,8 +113,10 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
 
     # Klumpen-Ampel gegen die dynamischen Limits
     ctx = context(conn)
-    lctx = limits.context(prof, equity, ctx.states, ctx.macro, ctx.panel.sector_table, ctx.rate_betas,
-                          typ_stop_pct=limits.typical_stop_pct([(p["entry_price"], p["stop"]) for p in pos]))
+    dsplit = scanner.depot_split(conn, prof, pos)
+    tpos = dsplit.trading
+    lctx = limits.context(prof, dsplit.trading_equity(prof["cash"]), ctx.states, ctx.macro, ctx.panel.sector_table,
+                          ctx.rate_betas, typ_stop_pct=limits.typical_stop_pct([(p["entry_price"], p["stop"]) for p in tpos]))
     max_corr = None
     if len(rets) >= 2:
         c = pd.DataFrame(rets).corr().to_numpy(copy=True)
@@ -133,8 +135,8 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
     lights = [
         {"label": "Größte Position", "value": f"{biggest:.0f} %",
          "color": light(biggest <= max_w, biggest <= max_w * 1.5), "hint": f"Richtwert bis {max_w:.0f} %"},
-        {"label": "Positionen", "value": f"{len(rows)} von max. {lctx.max_positions}",
-         "color": light(len(rows) <= lctx.max_positions, False),
+        {"label": "Trading-Positionen", "value": f"{len(tpos)} von max. {lctx.max_positions}",
+         "color": light(len(tpos) <= lctx.max_positions, False),
          "hint": f"bei {lctx.plan.get('equity', equity):,.0f} € Depot, {limits.LEVEL_TEXT[lctx.level]}".replace(",", ".")},
         {"label": "Sektoren", "value": f"{len(by_sector)} verschieden" if rows else "–",
          "color": light(len(by_sector) >= min(len(rows), 2) or len(rows) <= 1, True), "hint": ""},
@@ -148,7 +150,9 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
             "positions": [{k: v for k, v in r.items() if k != "sign"} for r in rows],
             "sectors": [{"sector": k, "pct": v} for k, v in sorted(by_sector.items(), key=lambda x: -x[1])],
             "usd_pct": usd / equity * 100 if equity else 0.0, "stress": stress, "lights": lights,
-            "limits": lctx.summary(), "plan": lctx.plan}
+            "limits": lctx.summary(), "plan": lctx.plan,
+            "depot": {"core_eur": dsplit.core_eur, "dust_eur": dsplit.dust_eur,
+                      "core_hint": rules.core_hint(dsplit.core_eur, equity)}}
 
 
 # ------------------------------------------------------------------ Watchlist
@@ -336,13 +340,22 @@ def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, sh
     fund = fundamentals_db(conn)
     sec = universe.ensure_security(conn, ticker)
     ctx = context(conn)
-    equity = scanner._equity(conn, prof, pos)
+    all_pos = pos
+    dsplit = scanner.depot_split(conn, prof, all_pos)
+    pos = dsplit.trading          # Kern-ETFs und Restposten zählen nicht für Positions-, Sektor- und Risikolimits
+    equity = dsplit.trading_equity(prof["cash"])
     lctx = limits.context(prof, equity, ctx.states, ctx.macro, ctx.panel.sector_table, ctx.rate_betas,
                           typ_stop_pct=limits.typical_stop_pct([(price, stop)] + [(p["entry_price"], p["stop"]) for p in pos]))
     de = lambda v, d=1: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
     out: list[str] = []      # harte Limits
     warn: list[str] = []
-    if any(p["ticker"] == ticker for p in pos):
+    core_buy = not stop and rules.is_fund(ticker, sec.get("name")) and not rules.is_leveraged(ticker, sec.get("name"))
+    if core_buy:
+        # Breiter ETF ohne Stop = Kern-Kauf: keine Trading-Limits (Positionen, Sektor, Gesamtrisiko)
+        return {"block": [], "warn": [] if any(p["ticker"] == ticker for p in all_pos) else
+                ["Kern-Kauf ohne Stop: zählt nicht für die Trading-Limits. Für regelmäßige Käufe ist ein Sparplan "
+                 "(bei TR ohne Gebühr) günstiger als Einzelkäufe."]}
+    if any(p["ticker"] == ticker for p in all_pos):
         out.append(f"{ticker} ist schon im Depot. Ein zweiter Kauf erhöht das Risiko in derselben Aktie.")
     if len(pos) + 1 > lctx.max_positions:
         out.append(f"Depot voll: danach {len(pos) + 1} Positionen, erlaubt sind {lctx.max_positions} "
@@ -359,7 +372,8 @@ def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, sh
     sign = 1 if side == "long" else -1
     new_risk = max(0.0, sign * (price - stop)) * shares * fx if stop else 0.0
     if not stop:
-        out.append("Kein Stop angegeben. Ohne Stop ist das Risiko nicht begrenzt.")
+        out.append("Kein Stop angegeben. Ohne Stop ist das Risiko nicht begrenzt."
+                   + (" Hebelprodukte immer mit Stop." if rules.is_leveraged(ticker, sec.get("name")) else ""))
     if held_risk + new_risk > lctx.open_risk_cap_eur + 1e-6 and equity > 0:
         out.append(f"Gesamtrisiko bis zu den Stops: danach {de((held_risk + new_risk) / equity * 100)} % "
                    f"({de(held_risk + new_risk, 0)} €), erlaubt {de(lctx.open_risk_cap_pct)} % ({de(lctx.open_risk_cap_eur, 0)} €).")
