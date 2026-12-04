@@ -235,3 +235,28 @@ Depot-Läufe nach Steuern mindestens so gut wie `basis`. Versuchszähler: 5 Verf
 ```
 python -m find_stocks.spezial --testjahre-ab 2012
 ```
+
+**Lauf Runde 3, 4. 12. 2026, echte Datenbank (1.832 Aktien ab Dezember 2006), Testjahre 2012–2026.** Achtung: Die
+zeitpunktgenaue S&P-500-Liste war noch nicht geladen, gerechnet wurde mit heutigen Indexmitgliedern
+(Survivorship-Bias).
+
+| Verfahren | Ø netto je Trade | Differenz je Trade (t) | Alpha je Trade | Depot nach Steuern, Median 100 Läufe (p10–p90) | schlägt ETF in % der Läufe | Wahl im Folgejahr gleich |
+|---|---|---|---|---|---|---|
+| basis | 5,41 % | – | 0,69 | 11,4 % (7,3–13,8) | 41 | – |
+| global | 5,50 % | +0,19 (0,8) | 0,72 | 11,3 % (7,9–15,5) | 43 | 93 % |
+| sektor_regel | 5,19 % | +0,21 (0,6) | 0,56 | 10,2 % (6,1–13,9) | 31 | 79 % |
+| sektor_sperre | 5,27 % | +0,03 (0,3) | 0,57 | 10,4 % (6,8–14,3) | 29 | 95 % |
+| aktie_regel | 5,36 % | +0,07 (0,7) | 0,70 | 12,0 % (8,7–15,8) | 56 | 88 % |
+| aktie_sperre | 5,42 % | +0,16 (1,0) | 0,80 | 14,6 % (11,0–18,7) | 85 | 92 % |
+
+Welt-ETF nach Steuern im selben Zeitraum: 11,7 % pro Jahr.
+
+**Urteil:** Kein Verfahren besteht, alle Differenzen je Trade liegen im Rahmen des Zufalls (t ≤ 1,0). Je Sektor
+gewählte Regeln sind sogar leicht schlechter. Der Grund steht in der Sektortabelle: Wie gut ein Sektor vor 2012 lief,
+sagt kaum etwas über die Zeit danach (DE Finanzen −7,8 % → +6,4 %, US Zyklischer Konsum +12,5 % → +4,5 %).
+`aktie_sperre` (Aktien sperren, die mit der Regel bisher netto verloren haben) sieht im Depot gut aus
+(Median 14,6 % statt 11,4 %), ist je Trade aber nicht signifikant. Kandidat für **genau einen** Nachtest mit der
+zeitpunktgenauen Liste (`find-stocks daten ausgeschiedene`), nicht übernehmen.
+
+Nebenbefund: Die Standardregel liegt nach Steuern im Median der Läufe (11,4 %) etwa beim Welt-ETF (11,7 %) und
+schlägt ihn nur in 41 % der Läufe.
