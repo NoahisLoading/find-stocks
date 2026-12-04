@@ -226,6 +226,9 @@ news_feeds:
 # basiszins_pct: Basiszins für die Vorabpauschale (BMF, jedes Jahr im Januar neu; hier pflegen).
 savings:
   basiszins_pct: 2.53
+  # Basiszins früherer Jahre (BMF-Schreiben), für die Vorabpauschale im Backtest. Vor 2018 gab es keine,
+  # 2021/2022 war der Basiszins negativ (Vorabpauschale 0). Fehlende Jahre: basiszins_pct.
+  basiszins_hist: {2018: 0.87, 2019: 0.52, 2020: 0.07, 2021: 0.0, 2022: 0.0, 2023: 2.55, 2024: 2.29, 2025: 2.53}
   etfs:
     - {name: "iShares Core MSCI World", isin: "IE00B4L5Y983", ticker: "EUNL.DE", ter: 0.20}
     - {name: "Vanguard FTSE All-World (thes.)", isin: "IE00BK5BQT80", ticker: "VWCE.DE", ter: 0.22}
@@ -239,3 +242,18 @@ savings:
 
 # Halbe Größe nur, wenn Quartalszahlen in so vielen Handelstagen kommen (≈ 2 Wochen), nicht irgendwann im Horizont
 earnings_half_days: 10
+
+# Vergleich mit einem Welt-ETF (Vorwärtstest und Depot-Backtest): Lohnt sich der Screener gegenüber einem Sparplan?
+# Ältere Historie wird mit den Ersatzreihen verlängert (MSCI World ab 09/2009, davor S&P 500 in Euro), weil es den
+# All-World-ETF erst seit 2019 gibt. Kauf über den ETF-Sparplan kostet bei TR nichts, dazu ein kleiner Spread.
+vergleich:
+  etf: VWCE.DE
+  name: "Vanguard FTSE All-World (thes.)"
+  rueckwaerts: [EUNL.DE, SPY]
+  spread_pct: 0.10
+  kauf_gebuehr: 0.0
+  entscheidung_monate: [12, 18]   # ab hier ist der Vergleich aussagekräftig genug für eine Entscheidung
+
+# Marktampel: keine neuen Käufe, solange der Index des Markts unter seiner 200-Tage-Linie liegt. Standard aus,
+# einschalten je Profil in der App (Profil) oder mit 'find-stocks profil aendern NAME --marktampel an'.
+# Experiment N1 (12/2026): schlechtestes Jahr −28 % statt −51 %, aber rund 2 bis 7 Prozentpunkte weniger Rendite im Jahr.

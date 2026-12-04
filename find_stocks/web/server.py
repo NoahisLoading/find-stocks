@@ -600,6 +600,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
             if u.path == "/api/trades":
                 return self._json(portfolio.trades(conn, prof, 50))
+            if u.path == "/api/vergleich":   # Screener gegen Welt-ETF: echte Trades, Signale, Depot-Backtest
+                from .. import vergleich
+                return self._json(clean(vergleich.payload(conn, prof)))
             if u.path == "/api/job":
                 return self._json(STATE.job)
             if u.path == "/api/tariffs":
@@ -654,6 +657,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/stop":
                 portfolio.update_stop(conn, int(b["id"]), float(b["stop"]))
                 return self._json({"ok": True})
+            if u.path == "/api/marktampel":
+                p = portfolio.update_profile(conn, b["profil"], market_light=1 if b.get("on") else 0)
+                with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft
+                    STATE.scans.pop(b["profil"], None)
+                return self._json({"ok": True, "market_light": bool(p.get("market_light"))})
             if u.path == "/api/profile":
                 p = portfolio.create_profile(conn, b["name"], float(b["capital"]), b.get("broker", "tr"),
                                              b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")))

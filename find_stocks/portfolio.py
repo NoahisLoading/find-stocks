@@ -30,7 +30,8 @@ def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: 
     if conn.execute("SELECT 1 FROM profiles WHERE name=?", (name,)).fetchone():
         raise ProfileError(f"Profil '{name}' existiert schon")
     conn.execute(
-        "INSERT INTO profiles VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO profiles (name, capital, cash, broker, tariff, risk, allow_short, horizon, max_risk_class, "
+        "church_tax, allowance, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (name, capital, capital, broker, tariff, risk, int(allow_short), horizon, max_risk_class,
          church_tax, allowance, datetime.now().isoformat(timespec="seconds")),
     )
@@ -40,7 +41,8 @@ def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: 
 
 def update_profile(conn: sqlite3.Connection, name: str, **changes) -> dict:
     get_profile(conn, name)
-    allowed = {"broker", "tariff", "risk", "allow_short", "horizon", "max_risk_class", "church_tax", "allowance"}
+    allowed = {"broker", "tariff", "risk", "allow_short", "horizon", "max_risk_class", "church_tax", "allowance",
+               "market_light"}
     for key, value in changes.items():
         if value is None:
             continue
