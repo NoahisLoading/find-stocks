@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from find_stocks import config
-from find_stocks.exits import calibrate_k, chandelier, check_position, initial_levels, ratchet
+from find_stocks.exits import calibrate_k, chandelier, check_position, initial_levels, ratchet, trail_path
 from find_stocks.indicators import features
 from find_stocks.signals import cross_rank, detect_row, regime
 from tests.conftest import make_prices
@@ -91,6 +91,30 @@ def test_trailing_moves_stop_up(home):
     res = check_position(pos, df, features(df))
     moves = [r for r in res if r.action == "stop_nachziehen"]
     assert moves and moves[0].new_stop > 95
+
+
+def test_trail_path_matches_check_position(home):
+    """Chart-Linie und Tagesprüfung müssen denselben Stop ergeben."""
+    hist = make_prices(260, drift=0.001, seed=5, end=pd.Timestamp("2026-01-02"))
+    rows = [[100 + i, 101 + i, 99.5 + i, 100.5 + i] for i in range(8)]
+    df = pd.concat([hist, _frame(rows)])
+    f = features(df)
+    line, strategy, k = trail_path(df, f, "swing", 2.5, "long", "2026-01-05", 100.0, 95.0)
+    assert strategy and k == 2.5
+    assert line.loc[:"2026-01-02"].isna().all()
+    assert (line.dropna().diff().dropna() >= 0).all()           # nur nachziehen, nie zurück
+    move = [r for r in check_position(_pos(entry_date="2026-01-05", tp1=None, tp2=None), df, f)
+            if r.action == "stop_nachziehen"][0]
+    assert line.iloc[-1] == pytest.approx(move.new_stop, abs=1e-3)
+
+
+def test_trail_path_signal_and_mittel_info(home):
+    df = make_prices(300, drift=0.001, seed=3)
+    f = features(df)
+    line, strategy, _ = trail_path(df, f, "swing", 2.5)
+    assert strategy and line.iloc[-1] < df["High"].iloc[-22:].max()
+    _, strategy, k = trail_path(df, f, "mittel", 4.0)
+    assert not strategy and k == 3.0                            # Mittel: kein Trailing, nur Info-Linie
 
 
 def test_cross_rank():

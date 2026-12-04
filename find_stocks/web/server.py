@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, corporate, macro_eu, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
+from .. import DISCLAIMER, backtest, corporate, macro_eu, config, data, db, exits, fees, macro, portfolio, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
 
@@ -193,6 +193,8 @@ def _sectors(tbl, betas) -> list[dict]:
 
 def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dict]:
     out = []
+    prof = portfolio.get_profile(conn, profile)
+    stats_map = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}") if prof else {}
     for c in scanner.check(conn, profile, apply_stops=apply_stops):
         p = c.position
         main = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
@@ -207,7 +209,8 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "id": p["id"], "ticker": p["ticker"], "name": sec.get("name"), "side": p["side"], "shares": p["shares"],
             "entry": p["entry_price"], "entry_date": p["entry_date"], "price": c.price, "price_eur": c.price_eur,
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
-            "tp2": p["tp2"], "horizon": p["horizon"],
+            "tp2": p["tp2"], "horizon": p["horizon"], "k": p.get("k"),
+            "avg_win_pct": (stats_map.get((p["setup"], p["horizon"])) or {}).get("avg_win_pct"),
             "horizon_label": ("Langfristig gehalten (kein Stop)" if p["stop"] is None
                               else config.horizon(p["horizon"])["label"]),
             "currency": p["currency"], "setup": p["setup"],
@@ -258,8 +261,11 @@ def overview(conn, profile: str | None) -> dict:
     })
 
 
-def chart(conn, ticker: str, days: int = 180, full: bool = False) -> dict:
-    """Kurse für Sparkline (nur close) oder den großen Chart (full: OHLCV, MA50/200, RSI, MACD)."""
+def chart(conn, ticker: str, days: int = 180, full: bool = False, trail: dict | None = None) -> dict:
+    """Kurse für Sparkline (nur close) oder den großen Chart (full: OHLCV, MA50/200, RSI, MACD).
+
+    trail (optional, nur full): {"hz", "k", "side", "entry_date", "entry", "stop"} -> Trailing-Stop-Linie
+    nach exits.trail_path (mit Einstieg: nachgezogener Stop der Position, ohne: Chandelier für ein Signal)."""
     if not full:
         df = data.load_prices(conn, ticker, (date.today() - timedelta(days=int(days * 1.5))).isoformat())
         df = df.iloc[-days:]
@@ -267,17 +273,38 @@ def chart(conn, ticker: str, days: int = 180, full: bool = False) -> dict:
                       "close": df["Close"].round(4).tolist()})
     from ..indicators import features
 
-    df = data.load_prices(conn, ticker, (date.today() - timedelta(days=int(days * 1.5) + 420)).isoformat())
+    start = date.today() - timedelta(days=int(days * 1.5) + 420)
+    if trail and trail.get("entry_date"):
+        try:   # der nachgezogene Stop braucht alle Kurse seit dem Einstieg
+            start = min(start, date.fromisoformat(str(trail["entry_date"])[:10]) - timedelta(days=60))
+        except ValueError:
+            trail["entry_date"] = None
+    df = data.load_prices(conn, ticker, start.isoformat())
     if df.empty:
         return {"ticker": ticker, "dates": []}
     f = features(df)
+    extra = {}
+    if trail and trail.get("hz") in config.settings()["horizons"]:
+        try:
+            k = float(trail.get("k") or config.horizon(trail["hz"])["k_default"])
+            num_ = lambda key: float(trail[key]) if trail.get(key) not in (None, "") else None  # noqa: E731
+            line, strategy, k_used = exits.trail_path(df, f, trail["hz"], k, trail.get("side") or "long",
+                                                      trail.get("entry_date"), num_("entry"), num_("stop"))
+            hz = config.horizon(trail["hz"])
+            extra = {"trail": line.iloc[-days:], "trail_strategy": strategy, "trail_k": k_used,
+                     "trail_lookback": int(hz.get("trail_lookback", 22)),
+                     "trail_from_r": float(hz.get("trail_from_r") or 0) if strategy else 0.0}
+        except (KeyError, ValueError):
+            extra = {}
     df, f = df.iloc[-days:], f.iloc[-days:]
     r = lambda s_, d=4: [None if not np.isfinite(v) else round(float(v), d) for v in s_]  # noqa: E731
+    if "trail" in extra:
+        extra["trail"] = r(extra["trail"])
     return clean({"ticker": ticker, "dates": [d.strftime("%Y-%m-%d") for d in df.index],
                   "open": r(df["Open"]), "high": r(df["High"]), "low": r(df["Low"]), "close": r(df["Close"]),
                   "volume": r(df["Volume"], 0), "ma50": r(f["ma50"]), "ma200": r(f["ma200"]),
                   "rsi14": r(f["rsi14"], 2), "macd": r(f["macd"]), "macd_signal": r(f["macd_signal"]),
-                  "macd_hist": r(f["macd_hist"])})
+                  "macd_hist": r(f["macd_hist"]), **extra})
 
 
 def backtest_payload(conn, profile: str) -> list[dict]:
@@ -519,7 +546,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/positions":
                 return self._json(positions_payload(conn, prof))
             if u.path == "/api/chart":
-                return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1"))
+                tr = {key: q.get(key) for key in ("hz", "k", "side", "entry_date", "entry", "stop")} if q.get("hz") else None
+                return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1", trail=tr))
             if u.path == "/api/backtest":
                 return self._json(backtest_payload(conn, prof))
             if u.path == "/api/journal":

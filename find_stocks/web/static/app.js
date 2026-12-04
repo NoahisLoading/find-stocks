@@ -105,7 +105,9 @@ function hydrateCharts(root = view) {
   root.querySelectorAll("[data-chart]").forEach(async (el) => {
     try {
       const closes = await loadChart(el.dataset.chart);
-      el.innerHTML = sparkSVG(closes, el.dataset.stop ? +el.dataset.stop : null, el.dataset.target ? +el.dataset.target : null);
+      // Positionen ohne Stop (ETF langfristig) liefern "null": NaN würde die Skala zerstören, die Kurve wäre flach
+      const lv = (v) => (v == null || v === "" || !isFinite(+v) ? null : +v);
+      el.innerHTML = sparkSVG(closes, lv(el.dataset.stop), lv(el.dataset.target));
     } catch (e) { /* ohne Kurve weiter */ }
   });
 }
@@ -119,7 +121,7 @@ function tvBlock(ticker, lv = {}) {
     <div class="tv-tools">${TV_RANGES.map(([l, d]) => `<button data-days="${d}" class="${d === 255 ? "on" : ""}">${l}</button>`).join("")}
       <a class="tv-open" href="${tvLink(ticker)}" target="_blank" rel="noopener">In TradingView öffnen ↗</a>
       <span class="tv-legend">MA50 <i style="background:#e4c26b"></i> MA200 <i style="background:#7fb8ff"></i></span></div>
-    <div class="tv-chart"></div></div>`;
+    <div class="tv-chart"></div><p class="tv-note" hidden></p></div>`;
 }
 function tvLink(t) {
   const sym = t.endsWith(".DE") ? "XETR:" + t.slice(0, -3) : t.replace("-", ".");
@@ -129,8 +131,12 @@ async function renderTV(wrap, days = 255) {
   const box = wrap.querySelector(".tv-chart");
   if (!window.LightweightCharts) { box.innerHTML = '<p class="reason">Chart-Bibliothek nicht geladen.</p>'; return; }
   const LW = window.LightweightCharts;
+  const ds = wrap.dataset;
+  // Trailing-Linie nur mit Horizont (Signal oder Position); mit Einstiegsdatum = nachgezogener Stop der Position
+  const tq = ds.hz ? "&" + new URLSearchParams(Object.entries({ hz: ds.hz, k: ds.k, side: ds.side, entry_date: ds.entrydate,
+    entry: ds.entrydate ? ds.entry : null, stop: ds.entrydate ? ds.stop0 : null }).filter(([, v]) => v != null && v !== "")).toString() : "";
   let d;
-  try { d = await api(`/api/chart?ticker=${encodeURIComponent(wrap.dataset.tv)}&days=${days}&full=1`); }
+  try { d = await api(`/api/chart?ticker=${encodeURIComponent(ds.tv)}&days=${days}&full=1${tq}`); }
   catch (e) { box.innerHTML = `<p class="reason">${esc(e.message)}</p>`; return; }
   if (!d.dates || !d.dates.length) { box.innerHTML = '<p class="reason">Keine Kurse.</p>'; return; }
   wrap._chart?.remove(); box.innerHTML = "";
@@ -165,7 +171,29 @@ async function renderTV(wrap, days = 255) {
   lvl(wrap.dataset.limit, "Limit", "rgba(255,255,255,.55)", 2);
   lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
   lvl(wrap.dataset.stop, "Stop", "#e5544f", 2);
-  lvl(wrap.dataset.target, "Ziel", "#86d3a6", 2);
+  // Ziel wie im StockScreener mit Abstand in %: festes Ziel, sonst Ø-Gewinn-Trade aus dem Backtest (nur Info)
+  const ref = +(ds.entry || ds.limit || ds.ref || 0), sgn = ds.side === "short" ? -1 : 1;
+  const pctTo = (x) => (ref ? ` ${(x / ref - 1) * 100 >= 0 ? "+" : ""}${nf(1).format((x / ref - 1) * 100)} %` : "");
+  if (ds.target) lvl(ds.target, "Ziel" + pctTo(+ds.target), "#86d3a6", 2);
+  else if (ds.avgwin && ref) {
+    const t = ref * (1 + sgn * +ds.avgwin / 100);
+    lvl(t, "Ø-Ziel Backtest" + pctTo(t), "rgba(134,211,166,.6)", 3);
+  }
+  // Trailing-Stop mit aktuellem Wert an der Preisachse
+  const note = wrap.querySelector(".tv-note");
+  if (d.trail && d.trail.some((v) => v != null)) {
+    const info = !d.trail_strategy, col = info ? "rgba(255,255,255,.45)" : "#e48b45";
+    line(d.trail, col, 0, { lineWidth: 1.5, lineStyle: info ? 1 : 0, lineType: LW.LineType.WithSteps,
+      lastValueVisible: true, title: info ? "Trailing (Info)" : "Trailing" });
+    const now = [...d.trail].reverse().find((v) => v != null);
+    const k = nf(1).format(d.trail_k), cu = ds.cur ? " " + ds.cur : "";
+    note.innerHTML = info
+      ? `<i style="background:${col}"></i>Trailing-Stop ${k} × ATR nur zur Info: aktuell <b>${nf(2).format(now)}${cu}</b>. Deine Strategie (Mittel) nutzt ihn nicht: fester Stop beim Broker, Ausstieg über das Halteband. Im Backtest war der feste Stop hier besser.`
+      : `<i style="background:${col}"></i>Trailing-Stop ${ds.entrydate ? "seit Einstieg" : `(${sgn > 0 ? "Hoch" : "Tief"} der letzten ${d.trail_lookback} Tage ${sgn > 0 ? "−" : "+"} ${k} × ATR)`}: aktuell <b>${nf(2).format(now)}${cu}</b>. ${ds.entrydate
+        ? "Das ist der Stop nach den Regeln der Strategie. Beim Broker als festen Stop nachtragen, wenn die App „Stop nachziehen“ meldet."
+        : `Nach dem Kauf gilt zuerst der feste Stop${ds.stop ? ` (${nf(2).format(+ds.stop)}${cu})` : ""}; die App zieht ihn dann ${d.trail_from_r > 0 ? `ab +${nf(0).format(d.trail_from_r)} R Gewinn ` : ""}zu dieser Linie nach, nie zurück.`}`;
+    note.hidden = false;
+  } else if (note) note.hidden = true;
   lvl(wrap.dataset.above, "Alarm über", "#86d3a6", 1);
   lvl(wrap.dataset.below, "Alarm unter", "#e48b45", 1);
   // RSI-Pane
@@ -429,7 +457,8 @@ function openSignal(c) {
           sigRR(c))}</div>
         <div style="text-align:right">${bigNumber(c.comp_rank != null ? c.comp_rank * 100 : null, "%", 1)}<div class="big-label">Composite-Rang</div></div>
       </div>
-      ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target })}
+      ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target, ref: c.price, hz: c.horizon, k: c.k, side: c.side,
+        avgwin: c.stats?.avg_win_pct, cur: cur(c.currency) })}
     </div>
     ${stockBlock(c.ticker)}
     ${compareBlock(c.ticker)}
@@ -527,7 +556,7 @@ const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixe
 /* ---------- Depot ---------- */
 
 async function renderDepot() {
-  view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
+  view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="psum">${depotSummary(null)}</div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
     <h2 class="section">Risiko</h2><div id="risk"><div class="skeleton"></div></div>
     <h2 class="section">Sparpläne</h2><div id="plans"><div class="skeleton"></div></div>`;
   loadRisk();
@@ -536,6 +565,7 @@ async function renderDepot() {
     S.positions = S.positions || await api(`/api/positions?${q()}`);
     if (!$("#plist")) return;
     const ps = S.positions;
+    ($("#psum") || {}).innerHTML = depotSummary(ps);
     ($("#plist") || {}).innerHTML = ps.length ? `<div class="cards">${ps.map(positionCard).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein.</div>';
     $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
     hydrateCharts($("#plist"));
@@ -561,6 +591,7 @@ async function loadRisk() {
     </article>
     <article class="card"><div class="card-head"><div><h3 class="card-title">Klumpen-Ampel</h3><div class="card-sub">gegen die Limits der aktuellen Marktlage</div></div>${ICON.arrow}</div>
       <div class="rows">${r.lights.map((l) => `<div class="row"><span class="k">${esc(l.label)}${l.hint ? `<br><small class="mut">${esc(l.hint)}</small>` : ""}</span><span class="v">${status(l.value, l.color)}</span></div>`).join("")}</div>
+      ${r.plan?.tradeoff ? `<div class="warn-line">${esc(r.plan.tradeoff)}</div>` : ""}
     </article></div>`;
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
@@ -679,16 +710,50 @@ function actionStatus(p) {
   return status("Halten", "green");
 }
 
+// Übersicht oben im Depot: Gesamtwert, Cash, investiert, Gewinn/Verlust und Verlust bis zu den Stops
+function depotSummary(ps) {
+  const o = S.overview; if (!o || !o.profile) return "";
+  const p = o.profile;
+  const rows = (ps || []).map((x) => {
+    const val = x.value_eur ?? 0, cost = x.shares * x.entry * (x.fx_entry || 1), fx = x.fx || x.fx_entry || 1;
+    const sign = x.side === "long" ? 1 : -1;
+    // Ohne Stop (langfristig gehalten) gibt es keinen Stop-Verlust, der mitgezählt wird
+    return { val, cost, noStop: x.stop == null, stopLoss: x.stop == null ? 0 : Math.max(0, sign * (x.price - x.stop)) * x.shares * fx };
+  });
+  const invested = ps ? rows.reduce((a, r) => a + r.val, 0) : o.invested;
+  const open = rows.reduce((a, r) => a + r.val - r.cost, 0), stopLoss = rows.reduce((a, r) => a + r.stopLoss, 0);
+  const noStop = rows.filter((r) => r.noStop).length;
+  const total = o.equity, since = total - p.capital;
+  const cashPct = total ? p.cash / total * 100 : 100;
+  return `<article class="card" style="margin-bottom:16px">
+    <div class="card-head"><div><h3 class="card-title">Gesamt im Depot</h3><div class="card-sub">${esc(o.tariff)} · Start ${eur(p.capital)}</div></div>${ICON.arrow}</div>
+    <div class="inset split">
+      <div>${bigNumber(total, "€", 2)}<div class="big-label">Depotwert (Aktien + Cash)</div></div>
+      <div style="text-align:right">${status(`${since >= 0 ? "+" : "−"}${eur(Math.abs(since))}`, since >= 0 ? "green" : "red")}<div class="big-label">${pct(o.pnl_pct)} seit Start</div></div>
+    </div>
+    <div class="wbar" title="Anteil investiert"><i style="width:${Math.max(0, Math.min(100, 100 - cashPct)).toFixed(1)}%;background:var(--green)"></i></div>
+    <div class="rows">
+      <div class="row"><span class="k">In Aktien (${o.positions} Position${o.positions === 1 ? "" : "en"})</span><span class="v">${eur(invested)} <span class="mut">(${num(100 - cashPct, 0)} %)</span></span></div>
+      <div class="row"><span class="k">Cash (frei zum Kaufen)</span><span class="v">${eur(p.cash)} <span class="mut">(${num(cashPct, 0)} %)</span></span></div>
+      ${ps && ps.length ? `<div class="row"><span class="k">Offener Gewinn/Verlust</span><span class="v" style="color:var(${open < 0 ? "--red" : "--green"})">${open >= 0 ? "+" : "−"}${eur(Math.abs(open))}</span></div>
+      <div class="row"><span class="k">Wenn alle Stops greifen${noStop ? `<br><small class="mut">${noStop} Position${noStop === 1 ? "" : "en"} ohne Stop nicht gezählt</small>` : ""}</span><span class="v" style="${stopLoss > 0 ? "color:var(--red)" : ""}">${stopLoss > 0 ? "−" : ""}${eur(stopLoss)} <span class="mut">(${num(total ? stopLoss / total * 100 : 0, 1)} %)</span></span></div>` : ""}
+    </div>
+  </article>`;
+}
+
 function positionCard(p, i) {
   return `<article class="card tap" data-p="${i}" style="animation-delay:${i * 40}ms">
     <div class="card-head"><div><h3 class="card-title">${esc(p.ticker)}</h3><div class="card-sub">${esc(p.name || "").slice(0, 28)} · ${p.side === "long" ? "Long" : "Short"}</div></div>${ICON.arrow}</div>
     <div class="sig-body">
-      <div data-chart="${esc(p.ticker)}" data-stop="${p.stop}" ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
+      <div data-chart="${esc(p.ticker)}" ${p.stop != null ? `data-stop="${p.stop}"` : ""} ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
       <div class="sig-side">${actionStatus(p)}<div class="big" style="font-size:30px">${pct(p.pnl_pct)}</div></div>
     </div>
     <div class="sig-foot"><div><div class="k">Stop</div><div class="v">${num(p.stop)} ${cur(p.currency)}</div></div>
       <div style="text-align:right"><div class="k">${esc(p.horizon_label)}</div><div class="v">${num(p.shares, 3)} Stk · seit ${esc(p.entry_date)}</div></div></div>
+    ${p.value_eur != null ? `<div class="sig-foot"><div><div class="k">Wert jetzt</div><div class="v">${eur(p.value_eur)}</div></div>
+      <div style="text-align:right"><div class="k">Gewinn/Verlust</div><div class="v" style="color:var(${p.pnl_pct < 0 ? "--red" : "--green"})">${(() => { const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1); return `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`; })()}</div></div></div>` : ""}
     ${p.warnings.length ? `<div class="warn-line">${esc(p.warnings[0])}</div>` : ""}
+    ${p.stop != null && Math.abs(p.shares - Math.round(p.shares)) > 1e-6 && S.overview?.profile?.broker === "tr" ? `<div class="warn-line">Bruchstücke: Trade Republic nimmt dafür keine Stop-Order. Fällt der Kurs unter ${num(p.stop)}, selbst verkaufen (die App meldet es).</div>` : ""}
   </article>`;
 }
 
@@ -704,7 +769,8 @@ function openPosition(p) {
            rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2)) ? `beim Einstieg ${rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2))}` : ""].filter(Boolean).join(" · "))}</div>
         <div style="text-align:right">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">Gewinn/Verlust</div></div>
       </div>
-      ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2 })}
+      ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2, avgwin: p.avg_win_pct, cur: cur(p.currency),
+        ...(p.stop != null ? { hz: p.horizon, k: p.k, side: p.side, entrydate: p.entry_date, stop0: p.initial_stop ?? p.stop } : {}) })}
     </div>
     ${stockBlock(p.ticker)}
     ${compareBlock(p.ticker)}
@@ -757,9 +823,12 @@ async function renderMarkt() {
           <div class="mini-bar"><i style="left:${m >= 0 ? 50 : 50 - w}%;width:${w}%;background:${m >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
           <span class="num">${pct(m * 100, 0)}</span></div>`; }).join("") : '<div class="empty">Keine Sektordaten. Tipp: find-stocks daten info</div>'}</div>
     </article>
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Klumpenlimits</h3><div class="card-sub">passen sich der Marktlage an</div></div>${ICON.arrow}</div>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Limits</h3><div class="card-sub">passen sich Depotgröße und Marktlage an</div></div>${ICON.arrow}</div>
       ${lim ? `<div class="rows">
-        <div class="row"><span class="k">Max. Positionen</span><span class="v">${lim.max_positions}</span></div>
+        ${lim.plan?.equity ? `<div class="row"><span class="k">Depot</span><span class="v">${eur(lim.plan.equity)}</span></div>
+        <div class="row"><span class="k">Mindestposition<br><small class="mut">Gebühren höchstens 1 %</small></span><span class="v">${eur(lim.plan.min_position)}</span></div>
+        <div class="row"><span class="k">Risiko je Trade<br><small class="mut">bei typischem Stop ${num(lim.plan.typ_stop_pct, 0)} %</small></span><span class="v">${num(lim.plan.eff_risk_pct, 1)} %</span></div>` : ""}
+        <div class="row"><span class="k">Max. Positionen${lim.plan?.binding ? `<br><small class="mut">begrenzt durch ${esc(lim.plan.binding)}</small>` : ""}</span><span class="v">${lim.max_positions}</span></div>
         <div class="row"><span class="k">Gesamtrisiko offen</span><span class="v">${num(lim.open_risk_cap_pct, 1)} % · ${eur(lim.open_risk_cap_eur)}</span></div>
         <div class="row"><span class="k">Max. Korrelation</span><span class="v">${num(lim.max_corr)}</span></div>
         ${Object.entries(lim.market_share || {}).map(([m, v]) => `<div class="row"><span class="k">Anteil ${m.toUpperCase()}</span><span class="v">${num(v * 100, 0)} %</span></div>`).join("")}

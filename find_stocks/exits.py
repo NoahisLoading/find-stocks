@@ -186,3 +186,46 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
     if not out:
         out.append(ExitCheck("halten", "alles im Plan"))
     return out
+
+
+def trail_path(df: pd.DataFrame, feats: pd.DataFrame, horizon: str, k: float, side: str = "long",
+               entry_date: str | None = None, entry: float | None = None, stop: float | None = None,
+               ) -> tuple[pd.Series, bool, float]:
+    """Trailing-Stop-Linie für den Chart. Gibt (Linie, gehört zur Strategie, k) zurück.
+
+    Mit Einstieg (Position): Tag für Tag dieselbe Regel wie check_position (Break-even, Chandelier ab
+    trail_from_r, nur nachziehen), Start beim Einstiegs-Stop. Ohne Einstieg (Signal): reiner Chandelier,
+    Hoch der letzten trail_lookback Tage − k·ATR, also wo ein nachgezogener Stop jeweils läge.
+    Horizonte ohne Trailing (Mittel, Ausstieg über Halteband) bekommen die Chandelier-Variante aus dem
+    Backtest (k 3) als reine Info-Linie: zweiter Rückgabewert False.
+    """
+    hz = config.horizon(horizon)
+    strategy = bool(hz.get("trailing"))
+    if not strategy:
+        k = 3.0
+    lb = int(hz.get("trail_lookback", 22))
+    atr = feats[atr_col(horizon)]
+    sign = 1 if side == "long" else -1
+    if entry_date is None or entry is None or stop is None:
+        ext = (df["High"].rolling(lb, min_periods=1).max() if side == "long"
+               else df["Low"].rolling(lb, min_periods=1).min())
+        return (ext - sign * k * atr).rename("trail"), strategy, k
+    out = pd.Series(np.nan, index=df.index, name="trail")
+    initial_r = abs(entry - stop) or 1e-9
+    be = hz.get("breakeven_r") if strategy else None
+    from_r = float(hz.get("trail_from_r") or 0) if strategy else 0.0
+    cur = float(stop)
+    idx = np.flatnonzero(df.index >= pd.Timestamp(entry_date))
+    for i in idx:
+        win = df.iloc[idx[0]:i + 1]
+        extreme = (max(entry, float(win["High"].max())) if side == "long"
+                   else min(entry, float(win["Low"].min())))
+        gain_r = sign * (extreme - entry) / initial_r
+        if be is not None and gain_r >= be:
+            cur = ratchet(cur, entry, side)
+        a = float(atr.iloc[i])
+        if np.isfinite(a) and gain_r >= from_r:
+            w = win.iloc[-lb:]
+            cur = ratchet(cur, trail_level(w["High"].to_numpy(), w["Low"].to_numpy(), a, k, side), side)
+        out.iloc[i] = cur
+    return out, strategy, k

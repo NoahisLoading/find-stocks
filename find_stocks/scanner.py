@@ -301,8 +301,10 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
 
     # Dynamische Klumpenlimits (Positionen, Sektor, Land, Korrelation, Gesamtrisiko)
     equity = _equity(conn, prof, held_pos)
+    typ_stop = limits.typical_stop_pct([(c.price, c.stop) for c in ranked]
+                                       + [(p["entry_price"], p["stop"]) for p in held_pos])
     lctx = limits.context(prof, equity, {m: ctx.states[m] for m in ctx.states}, ctx.macro, ctx.panel.sector_table,
-                          ctx.rate_betas)
+                          ctx.rate_betas, fm=fm, typ_stop_pct=typ_stop)
     returns = {tk: v[1]["Close"].pct_change() for tk, v in ctx.loaded.items()
                if tk in {c.ticker for c in ranked} | held}
     fxmap = {p["ticker"]: data.fx_rate(conn, p["currency"]) for p in held_pos}

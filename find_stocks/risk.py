@@ -41,6 +41,52 @@ def risk_factor(cls: str) -> float:
     return 0.5
 
 
+def min_position_eur(fm: FeeModel, account_size: float) -> float:
+    """Kleinste sinnvolle Position: Kauf + Verkauf kosten höchstens 1 % (unter 1.000 € Konto: 2 %)."""
+    s = config.settings()
+    small = account_size < s.get("small_account_below", 1000)
+    return fm.min_position(s.get("small_account_max_fee_pct", 2.0) if small else s["max_fee_pct_of_position"])
+
+
+def auto_risk_pct(equity: float, fm: FeeModel, account_size: float | None = None) -> float:
+    """Risiko je Trade bei Einstellung "auto", skaliert mit der Depotgröße.
+
+    Die Gebühr soll höchstens fee_vs_risk_warn_pct (10 %) des Risikos fressen (Recherche, Kap. 6):
+    R_min = Roundtrip-Gebühr der Mindestposition / 10 %  (TR: 2 € / 10 % = 20 €).
+    r = R_min / Depot, mindestens default_risk_pct (1 %), höchstens auto_risk_max_pct (2 %, Klasse offensiv).
+    Ergebnis: 1.000 € -> 2 %, 1.500 € -> 1,33 %, ab 2.000 € -> 1 %.
+    """
+    s = config.settings()
+    base = float(s["default_risk_pct"])
+    top = float(s.get("auto_risk_max_pct", 2.0))
+    if equity <= 0:
+        return base
+    p_min = min_position_eur(fm, account_size if account_size is not None else equity)
+    r_min_eur = fm.round_trip(p_min) / (float(s.get("fee_vs_risk_warn_pct", 10.0)) / 100)
+    return float(min(top, max(base, r_min_eur / equity * 100)))
+
+
+def open_risk_pct(risk_setting: str, equity: float, fm: FeeModel, account_size: float | None = None) -> float:
+    """Gesamtrisiko aller offenen Positionen in % (vor Marktlage-Faktor).
+
+    Feste Einstellung: Klasse aus der Recherche (<=0,5 % -> 4 %, <=1 % -> 6 %, darüber 8 %).
+    "auto": gleitend zwischen ausgewogen (6 % bei r = 1 %) und offensiv (8 % bei r = 2 %).
+    """
+    s = config.settings()
+    caps = s["max_open_risk_pct"]
+    if risk_setting == "auto":
+        base = float(s["default_risk_pct"])
+        top = float(s.get("auto_risk_max_pct", 2.0))
+        r = auto_risk_pct(equity, fm, account_size)
+        t = 0.0 if top <= base else (r - base) / (top - base)
+        return float(caps["balanced"] + (caps["offensive"] - caps["balanced"]) * min(1.0, max(0.0, t)))
+    try:
+        r = float(risk_setting)
+    except (TypeError, ValueError):
+        r = float(s["default_risk_pct"])
+    return float(caps["conservative"] if r <= 0.5 else caps["balanced"] if r <= 1.0 else caps["offensive"])
+
+
 @dataclass
 class Sizing:
     ok: bool
@@ -56,7 +102,7 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
                   max_risk_pct: float | None = None, account_size: float | None = None) -> Sizing:
     """Stückzahl so, dass beim Stop höchstens das eingestellte Risiko verloren geht.
 
-    risk_setting: Prozentzahl als Text (z. B. "1.5") oder "auto" (Risiko nach Risikoklasse).
+    risk_setting: Prozentzahl als Text (z. B. "1.5") oder "auto" (Risiko nach Depotgröße und Risikoklasse).
     gap_buffer_pct: zusätzlicher Abstand für Kurslücken über den Stop hinaus.
     risk_mult: Abschläge (Vol-Spike, Drawdown, Short halbe Größe, Earnings …), multiplikativ.
     max_risk_pct: Obergrenze, z. B. ¼-Kelly aus dem Backtest.
@@ -66,8 +112,9 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
     Kernformel: Stück = floor( Kapital × r / (|Einstieg − Stop| + Gap-Puffer) )
     """
     s = config.settings()
+    acct = account_size if account_size is not None else capital
     if risk_setting == "auto":
-        risk_pct = s["default_risk_pct"] * risk_factor(cls)
+        risk_pct = auto_risk_pct(capital, fm, acct) * risk_factor(cls)
     else:
         risk_pct = float(risk_setting)
     risk_pct *= risk_mult
@@ -78,7 +125,7 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
     if per_share_risk <= 0 or entry_eur <= 0:
         return Sizing(False, 0, 0, 0, risk_pct, "Stop ungültig")
     shares = risk_eur / per_share_risk
-    small = (account_size if account_size is not None else capital) < s.get("small_account_below", 1000)
+    small = acct < s.get("small_account_below", 1000)
     max_pos_pct = 100.0 if small else s["max_position_pct"]
     fee_limit = s.get("small_account_max_fee_pct", 2.0) if small else s["max_fee_pct_of_position"]
     max_value = min(cash, capital * max_pos_pct / 100)
@@ -89,8 +136,12 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
     else:
         shares = math.floor(shares * 1000) / 1000
     value = shares * entry_eur
-    if shares <= 0 or value <= 0:
+    if max_value <= 0:
         return Sizing(False, 0, 0, 0, risk_pct, "zu wenig freies Kapital")
+    if not fm.fractional and max_value < entry_eur:
+        return Sizing(False, 0, 0, 0, risk_pct,
+                      f"1 Aktie kostet {entry_eur:.0f} €, frei sind nur {max_value:.0f} € (nur ganze Stücke)")
+    # shares == 0 heißt hier: ganze Stücke und das Risiko reicht nicht für eins -> Mindestgröße unten prüfen
     min_pos = fm.min_position(fee_limit)
     if value < min_pos:
         # Kleines Konto: auf die Mindestgröße anheben, wenn das Risiko dann noch vertretbar ist
@@ -110,6 +161,11 @@ def size_position(capital: float, cash: float, entry_eur: float, stop_eur: float
             return Sizing(True, round(bumped, 3), round(bumped_value, 2), round(bumped_risk, 2),
                           round(bumped_risk / capital * 100, 2),
                           f"auf Mindestgröße {min_pos:.0f} € angehoben (Risiko {bumped_risk / capital * 100:.1f} %)")
-        return Sizing(False, shares, round(value, 2), round(shares * per_share_risk, 2), risk_pct,
-                      f"Position {value:.0f} € < {min_pos:.0f} € (Gebühren > {fee_limit:g} %)")
+        if bumped_value > max_value + 1e-6:
+            why = (f"Position {value:.0f} € < {min_pos:.0f} € (Gebühren > {fee_limit:g} %), "
+                   f"für {min_pos:.0f} € fehlt freies Kapital")
+        else:
+            why = (f"Stop zu weit fürs Depot: Mindestposition {min_pos:.0f} € hätte {bumped_risk:.0f} € Risiko "
+                   f"({bumped_risk / capital * 100:.1f} % > {max_risk_eur / capital * 100:.1f} %)")
+        return Sizing(False, shares, round(value, 2), round(shares * per_share_risk, 2), risk_pct, why)
     return Sizing(True, shares, round(value, 2), round(shares * per_share_risk, 2), risk_pct)

@@ -60,7 +60,7 @@ def test_sizing_caps_and_small_account(home):
     sz = size_position(1000, 1000, entry_eur=100, stop_eur=99, risk_setting="2", cls="mittel", fm=fm)
     assert sz.position_value <= 350 + 1e-6       # max. 35 % pro Position
     small = size_position(100, 100, entry_eur=50, stop_eur=45, risk_setting="1", cls="mittel", fm=fm)
-    assert not small.ok and "Gebühren" in small.reason
+    assert not small.ok and "Stop zu weit" in small.reason   # 100 € Mindestposition riskiert 10 % des Depots
 
 
 def test_sizing_auto_uses_risk_class(home):
@@ -115,3 +115,13 @@ def test_half_size_ok_when_still_above_min_position(home):
     full = size_position(10_000, 10_000, entry_eur=100, stop_eur=95, risk_setting="1", cls="mittel", fm=fm)
     half = size_position(10_000, 10_000, entry_eur=100, stop_eur=95, risk_setting="1", cls="mittel", fm=fm, risk_mult=0.5)
     assert half.ok and half.position_value == pytest.approx(full.position_value / 2, rel=0.02)
+
+
+def test_tr_whole_shares_only(home):
+    """TR: Bruchstücke ohne Stop-Order -> nur ganze Stücke, Mindestposition aufgerundet."""
+    fm = fees.model("tr", "bestpreis")
+    assert not fm.fractional
+    sz = size_position(1000, 1000, entry_eur=47.3, stop_eur=42.0, risk_setting="auto", cls="mittel", fm=fm)
+    assert sz.ok and sz.shares == int(sz.shares) and sz.position_value >= 200
+    pricey = size_position(1000, 300, entry_eur=450, stop_eur=400, risk_setting="auto", cls="mittel", fm=fm)
+    assert not pricey.ok and "ganze Stücke" in pricey.reason

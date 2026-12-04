@@ -13,7 +13,9 @@ brokers:
         monthly_fee: 0.0
         fee_rules: [{min_order: 0, fee: 1.00}]
         trailing_stop: true      # seit 29./30.10.2026, nur Bestpreis
-        fractional: true
+        # Bruchstücke lassen sich bei TR nur per Market-Order verkaufen, nicht mit Stop- oder Limit-Order
+        # (Recherche Kap. 6). Damit der Stop beim Broker liegen kann, schlägt das Tool nur ganze Stücke vor.
+        fractional: false
       direktpreis:
         name: Direktpreis (Handelsplatz wählbar)
         monthly_fee: 0.0
