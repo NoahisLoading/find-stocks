@@ -537,7 +537,8 @@ def cmd_experiment(args, conn) -> None:
     from . import research
     fm = fees.model(args.broker, args.tarif)
     table, _ = research.run_all(conn, args.markt, fm, args.positionsgroesse, args.lockbox, args.plaetze,
-                                args.varianten, start=args.start, max_n=args.max_aktien, log=console.print)
+                                args.varianten, start=args.start, max_n=args.max_aktien, log=console.print,
+                                round_=args.runde)
     if not args.lockbox_zeigen:
         table = table[table["part"] == "dev"]
     with pd.option_context("display.width", 250, "display.max_columns", 30, "display.max_colwidth", 90):
@@ -735,6 +736,7 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument("--varianten", nargs="+", help="nur diese Varianten (Basis läuft immer)")
     ex.add_argument("--max-aktien", type=int)
     ex.add_argument("--csv", help="Ergebnis zusätzlich als CSV speichern")
+    ex.add_argument("--runde", type=int, default=1, choices=[1, 2], help="1 = A/B/C/E/S, 2 = eigene Ideen N1–N7")
 
     jr = sub.add_parser("journal", help="Live-Ergebnis gespeicherter Signale nach Kosten, neben dem Backtest")
     jr.add_argument("--profil", help="Gebühren und Backtest dieses Profils (sonst wie beim Signal gespeichert)")

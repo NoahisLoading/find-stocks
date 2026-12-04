@@ -112,3 +112,30 @@ Folge: `rank_exit` im Mittel-Horizont für Long von 0,80 auf 0,60 (E2 ist damit 
 (längeres Halten nimmt mehr Marktrendite mit), Kombination E2 + E3 als neuer, eigener Versuch, Tausch-Schwelle in
 einer Depot-Simulation. Die groben Jahresrenditen mit 4 Plätzen schwanken stark (2008: −62 % statt −81 %) und
 enthalten den Survivorship-Bias der heutigen Indexlisten.
+
+# Runde 2: eigene Ideen (festgelegt 4. 12. 2026, vor dem ersten Lauf)
+
+Neue Basis: aktuelle Regel mit Halteband 60 %. Rahmen wie im echten Depot: etwa 1.600 €, 3 Plätze, Position 530 €
+(Roundtrip-Gebühr 0,38 %). Neu gemessen wird das **Alpha** je Trade (Netto minus Indexrendite im selben Zeitraum)
+und das schlechteste Jahr mit 3 Plätzen. Eigener Versuchszähler: 7 Varianten plus Basis.
+
+Beide Zeiträume sind für die Basis schon bekannt, für die neuen Varianten nicht. **Erfolgskriterium:** gepaarte
+Differenz > 0 mit t > 2 in 2006–2020 **und** > 0 in 2021–2026, Alpha nicht schlechter als die Basis. Für N1/N2
+(Risikofilter) gilt stattdessen: schlechtestes Jahr deutlich besser, Jahresrendite höchstens 1 Prozentpunkt schlechter.
+
+| Variante | Idee und Begründung | Wer verliert auf der anderen Seite? |
+|---|---|---|
+| N1_marktampel | Keine neuen Käufe, wenn der Index unter seiner 200-Tage-Linie liegt. Momentum-Gewinner fallen in Bärenmärkten am tiefsten (2008: −62 % mit 4 Plätzen). | Risikofilter, kein Alpha: Ziel ist ein kleinerer Absturz |
+| N2_ruhiger_markt | Keine neuen Käufe, wenn die Index-Volatilität (20 Tage) über ihrem 80. Perzentil des Jahres liegt. Momentum-Crashes kommen in hektischen Phasen (Barroso & Santa-Clara). | Risikofilter |
+| N3_risiko_momentum | Eigene Formel: 12-1-Rendite geteilt durch die Jahresvolatilität, Gewicht 0,15. Bevorzugt Gewinner, die mit wenig Schwankung gestiegen sind. | Anleger, die Lotterie-Aktien mit großen Sprüngen überzahlen |
+| N4_news_spruenge | Eigene Formel: Kurslücken ≥ 1 ATR bei ≥ 2-fachem Volumen in 63 Tagen zählen (oben +1, unten −1), Gewicht 0,15. Bewegungen mit Nachricht laufen weiter, ohne Nachricht drehen sie (Chan 2003). Lücke plus Volumen dient als Ersatz für die Nachricht. | Anleger, die auf Nachrichten zu langsam reagieren |
+| N5_kauf_am_ruecksetzer | Gleiches Signal, aber Kauf nur an Tagen, an denen das Tagestief höchstens 0,25 ATR über der MA20 liegt. Kaufen auf Rücksetzern statt Hinterherlaufen. | Kurzfristige Verkäufer, die bei kleinen Rücksetzern aussteigen |
+| N6_auswahl_52w | Bei knappen Plätzen zuerst die Aktie nächst am 52-Wochen-Hoch (George & Hwang). Betrifft nur die Auswahl, nicht die Trades. | Anker am 52-Wochen-Hoch |
+| N7_auswahl_comp | Bei knappen Plätzen allein nach Composite-Rang statt nach dem Mischscore 0,6 · Composite + 0,4 · Momentum. | - |
+
+N6 und N7 ändern nur, welche Trades mit 3 Plätzen genommen werden. Für sie zählen die Jahresrendite und das Alpha
+mit 3 Plätzen, nicht der Ø je Trade.
+
+```
+find-stocks experiment --runde 2 --positionsgroesse 530 --plaetze 3 --lockbox 2021-01-01 --lockbox-zeigen
+```

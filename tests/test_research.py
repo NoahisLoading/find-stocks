@@ -108,3 +108,34 @@ def test_new_variants_run(home):
     for name in ("C1_stmom_gewicht", "C2_stmom_filter", "S1_saison_gewicht", "B2_fip_filter"):
         v = next(x for x in research.variants() if x.name == name)
         assert isinstance(research.run_variant(prep, v, fm, 200.0), list)
+
+
+def test_round2_variants_run(home):
+    data, mk, sc, bench = _universe(seed=7)
+    prep = research.prepare(data, mk, sc, bench, {tk: 1e7 for tk in data})
+    fm = fees.model("tr", "bestpreis")
+    vs = {v.name: v for v in research.variants_round2()}
+    base = research.run_variant(prep, vs["basis"], fm, 530.0)
+    for name, v in vs.items():
+        res = research.run_variant(prep, v, fm, 530.0)
+        assert isinstance(res, list)
+        if v.market_filter or v.pullback_entry:
+            assert len(res) <= len(base) + 5
+    assert any(r.bench_pct != 0.0 for r in base)
+    table = research.evaluate({"basis": base}, split=str(data["T0"].index[500].date()), slots=3)
+    assert "alpha_pct" in table.columns and "port_worst_year" in table.columns
+
+
+def test_news_jumps_counts_loud_gaps():
+    idx = pd.bdate_range("2021-01-01", periods=120)
+    close = pd.Series(100.0, index=idx)
+    df = pd.DataFrame({"Open": close, "High": close + 1, "Low": close - 1, "Close": close, "Volume": 1e6})
+    df.iloc[100, df.columns.get_loc("Open")] = 110.0  # Lücke nach oben ...
+    df.iloc[100:, df.columns.get_loc("Close")] = 110.0
+    df.iloc[100:, df.columns.get_loc("High")] = 111.0
+    df.iloc[100:, df.columns.get_loc("Low")] = 109.0
+    df.iloc[100, df.columns.get_loc("Volume")] = 5e6   # ... mit Volumen
+    from find_stocks.indicators import features
+    f = features(df)
+    nj = research.news_jumps({"X": df}, {"X": f}, idx, window=63)
+    assert nj["X"].iloc[-1] == 1
