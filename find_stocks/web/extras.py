@@ -7,9 +7,6 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-import threading
-import time
-
 from .. import config, data, limits, news, portfolio, scanner, sectors, universe
 
 WATCH_SCHEMA = """
@@ -22,22 +19,14 @@ CREATE TABLE IF NOT EXISTS watchlist (
 """
 
 
-_CTX: dict = {"t": 0.0, "ctx": None}
-_CTX_LOCK = threading.Lock()
-
-
 def context(conn: sqlite3.Connection):
-    """Querschnitts-Kontext (Ränge, Marktlage, Limits) für 15 Minuten zwischenspeichern; der Aufbau dauert Sekunden."""
-    with _CTX_LOCK:
-        if _CTX["ctx"] is None or time.time() - _CTX["t"] > 900:
-            _CTX["ctx"] = scanner.build_context(conn, ["us", "de"])
-            _CTX["t"] = time.time()
-        return _CTX["ctx"]
+    """Querschnitts-Kontext (Ränge, Marktlage, Limits); der Scanner speichert ihn zwischen, solange sich die Kurse
+    nicht ändern. Positionen, Scan und Risiko teilen sich so denselben Aufbau."""
+    return scanner.build_context(conn, ["us", "de"])
 
 
 def invalidate() -> None:
-    with _CTX_LOCK:
-        _CTX["ctx"] = None
+    scanner.invalidate_context()
 
 
 def _sector(fund: dict, sec: dict) -> str:
