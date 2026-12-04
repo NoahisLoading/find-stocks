@@ -49,7 +49,9 @@ horizons:
     stall_days: null
     underwater_days: null
     trend_exit: false
-    rank_exit: 0.80      # Halteband: halten, solange Composite-Rang >= 80 % (Short: <= 20 %)
+    rank_exit: 0.60      # Halteband: halten, solange Composite-Rang >= 60 % (nur Long). Experiment E2, 12/2026:
+                         # 2006–2020 +1,8 %-Pkt. je Trade (t 4,8), 2021–2026 +1,1 (t 2,4) gegenüber 80 %, docs/experimente.md
+    rank_exit_short: 0.80  # Short: halten, solange Composite-Rang <= 20 % (E2 nur für Long getestet)
     rank_check_days: 21  # monatlich prüfen
 
 # Pro Aktie kalibrierter ATR-Multiplikator (MAE-Methode)

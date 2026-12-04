@@ -530,6 +530,26 @@ def cmd_backtest(args, conn) -> None:
         console.print("[dim]Ergebnis nicht gespeichert (A/B-Vergleich).[/dim]")
 
 
+def cmd_experiment(args, conn) -> None:
+    """Vorab festgelegte Experimente A (Sparplan), B (Momentum-Qualität), E (Halteband), siehe docs/experimente.md."""
+    import pandas as pd
+
+    from . import research
+    fm = fees.model(args.broker, args.tarif)
+    table, _ = research.run_all(conn, args.markt, fm, args.positionsgroesse, args.lockbox, args.plaetze,
+                                args.varianten, start=args.start, max_n=args.max_aktien, log=console.print)
+    if not args.lockbox_zeigen:
+        table = table[table["part"] == "dev"]
+    with pd.option_context("display.width", 250, "display.max_columns", 30, "display.max_colwidth", 90):
+        console.print(table.to_string(index=False))
+    if args.csv:
+        table.to_csv(args.csv, index=False)
+        console.print(f"gespeichert: {args.csv}")
+    console.print("[dim]diff_vs_basis = gepaarte Differenz je Einstiegsmonat (Variante − Basis, % je Trade); "
+                  "port_pa = grobe Jahresrendite mit so vielen Plätzen (Summe der Trades / Plätze, ohne Zinseszins). "
+                  "Lock-box nur einmal ansehen (--lockbox-zeigen).[/dim]")
+
+
 def cmd_journal(args, conn) -> None:
     prof = portfolio.get_profile(conn, args.profil) if args.profil else None
     fm = fees.model(prof["broker"], prof["tariff"]) if prof else None
@@ -703,6 +723,19 @@ def build_parser() -> argparse.ArgumentParser:
                     help="A/B-Test der Exits im Mittel-Horizont (chandelier wird nicht gespeichert)")
     bt.add_argument("--nicht-speichern", action="store_true", help="Ergebnis nicht als Scan-Grundlage speichern")
 
+    ex = sub.add_parser("experiment", help="Vorab festgelegte Experimente A/B/E gegen die heutige Mittel-Regel")
+    ex.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
+    ex.add_argument("--broker", default="tr")
+    ex.add_argument("--tarif", default="bestpreis")
+    ex.add_argument("--positionsgroesse", type=float, default=200.0)
+    ex.add_argument("--plaetze", type=int, default=4, help="gleichzeitige Positionen für die Jahresrendite")
+    ex.add_argument("--start", help="ab Datum")
+    ex.add_argument("--lockbox", default="2019-01-01", help="ab diesem Datum Lock-box (nur einmal ansehen)")
+    ex.add_argument("--lockbox-zeigen", action="store_true")
+    ex.add_argument("--varianten", nargs="+", help="nur diese Varianten (Basis läuft immer)")
+    ex.add_argument("--max-aktien", type=int)
+    ex.add_argument("--csv", help="Ergebnis zusätzlich als CSV speichern")
+
     jr = sub.add_parser("journal", help="Live-Ergebnis gespeicherter Signale nach Kosten, neben dem Backtest")
     jr.add_argument("--profil", help="Gebühren und Backtest dieses Profils (sonst wie beim Signal gespeichert)")
 
@@ -728,7 +761,7 @@ def cmd_snapshot(args, conn) -> None:
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
-            "trades": cmd_trades, "backtest": cmd_backtest, "journal": cmd_journal, "web": cmd_web,
+            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "web": cmd_web,
             "snapshot": cmd_snapshot}
 
 
