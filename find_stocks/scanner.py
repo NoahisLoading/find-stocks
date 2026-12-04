@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -125,15 +127,72 @@ def data_age_warning(benches: dict[str, pd.DataFrame], today: date | None = None
     return "Kursdaten nicht aktuell (" + ", ".join(old) + "). Erst 'find-stocks daten update' ausführen."
 
 
+_CTX_CACHE: dict = {}            # Schlüssel -> (Zeit, Context); wenige Einträge, je einige 100 MB
+_CTX_LOCK = threading.Lock()
+_CTX_TTL = 1800                  # Sicherheitsnetz, falls sich Daten ändern, ohne dass der Stempel es merkt
+_CTX_MAX = 4                     # z. B. Risiko-Ansicht und je Profil die Positionsprüfung (eigene Extra-Werte)
+_LOAD_CACHE: dict = {}           # Ticker -> (Stempel, Kurse und Indikatoren); geteilt von allen Kontexten
+
+
+def invalidate_context() -> None:
+    """Zwischengespeicherten Kontext verwerfen (nach dem Tageslauf)."""
+    with _CTX_LOCK:
+        _CTX_CACHE.clear()
+        _LOAD_CACHE.clear()
+
+
+def _data_stamp(conn: sqlite3.Connection, secs: list[dict]) -> tuple:
+    """Billiger Fingerabdruck der Daten, auf denen der Kontext beruht. INSERT OR REPLACE vergibt neue rowids,
+    also ändert sich MAX(rowid) bei jedem neuen oder korrigierten Kurs."""
+    px = conn.execute("SELECT MAX(rowid) FROM prices").fetchone()[0]
+    try:
+        fu = tuple(conn.execute("SELECT MAX(rowid), COUNT(*), MAX(updated) FROM fundamentals").fetchone())
+    except sqlite3.OperationalError:
+        fu = None
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    return path, px, fu, hash(repr(secs)), date.today().isoformat()
+
+
 def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str] | None = None) -> Context:
+    """Querschnitt über das Universum. Der Aufbau dauert mehrere Sekunden (rund 500 Kursreihen plus Indikatoren),
+    deshalb wird er zwischengespeichert, solange sich die Kursdaten nicht ändern."""
     secs = universe.load(conn, markets)
     known = {x["ticker"] for x in secs}
     for t in extra or []:
         if t not in known:
             secs.append(universe.ensure_security(conn, t))
+            known.add(t)
+    key = (tuple(sorted(markets)), _data_stamp(conn, secs))
+    with _CTX_LOCK:
+        hit = _CTX_CACHE.get(key)
+        if hit and time.time() - hit[0] < _CTX_TTL:
+            return hit[1]
+    ctx = _build_context(conn, markets, secs, key[1])
+    with _CTX_LOCK:
+        _CTX_CACHE[key] = (time.time(), ctx)
+        while len(_CTX_CACHE) > _CTX_MAX:
+            _CTX_CACHE.pop(min(_CTX_CACHE, key=lambda k: _CTX_CACHE[k][0]))
+    return ctx
+
+
+def _load_cached(conn: sqlite3.Connection, ticker: str, stamp: tuple):
+    """Kurse plus Indikatoren je Aktie: der teuerste Teil des Kontexts. Einmal gerechnet, nutzen ihn Scan,
+    Risiko und die Positionsprüfung aller Profile, bis neue Kurse kommen."""
+    st = (stamp[0], stamp[1], stamp[4])           # Datenbank, MAX(rowid) der Kurse, Tag
+    with _CTX_LOCK:
+        hit = _LOAD_CACHE.get(ticker)
+    if hit and hit[0] == st:
+        return hit[1]
+    got = _load(conn, ticker)
+    with _CTX_LOCK:
+        _LOAD_CACHE[ticker] = (st, got)
+    return got
+
+
+def _build_context(conn: sqlite3.Connection, markets: list[str], secs: list[dict], stamp: tuple) -> Context:
     loaded = {}
     for sec in secs:
-        got = _load(conn, sec["ticker"])
+        got = _load_cached(conn, sec["ticker"], stamp)
         if got:
             loaded[sec["ticker"]] = (sec, got[0], got[1])
     funda = sectors.load(conn)
