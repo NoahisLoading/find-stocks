@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, corporate, macro_eu, config, data, db, exits, fees, macro, portfolio, scanner, sectors, tax, universe
+from .. import DISCLAIMER, backtest, corporate, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
 
@@ -211,14 +211,15 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
             "tp2": p["tp2"], "horizon": p["horizon"], "k": p.get("k"),
             "avg_win_pct": (stats_map.get((p["setup"], p["horizon"])) or {}).get("avg_win_pct"),
-            "horizon_label": ("Langfristig gehalten (kein Stop)" if p["stop"] is None
-                              else config.horizon(p["horizon"])["label"]),
+            "horizon_label": (rules.ROLE_TEXT.get(c.role) if c.role in ("kern", "restposten", "ohne_stop")
+                              or p["stop"] is None else config.horizon(p["horizon"])["label"]),
             "currency": p["currency"], "setup": p["setup"],
             "action": main.action if main else ("stop" if trail else "halten"),
             "reason": main.reason if main else (trail.reason if trail else "alles im Plan"),
             "new_stop": trail.new_stop if trail else None, "warnings": warnings, "preview": c.preview,
             "fx": fx, "fx_entry": p.get("fx_entry"),
             "value_eur": p["shares"] * (c.price_eur if c.price_eur == c.price_eur else p["entry_price"]),
+            "role": c.role, "role_label": rules.ROLE_TEXT.get(c.role, c.role),
         }))
     return out
 
@@ -237,6 +238,7 @@ def overview(conn, profile: str | None) -> dict:
         invested += p["shares"] * px * fx if p["side"] == "long" else p["shares"] * p["entry_price"] * p["fx_entry"]
     equity = prof["cash"] + invested
     fm = fees.model(prof["broker"], prof["tariff"])
+    dsplit = scanner.depot_split(conn, prof, pos, fm)
     year = date.today().year
     with STATE.lock:
         scan = STATE.scans.get(prof["name"])
@@ -252,6 +254,9 @@ def overview(conn, profile: str | None) -> dict:
         "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name,
         "equity": equity, "invested": invested, "pnl_pct": (equity / prof["capital"] - 1) * 100,
         "positions": len(pos), "tax": tax.summary(conn, prof, year),
+        "depot": {"core_eur": dsplit.core_eur, "dust_eur": dsplit.dust_eur, "trading_eur": dsplit.trading_eur,
+                  "trading_positions": len(dsplit.trading), "trading_equity": dsplit.trading_equity(prof["cash"]),
+                  "core_hint": rules.core_hint(dsplit.core_eur, equity)},
         "markets": {m: clean(st) for m, st in states.items()}, "macro": {**clean(mac), "text": mac.text()},
         "rates": clean(rates), "dividends_year": corporate.dividends_received(conn, prof["name"], year),
         "alerts": alerts, "unseen": sum(1 for a in alerts if not a["seen"]), "job": job,

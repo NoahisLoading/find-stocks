@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, sectors, tr_universe, universe
+from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, rules, sectors, tr_universe, universe
 from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
@@ -211,6 +211,10 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
 
     held_pos = portfolio.open_positions(conn, profile_name)
     held = {p["ticker"] for p in held_pos}
+    dsplit = depot_split(conn, prof, held_pos, fm)
+    trade_equity = dsplit.trading_equity(prof["cash"])
+    info["depot"] = {"core_eur": round(dsplit.core_eur, 2), "dust_eur": round(dsplit.dust_eur, 2),
+                     "trading_equity": round(trade_equity, 2)}
     out: list[Candidate] = []
     for tk, (sec, df, f) in pool.items():
         st = ctx.states.get(sec["market"])
@@ -245,7 +249,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
             if usable is False and not show_all and not include_negative:
                 info["dropped_backtest"] += 1
                 continue
-            cand = build_candidate(conn, prof, fm, sec, df, f, sig, hz, stats_map.get((sig.setup, hz)), ctx, held_pos)
+            cand = build_candidate(conn, prof, fm, sec, df, f, sig, hz, stats_map.get((sig.setup, hz)), ctx, held_pos,
+                                   trade_equity=trade_equity)
             if usable is False:
                 st = stats_map.get((sig.setup, hz)) or {}
                 cand.warnings.insert(0, f"Backtest negativ: dieses Setup verlor im Horizont {hz} im Schnitt "
@@ -300,16 +305,21 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     ranked = kept
 
     # Dynamische Klumpenlimits (Positionen, Sektor, Land, Korrelation, Gesamtrisiko)
-    equity = _equity(conn, prof, held_pos)
+    # Limits gelten für das Trading-Depot: Kern-ETFs und Restposten zählen nicht als Positionen
+    trade_pos = dsplit.trading
+    equity = trade_equity
     typ_stop = limits.typical_stop_pct([(c.price, c.stop) for c in ranked]
-                                       + [(p["entry_price"], p["stop"]) for p in held_pos])
+                                       + [(p["entry_price"], p["stop"]) for p in trade_pos])
     lctx = limits.context(prof, equity, {m: ctx.states[m] for m in ctx.states}, ctx.macro, ctx.panel.sector_table,
                           ctx.rate_betas, fm=fm, typ_stop_pct=typ_stop)
     returns = {tk: v[1]["Close"].pct_change() for tk, v in ctx.loaded.items()
                if tk in {c.ticker for c in ranked} | held}
     fxmap = {p["ticker"]: data.fx_rate(conn, p["currency"]) for p in held_pos}
-    limits.apply(ranked, held_pos, lctx, returns, ctx.panel.sector_of,
-                 {tk: v[0]["market"] for tk, v in ctx.loaded.items()}, limits.open_risk_eur(held_pos, fxmap))
+    for c in ranked:   # Kern/Restposten zählen nicht für Limits, aber kein Zweitkauf derselben Aktie
+        if c.ticker in held and c.ticker not in {p["ticker"] for p in trade_pos} and c.sizing_ok:
+            c.sizing_ok, c.sizing_note = False, "bereits im Depot"
+    limits.apply(ranked, trade_pos, lctx, returns, ctx.panel.sector_of,
+                 {tk: v[0]["market"] for tk, v in ctx.loaded.items()}, limits.open_risk_eur(trade_pos, fxmap))
     info["limits"] = lctx
     ranked = sorted(ranked, key=lambda c: (c.sizing_ok, c.score), reverse=True)
     if not show_all:
@@ -320,17 +330,29 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     return ranked, info
 
 
-def _equity(conn: sqlite3.Connection, prof: dict, positions: list[dict]) -> float:
-    total = prof["cash"]
+def _values(conn: sqlite3.Connection, positions: list[dict]) -> dict[int, float]:
+    """Aktueller Wert jeder Position in EUR (Short: Einsatz + Gewinn)."""
+    out = {}
     for p in positions:
         df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
         px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
         fx = data.fx_rate(conn, p["currency"])
         if p["side"] == "long":
-            total += p["shares"] * px * fx
+            out[p["id"]] = p["shares"] * px * fx
         else:
-            total += p["shares"] * (2 * p["entry_price"] * p["fx_entry"] - px * fx)
-    return total
+            out[p["id"]] = p["shares"] * (2 * p["entry_price"] * p["fx_entry"] - px * fx)
+    return out
+
+
+def _equity(conn: sqlite3.Connection, prof: dict, positions: list[dict]) -> float:
+    return prof["cash"] + sum(_values(conn, positions).values())
+
+
+def depot_split(conn: sqlite3.Connection, prof: dict, positions: list[dict], fm: fees.FeeModel | None = None) -> rules.Split:
+    """Teilt das Depot in Kern, Restposten und Trading-Positionen (rules.py)."""
+    fm = fm or fees.model(prof["broker"], prof["tariff"])
+    names = {p["ticker"]: universe.ensure_security(conn, p["ticker"]).get("name") for p in positions}
+    return rules.split(positions, _values(conn, positions), names, fm)
 
 
 def kelly_cap_pct(stat: dict | None) -> float | None:
@@ -347,7 +369,7 @@ def kelly_cap_pct(stat: dict | None) -> float | None:
 
 def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec: dict, df: pd.DataFrame,
                     f: pd.DataFrame, sig: Signal, hz: str, stat: dict | None, ctx: Context | None = None,
-                    held_pos: list[dict] | None = None) -> Candidate:
+                    held_pos: list[dict] | None = None, trade_equity: float | None = None) -> Candidate:
     s = config.settings()
     hzc = config.horizon(hz)
     last = f.iloc[-1]
@@ -367,6 +389,9 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     cls = risk_class(float(last["atr_pct"]), gap, turnover_eur, bool(earnings_near), instrument)
     held_pos = held_pos if held_pos is not None else portfolio.open_positions(conn, prof["name"])
     equity = _equity(conn, prof, held_pos)
+    # Positionsgröße aus dem Trading-Kapital: Kern-ETFs und Restposten sind kein Spielgeld für Einzelwerte
+    if trade_equity is None:
+        trade_equity = depot_split(conn, prof, held_pos, fm).trading_equity(prof["cash"])
 
     # Abschläge auf das Risiko je Trade
     mult, notes = 1.0, []
@@ -400,7 +425,7 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
         entry_note += " US-Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
         entry_note += (f" In Euro beim Broker (Euro-Dollar {1 / fx:.4f}".replace(".", ",") +
                        f"): Limit {de(entry_limit * fx)} €, nicht über {de(entry_max * fx)} €, Stop {de(lv.stop * fx)} €.")
-    sz = size_position(equity, prof["cash"], entry_limit * fx, lv.stop * fx, prof["risk"], cls, fm,
+    sz = size_position(trade_equity, prof["cash"], entry_limit * fx, lv.stop * fx, prof["risk"], cls, fm,
                        gap_buffer_pct=gap / 2, risk_mult=mult, max_risk_pct=kcap, account_size=prof["capital"])
     days = hzc["max_days"]
     pos_val = sz.position_value if sz.position_value > 0 else max(fm.min_position(s["max_fee_pct_of_position"]), 100)
@@ -702,6 +727,7 @@ class PositionCheck:
     actions: list
     warnings: list[str]
     preview: dict | None = None
+    role: str = "trade"
 
 
 def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, apply_stops: bool = True) -> list[PositionCheck]:
@@ -710,6 +736,8 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
     positions = portfolio.open_positions(conn, profile_name)
     if not positions:
         return out
+    prof = portfolio.get_profile(conn, profile_name)
+    fm = fees.model(prof["broker"], prof["tariff"])
     markets = sorted({universe.ensure_security(conn, p["ticker"])["market"] for p in positions})
     ctx = build_context(conn, markets, [p["ticker"] for p in positions])
     for pos in positions:
@@ -726,6 +754,12 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         pnl_pct = sign * (price * fx / (pos["entry_price"] * pos["fx_entry"]) - 1) * 100
         actions = check_position(pos, df, f)
         warnings: list[str] = []
+        role = rules.classify(pos, sec.get("name"), pos["shares"] * price * fx if pos["side"] == "long" else None, fm)
+        if role.role == "restposten":
+            # Verkauf kostet mehr, als er schützt: keine Verkaufs- oder Stop-Hinweise
+            actions = [ExitCheck("halten", role.notes[0])]
+        else:
+            warnings.extend(role.notes)
         if issue:
             warnings.append(f"Datenproblem: {issue}. Stop-Prüfung beruht auf alten Kursen, Kurs beim Broker prüfen.")
         ranks = ctx.panel.last(pos["ticker"])
@@ -760,7 +794,7 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
             veto, text = news.assess(news.fetch_news(conn, pos["ticker"]), pos["side"])
             if veto:
                 warnings.append(f"Starke Gegen-News: {text}")
-        if apply_stops:
+        if apply_stops and role.role != "restposten":
             since = df[df.index >= pd.Timestamp(pos["entry_date"])]
             for a in actions:
                 if a.action == "stop_nachziehen":
@@ -772,5 +806,5 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         if sell:
             sh = pos["shares"] / 2 if sell.action == "teilverkauf" else None
             preview = portfolio.preview_sell(conn, pos, sell.price or price, fx, sh)
-        out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview))
+        out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview, role.role))
     return out

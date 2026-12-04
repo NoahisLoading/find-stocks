@@ -105,6 +105,12 @@ vol_spike: {ratio: 1.5, factor: 0.5}                # ATR14/ATR100 > 1,5 -> halb
 kelly_fraction: 0.25                                # Risiko je Trade höchstens ¼-Kelly (aus Backtest)
 fee_vs_risk_warn_pct: 10.0                          # Warnung, wenn Gebühren > 10 % des Risikos
 
+# Depot-Regeln (rules.py): Rollen Kern / Trade / Hebel / Restposten
+rules:
+  dust_fee_pct: 10.0        # Restposten: Verkauf kostet mehr als 10 % des Werts (TR 1 € -> unter 10 €) -> liegen lassen
+  leveraged_max_days: 20    # Hebelprodukte mit täglichem Reset höchstens ~4 Wochen halten (Volatilitätsverlust)
+  core_target_pct: 70.0     # Faustregel Kern/Satellit 70–80 % Kern (justETF); nur Hinweis
+
 # Klumpenlimits, dynamisch nach Marktlage (siehe limits.py)
 limits:
   sector_base: 2                 # Positionen je Sektor ab 4 Positionen (bis 3 Positionen: 1)
