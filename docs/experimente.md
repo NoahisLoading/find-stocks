@@ -112,3 +112,49 @@ Folge: `rank_exit` im Mittel-Horizont für Long von 0,80 auf 0,60 (E2 ist damit 
 (längeres Halten nimmt mehr Marktrendite mit), Kombination E2 + E3 als neuer, eigener Versuch, Tausch-Schwelle in
 einer Depot-Simulation. Die groben Jahresrenditen mit 4 Plätzen schwanken stark (2008: −62 % statt −81 %) und
 enthalten den Survivorship-Bias der heutigen Indexlisten.
+
+# Realistischer Backtest: Depot nach Steuern gegen Welt-ETF, Marktampel, Überlebens-Verzerrung (4. 12. 2026)
+
+Frage: Lohnt sich der Screener mit echtem Geld (Trade Republic, etwa 1.600 €, 3 Plätze) gegenüber einem
+ETF-Sparplan? Neu ist `depotsim.py`: Die Backtest-Trades laufen durch ein kleines Depot, so wie es bei TR wäre.
+Ganze Stücke, 1 € je Order, Spread je Aktie, US-Aktien zum Euro-Dollar-Kurs, Abgeltungsteuer mit Soli,
+Freibetrag 1.000 € je Jahr, Aktien-Verlusttopf. Maßstab ist dasselbe Startkapital am ersten Tag im Welt-ETF
+(Vorabpauschale, Steuer beim Verkauf am Ende; vor 09/2009 S&P 500 in Euro, danach MSCI World, ab Laden
+Vanguard FTSE All-World). Weil mit 3 Plätzen wenige Trades über ein Jahr entscheiden und der Score im Backtest
+nichts voraussagt, wird die Auswahl unter den Signalen eines Tages 200-mal zufällig gezogen.
+
+Daten: echte Datenbank vom Mac (688 Aktien aus S&P 500, Nasdaq-100, DAX-Familie, Euro Stoxx 50, ab 12/2006),
+Setups wie im Live-Scan (nur Long, bester Horizont laut Backtest: momentum_trend, pullback, breakout im Mittel-Horizont).
+
+| Lauf, 12/2007 bis 12/2026, 1.600 € Start | Screener nach Steuern pro Jahr: Median (10 % bis 90 % der Läufe) | ETF nach Steuern | Screener besser als ETF | größter Rückgang (Median) |
+|---|---|---|---|---|
+| Standard (heutige Indexlisten) | +9,4 % (+5,0 bis +13,2) | +8,7 % | 63 % der Läufe | −51 % (ETF −40 %) |
+| mit Marktampel | +11,3 % (+8,0 bis +15,3) | +8,7 % | 84 % der Läufe | −34 % (ETF −40 %) |
+| nur S&P 500, heutige Mitglieder | +8,8 % (+4,9 bis +12,8) | +8,8 % | 50 % der Läufe | −49 % |
+| nur S&P 500, zeitpunktgenau | +6,9 % (+3,8 bis +10,8) | +8,8 % | 27 % der Läufe | −52 % |
+
+Was Kosten und Steuern ausmachen (Standard, ein Lauf mit Auswahl nach Score): ohne Steuern, Gebühren und Spread und
+mit Bruchstücken +9,0 % im Jahr, mit Gebühren, Spread und ganzen Stücken +6,5 %, nach Steuern +6,2 %. Bei 1.600 €
+fressen vor allem die festen 1 € je Order und die ganzen Stücke Rendite; die Steuer bleibt dank Freibetrag klein,
+solange das Depot klein ist. Der ETF zahlt bis zum Verkauf fast keine Steuer und nur auf 70 % des Gewinns.
+
+**Marktampel** (keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt; gleiche Regel wie N1):
+Im Depot deutlich besser, vor allem weil 2008 fast ganz ausgelassen wird (−32 % statt −59 % im Einzel-Lauf). Je
+Trade bringt sie wenig (+0,2 Prozentpunkte), und in Runde 2 hat N1 das vorab festgelegte Kriterium verfehlt. Der
+Vorteil hängt also an wenigen Bärenmärkten (2008, 2022). Deshalb bleibt sie ein Schalter, standardmäßig aus.
+
+**Überlebens-Verzerrung**: Wikipedia führt für den S&P 500 das Aufnahmedatum der heutigen Mitglieder und eine Liste
+der Änderungen. Kauft der Backtest nur an Tagen, an denen die Aktie wirklich im Index war, sinkt momentum_trend je
+Trade von +4,99 % auf +3,93 % netto und das Alpha gegen den S&P 500 von +0,75 auf −0,49 Prozentpunkte. Im Depot
+sind es rund 2 Prozentpunkte weniger im Jahr, und der Screener schlägt den ETF nur noch in 27 % der Läufe.
+Ausgeschiedene Firmen ließen sich kaum ergänzen: Von 345 seit 2007 ausgeschiedenen Firmen hat Yahoo für 244 keine
+Kurse mehr (Übernahmen, Pleiten), 90 weitere Ticker sind neu vergeben oder in der Datenbank zu kurz, brauchbar
+waren 11. Eine Stichprobe direkt bei Yahoo zeigt: Nach `find-stocks daten ausgeschiedene` kommen vor allem
+abgestiegene Firmen dazu (z. B. AAL, VFC, KSS, Macy's), Pleiten und Übernahmen bleiben unsichtbar. Die echte
+Verzerrung ist also größer als die gemessenen 2 Prozentpunkte. Vor 2011 ist die Änderungsliste lückenhaft, für
+die deutschen Indizes gibt es keine.
+
+**Ehrliches Fazit**: Nach Steuern, echten Kosten und mit zeitpunktgenauer Indexliste ist der Screener im Backtest
+nicht besser als ein Welt-ETF, eher etwas schlechter und mit tieferen Rückgängen. Mit Marktampel sieht es besser
+aus, das hängt aber an wenigen Krisenjahren. Die Entscheidung sollte der Vorwärtstest gegen den ETF liefern
+(`find-stocks vergleich`, App: Heatmap › Screener gegen ETF), nach 12 bis 18 Monaten.

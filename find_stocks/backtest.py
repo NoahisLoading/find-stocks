@@ -11,7 +11,9 @@ Methodik (gegen Selbsttäuschung):
 - Veröffentlichte Effekte verlieren nach Publikation ~58 % (McLean/Pontiff): Erwartung halbieren
 
 Grenzen: Die Indexlisten enthalten nur heutige Mitglieder (Überlebens-Verzerrung), daher
-sehen Long-Ergebnisse eher zu gut aus.
+sehen Long-Ergebnisse eher zu gut aus. `members` (survivorship.py) schränkt US-Einstiege auf die Tage ein, an denen
+die Aktie wirklich im S&P 500 war, und nimmt ausgeschiedene Firmen auf, soweit Yahoo noch Kurse hat.
+Steuern, Euro-Kurs, ganze Stücke und begrenzte Plätze rechnet depotsim.py auf Depotebene.
 """
 from __future__ import annotations
 
@@ -45,6 +47,12 @@ class TradeResult:
     cost_pct: float = 0.0
     bench_pct: float = 0.0     # Indexrendite im selben Zeitraum (in Trade-Richtung)
     score: float = float("nan")  # Signal-Score am Einstiegstag (für die Auswahl der besten Signale)
+    market: str = "us"
+    spread_pct: float = float("nan")      # geschätzter Spread (hin und zurück) in %
+    entry_day: pd.Timestamp | None = None   # Kauftag (Eröffnung nach dem Signal)
+    exit_day: pd.Timestamp | None = None
+    entry_px: float = float("nan")         # Eröffnungskurs am Kauftag in Handelswährung
+    sig_horizon: str = ""                  # Standard-Horizont des Setups (für die Depot-Simulation)
 
 
 def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, horizon: str,
@@ -143,7 +151,8 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         start: str | None = None, progress=None, sectors: dict[str, str] | None = None,
         macro_series: dict[str, pd.Series] | None = None, macro_filter: bool = False,
         k_override: float | None = None, timing: str | None = None,
-        entry_rule: bool = True) -> list[TradeResult]:
+        entry_rule: bool = True, market_light: bool = False,
+        members: dict[str, pd.Series] | None = None) -> list[TradeResult]:
     """data: Ticker -> OHLCV; markets: Ticker -> 'us'/'de'; benchmarks: Markt -> OHLCV des Index.
 
     Ränge kommen aus factors.build (Residual-Momentum, 52W-Hoch, Low-Vol, Sektor-Trend; ohne
@@ -154,6 +163,10 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         "rsi"  = Long nicht bei RSI14 > 80 (überkauft), Short nicht bei RSI14 < 20,
         "beide" = beides.
     entry_rule: Einstieg nur, wenn die Eröffnung nicht weiter als entry.max_gap_atr × ATR wegläuft.
+    market_light: Marktampel, keine neuen Longs, solange der Index des Markts unter seiner 200-Tage-Linie liegt
+        (gleiche Regel wie Variante N1 in docs/experimente.md).
+    members: Ticker -> bool-Reihe "war an diesem Tag im Index" (zeitpunktgenaue Indexliste). Ticker, die fehlen,
+        sind unbeschränkt.
     """
     horizons = horizons or list(config.settings()["horizons"])
     feats = {tk: features(df) for tk, df in data.items() if len(df) > 260}
@@ -187,6 +200,8 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         bc = bench_close.get(mkt)
         busy_until: dict[tuple[str, str], int] = {}
         idx = f.index
+        mem = members.get(tk) if members else None
+        mem_arr = (mem.reindex(idx, method="ffill").fillna(False).to_numpy(dtype=bool) if mem is not None else None)
         comp_arr = comp[tk].reindex(idx).to_numpy() if tk in comp.columns else np.full(len(idx), np.nan)
         mom_arr = mom[tk].reindex(idx).to_numpy() if tk in mom.columns else np.full(len(idx), np.nan)
         close_arr = f["close"].to_numpy() if "close" in f.columns else df["Close"].reindex(idx).to_numpy()
@@ -202,10 +217,14 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
             # gleiche Liquiditätsregeln wie im Live-Scan: keine Penny-Kurse, keine Tage ohne echten Handel
             if close_arr[i] < min_px or not (turn_arr[i] >= min_turn):
                 continue
+            if mem_arr is not None and not mem_arr[i]:
+                continue   # an diesem Tag nicht im Index: hätte man damals nicht gescannt
             bull = bool(reg.asof(d)) if reg is not None and not reg.empty else True
             extra = {"rebound": bool(reb.asof(d)) if reb is not None and not reb.empty else False}
             sigs = detect_row(tk, f.iloc[i], f.iloc[i - 1],
                               {"comp": float(cr) if np.isfinite(cr) else None, "mom": float(mr)}, bull, extra=extra)
+            if market_light and sigs and not bull:
+                sigs = [x for x in sigs if x.side != "long"]
             if stress is not None and sigs and bool(stress.asof(d)):
                 sigs = [x for x in sigs if x.side != "long"]
             if timing and sigs:
@@ -231,8 +250,11 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                         b0, b1 = bc.asof(e_d), bc.asof(x_d)
                         if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
                             bench_ret = (1 if sig.side == "long" else -1) * (b1 / b0 - 1) * 100
+                    sp = fees.spread_pct(f["turnover20"].iloc[i], mkt)
                     results.append(TradeResult(tk, sig.setup, sig.side, hz, d, days, gross * 100,
-                                               gross * 100 - c, reason, c, bench_ret, float(sig.score)))
+                                               gross * 100 - c, reason, c, bench_ret, float(sig.score), mkt, sp,
+                                               idx[i + 1], idx[min(len(idx) - 1, i + 1 + days)],
+                                               float(df["Open"].iat[i + 1]), sig.horizon))
         if progress:
             progress(1)
     return results

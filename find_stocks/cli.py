@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import date
+from datetime import date, datetime
 
 from rich.console import Console
 from rich.panel import Panel
@@ -20,7 +20,7 @@ HORIZONS = ["kurz", "swing", "mittel"]
 
 
 def _eur(v: float | None) -> str:
-    return "–" if v is None else f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+    return "–" if v is None or v != v else f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def _num(v: float | None, nd: int = 2) -> str:
@@ -62,7 +62,8 @@ def cmd_profil(args, conn) -> None:
         changes = {"broker": args.broker, "tariff": args.tarif, "risk": args.risiko, "horizon": args.horizont,
                    "max_risk_class": args.max_risiko, "allowance": args.freibetrag,
                    "church_tax": args.kirchensteuer / 100 if args.kirchensteuer is not None else None,
-                   "allow_short": (0 if args.kein_short else 1) if args.kein_short or args.short else None}
+                   "allow_short": (0 if args.kein_short else 1) if args.kein_short or args.short else None,
+                   "market_light": None if args.marktampel is None else int(args.marktampel == "an")}
         _show_profile(conn, portfolio.update_profile(conn, args.name, **changes))
     elif args.aktion == "loeschen":
         portfolio.delete_profile(conn, args.name)
@@ -77,7 +78,8 @@ def _show_profile(conn, p: dict) -> None:
         f"Broker: {fm.name}  (Order: {_eur(fm.order_fee(500))} bei 500 €, Abo {_eur(fm.monthly_fee)}/Monat, "
         f"Trailing-Stop beim Broker: {'ja' if fm.trailing_stop else 'nein, Tool meldet Nachziehen'})",
         f"Risiko pro Trade: {'auto (nach Risikoklasse)' if p['risk'] == 'auto' else p['risk'] + ' %'}   "
-        f"max. Risikoklasse: {p['max_risk_class']}   Short: {'ja (über Knock-outs)' if p['allow_short'] else 'nein'}",
+        f"max. Risikoklasse: {p['max_risk_class']}   Short: {'ja (über Knock-outs)' if p['allow_short'] else 'nein'}"
+        f"   Marktampel: {'an' if p.get('market_light') else 'aus'}",
         f"Horizont: {p['horizon']}   Freibetrag hier: {_eur(p['allowance'])}   "
         f"Kirchensteuer: {p['church_tax'] * 100:.0f} %",
         f"Sinnvolle Mindest-Position (Gebühren ≤ {s['max_fee_pct_of_position']} %): "
@@ -118,6 +120,22 @@ def cmd_daten(args, conn) -> None:
             n = sectors.update(conn, [x["ticker"] for x in secs], log=console.print,
                                progress=lambda k: prog.advance(task, k))
         console.print(f"[green]{n} Aktien aktualisiert.[/green]")
+        return
+    if args.aktion == "ausgeschiedene":
+        from . import survivorship
+        survivorship.fetch_sp500(conn, log=console.print)
+        tickers = survivorship.removed_tickers(conn)
+        for tk in tickers:   # nicht scannen, nur für den Backtest (wie aus dem Index ausgeschiedene Werte)
+            conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices, updated) "
+                         "VALUES (?,?,?,?,?,?,?)", (tk, tk, "us", "USD", "", "ausgeschieden", date.today().isoformat()))
+        conn.commit()
+        console.print(f"Lade 20 Jahre Kurse für {len(tickers)} seit 2006 ausgeschiedene S&P-500-Firmen. Yahoo hat für "
+                      "übernommene und pleitegegangene Firmen meist keine Kurse mehr, das ist normal.")
+        with Progress(console=console) as prog:
+            task = prog.add_task("Ausgeschiedene", total=len(tickers))
+            n = data.backfill(conn, tickers, years=20, log=lambda *_: None, progress=lambda k: prog.advance(task, k))
+        console.print(f"[green]{n} von {len(tickers)} mit Kursen.[/green] Danach: find-stocks backtest --profil … "
+                      "--zeitpunktgenau")
         return
     if args.aktion == "historie":
         secs = universe.load(conn, markets)
@@ -490,8 +508,15 @@ def cmd_backtest(args, conn) -> None:
         # A/B-Test der Forschungs-Variante: Chandelier 22-Tage-Hoch − 3×ATR(22) und 8 Wochen unter Einstieg -> raus
         s["horizons"]["mittel"].update(trailing=True, k_default=3.0, underwater_days=40)
         args.nicht_speichern = True
-    if args.k or args.makro or args.timing or args.ohne_einstiegsregel:
-        args.nicht_speichern = True
+    explicit_no_save = args.nicht_speichern
+    ab_test = bool(args.k or args.makro or args.timing or args.ohne_einstiegsregel or args.mittel_variante == "chandelier")
+    if ab_test or args.marktampel or args.zeitpunktgenau:
+        args.nicht_speichern = True   # Trefferquoten für den Scan nur aus dem Standardlauf
+    members = None
+    if args.zeitpunktgenau:
+        from . import survivorship
+        members, extra, note = survivorship.prepare(conn, dfs, mk, sc)
+        console.print(note)
     pos_eur = args.positionsgroesse or max(fm.min_position(s["max_fee_pct_of_position"]), prof["capital"] * 0.2)
     console.print(f"Backtest über {len(dfs)} Aktien, Positionsgröße {_eur(pos_eur)}, Kosten: {fm.name} + Spread"
                   f"{', Zinsfilter (Kreditstress) an' if args.makro else ''}{f', k fest {args.k}' if args.k else ''}"
@@ -501,7 +526,8 @@ def cmd_backtest(args, conn) -> None:
         task = prog.add_task("Backtest", total=len(dfs))
         res = backtest.run(dfs, mk, bench, fm, pos_eur, start=args.start, progress=lambda n: prog.advance(task, n),
                            sectors=sc, macro_series=ms, macro_filter=args.makro, k_override=args.k,
-                           timing=args.timing, entry_rule=not args.ohne_einstiegsregel)
+                           timing=args.timing, entry_rule=not args.ohne_einstiegsregel,
+                           market_light=args.marktampel, members=members)
     table = backtest.stats(res)
     if table.empty:
         console.print("Keine Trades im Zeitraum.")
@@ -527,7 +553,99 @@ def cmd_backtest(args, conn) -> None:
                   "Hälfte (McLean/Pontiff): plane mit der halben Rendite. Indexlisten enthalten nur heutige Mitglieder "
                   "(Survivorship-Bias): Long-Ergebnisse eher zu gut.[/dim]")
     if args.nicht_speichern:
-        console.print("[dim]Ergebnis nicht gespeichert (A/B-Vergleich).[/dim]")
+        console.print("[dim]Trefferquoten nicht gespeichert (A/B-Vergleich).[/dim]")
+    _depot_backtest(conn, args, prof, fm, dfs, res, table, save=not ab_test and not explicit_no_save)
+
+
+def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) -> None:
+    """Depot-Simulation nach Kosten und Steuern gegen den Welt-ETF (depotsim.py)."""
+    import json
+
+    from . import depotsim, vergleich
+    cap = args.kapital or prof["capital"]
+    cfg = depotsim.DepotConfig(capital=cap, slots=args.plaetze, allowance=prof["allowance"],
+                               church_tax=prof.get("church_tax") or 0.0)
+    etf, segs = vergleich.etf_series(conn)
+    closes = {tk: df["Close"] for tk, df in dfs.items()}
+    out = depotsim.run_all(res, closes, data.fx_series(conn), fm, cfg, etf, depotsim.stats_from_table(table),
+                           runs=args.laeufe)
+    if not out.get("trades"):
+        console.print("[yellow]Depot-Simulation: keine Trades.[/yellow]")
+        return
+    out["etf_segments"] = segs
+    out["etf_name"] = vergleich.label(segs)
+    out["marktampel"] = bool(args.marktampel)
+    out["zeitpunktgenau"] = bool(args.zeitpunktgenau)
+    t = Table(title=f"Depot-Simulation: {_eur(cap)}, {cfg.slots} Plätze, nach Gebühren, Spread, Euro-Kurs und Steuern "
+                    f"({out['start']} bis {out['end']})")
+    for col in ("Jahr", "Screener", "Rendite", out["etf_name"], "Rendite ETF", "Trades", "Steuer",
+                "Gebühren"):
+        t.add_column(col)
+    for r in out["yearly"]:
+        t.add_row(str(r["year"]), _eur(r.get("value")), _pct(r.get("ret_pct")), _eur(r.get("etf_value")),
+                  _pct(r.get("etf_ret_pct")), str(r["trades"]), _eur(r["tax"]), _eur(r["fees"]))
+    console.print(t)
+    console.print(
+        f"Ende nach Steuern: Screener [bold]{_eur(out['final_after_tax'])}[/bold] ({_pct(out['cagr_after_tax'])} im Jahr), "
+        f"ETF [bold]{_eur(out.get('etf_final_after_tax'))}[/bold] ({_pct(out.get('etf_cagr_after_tax'))} im Jahr). "
+        f"Größter Rückgang: Screener {_pct(out['max_drawdown_pct'])}, ETF {_pct(out.get('etf_max_drawdown_pct'))}.")
+    console.print(f"Ohne Steuern wären es {_eur(out['ohne_steuer_final'])} ({_pct(out['ohne_steuer_cagr'])} im Jahr), ohne "
+                  f"Steuern, Gebühren, Spread und mit Bruchstücken {_eur(out['ideal_final'])} ({_pct(out['ideal_cagr'])}). "
+                  f"Steuern gesamt {_eur(out['tax_total'])}, Gebühren {_eur(out['fees_total'])}, Spread {_eur(out['spread_total'])}.")
+    sp = out.get("streuung")
+    if sp:
+        console.print(f"Über {sp['runs']} Läufe mit zufälliger Auswahl unter den Signalen eines Tages: Screener nach Steuern "
+                      f"Median [bold]{_pct(sp['cagr_median'])}[/bold] im Jahr (10 % der Läufe unter {_pct(sp['cagr_p10'])}, "
+                      f"10 % über {_pct(sp['cagr_p90'])}), größter Rückgang im Median {_pct(sp['dd_median'])}. "
+                      f"Besser als der ETF in {_num(sp.get('beat_etf_pct'), 0)} % der Läufe.")
+    sk = out["skipped"]
+    console.print(f"[dim]Genommen: {out['trades']} Trades ({', '.join(out['setups'])}). Ausgelassen: {sk['kein_platz']} ohne "
+                  f"freien Platz, {sk['zu_teuer']} zu teuer für ganze Stücke, {sk['zu_klein']} Position unter der "
+                  f"Mindestgröße. ETF-Reihe: {' → '.join(x['ticker'] + ' ab ' + x['from'] for x in segs)}.[/dim]")
+    if save:
+        variant = ("marktampel" if args.marktampel else "standard") + ("_zeitpunktgenau" if args.zeitpunktgenau else "")
+        conn.execute("INSERT OR REPLACE INTO backtest_depot VALUES (?,?,?,?)",
+                     (f"{prof['broker']}:{prof['tariff']}", variant, datetime.now().isoformat(timespec="seconds"),
+                      json.dumps(out, default=_json_default)))
+        conn.commit()
+        console.print(f"[dim]Depot-Simulation gespeichert (Variante {variant}), die App zeigt sie unter Heatmap › Backtest.[/dim]")
+
+
+def _json_default(o):
+    import numpy as np
+    if isinstance(o, (np.floating, np.integer)):
+        return o.item()
+    return str(o)
+
+
+def cmd_vergleich(args, conn) -> None:
+    """Vorwärtstest gegen den Welt-ETF: jeder echte Screener-Trade gegen denselben Betrag im ETF."""
+    from . import vergleich
+    res = vergleich.depot_vs_etf(conn, args.profil)
+    name = res["etf_name"]
+    if not res["etf_available"]:
+        console.print(f"[yellow]Keine Kurse für {res['etf']}. Bitte 'find-stocks daten update' ausführen.[/yellow]")
+    if not res["trades"]:
+        console.print("Noch keine Screener-Trades in diesem Profil.")
+    else:
+        t = Table(title=f"Jeder Trade gegen {name} (gleicher Betrag, gleicher Zeitraum, vor Steuer)")
+        for col in ("Aktie", "Kauf", "Verkauf", "Tage", "Einsatz", "Ergebnis", "%", "ETF", "ETF %", "Differenz"):
+            t.add_column(col)
+        for r in res["trades"]:
+            col = "green" if (r["diff"] or 0) > 0 else "red"
+            t.add_row(r["ticker"], r["entry_date"], r["exit_date"] or "offen", str(r["days"]), _eur(r["invested"]),
+                      _eur(r["pnl"]), _pct(r["pnl_pct"]), _eur(r["etf_pnl"]), _pct(r["etf_pct"]),
+                      f"[{col}]{_eur(r['diff'])}[/{col}]")
+        console.print(t)
+        tot = res["total"]
+        console.print(f"Gesamt: Screener {_eur(tot['pnl'])} ({_pct(tot['pnl_pct'])}), ETF {_eur(tot['etf_pnl'])} "
+                      f"({_pct(tot['etf_pct'])}), Differenz [bold]{_eur(tot['diff'])}[/bold]. "
+                      f"{_num(tot['beat_rate'], 0)} % der Trades vor dem ETF. Steuer bisher {_eur(tot['tax'])}.")
+        console.print(f"[bold]{res['verdict']['text']}[/bold]")
+    w = res.get("whole")
+    if w:
+        console.print(f"Ganzes Profil seit {w['start']} (mit Cash): {_eur(w['equity'])} ({_pct(w['pct'])}) gegen "
+                      f"{_eur(w['etf_value'])} ({_pct(w['etf_pct'])}), wenn das Startkapital am ersten Tag in den ETF gegangen wäre.")
 
 
 def cmd_experiment(args, conn) -> None:
@@ -634,6 +752,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--kein-short", action="store_true", help="keine Short-Signale")
         if p is not neu:
             p.add_argument("--short", action="store_true", help="Short-Signale wieder erlauben")
+            p.add_argument("--marktampel", choices=["an", "aus"],
+                           help="an = keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt")
         p.add_argument("--kirchensteuer", type=float, choices=[0, 8, 9], default=0 if p is neu else None)
         p.add_argument("--freibetrag", type=float, default=1000.0 if p is neu else None,
                        help="Freistellungsauftrag bei diesem Broker in Euro")
@@ -645,9 +765,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("tarife", help="Broker und Tarife anzeigen")
 
     d = sub.add_parser("daten", help="Kurse und Indexlisten laden")
-    d.add_argument("aktion", choices=["update", "universum", "info", "historie"],
+    d.add_argument("aktion", choices=["update", "universum", "info", "historie", "ausgeschiedene"],
                    help="update = Kurse, universum = Indexlisten, info = Fundamentaldaten/Sektoren/Länder, "
-                        "historie = 20 Jahre Kurse für Backtests nachladen")
+                        "historie = 20 Jahre Kurse für Backtests nachladen, ausgeschiedene = S&P-500-Änderungen und "
+                        "Kurse ausgeschiedener Firmen (für backtest --zeitpunktgenau)")
     d.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
     d.add_argument("--jahre", type=int, default=6, help="Historie beim ersten Laden")
 
@@ -722,6 +843,16 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--mittel-variante", choices=["standard", "chandelier"], default="standard",
                     help="A/B-Test der Exits im Mittel-Horizont (chandelier wird nicht gespeichert)")
     bt.add_argument("--nicht-speichern", action="store_true", help="Ergebnis nicht als Scan-Grundlage speichern")
+    bt.add_argument("--marktampel", action="store_true",
+                    help="keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt (A/B-Vergleich)")
+    bt.add_argument("--zeitpunktgenau", action="store_true",
+                    help="US nur an Tagen im S&P 500 kaufen, ausgeschiedene Firmen einbeziehen (vorher: daten ausgeschiedene)")
+    bt.add_argument("--kapital", type=float, help="Startkapital der Depot-Simulation (Standard: Profil)")
+    bt.add_argument("--plaetze", type=int, default=3, help="gleichzeitige Positionen in der Depot-Simulation")
+    bt.add_argument("--laeufe", type=int, default=200, help="Läufe mit zufälliger Signalauswahl für die Streuung")
+
+    vg = sub.add_parser("vergleich", help="echte Screener-Trades gegen den Welt-ETF (Vorwärtstest)")
+    vg.add_argument("--profil", required=True)
 
     ex = sub.add_parser("experiment", help="Vorab festgelegte Experimente A/B/E gegen die heutige Mittel-Regel")
     ex.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
@@ -761,7 +892,7 @@ def cmd_snapshot(args, conn) -> None:
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
-            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "web": cmd_web,
+            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "vergleich": cmd_vergleich, "web": cmd_web,
             "snapshot": cmd_snapshot}
 
 

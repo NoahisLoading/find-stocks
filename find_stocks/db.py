@@ -67,6 +67,14 @@ CREATE TABLE IF NOT EXISTS backtest_stats (
     first_date TEXT, last_date TEXT, computed TEXT, avg_gross_pct REAL,
     PRIMARY KEY (setup, side, horizon, broker)
 );
+CREATE TABLE IF NOT EXISTS backtest_depot (
+    broker TEXT NOT NULL, variant TEXT NOT NULL, computed TEXT NOT NULL, result TEXT NOT NULL,
+    PRIMARY KEY (broker, variant)
+);
+CREATE TABLE IF NOT EXISTS index_changes (
+    idx TEXT NOT NULL, date TEXT NOT NULL, added TEXT, removed TEXT, reason TEXT,
+    UNIQUE (idx, date, added, removed)
+);
 CREATE TABLE IF NOT EXISTS signal_journal (
     id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, ticker TEXT NOT NULL,
     side TEXT NOT NULL, setup TEXT NOT NULL, horizon TEXT NOT NULL, entry REAL, stop REAL,
@@ -96,6 +104,9 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL")] + [
         ("bar_date", "TEXT"), ("k", "REAL"), ("market", "TEXT"), ("position_eur", "REAL"), ("broker", "TEXT"),
         ("net_pct", "REAL"), ("cost_pct", "REAL"), ("exit_reason", "TEXT"), ("exit_date", "TEXT"),
         ("days", "INTEGER"), ("overlap", "INTEGER"))
+] + [
+    # Marktampel je Profil: 1 = keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt
+    ("profiles", "market_light", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

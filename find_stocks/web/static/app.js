@@ -813,6 +813,7 @@ async function renderMarkt() {
     S.scan = S.scan || await api(`/api/scan?${q()}`);
     const bt = await api(`/api/backtest?${q()}`);
     const jr = await api(`/api/journal?${q()}`).catch(() => null);
+    const vg = await api(`/api/vergleich?${q()}`).catch(() => null);
     if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
     ($("#mk") || {}).innerHTML = `<div class="grid">
@@ -849,8 +850,48 @@ async function renderMarkt() {
         ${jr.rows.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.n}</td>
           <td>${num(r.win_rate, 0)} %</td><td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${pct(r.avg_gross_pct)}</td><td>${r.bt_avg_net_pct == null ? "–" : pct(r.bt_avg_net_pct)}</td></tr>`).join("")}
       </tbody></table></div>` : '<div class="empty">Noch keine ausgewerteten Signale. Sie erscheinen, sobald der Horizont der ersten Signale abgelaufen ist.</div>'}
-    </article></div>`;
+      ${vg && vg.journal && vg.journal.n ? `<p class="reason" style="padding:0;margin-top:10px">Gegen ${esc(vg.depot.etf_name)} im selben Zeitraum: Signale Ø ${pct(vg.journal.avg_net_pct)} nach Kosten, ETF Ø ${pct(vg.journal.avg_etf_pct)}; ${num(vg.journal.beat_rate, 0)} % der Signale lagen vor dem ETF.</p>` : ""}
+    </article>
+    ${vg ? vergleichCards(vg) : ""}</div>`;
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- Screener gegen Welt-ETF (Vorwärtstest und Depot-Backtest) ---------- */
+
+function vergleichCards(vg) {
+  const d = vg.depot || {}, t = d.total, v = d.verdict, w = d.whole;
+  const col = { "grün": "green", rot: "red", orange: "orange", grau: "grey" };
+  const live = `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Screener gegen ETF</h3><div class="card-sub">jeder echte Trade gegen denselben Betrag in ${esc(d.etf_name || "ETF")} am selben Tag · vor Steuer · Entscheidung nach 12–18 Monaten</div></div>${ICON.arrow}</div>
+    ${t ? `<p class="reason" style="padding:0">${status(v.level === "grün" ? "Screener vorne" : v.level === "rot" ? "ETF vorne" : "abwarten", col[v.level] || "grey")} ${esc(v.text)}</p>
+      <div class="rows"><div class="row"><span class="k">Screener (${t.trades} Trades, ${t.closed} beendet)</span><span class="v ${t.pnl >= 0 ? "pos" : "neg"}">${eur(t.pnl)} · ${pct(t.pnl_pct)}</span></div>
+      <div class="row"><span class="k">Gleicher Betrag im ETF</span><span class="v">${eur(t.etf_pnl)} · ${pct(t.etf_pct)}</span></div>
+      <div class="row"><span class="k">Differenz<br><small class="mut">${num(t.beat_rate, 0)} % der Trades vor dem ETF · seit ${esc(t.first_date)}, ${num(t.months, 0)} Monate</small></span><span class="v ${t.diff >= 0 ? "pos" : "neg"}">${eur(t.diff)}</span></div>
+      <div class="row"><span class="k">Steuer bisher (Screener)</span><span class="v">${eur(t.tax)}</span></div></div>
+      <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Aktie</th><th>Kauf</th><th>Verkauf</th><th>Einsatz</th><th>Ergebnis</th><th>ETF</th><th>Differenz</th></tr></thead><tbody>
+      ${d.trades.map((r) => `<tr><td>${esc(r.ticker)}</td><td>${esc(r.entry_date)}</td><td>${r.exit_date ? esc(r.exit_date) : "offen"}</td><td>${eur(r.invested)}</td>
+        <td class="${r.pnl >= 0 ? "pos" : "neg"}">${pct(r.pnl_pct)}</td><td>${pct(r.etf_pct)}</td><td class="${(r.diff || 0) >= 0 ? "pos" : "neg"}">${eur(r.diff)}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">Noch keine Screener-Trades in diesem Profil. ETF-Käufe und importierte Sparpläne zählen hier nicht.</div>`}
+    ${w ? `<p class="reason" style="padding:0;margin-top:10px">Ganzes Profil mit Cash seit ${esc(w.start)}: ${eur(w.equity)} (${pct(w.pct)}) gegen ${eur(w.etf_value)} (${pct(w.etf_pct)}), wenn das Startkapital am ersten Tag in den ETF gegangen wäre.</p>` : ""}
+    ${d.etf_available === false ? `<div class="warn-line">Keine Kurse für ${esc(d.etf)}. Der nächste Tageslauf lädt sie.</div>` : ""}
+  </article>`;
+  const bts = vg.backtest || {};
+  const keys = Object.keys(bts).sort();
+  const sim = keys.length ? `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Depot-Backtest nach Steuern</h3><div class="card-sub">echtes kleines Depot: ganze Stücke, 1 € je Order, Spread, Euro-Kurs, Abgeltungsteuer mit Soli und Freibetrag, gegen ${esc((bts[keys[0]] || {}).etf_name || "ETF")}</div></div>${ICON.arrow}</div>
+    <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Variante</th><th>Zeitraum</th><th>Start</th><th>Screener pro Jahr<br><small>Median (10–90 %)</small></th><th>ETF pro Jahr</th><th>besser als ETF</th><th>größter Rückgang</th><th>Steuer</th></tr></thead><tbody>
+    ${keys.map((k) => { const b = bts[k], sp = b.streuung || {}; const med = sp.cagr_median ?? b.cagr_after_tax; return `<tr><td>${esc(k.replace("_", " "))}</td><td>${esc(b.start.slice(0, 4))}–${esc(b.end.slice(0, 4))}</td><td>${eur(b.capital)}</td>
+      <td class="${med >= b.etf_cagr_after_tax ? "pos" : "neg"}">${pct(med)}${sp.runs ? ` <small class="mut">(${pct(sp.cagr_p10, 0)} bis ${pct(sp.cagr_p90, 0)})</small>` : ""}</td><td>${pct(b.etf_cagr_after_tax)}</td>
+      <td>${sp.runs ? num(sp.beat_etf_pct, 0) + " % der Läufe" : "–"}</td>
+      <td>${pct(sp.dd_median ?? b.max_drawdown_pct, 0)} / ETF ${pct(b.etf_max_drawdown_pct, 0)}</td><td>${eur(b.tax_total)}</td></tr>`; }).join("")}
+    </tbody></table></div>
+    <p class="foot-note" style="margin:10px 0 0">Mit nur 3 Plätzen entscheiden wenige Trades über ein Jahr, deshalb ${esc(String((bts.standard || bts[keys[0]]).streuung?.runs || ""))} Läufe mit zufälliger Auswahl unter den Signalen eines Tages. Ohne Steuern hätte der Screener (Standard) ${eur((bts.standard || bts[keys[0]]).ohne_steuer_final)} erreicht, ohne Steuern, Gebühren und Spread ${eur((bts.standard || bts[keys[0]]).ideal_final)}. Der ETF zahlt bis zum Verkauf kaum Steuer und nur auf 70 % des Gewinns. Indexlisten enthalten nur heutige Mitglieder (Variante „zeitpunktgenau“ korrigiert das teilweise). Neu rechnen im Terminal: find-stocks backtest --profil ${esc(S.profile)}</p></article>` : "";
+  return live + sim;
+}
+
+async function toggleMarketLight(on) {
+  await api("/api/marktampel", { body: { profil: S.profile, on } });
+  S.scan = null;
+  S.overview = await api(`/api/overview?${q()}`);
+  renderProfil();
 }
 
 /* ---------- Profil ---------- */
@@ -888,6 +929,7 @@ async function renderProfil() {
         <div class="row"><span class="k">Risiko je Trade</span><span class="v">${p.risk === "auto" ? "automatisch" : num(+p.risk, 1) + " %"}</span></div>
         <div class="row"><span class="k">Max. Risikoklasse</span><span class="v">${esc(p.max_risk_class)}</span></div>
         <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
+        <div class="row"><span class="k">Marktampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
     <article class="card"><div class="card-head"><div><h3 class="card-title">Steuer ${new Date().getFullYear()}</h3><div class="card-sub">Schätzung, keine Steuerberatung</div></div>${ICON.arrow}</div>
@@ -904,6 +946,8 @@ async function renderProfil() {
         <span class="time">${esc(t.date)}</span></div>`).join("") : '<div class="empty">Noch keine Trades.</div>'}</div></article>` : ""}
     ${profileForm()}</div>
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
+  const ml = $("#ml-go");
+  if (ml) ml.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
   bindProfileForm();
 }
 

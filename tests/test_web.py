@@ -285,3 +285,24 @@ def test_public_snapshot_has_no_depot(home):
         assert not any("Depot" in r for r in c["reasons"] + c["warnings"])
     assert all("own" not in r and "watch" not in r for r in p["screener"])
     conn.close()
+
+
+def test_web_vergleich_and_marktampel(home):
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 2_000, "tr", "bestpreis")
+    portfolio.buy(conn, "P", "T29.DE", 2, 100.0, setup="momentum_trend")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        v = _get(port, "/api/vergleich?profil=P")
+        assert v["market_light"] is False and set(v["lights"]) == {"us", "de"}
+        assert v["depot"]["trades"][0]["ticker"] == "T29.DE"
+        assert v["depot"]["etf_available"] is False   # kein ETF-Kurs geladen: ehrlich als fehlend gemeldet
+        r = _post(port, "/api/marktampel", {"profil": "P", "on": True})
+        assert r["market_light"] is True
+        assert _get(port, "/api/overview?profil=P")["profile"]["market_light"] == 1
+    finally:
+        httpd.shutdown()
+        conn.close()
