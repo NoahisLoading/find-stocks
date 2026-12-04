@@ -113,6 +113,50 @@ Folge: `rank_exit` im Mittel-Horizont für Long von 0,80 auf 0,60 (E2 ist damit 
 einer Depot-Simulation. Die groben Jahresrenditen mit 4 Plätzen schwanken stark (2008: −62 % statt −81 %) und
 enthalten den Survivorship-Bias der heutigen Indexlisten.
 
+# Runde 2: eigene Ideen (festgelegt 4. 12. 2026, vor dem ersten Lauf)
+
+Neue Basis: aktuelle Regel mit Halteband 60 %. Rahmen wie im echten Depot: etwa 1.600 €, 3 Plätze, Position 530 €
+(Roundtrip-Gebühr 0,38 %). Neu gemessen wird das **Alpha** je Trade (Netto minus Indexrendite im selben Zeitraum)
+und das schlechteste Jahr mit 3 Plätzen. Eigener Versuchszähler: 7 Varianten plus Basis.
+
+Beide Zeiträume sind für die Basis schon bekannt, für die neuen Varianten nicht. **Erfolgskriterium:** gepaarte
+Differenz > 0 mit t > 2 in 2006–2020 **und** > 0 in 2021–2026, Alpha nicht schlechter als die Basis. Für N1/N2
+(Risikofilter) gilt stattdessen: schlechtestes Jahr deutlich besser, Jahresrendite höchstens 1 Prozentpunkt schlechter.
+
+| Variante | Idee und Begründung | Wer verliert auf der anderen Seite? |
+|---|---|---|
+| N1_marktampel | Keine neuen Käufe, wenn der Index unter seiner 200-Tage-Linie liegt. Momentum-Gewinner fallen in Bärenmärkten am tiefsten (2008: −62 % mit 4 Plätzen). | Risikofilter, kein Alpha: Ziel ist ein kleinerer Absturz |
+| N2_ruhiger_markt | Keine neuen Käufe, wenn die Index-Volatilität (20 Tage) über ihrem 80. Perzentil des Jahres liegt. Momentum-Crashes kommen in hektischen Phasen (Barroso & Santa-Clara). | Risikofilter |
+| N3_risiko_momentum | Eigene Formel: 12-1-Rendite geteilt durch die Jahresvolatilität, Gewicht 0,15. Bevorzugt Gewinner, die mit wenig Schwankung gestiegen sind. | Anleger, die Lotterie-Aktien mit großen Sprüngen überzahlen |
+| N4_news_spruenge | Eigene Formel: Kurslücken ≥ 1 ATR bei ≥ 2-fachem Volumen in 63 Tagen zählen (oben +1, unten −1), Gewicht 0,15. Bewegungen mit Nachricht laufen weiter, ohne Nachricht drehen sie (Chan 2003). Lücke plus Volumen dient als Ersatz für die Nachricht. | Anleger, die auf Nachrichten zu langsam reagieren |
+| N5_kauf_am_ruecksetzer | Gleiches Signal, aber Kauf nur an Tagen, an denen das Tagestief höchstens 0,25 ATR über der MA20 liegt. Kaufen auf Rücksetzern statt Hinterherlaufen. | Kurzfristige Verkäufer, die bei kleinen Rücksetzern aussteigen |
+| N6_auswahl_52w | Bei knappen Plätzen zuerst die Aktie nächst am 52-Wochen-Hoch (George & Hwang). Betrifft nur die Auswahl, nicht die Trades. | Anker am 52-Wochen-Hoch |
+| N7_auswahl_comp | Bei knappen Plätzen allein nach Composite-Rang statt nach dem Mischscore 0,6 · Composite + 0,4 · Momentum. | - |
+
+N6 und N7 ändern nur, welche Trades mit 3 Plätzen genommen werden. Für sie zählen die Jahresrendite und das Alpha
+mit 3 Plätzen, nicht der Ø je Trade.
+
+```
+find-stocks experiment --runde 2 --positionsgroesse 530 --plaetze 3 --lockbox 2021-01-01 --lockbox-zeigen
+```
+
+**Lauf Runde 2, 4. 12. 2026, echte Datenbank (691 Aktien ab Dezember 2006), 3 Plätze à 530 €.**
+
+| Variante | Differenz je Trade 06–20 (t) | 21–26 (t) | Alpha je Trade 06–20 / 21–26 | Jahresrendite 3 Plätze 06–20 / 21–26 | schlechtestes Jahr 06–20 / 21–26 | Urteil |
+|---|---|---|---|---|---|---|
+| basis | (Ø +4,72 %) | (Ø +5,30 %) | 0,53 / 0,81 | 15,8 / 27,7 | −51,1 / +13,7 | |
+| N1_marktampel | −0,91 (−2,2) | −0,40 (−1,0) | 1,05 / 0,80 | 13,7 / 20,2 | **−28,0** (2008: −15,9) / −12,3 | nicht bestanden: Rendite deutlich schlechter |
+| N2_ruhiger_markt | −0,73 (−2,5) | −0,12 (−0,3) | 0,48 / 0,83 | 13,4 / 20,5 | −58,8 / −19,3 | nein |
+| N3_risiko_momentum | +0,83 (2,2) | +1,11 (1,2) | 0,82 / 1,15 | 10,1 / 12,2 | −69,0 / −18,2 | Kandidat: je Trade besser, mit 3 Plätzen schlechter |
+| N4_news_spruenge | +0,79 (1,7) | −0,25 (−0,4) | 0,76 / 0,71 | 10,4 / 3,4 | −73,9 / −11,5 | nein |
+| N5_kauf_am_ruecksetzer | +0,38 (0,7) | +0,51 (0,5) | 0,56 / 0,46 | 13,5 / 15,5 | −43,0 / −14,2 | nein |
+| N6_auswahl_52w | – | – | – | 17,8 / 18,1 | −68,8 / −19,7 | nein, uneinheitlich |
+| N7_auswahl_comp | – | – | – | 13,2 / 22,8 | −55,4 / +5,2 | nein |
+
+Keine Variante erfüllt das vorab festgelegte Kriterium. Auffällig: Mit nur 3 Plätzen entscheiden wenige Trades über
+ein Jahr (Basis 2016: +98 %). Kleine Änderungen an der Auswahl verschieben die Jahresrendite um ±10 Punkte, ohne dass
+sich die Qualität der Signale ändert. Für Entscheidungen zählt deshalb die gepaarte Differenz je Trade, die
+Depot-Zahlen zeigen eher die Streuung, die man mit 3 Positionen tragen muss.
 # Realistischer Backtest: Depot nach Steuern gegen Welt-ETF, Marktampel, Überlebens-Verzerrung (4. 12. 2026)
 
 Frage: Lohnt sich der Screener mit echtem Geld (Trade Republic, etwa 1.600 €, 3 Plätze) gegenüber einem

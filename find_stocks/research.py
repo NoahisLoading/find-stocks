@@ -39,6 +39,9 @@ class Variant:
     extra_weights: dict = field(default_factory=dict)  # B/C/S: zusätzliche Composite-Bausteine {name: Gewicht}
     filter_on: str | None = None    # B/C: Einstieg nur, wenn dieser z-Baustein > 0 ist
     hz_override: dict = field(default_factory=dict)  # E: Änderungen am Mittel-Horizont
+    market_filter: str | None = None  # Runde 2: "ma200" = Index über MA200, "ruhig" = Index-Volatilität normal
+    pullback_entry: bool = False      # Runde 2: nur an Tagen kaufen, an denen das Tief die MA20 berührt
+    score_by: str = "standard"        # Runde 2: Auswahl bei knappen Plätzen: "standard", "near_high", "comp"
 
 
 def variants() -> list[Variant]:
@@ -65,6 +68,28 @@ def variants() -> list[Variant]:
                 "Fortsetzung spricht (z < 0)", filter_on="stm"),
         Variant("S1_saison_gewicht", "S", "Saisonalität im selben Kalendermonat mit Gewicht 0,15 im Composite",
                 extra_weights={"season": 0.15}),
+    ]
+
+
+def variants_round2() -> list[Variant]:
+    """Runde 2 (festgelegt 4. 12. 2026): eigene Ideen gegen die neue Basis (Halteband 60 %), siehe
+    docs/experimente.md. Eigener Versuchszähler, die Basis ist die aktuelle Konfiguration."""
+    return [
+        Variant("basis", "-", "aktuelle Regel: Halteband 60 %, Einstieg täglich, Limit-Regel"),
+        Variant("N1_marktampel", "N", "keine neuen Käufe, wenn der Index unter seiner 200-Tage-Linie liegt",
+                market_filter="ma200"),
+        Variant("N2_ruhiger_markt", "N", "keine neuen Käufe, wenn die 20-Tage-Volatilität des Index über ihrem "
+                "80. Perzentil des letzten Jahres liegt", market_filter="ruhig"),
+        Variant("N3_risiko_momentum", "N", "Momentum je Volatilität (12-1-Rendite / Jahresvola) mit Gewicht 0,15",
+                extra_weights={"riskmom": 0.15}),
+        Variant("N4_news_spruenge", "N", "Kurslücken mit Volumen als Nachrichten-Ersatz (63 Tage, auf − ab) mit "
+                "Gewicht 0,15", extra_weights={"news": 0.15}),
+        Variant("N5_kauf_am_ruecksetzer", "N", "Kauf nur an Tagen, an denen das Tagestief höchstens 0,25 ATR über "
+                "der MA20 liegt", pullback_entry=True),
+        Variant("N6_auswahl_52w", "N", "bei knappen Plätzen die Aktie nächst am 52-Wochen-Hoch zuerst",
+                score_by="near_high"),
+        Variant("N7_auswahl_comp", "N", "bei knappen Plätzen nach Composite-Rang allein statt Mischscore",
+                score_by="comp"),
     ]
 
 
@@ -154,6 +179,35 @@ def same_month_seasonality(close: pd.DataFrame, years: int = 10, min_obs: int = 
     return seas.reindex(per).set_axis(close.index)
 
 
+def news_jumps(data: dict[str, pd.DataFrame], feats: dict[str, pd.DataFrame], idx: pd.DatetimeIndex,
+               window: int = 63, gap_atr: float = 1.0, vol_mult: float = 2.0) -> pd.DataFrame:
+    """Eigene Formel: Kurslücken mit hohem Volumen als Ersatz für Nachrichten (vgl. Chan 2003: Kursbewegungen mit
+    Nachricht laufen weiter, ohne Nachricht drehen sie). Zählt in `window` Tagen Lücken ≥ gap_atr × ATR bei
+    Volumen ≥ vol_mult × Ø: +1 nach oben, −1 nach unten."""
+    out = {}
+    for tk, f in feats.items():
+        df = data[tk]
+        gap = df["Open"] - df["Close"].shift(1)
+        atr_prev = f["atr14"].shift(1)
+        loud = f["vol_ratio"] >= vol_mult
+        ev = ((gap >= gap_atr * atr_prev) & loud).astype(float) - ((gap <= -gap_atr * atr_prev) & loud).astype(float)
+        out[tk] = ev.where(atr_prev.notna()).rolling(window, min_periods=window).sum()
+    return pd.DataFrame(out).reindex(idx)
+
+
+def market_flags(benchmarks: dict[str, pd.DataFrame], ma: int = 200, vol_q: float = 0.8) -> dict[str, pd.DataFrame]:
+    """Je Markt: Index über MA200 ("ma200") und Index-Volatilität nicht erhöht ("ruhig")."""
+    out = {}
+    for mkt, b in benchmarks.items():
+        if b is None or b.empty:
+            continue
+        c = b["Close"]
+        v20 = c.pct_change().rolling(20).std()
+        thr = v20.rolling(252, min_periods=200).quantile(vol_q)
+        out[mkt] = pd.DataFrame({"ma200": c > c.rolling(ma).mean(), "ruhig": ~(v20 > thr), "close": c})
+    return out
+
+
 @dataclass
 class Prepared:
     data: dict[str, pd.DataFrame]
@@ -161,6 +215,7 @@ class Prepared:
     markets: dict[str, str]
     panel: factors.Panel
     extra_z: dict[str, pd.DataFrame]
+    market: dict[str, pd.DataFrame] = field(default_factory=dict)
     _comp_cache: dict = field(default_factory=dict)
 
     def comp(self, extra_weights: dict[str, float]) -> pd.DataFrame:
@@ -185,8 +240,11 @@ def prepare(data: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dic
         "fip": factors.zscore(-fip, sectors, markets),  # hoch = gleichmäßiger
         "stm": factors.zscore(short_term_momentum(close, vol, shares or {}, markets), sectors, markets),
         "season": factors.zscore(same_month_seasonality(close), sectors, markets),
+        "riskmom": factors.zscore(pd.DataFrame({tk: f["mom_12_1"] / f["vol_ann"].replace(0, np.nan)
+                                                for tk, f in feats.items()}).reindex(idx), sectors, markets),
+        "news": factors.zscore(news_jumps(data, feats, idx), sectors, markets),
     }
-    return Prepared(data, feats, markets, panel, extra)
+    return Prepared(data, feats, markets, panel, extra, market_flags(benchmarks))
 
 
 def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
@@ -219,6 +277,14 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
             ok_cols = f[["ma50", "atr14"]].notna().all(axis=1).to_numpy()
             turn = f["turnover20"].to_numpy() * (1.0 if mkt == "de" else 0.9)
             plan = plan_days(idx) if v.plan_entry else None
+            mf = p.market.get(mkt)
+            mflag = (mf[v.market_filter].reindex(idx, method="ffill").fillna(True).to_numpy()
+                     if v.market_filter and mf is not None else None)
+            bclose = mf["close"] if mf is not None else None
+            low = p.data[tk]["Low"].reindex(idx).to_numpy()
+            ma20 = f["ma20"].to_numpy()
+            atr14 = f["atr14"].to_numpy()
+            nh = f["near_high"].to_numpy()
             busy_until = -1
             n = len(f)
             for i in range(260, n - 1):
@@ -244,6 +310,10 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                     continue
                 if v.filter_on == "stm" and np.isfinite(filt[i]) and filt[i] < 0:
                     continue
+                if mflag is not None and not bool(mflag[i]):
+                    continue
+                if v.pullback_entry and not (np.isfinite(ma20[i]) and low[i] <= ma20[i] + 0.25 * atr14[i]):
+                    continue
                 d0 = df
                 if v.plan_entry and v.plan_price == "close":
                     d0 = df.copy()
@@ -256,9 +326,19 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                 buy_fee = 0.0 if v.buy_fee_zero else fm.order_fee(position_eur)
                 sell_fee = fm.order_fee(position_eur * (1 + gross))
                 c = (buy_fee + sell_fee) / position_eur * 100 + fees.spread_pct(f["turnover20"].iloc[i], mkt)
-                score = round(100 * (0.6 * cr + 0.4 * mr), 1)
+                if v.score_by == "near_high":
+                    score = float(nh[i]) * 100 if np.isfinite(nh[i]) else 0.0
+                elif v.score_by == "comp":
+                    score = float(cr) * 100
+                else:
+                    score = round(100 * (0.6 * cr + 0.4 * mr), 1)
+                bench_ret = 0.0
+                if bclose is not None:
+                    b0, b1 = bclose.asof(idx[sim_i + 1]), bclose.asof(idx[min(n - 1, sim_i + 1 + days)])
+                    if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
+                        bench_ret = (b1 / b0 - 1) * 100
                 out.append(TradeResult(tk, "momentum_trend", "long", "mittel", idx[sim_i], days, gross * 100,
-                                       gross * 100 - c, reason, c, 0.0, score))
+                                       gross * 100 - c, reason, c, bench_ret, score))
     finally:
         s["horizons"]["mittel"] = hz_backup
     return out
@@ -278,6 +358,9 @@ def _summary(res: list[TradeResult], slots: int) -> dict:
     return {
         "trades": len(df), "avg_net_pct": float(net.mean()), "t_stat": t, "sharpe": float(net.mean() / sd) if sd else 0.0,
         "avg_days": float(df["days"].mean()), "avg_cost_pct": float(df["cost_pct"].mean()),
+        "alpha_pct": float((df["net_pct"] - df["bench_pct"]).mean()),
+        "port_alpha_pct": (float((taken["net_pct"] - taken["bench_pct"]).groupby(taken["entry_date"].dt.year).sum().mean()
+                                 / slots) if len(taken) else float("nan")),
         "skew": float(net.skew()) if len(net) > 2 else 0.0, "kurt": float(net.kurt()) + 3 if len(net) > 3 else 3.0,
         "port_trades": len(taken), "port_pa_pct": float(years.mean()) if len(years) else float("nan"),
         "port_years": {int(k): round(float(v), 1) for k, v in years.items()},
@@ -321,7 +404,10 @@ def evaluate(results: dict[str, list[TradeResult]], split: str, slots: int = 4) 
                 "avg_cost_pct": round(x["avg_cost_pct"], 2),
                 "diff_vs_basis_pct": round(pd_["diff_pct"], 2), "t_diff": round(pd_["t_diff"], 2),
                 "dsr": round(deflated_sharpe(x["sharpe"], x["trades"], x["skew"], x["kurt"], sharpes), 3),
+                "alpha_pct": round(x["alpha_pct"], 2),
                 "port_trades": x["port_trades"], "port_pa_pct": round(x["port_pa_pct"], 1),
+                "port_alpha_pct": round(x["port_alpha_pct"], 1),
+                "port_worst_year": min(x["port_years"].values()) if x["port_years"] else None,
                 "port_years": x["port_years"],
             })
     return pd.DataFrame(rows)
@@ -355,14 +441,15 @@ def load(conn, markets: list[str], max_n: int | None = None):
 
 
 def run_all(conn, markets: list[str], fm: fees.FeeModel, position_eur: float, lockbox: str, slots: int = 4,
-            only: list[str] | None = None, start: str | None = None, max_n: int | None = None, log=print):
+            only: list[str] | None = None, start: str | None = None, max_n: int | None = None, log=print,
+            round_: int = 1):
     dfs, mk, sc, bench, shares = load(conn, markets, max_n)
     first = min(df.index.min() for df in dfs.values())
     log(f"Experimente über {len(dfs)} Aktien ab {first.date()}, Position {position_eur:.0f} €, {fm.name}, "
         f"Lock-box ab {lockbox}.")
     prep = prepare(dfs, mk, sc, bench, shares)
     results = {}
-    for v in variants():
+    for v in (variants_round2() if round_ == 2 else variants()):
         if only and v.name not in only and v.name != "basis":
             continue
         log(f"  rechne {v.name}: {v.note}")
@@ -385,11 +472,13 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--varianten", nargs="+")
     ap.add_argument("--max-aktien", type=int)
     ap.add_argument("--csv")
+    ap.add_argument("--runde", type=int, default=1, choices=[1, 2])
     a = ap.parse_args(argv)
     from pathlib import Path
     conn = db.connect(Path(a.db) if a.db else None)
     fm = fees.model(a.broker, a.tarif)
-    table, _ = run_all(conn, a.markt, fm, a.positionsgroesse, a.lockbox, a.plaetze, a.varianten, max_n=a.max_aktien)
+    table, _ = run_all(conn, a.markt, fm, a.positionsgroesse, a.lockbox, a.plaetze, a.varianten, max_n=a.max_aktien,
+                       round_=a.runde)
     if not a.lockbox_zeigen:
         table = table[table["part"] == "dev"]
     with pd.option_context("display.width", 250, "display.max_columns", 30, "display.max_colwidth", 90):
