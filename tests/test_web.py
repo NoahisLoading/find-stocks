@@ -114,7 +114,9 @@ def test_extras_watchlist_risk_calendar(home):
     conn.execute("INSERT OR REPLACE INTO events VALUES ('AAA','earnings',?, '')",
                  ((pd.Timestamp.today() + pd.Timedelta(days=5)).date().isoformat(),))
     cal = extras.calendar_payload(conn, "W", None)
-    assert cal and cal[0]["group"] == "watch"
+    # Makro-Termine aus settings.yaml (z. B. Fed-Sitzung) können je nach Datum davor liegen: nur die eigene Zeile prüfen
+    own = [c for c in cal if c["ticker"] == "AAA"]
+    assert len(own) == 1 and own[0]["group"] == "watch" and own[0]["kind"] == "Quartalszahlen"
     extras.watch_remove(conn, "W", "AAA")
     assert extras.watch_payload(conn, "W", None) == []
 
