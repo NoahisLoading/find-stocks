@@ -490,3 +490,12 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .kmark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: 2px; }
 input[type="range"] { width: 100%; accent-color: var(--orange); }
 .tj-t td:not(:first-child), .tj-t th { white-space: nowrap; }
+
+.div-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 8px; }
+.div-kpis > div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.div-kpis b { font-size: 19px; font-weight: 400; color: var(--text); font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .div-kpis { grid-template-columns: 1fr 1fr; } }
+.div-t tr.note td { padding-top: 0; font-size: 12px; text-align: left; white-space: normal; }
+.div-t tr:has(+ tr.note) td { border-bottom: 0; }
+p.small { font-size: 12px; margin: 8px 2px 0; line-height: 1.45; }
+@media (max-width: 600px) { .div-t .opt { display: none; } }

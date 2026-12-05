@@ -820,23 +820,57 @@ function openWatch(w) {
   });
 }
 
+const dayFmt = (d, wd = true) => new Date(d).toLocaleDateString("de-DE", wd ? { weekday: "short", day: "2-digit", month: "2-digit" } : { day: "2-digit", month: "2-digit" });
+
 async function loadCalendar(box) {
   if (!box) return;
   try {
-    const ev = await api(`/api/calendar?${q()}`);
+    const [ev, dv] = await Promise.all([api(`/api/calendar?${q()}`), api(`/api/dividends?${q()}`).catch(() => null)]);
     const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey"), makro: status("Termin", "grey") };
-    box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Quartalszahlen und Termine</h3>
+    const line = (e) => e.kind === "Dividende"
+      ? `<span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span><br><span class="mut">Ex-Tag · Zahlung ${dayFmt(e.pay_date, false)} · ${e.net == null ? num(e.per_share) + " " + esc(e.currency) + " je Stück" : "netto " + eur(e.net)}${e.status === "geschätzt" ? " · geschätzt" : ""}</span></span>${status("Dividende", "green")}`
+      : `<span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span></span>${tag[e.group] || ""}`;
+    box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Quartalszahlen, Dividenden und Termine</h3>
       <div class="card-sub">nächste 45 Tage · Depot, Watchlist und aktuelle Signale</div></div>
       <button class="pill-btn" id="cal-r" title="Termine neu laden">${ICON.refresh}</button></div>
-      <div class="cal-list">${ev.length ? ev.map((e) => `<div class="ev"><span class="d">${new Date(e.date).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" })}</span>
-        <span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span></span>${tag[e.group] || ""}</div>`).join("")
-        : '<div class="empty">Keine Termine gespeichert. Der Tageslauf lädt sie, oder tippe oben auf Aktualisieren.</div>'}</div></article>`;
+      <div class="cal-list">${ev.length ? ev.map((e) => `<div class="ev"><span class="d">${dayFmt(e.date)}</span>${line(e)}</div>`).join("")
+        : '<div class="empty">Keine Termine gespeichert. Der Tageslauf lädt sie, oder tippe oben auf Aktualisieren.</div>'}</div></article>
+      ${dv ? dividendCard(dv) : ""}`;
     $("#cal-r").addEventListener("click", async () => {
-      $("#cal-r").disabled = true; toast("Termine werden geladen …");
+      $("#cal-r").disabled = true; toast("Termine und Dividenden werden geladen …");
       try { await api("/api/earnings/refresh", { body: { profil: S.profile } }); } catch (e) { toast(e.message); }
       loadCalendar(box);
     });
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function dividendCard(d) {
+  const t = d.total, seen = new Set(), SHOW = 8;
+  const rows = d.items.map((r, i) => {
+    const first = !seen.has(r.ticker); seen.add(r.ticker);
+    const note = first ? (r.note || "").replace(/^Betrag wie letzte Zahlung;? ?/, "") : "";
+    const hide = i >= SHOW ? ' data-more hidden' : "";
+    return `<tr${hide}><td>${esc(r.name).slice(0, 26)} <span class="mut">${esc(r.ticker)}</span></td>
+    <td>${dayFmt(r.ex_date, false)}</td><td>${dayFmt(r.pay_date, false)}</td>
+    <td class="opt">${num(r.per_share, 4).replace(/0{1,2}$/, "")} ${cur(r.currency)}${r.amount_known ? "" : '<span class="mut">*</span>'}</td>
+    <td class="opt">${r.gross == null ? "–" : eur(r.gross)}</td><td class="opt dn">${r.withholding ? "−" + eur(r.withholding) : "–"}</td>
+    <td class="opt dn">${r.tax ? "−" + eur(r.tax) : "–"}</td><td><b>${r.net == null ? "–" : eur(r.net)}</b></td>
+    <td class="opt">${r.status === "geschätzt" ? status("geschätzt", "grey") : status("angekündigt", "green")}</td></tr>
+    ${note ? `<tr class="note"${hide}><td colspan="9" class="mut">${esc(note)}</td></tr>` : ""}`;
+  }).join("");
+  const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" onclick="this.closest('article').querySelectorAll('[data-more]').forEach((x) => x.hidden = false); this.remove()">alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Dividenden nach Steuern</h3>
+    <div class="card-sub">nächste 12 Monate · offene Depotpositionen · Schätzung, keine Steuerberatung</div></div></div>
+    <div class="kpis div-kpis">
+      <div><span class="mut">nächste 30 Tage netto</span><b>${eur(d.next_30.net)}</b></div>
+      <div><span class="mut">12 Monate netto</span><b>${eur(t.net)}</b><span class="mut">brutto ${eur(t.gross)}</span></div>
+      <div><span class="mut">Quellensteuer + Steuer</span><b>${eur(t.withholding + t.tax)}</b></div>
+      <div><span class="mut">Freibetrag ${new Date().getFullYear()} übrig</span><b>${eur(d.allowance_left)}</b></div></div>
+    ${d.items.length ? `<div class="tscroll"><table class="t div-t"><thead><tr><th>Aktie</th><th>Ex-Tag</th><th>Zahltag</th><th class="opt">je Stück</th><th class="opt">Brutto</th><th class="opt">Quellenst.</th><th class="opt">Steuer</th><th>Netto</th><th class="opt"></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>${more}
+      <p class="mut small">Ex-Tag: Wer die Aktie am Vortag hält, bekommt die Dividende. * Betrag noch nicht angekündigt, gerechnet mit der letzten Zahlung. „geschätzt“: Termin aus dem üblichen Rhythmus fortgeschrieben. Steuer in Reihenfolge der Zahltage gegen Freibetrag und allgemeinen Verlusttopf.</p>`
+      : '<div class="empty">Keine Dividenden in den nächsten 12 Monaten erwartet.</div>'}
+    ${(d.hints || []).map((h) => `<p class="mut small">${esc(h)}</p>`).join("")}</article>`;
 }
 
 /* ---------- Vergleich gegen Index und Sektor ---------- */
@@ -1011,6 +1045,7 @@ async function renderMarkt() {
     const bt = await api(`/api/backtest?${q()}`);
     const jr = await api(`/api/journal?${q()}`).catch(() => null);
     const vg = await api(`/api/vergleich?${q()}`).catch(() => null);
+    const er = await api("/api/etfrotation").catch(() => null);
     if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
     ($("#mk") || {}).innerHTML = `<div class="grid">
@@ -1033,6 +1068,7 @@ async function renderMarkt() {
         ${Object.entries(lim.sector_limits || {}).map(([s, n]) => `<div class="row"><span class="k">${esc(s)}</span><span class="v">${n}</span></div>`).join("")}
       </div>${(lim.notes || []).map((n) => `<div class="warn-line">${esc(n)}</div>`).join("")}` : '<div class="empty">Noch kein Scan.</div>'}
     </article>
+    ${er ? etfRotationCard(er) : ""}
     <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv</div></div>${ICON.arrow}</div>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
@@ -1051,6 +1087,28 @@ async function renderMarkt() {
     </article>
     ${vg ? vergleichCards(vg) : ""}</div>`;
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- US-Sektor-Rotation (Kandidat aus Runde 5, nur Vorwärtstest) ---------- */
+
+function etfRotationCard(er) {
+  const bt = er.backtest || {}, dd = bt.dd || {};
+  const head = `<div class="card-head"><div><h3 class="card-title">Sektor-Rotation USA</h3><div class="card-sub">die 3 stärksten US-Sektoren nach 12-Monats-Momentum, einmal im Monat prüfen · Kandidat, noch kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  const btTable = `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Backtest nach Steuern</th><th>Rotation</th><th>Welt-ETF</th><th>S&amp;P 500</th></tr></thead><tbody>
+    ${(bt.zeilen || []).map((z) => `<tr><td>${esc(z.zeitraum)}</td><td class="${z.rotation >= z.sp500 ? "pos" : "neg"}">${pct(z.rotation)}</td><td>${pct(z.welt)}</td><td>${pct(z.sp500)}</td></tr>`).join("")}
+    <tr><td>größter Rückgang</td><td>${pct(dd.rotation, 0)}</td><td>${pct(dd.welt, 0)}</td><td>${pct(dd.sp500, 0)}</td></tr></tbody></table></div>
+    <p class="foot-note" style="margin:10px 0 0">Pro Jahr, Median von 20 Läufen, 1.600 € und 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer mit 30 % Teilfreistellung. Gegen den Welt-ETF vorn, gegen den S&amp;P 500 nur bis 2016 (2008 rechtzeitig raus), seit 2017 gleichauf. Von 12 getesteten Varianten hat nur diese bestanden, Länder- und Europa-Sektoren lagen klar hinter dem ETF. Deshalb: beobachten, nicht umschichten. Rund ${num(bt.orders_pa, 0)} Orders im Jahr.</p>`;
+  if (!er.available) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc((er.missing || []).join(", "))}. Der nächste Tageslauf lädt sie.</div>${btTable}</article>`;
+  const rows = er.ranking.map((r) => `<tr><td>${r.platz}</td><td>${esc(r.name)} <small style="color:var(--text-3)">${esc(r.ticker)}</small>${r.ucits ? `<br><small class="mut">${esc(r.ucits.xetra)} · ${esc(r.ucits.isin)}</small>` : '<br><small class="mut">kein UCITS-Gegenstück</small>'}</td>
+    <td class="${r.mom12 >= 0 ? "pos" : "neg"}">${pct(r.mom12, 0)}</td><td>${r.mom6 == null ? "–" : pct(r.mom6, 0)}</td><td>${r.ueber_ma200 ? "ja" : "nein"}</td>
+    <td>${r.im_modell ? status("im Modell", "green") : ""}</td></tr>`).join("");
+  const ch = (er.changes || []).slice().reverse().map((c) => `${esc(c.date)}: ${c.rein.length ? "rein " + esc(c.rein.join(", ")) : ""}${c.rein.length && c.raus.length ? ", " : ""}${c.raus.length ? "raus " + esc(c.raus.join(", ")) : ""}`).join(" · ");
+  return `<article class="card" style="grid-column:1/-1">${head}
+    <p class="reason" style="padding:0">Modell heute (${esc(er.date)}): ${er.held.length ? er.held.map((t) => `<b>${esc((er.ranking.find((r) => r.ticker === t) || {}).name || t)}</b>`).join(", ") : "kein Sektor mit positivem Momentum, alles Bargeld"}. Nächste Prüfung: erster Handelstag ab ${esc(er.next_decision || "")}.</p>
+    <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>#</th><th>Sektor · bei TR kaufbar als</th><th>12-1 Mon.</th><th>6 Mon.</th><th>über MA200</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${ch ? `<p class="foot-note" style="margin:10px 0 0">Letzte Wechsel: ${ch}</p>` : ""}
+    <p class="foot-note" style="margin:6px 0 0">Regel: ${esc(er.regel)}. Kurse der US-ETFs in Euro; kaufen würde man den UCITS-ETF mit demselben Index (Kürzel und ISIN unter dem Namen).</p>
+    ${btTable}</article>`;
 }
 
 /* ---------- Screener gegen Welt-ETF (Vorwärtstest und Depot-Backtest) ---------- */

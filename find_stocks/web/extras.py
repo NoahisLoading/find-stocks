@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from .. import config, data, limits, news, portfolio, rules, scanner, sectors, universe
+from .. import config, data, dividends, limits, news, portfolio, rules, scanner, sectors, universe
 
 WATCH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -242,6 +242,12 @@ def watch_alerts(conn: sqlite3.Connection, profile: str, scan: dict | None, add_
 
 # ------------------------------------------------------------------ Kalender
 
+def refresh_dividends(conn: sqlite3.Connection, profile: str) -> int:
+    """Dividenden-Daten der offenen Positionen auffrischen (yfinance, höchstens einmal pro Woche je Wert)."""
+    return dividends.refresh(conn, [p["ticker"] for p in portfolio.open_positions(conn, profile)
+                                    if p["side"] == "long" and p["instrument"] in ("aktie", "etf")])
+
+
 def refresh_earnings(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 7) -> None:
     """Earnings-Termine für Depot + Watchlist + Kandidaten auffrischen (yfinance, nur wenn alt/fehlend)."""
     for tk in dict.fromkeys(tickers):
@@ -275,6 +281,15 @@ def calendar_payload(conn: sqlite3.Connection, profile: str, scan: dict | None, 
         out.append({"date": r["d"], "ticker": r["ticker"], "name": sec.get("name") or r["ticker"],
                     "kind": "Quartalszahlen",
                     "group": "depot" if r["ticker"] in own else ("watch" if r["ticker"] in watch else "signal")})
+    try:   # Dividenden der Depotwerte: am Ex-Tag eintragen (wer davor hält, bekommt sie), mit Zahltag und Netto
+        for d in dividends.payload(conn, profile, days)["items"]:
+            if d["ex_date"] < date.today().isoformat():
+                continue   # Ex-Tag vorbei, nur noch Zahlung offen: steht in der Dividenden-Übersicht
+            out.append({"date": d["ex_date"], "ticker": d["ticker"], "name": d["name"], "kind": "Dividende",
+                        "group": "depot", "pay_date": d["pay_date"], "per_share": d["per_share"],
+                        "currency": d["currency"], "gross": d["gross"], "net": d["net"], "status": d["status"]})
+    except Exception:  # noqa: BLE001  (Dividenden sind Zusatzinfo, Kalender trotzdem zeigen)
+        pass
     for ev in config.settings().get("macro", {}).get("events", []) or []:
         if date.today().isoformat() <= str(ev["date"]) <= end:
             out.append({"date": str(ev["date"]), "ticker": "", "name": ev["name"], "kind": "Termin", "group": "makro"})
