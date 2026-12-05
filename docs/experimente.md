@@ -356,3 +356,53 @@ Gesamtbild nach vier Runden und 30 Varianten: Die Spanne zwischen den 10 % schle
 liegt bei 7 bis 8 Prozentpunkten pro Jahr, nur weil an einem Tag ein anderes von mehreren gleichwertigen Signalen
 gekauft wird. Mit 3 Plätzen entscheidet also vor allem der Zufall, ob der Screener den ETF schlägt. Der ETF hat
 dabei sicher den kleineren Rückgang (−19 % statt −28 bis −35 %) und die Steuerstundung.
+
+# Runde 5: Screener auf Sektor- und Länder-ETFs (festgelegt 5. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Schlägt eine Screener-Regel den Welt-ETF nach Kosten und Steuern, wenn sie statt Einzelaktien ganze
+Sektoren oder Länder kauft? Die Idee: Ein ETF streut über viele Firmen, also entscheidet weniger der Zufall einer
+einzelnen Aktie, und die Einbrüche sollten kleiner sein. Gegenpartei: Sektor- und Ländermomentum ist gut belegt
+(Moskowitz & Grinblatt 1999, Asness, Moskowitz & Pedersen 2013) und wird mit langsamer Umschichtung großer Anleger
+erklärt. Dagegen spricht, dass es in den letzten 15 Jahren schwächer war und ein Welt-ETF schon die Gewinner enthält.
+
+**Daten:** Tageskurse (inkl. Ausschüttungen) von Yahoo, geladen am 5. 12. 2026 auf dem Mac, in Euro umgerechnet.
+Bei Trade Republic sind nur UCITS-ETFs handelbar. Vor allem die Länder- und US-Sektor-UCITS-ETFs gibt es erst seit
+2015 bis 2018, deshalb dienen die älteren US-ETFs mit demselben Index als **Stellvertreter** (Kurs fast gleich,
+Unterschied vor allem Quellensteuer und Kostenquote, rund 0,2 bis 0,4 Prozentpunkte pro Jahr zugunsten des
+Stellvertreters). Die STOXX-600-Sektor-ETFs von iShares (EXV1.DE …) sind echte UCITS-ETFs, die es bei TR gibt.
+
+| Gruppe | ETFs | in der App kaufbar als |
+|---|---|---|
+| sektor_us | 9 bis 11 S&P-500-Sektoren (XLB … XLY, XLRE ab 2015, XLC ab 2018) | SPDR S&P US Select Sector UCITS / iShares S&P 500 Sektor UCITS |
+| sektor_eu | 19 STOXX-Europe-600-Sektoren (EXV1.DE … EXI5.DE) | dieselben |
+| laender | 21 Länder (EWJ, EWG, EWU, … , INDA ab 2012, SPY für die USA) | iShares/Xtrackers MSCI-Länder-UCITS |
+| alle | alle drei zusammen | |
+
+**Regeln** (Entscheidung einmal im Monat nach Schluss, Kauf und Verkauf zum Schlusskurs des nächsten Handelstags):
+
+| Regel | Einstieg | Ausstieg |
+|---|---|---|
+| V1_screener | wie momentum_trend: 12-1-Monats-Momentum im obersten Fünftel der Gruppe, Kurs über MA200, MA50 über MA200 | Rang unter 60 % (Halteband wie die Standardregel) oder Kurs unter MA200 |
+| V2_top3_12m | die 3 stärksten nach 12-1-Monats-Momentum, nur wenn das Momentum > 0 ist (absolutes Momentum) | nicht mehr unter den besten 5 oder Momentum ≤ 0 |
+| V3_top3_6m | wie V2, aber 6-Monats-Momentum | wie V2 |
+
+Freie Plätze bleiben Bargeld (ohne Zinsen), wie beim Screener. Versuchszähler: 3 Regeln × 4 Gruppen = 12 Varianten.
+
+**Rahmen:** 1.600 € Start, 3 Plätze, je Kauf ein Drittel des aktuellen Depotwerts, TR 1 € je Order, Spread
+0,15 % (Sektoren) bzw. 0,25 % (Länder), Bruchstücke erlaubt. Steuer: Abgeltungsteuer mit Soli, Freibetrag 1.000 €,
+30 % Teilfreistellung, Verluste in den allgemeinen Topf, Vorabpauschale für Positionen über den Jahreswechsel
+(ab 2018). Ausschüttungen werden wie bei einem thesaurierenden Fonds behandelt (leicht günstig für die Regel).
+Maßstab: Welt-ETF (VWCE ← EUNL ← SPY, wie in der App) mit Startkapital am ersten Tag, nach Steuern.
+Streuung: 20 Läufe, die sich nur im Entscheidungstag unterscheiden (1. bis 20. Handelstag des Monats).
+
+**Zeitraum:** 2008 bis 11/2026 (Signale brauchen 12 Monate Vorlauf), Hälften 2008–2016 und 2017–2026, dazu 2012–2026
+zum Vergleich mit Runde 3 und 4.
+
+**Erfolgskriterium** (alle Punkte): Median der 20 Läufe nach Steuern über dem ETF im ganzen Zeitraum **und** in
+beiden Hälften, ETF in mindestens 60 % der Läufe geschlagen, größter Rückgang (Median) nicht mehr als 5 Prozentpunkte
+tiefer als beim ETF. Weil 12 Varianten getestet werden, zählt eine Variante, die nur knapp besteht, als Kandidat für
+den Vorwärtstest, nicht als bewiesen. Besteht keine, kommt die ETF-Rotation nicht als Kaufsignal in die App.
+
+```
+python -m find_stocks.etf_rotation --kurse etf-kurse-20261205.csv.gz
+```
