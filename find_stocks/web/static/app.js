@@ -1019,9 +1019,53 @@ async function bindProfileForm() {
   });
 }
 
+/* ---------- Push-Alarme (ntfy) ---------- */
+
+function pushCard(ps) {
+  if (!ps) return "";
+  const kinds = Object.entries(ps.labels || {});
+  const status = !ps.topic ? "nicht eingerichtet" : ps.on ? "an" : "aus";
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Push-Alarme</h3><div class="card-sub">aufs iPhone über die kostenlose App ntfy · ${status}</div></div>${ICON.arrow}</div>
+    ${!ps.topic ? `<p class="foot-note" style="margin:12px 0">1. App „ntfy“ aus dem App Store laden. 2. Hier ein Thema erzeugen. 3. In ntfy auf + tippen und das Thema abonnieren (Server ntfy.sh). Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit.</p>
+      <div class="btn-row"><button class="btn" id="push-gen">Thema erzeugen</button></div>` : `
+    <div class="rows">
+      <div class="row"><span class="k">Thema<br><small class="mut">in der ntfy-App abonnieren</small></span><span class="v" style="font-family:ui-monospace,monospace;font-size:13px;user-select:all;word-break:break-all">${esc(ps.topic)}</span></div>
+      <div class="row"><span class="k">Push</span><span class="v"><button class="btn ghost" id="push-on" style="height:36px;padding:0 14px">${ps.on ? "an" : "aus"}</button></span></div>
+      ${ps.last_sent ? `<div class="row"><span class="k">Zuletzt gesendet</span><span class="v">${esc(ps.last_sent.replace("T", " ").slice(0, 16))}</span></div>` : ""}
+    </div>
+    ${ps.last_error ? `<div class="warn-line">Letzter Fehler: ${esc(ps.last_error)}</div>` : ""}
+    <div style="margin-top:12px"><div class="card-sub" style="margin-bottom:8px">Was soll kommen?</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${kinds.map(([k, l]) => `<button class="fchip${ps.kinds.includes(k) ? " on" : ""}" data-push-kind="${esc(k)}">${esc(l)}</button>`).join("")}</div></div>
+    <div class="form" style="margin-top:12px"><div class="field"><label>App-Adresse zum Antippen (optional)</label><input id="push-url" placeholder="http://192.168.178.20:8765" value="${esc(ps.app_url || "")}"></div></div>
+    <div class="btn-row"><button class="btn" id="push-test">Test senden</button><button class="btn ghost" id="push-url-save">Adresse speichern</button><button class="btn ghost" id="push-gen">Neues Thema</button></div>
+    <p class="foot-note" style="margin:10px 0 0">Neue Signale kommen gebündelt nach dem Tageslauf. Stop und Ziel prüft der Server im Handel alle 10 Minuten (Xetra 9–17:45, USA 15:30–22:15 Uhr), solange er läuft. Er ersetzt keine Stop-Order beim Broker.</p>`}
+  </article>`;
+}
+
+function bindPushCard(ps) {
+  const save = async (body, msg) => {
+    try { await api("/api/push", { body }); if (msg) toast(msg); renderProfil(); } catch (e) { toast(e.message); }
+  };
+  $("#push-gen")?.addEventListener("click", (ev) => {
+    const b = ev.currentTarget;   // zweiter Klick bestätigt: das alte Abo in ntfy bekommt danach nichts mehr
+    if (ps.topic && !b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Wirklich? Altes Abo endet"; return; }
+    save({ generate: true }, "Thema erzeugt, jetzt in ntfy abonnieren");
+  });
+  $("#push-on")?.addEventListener("click", () => save({ on: !ps.on }));
+  $("#push-url-save")?.addEventListener("click", () => save({ app_url: $("#push-url").value.trim() }, "Gespeichert"));
+  document.querySelectorAll("[data-push-kind]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.pushKind, set = new Set(ps.kinds);
+    set.has(k) ? set.delete(k) : set.add(k);
+    save({ kinds: [...set] });
+  }));
+  $("#push-test")?.addEventListener("click", async () => {
+    try { await api("/api/push/test", { body: {} }); toast("Test gesendet, kommt er auf dem iPhone an?"); } catch (e) { toast(e.message); }
+  });
+}
+
 async function renderProfil() {
   const o = S.overview, p = o?.profile;
-  const trades = p ? await api(`/api/trades?${q()}`).catch(() => []) : [];
+  const [trades, ps] = await Promise.all([p ? api(`/api/trades?${q()}`).catch(() => []) : [], api("/api/push").catch(() => null)]);
   view.innerHTML = `<h1 class="page">Profil</h1><p class="page-sub">Einstellungen, Steuer und Historie</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
@@ -1032,6 +1076,7 @@ async function renderProfil() {
         <div class="row"><span class="k">Marktampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
+    ${pushCard(ps)}
     <article class="card"><div class="card-head"><div><h3 class="card-title">Steuer ${new Date().getFullYear()}</h3><div class="card-sub">Schätzung, keine Steuerberatung</div></div>${ICON.arrow}</div>
       <div class="rows">
         <div class="row"><span class="k">Steuersatz</span><span class="v">${num((o.tax?.rate || 0) * 100, 3)} %</span></div>
@@ -1049,6 +1094,7 @@ async function renderProfil() {
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
   const ml = $("#ml-go");
   if (ml) ml.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
+  bindPushCard(ps);
   bindProfileForm();
 }
 

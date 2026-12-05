@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, corporate, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, universe
+from .. import DISCLAIMER, backtest, push, corporate, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
 
@@ -137,10 +137,12 @@ def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=N
     dup = conn.execute("SELECT 1 FROM alerts WHERE kind=? AND title=? AND IFNULL(profile,'')=IFNULL(?, '') "
                        "AND substr(created,1,10)=?", (kind, title, profile, today)).fetchone()
     if dup:
-        return
+        return False
     conn.execute("INSERT INTO alerts (created, profile, kind, ticker, title, detail, level) VALUES (?,?,?,?,?,?,?)",
                  (datetime.now().isoformat(timespec="seconds"), profile, kind, ticker, title, detail, level))
     conn.commit()
+    push.notify(conn, kind, title, detail, profile, ticker)   # aufs Handy, falls eingerichtet
+    return True
 
 
 # ------------------------------------------------------------------ Aufbereitung
@@ -375,6 +377,7 @@ def daily_job(news: bool = False) -> None:
     STATE.set_job(running=True, step="Kurse laden", started=datetime.now().isoformat(timespec="seconds"),
                   finished=None, error=None)
     conn = _conn()
+    push.begin_batch()   # Meldungen sammeln, am Ende gebündelt aufs Handy
     try:
         s = config.settings()
         last_uni = _kv_get(conn, "universe_refreshed")
@@ -437,6 +440,10 @@ def daily_job(news: bool = False) -> None:
             STATE.set_job(step=f"Scan ({name})")
             before = {c["ticker"] for c in (STATE.scans.get(name) or {}).get("cands", [])}
             before |= {p["ticker"] for p in portfolio.open_positions(conn, name)}
+            # nach einem Neustart ist STATE.scans leer: Signale der letzten Tage nicht erneut als neu melden
+            since5 = (date.today() - timedelta(days=5)).isoformat()
+            before |= {r["ticker"] for r in conn.execute(
+                "SELECT ticker FROM alerts WHERE kind='signal' AND profile=? AND created>=?", (name, since5))}
             res = run_scan(name, news=news)
             for c in res["cands"]:
                 if c["sizing_ok"] and c["ticker"] not in before:
@@ -488,7 +495,10 @@ def daily_job(news: bool = False) -> None:
         STATE.set_job(running=False, step="Fehler", error=f"{exc}", finished=datetime.now().isoformat(timespec="seconds"))
         traceback.print_exc()
     finally:
-        conn.close()
+        try:
+            push.flush(conn)
+        finally:
+            conn.close()
 
 
 def scheduler(stop: threading.Event) -> None:
@@ -547,6 +557,25 @@ def news_loop(stop: threading.Event) -> None:
                               "warn" if (r["direction"] or 0) < 0 else "info", name, r["ticker"])
         except _Skip:
             pass
+        except Exception:  # noqa: BLE001  (Netz weg o. Ä.: beim nächsten Durchlauf erneut)
+            traceback.print_exc()
+        finally:
+            if conn is not None:
+                conn.close()
+        if stop.wait(minutes * 60):
+            return
+
+
+def stop_watch(stop: threading.Event) -> None:
+    """Im Handel alle paar Minuten prüfen, ob eine offene Position ihren Stop oder ihr Ziel erreicht hat
+    (heutiges Tief/Hoch aus 5-Minuten-Kursen). Meldet als Hinweis und, falls eingerichtet, per Push."""
+    while True:
+        minutes = float(config.settings().get("push", {}).get("stop_watch_minutes", 10))
+        conn = None
+        try:
+            conn = _conn()
+            if push.settings(conn)["on"] and not STATE.job.get("running"):
+                push.stop_watch_once(conn, add_alert)
         except Exception:  # noqa: BLE001  (Netz weg o. Ä.: beim nächsten Durchlauf erneut)
             traceback.print_exc()
         finally:
@@ -705,6 +734,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(clean(vergleich.payload(conn, prof)))
             if u.path == "/api/job":
                 return self._json(STATE.job)
+            if u.path == "/api/push":
+                return self._json(push.settings(conn))
             if u.path == "/api/tariffs":
                 return self._json([{"broker": b, "tariff": t, "name": name}
                                    for b, t, name in fees.list_tariffs()])
@@ -781,6 +812,15 @@ class Handler(BaseHTTPRequestHandler):
                 p = portfolio.create_profile(conn, b["name"], float(b["capital"]), b.get("broker", "tr"),
                                              b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")))
                 return self._json(p)
+            if u.path == "/api/push":
+                return self._json(push.update(conn, b))
+            if u.path == "/api/push/test":
+                ok = push.send(conn, "find-stocks: Test", "Push-Alarme kommen an. Neue Signale und erreichte Stops "
+                               "erscheinen ab jetzt hier.", "signal", force=True)
+                st = push.settings(conn)
+                if not ok:
+                    return self._json({"error": "Nicht gesendet: " + (st["last_error"] or "kein Thema eingerichtet")}, 502)
+                return self._json({"ok": True, **st})
             if u.path == "/api/run":
                 threading.Thread(target=daily_job, kwargs={"news": bool(b.get("news"))}, daemon=True).start()
                 return self._json({"ok": True})
@@ -855,6 +895,7 @@ def serve(host: str = "127.0.0.1", port: int = 8765, auto: bool = True, log=prin
     if auto:
         threading.Thread(target=scheduler, args=(stop,), daemon=True).start()
         threading.Thread(target=news_loop, args=(stop,), daemon=True).start()
+        threading.Thread(target=stop_watch, args=(stop,), daemon=True).start()
     log(f"find-stocks läuft auf http://{'localhost' if host == '127.0.0.1' else host}:{port}  (Strg+C beendet)")
     try:
         httpd.serve_forever()

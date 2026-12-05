@@ -15,6 +15,7 @@ services:
       - FIND_STOCKS_HOME=/data
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - SEC_USER_AGENT=${SEC_USER_AGENT:-}
+      - FIND_STOCKS_NTFY_TOPIC=${FIND_STOCKS_NTFY_TOPIC:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8765/', timeout=3)"]
