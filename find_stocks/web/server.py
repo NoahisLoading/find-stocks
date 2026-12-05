@@ -10,6 +10,7 @@ solange der Server läuft. Seine Ergebnisse erscheinen in der App als Hinweise.
 from __future__ import annotations
 
 import dataclasses
+import gzip
 import json
 import math
 import threading
@@ -98,6 +99,27 @@ class State:
 
 
 STATE = State()
+GZIP_TYPES = {"application/json", "application/javascript", "text/javascript", "text/css", "text/html"}
+
+# Antworten rechenintensiver Ansichten (Journal, Screener, Suche, Heatmap, Konkurrenten) zwischenspeichern.
+# Gültig, solange sich Kurse und Scan nicht ändern; jede Änderung über die App (POST) leert den Speicher.
+_MEMO: dict = {}
+_MEMO_LOCK = threading.Lock()
+_MEMO_TTL = 1800
+_MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "/api/peers"}
+
+
+def memo_clear() -> None:
+    with _MEMO_LOCK:
+        _MEMO.clear()
+
+
+def _memo_key(conn, path: str, q: dict) -> tuple:
+    prof = q.get("profil")
+    with STATE.lock:
+        scan_t = (STATE.scans.get(prof) or {}).get("time")
+    px = conn.execute("SELECT MAX(rowid) FROM prices").fetchone()[0]
+    return path, tuple(sorted(q.items())), scan_t, px
 
 
 def _kv_get(conn, key, default=None):
@@ -148,6 +170,8 @@ def run_scan(profile: str, news: bool = False, horizon: str | None = None) -> di
                 STATE.scans[profile] = res
             else:
                 STATE.hscans[(profile, hz)] = res
+        if hz is None:   # Screener und Suche zeigen Signale: mit dem neuen Scan gleich vorrechnen
+            threading.Thread(target=_warm_views, args=(profile,), daemon=True).start()
         return res
     finally:
         conn.close()
@@ -247,8 +271,7 @@ def overview(conn, profile: str | None) -> dict:
     mac = macro.state(conn)
     alerts = [dict(r) for r in conn.execute(
         "SELECT * FROM alerts WHERE profile IS NULL OR profile=? ORDER BY id DESC LIMIT 30", (prof["name"],))]
-    last_price = conn.execute("SELECT MAX(date) AS d FROM prices WHERE ticker NOT LIKE 'FRED:%' "
-                              "AND ticker NOT LIKE 'EZB:%'").fetchone()["d"]
+    last_price = data.last_price_date(conn)
     rates = macro_eu.state(conn)
     return clean({
         "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name,
@@ -344,14 +367,21 @@ def daily_job(news: bool = False) -> None:
         tickers += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
         data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
+        # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
+        extra = [x["ticker"] for x in universe.load(conn, ["us", "de"], screener=True) if x["ticker"] not in set(tickers)]
+        if extra:
+            STATE.set_job(step=f"Kurse laden, Screener ({len(extra)} Werte)")
+            data.update(conn, extra, years=2, log=lambda *_: None)
         last_info = _kv_get(conn, "fundamentals_refreshed")
         sectors.ensure_table(conn)
         old_rows = conn.execute("SELECT COUNT(*) FROM fundamentals WHERE IFNULL(v,0)<2").fetchone()[0]
         if not last_info or old_rows or last_info < (date.today() - timedelta(days=7)).isoformat():
             STATE.set_job(step="Fundamentaldaten (wöchentlich)")
-            sectors.update(conn, [x["ticker"] for x in secs], max_age_days=7, log=lambda *_: None)
+            sectors.update(conn, [x["ticker"] for x in universe.load(conn, ["us", "de"], screener=True)],
+                           max_age_days=7, log=lambda *_: None)
             _kv_set(conn, "fundamentals_refreshed", date.today().isoformat())
         extras.invalidate()
+        memo_clear()
         STATE.set_job(step="Zinsen und Inflation (FRED, EZB)")
         have = conn.execute("SELECT COUNT(*) FROM prices WHERE ticker='FRED:ECBDFR'").fetchone()[0]
         macro_eu.update(conn, years=2 if have > 400 else 20, log=lambda *_: None)
@@ -422,6 +452,7 @@ def daily_job(news: bool = False) -> None:
             traceback.print_exc()
         _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))
         STATE.set_job(running=False, step="fertig", finished=datetime.now().isoformat(timespec="seconds"))
+        threading.Thread(target=warm_up, daemon=True).start()   # neue Kurse: Ansichten gleich vorrechnen
     except Exception as exc:  # noqa: BLE001
         STATE.set_job(running=False, step="Fehler", error=f"{exc}", finished=datetime.now().isoformat(timespec="seconds"))
         traceback.print_exc()
@@ -504,6 +535,32 @@ def due(last_auto: str, now: datetime, hh: int, mm: int) -> bool:
     return now >= slot and (last_auto or "") < slot.isoformat(timespec="seconds")
 
 
+def _route_get(conn, path: str, q: dict, prof: str | None) -> bytes:
+    """Rechenintensive Ansichten; das Ergebnis (fertiges JSON) wird in do_GET zwischengespeichert."""
+    with STATE.lock:
+        scan = STATE.scans.get(prof)
+    if path == "/api/journal":
+        obj = journal_payload(conn, prof)
+    elif path == "/api/heatmap":
+        obj = market.heatmap_payload(conn, prof, q.get("period", "1T"), q.get("group", "sektor"),
+                                     q.get("market", "alle"), q.get("size", "cap"))
+    elif path == "/api/screener":
+        obj = market.screener_payload(conn, prof, scan)
+    elif path == "/api/search":
+        obj = market.search_payload(conn, prof, scan)
+    else:
+        obj = market.peers_payload(conn, q["ticker"])
+    return json.dumps(clean(obj), ensure_ascii=False).encode()
+
+
+def _memo_store(key: tuple, body: bytes) -> None:
+    with _MEMO_LOCK:
+        _MEMO[key] = (time.time(), body)
+        same = sorted((k for k in _MEMO if k[0] == key[0]), key=lambda k: _MEMO[k][0])
+        for k in same[:-4]:
+            _MEMO.pop(k)          # je Ansicht nur die letzten vier Antworten behalten (Speicher)
+
+
 # ------------------------------------------------------------------ HTTP
 
 class Handler(BaseHTTPRequestHandler):
@@ -515,6 +572,11 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code: int, body: bytes, ctype: str):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if len(body) > 4096 and "gzip" in (self.headers.get("Accept-Encoding") or "") \
+                and ctype.split(";")[0] in GZIP_TYPES:
+            body = gzip.compress(body, compresslevel=5)   # Screener/Suche: 600 KB -> rund 80 KB (iPhone im WLAN)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -539,6 +601,15 @@ class Handler(BaseHTTPRequestHandler):
         conn = _conn()
         try:
             prof = q.get("profil")
+            if u.path in _MEMO_PATHS:
+                key = _memo_key(conn, u.path, q)
+                with _MEMO_LOCK:
+                    hit = _MEMO.get(key)
+                if hit and time.time() - hit[0] < _MEMO_TTL:
+                    return self._send(200, hit[1], "application/json; charset=utf-8")
+                body = _route_get(conn, u.path, q, prof)
+                _memo_store(key, body)
+                return self._send(200, body, "application/json; charset=utf-8")
             if u.path == "/api/overview":
                 return self._json(overview(conn, prof))
             if u.path == "/api/scan":
@@ -555,8 +626,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1", trail=tr))
             if u.path == "/api/backtest":
                 return self._json(backtest_payload(conn, prof))
-            if u.path == "/api/journal":
-                return self._json(journal_payload(conn, prof))
             if u.path == "/api/risk":
                 return self._json(extras.risk_payload(conn, prof))
             if u.path in ("/api/watchlist", "/api/calendar"):
@@ -579,19 +648,6 @@ class Handler(BaseHTTPRequestHandler):
                 unseen = conn.execute("SELECT COUNT(*) FROM (SELECT seen FROM alerts WHERE profile IS NULL OR profile=? "
                                       "ORDER BY id DESC LIMIT 30) WHERE seen=0", (prof or "",)).fetchone()[0]
                 return self._json({"build": BUILD, "unseen": unseen})
-            if u.path == "/api/heatmap":
-                return self._json(market.heatmap_payload(conn, prof, q.get("period", "1T"), q.get("group", "sektor"),
-                                                         q.get("market", "alle"), q.get("size", "cap")))
-            if u.path == "/api/screener":
-                with STATE.lock:
-                    scan = STATE.scans.get(prof)
-                return self._json(market.screener_payload(conn, prof, scan))
-            if u.path == "/api/search":
-                with STATE.lock:
-                    scan = STATE.scans.get(prof)
-                return self._json(market.search_payload(conn, prof, scan))
-            if u.path == "/api/peers":
-                return self._json(market.peers_payload(conn, q["ticker"]))
             if u.path == "/api/plans":
                 return self._json(stock.plans_payload(conn, prof))
             if u.path == "/api/etfs":
@@ -619,6 +675,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         u = urlparse(self.path)
+        memo_clear()   # Kauf, Watchlist, Profil usw. ändern, was Screener und Suche zeigen
         conn = _conn()
         try:
             b = self._body()
@@ -698,8 +755,40 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
 
+def _warm_views(profile: str, conn=None) -> None:
+    """Suche, Screener und Journal eines Profils vorrechnen und zwischenspeichern."""
+    own = conn is None
+    conn = conn or _conn()
+    try:
+        for path in ("/api/search", "/api/screener", "/api/journal"):
+            q = {"profil": profile}
+            _memo_store(_memo_key(conn, path, q), _route_get(conn, path, q, profile))
+    except Exception:  # noqa: BLE001  (nur Vorwärmen)
+        traceback.print_exc()
+    finally:
+        if own:
+            conn.close()
+
+
+def warm_up() -> None:
+    """Nach dem Start im Hintergrund vorrechnen, was Depot und Risiko brauchen (sonst dauert der erste
+    Aufruf rund 10 Sekunden). Ändert nichts an den Daten."""
+    conn = _conn()
+    try:
+        extras.context(conn)
+        for p in portfolio.list_profiles(conn):
+            positions_payload(conn, p["name"])
+        for p in portfolio.list_profiles(conn):          # danach Suche, Screener, Journal je Profil
+            _warm_views(p["name"], conn)
+    except Exception:  # noqa: BLE001  (nur Vorwärmen; Fehler zeigt dann der echte Aufruf)
+        traceback.print_exc()
+    finally:
+        conn.close()
+
+
 def serve(host: str = "127.0.0.1", port: int = 8765, auto: bool = True, log=print) -> None:
     _conn().close()
+    threading.Thread(target=warm_up, daemon=True).start()
     httpd = ThreadingHTTPServer((host, port), Handler)
     stop = threading.Event()
     if auto:

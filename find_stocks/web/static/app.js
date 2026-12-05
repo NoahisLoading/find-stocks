@@ -1352,7 +1352,7 @@ async function renderScreener(box) {
   box.innerHTML = `
     <div class="nfilter">${SCR_PRESETS.map(([l], i) => `<button class="fchip" data-preset="${i}">${l}</button>`).join("")}</div>
     <article class="card"><div class="form scr-form">
-      <div class="field"><label>Markt</label><select data-f="market">${opt("alle", "Alle", f.market)}${opt("us", "USA", f.market)}${opt("de", "Deutschland", f.market)}</select></div>
+      <div class="field"><label>Markt</label><select data-f="market">${opt("alle", "Alle", f.market)}${opt("us", "USA", f.market)}${opt("de", "Europa (Euro)", f.market)}</select></div>
       <div class="field"><label>Sektor</label><select data-f="sector">${opt("", "Alle", f.sector)}${d.sectors.map((x) => opt(x, x, f.sector)).join("")}</select></div>
       <div class="field"><label>Land (Firmensitz)</label><select data-f="country">${opt("", "Alle", f.country)}${d.countries.map((x) => opt(x, x, f.country)).join("")}</select></div>
       <div class="field"><label>Marktwert ab</label><select data-f="cap">${[[0, "egal"], [1e9, "1 Mrd."], [1e10, "10 Mrd."], [1e11, "100 Mrd."]].map(([v, l]) => opt(v, l, f.cap)).join("")}</select></div>

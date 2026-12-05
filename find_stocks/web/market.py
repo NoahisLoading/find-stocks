@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from .. import portfolio, risk, sectors
+from .. import data, portfolio, risk, sectors
 
 PERIODS = {"1T": "1 Tag", "1W": "1 Woche", "1M": "1 Monat", "3M": "3 Monate", "YTD": "seit Jahresanfang",
            "1J": "1 Jahr", "12-1": "12-1-Momentum"}
@@ -305,7 +305,7 @@ def search_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | N
         return [x["ticker"] for x in sorted(ok, key=lambda x: x[key], reverse=rev)[:n]]
 
     by_abs = sorted([x for x in rows if x.get("r1d") is not None], key=lambda x: -abs(x["r1d"]))
-    last = conn.execute("SELECT MAX(date) FROM prices WHERE ticker NOT LIKE 'FRED:%' AND ticker NOT LIKE 'EZB:%'").fetchone()[0]
+    last = data.last_price_date(conn)
     return {
         "rows": rows, "etfs": etfs, "date": last, "eurusd": d.get("eurusd"),
         "movers": [x["ticker"] for x in by_abs[:12]],

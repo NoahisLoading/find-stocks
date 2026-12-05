@@ -28,6 +28,20 @@ def load_prices(conn: sqlite3.Connection, ticker: str, start: str | None = None,
     return clean_prices(df) if clean else df
 
 
+_LAST_DATE: dict = {}
+
+
+def last_price_date(conn: sqlite3.Connection) -> str | None:
+    """Jüngster Kurstag ohne Makro-Reihen (FRED, EZB). Die Abfrage liest die ganze Kurstabelle (über 4 Mio. Zeilen,
+    eine halbe Sekunde im Container), deshalb zwischengespeichert, bis neue Kurse kommen (MAX(rowid) ändert sich)."""
+    key = _prices_stamp(conn)
+    if key not in _LAST_DATE:
+        _LAST_DATE.clear()
+        _LAST_DATE[key] = conn.execute("SELECT MAX(date) FROM prices WHERE ticker NOT LIKE 'FRED:%' "
+                                       "AND ticker NOT LIKE 'EZB:%'").fetchone()[0]
+    return _LAST_DATE[key]
+
+
 def clean_prices(df: pd.DataFrame, spike: float = 0.35) -> pd.DataFrame:
     """Offensichtliche Datenfehler von Yahoo entschärfen (Quarantäne-Regeln).
 
@@ -222,14 +236,31 @@ def backfill(conn: sqlite3.Connection, tickers: list[str], years: int = 20, log=
     return n
 
 
+_FX: dict = {}
+
+
+def _prices_stamp(conn: sqlite3.Connection) -> tuple:
+    """Ändert sich bei jedem neu geschriebenen Kurs (INSERT OR REPLACE vergibt eine neue rowid)."""
+    return conn.execute("PRAGMA database_list").fetchone()[2], conn.execute("SELECT MAX(rowid) FROM prices").fetchone()[0]
+
+
 def fx_series(conn: sqlite3.Connection) -> pd.Series:
-    """EUR/USD-Kurs (USD je EUR). Leer, wenn nicht geladen."""
+    """EUR/USD-Kurs (USD je EUR). Leer, wenn nicht geladen. Zwischengespeichert bis zum nächsten Kursupdate:
+    ein Scan fragt den Kurs mehrere hundert Mal ab (vorher rund 7 Sekunden je Scan)."""
+    key = _prices_stamp(conn)
+    hit = _FX.get(key)
+    if hit is not None:
+        return hit
     df = load_prices(conn, FX_TICKER)
     if df.empty:
-        return pd.Series(dtype=float)
-    # Schutz gegen kaputte Zeilen (falsch zugeordnete Downloads, Ausreißer): EUR/USD lag seit 1999 zwischen 0,82 und 1,60
-    c = df["Close"]
-    return c[(c > 0.7) & (c < 1.8)]
+        out = pd.Series(dtype=float)
+    else:
+        # Schutz gegen kaputte Zeilen (falsch zugeordnete Downloads, Ausreißer): EUR/USD lag seit 1999 zwischen 0,82 und 1,60
+        c = df["Close"]
+        out = c[(c > 0.7) & (c < 1.8)]
+    _FX.clear()
+    _FX[key] = out
+    return out
 
 
 def fx_rate(conn: sqlite3.Connection, currency: str, on: pd.Timestamp | None = None) -> float:
