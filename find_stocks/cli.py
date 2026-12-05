@@ -655,6 +655,16 @@ def cmd_vergleich(args, conn) -> None:
                       f"{_eur(w['etf_value'])} ({_pct(w['etf_pct'])}), wenn das Startkapital am ersten Tag in den ETF gegangen wäre.")
 
 
+def cmd_wochenbericht(args, conn) -> None:
+    """Alle Profile gegen den Welt-ETF über denselben Zeitraum (läuft auch im Tageslauf mit)."""
+    from . import wochenbericht
+    rep = wochenbericht.build(conn)
+    wochenbericht.record(conn, rep)
+    path = wochenbericht.write_file(rep)
+    console.print(wochenbericht.markdown(rep), markup=False, highlight=False)
+    console.print(f"[dim]Gespeichert: {path}[/dim]")
+
+
 def cmd_experiment(args, conn) -> None:
     """Vorab festgelegte Experimente A (Sparplan), B (Momentum-Qualität), E (Halteband), siehe docs/experimente.md."""
     import pandas as pd
@@ -862,6 +872,8 @@ def build_parser() -> argparse.ArgumentParser:
     vg = sub.add_parser("vergleich", help="echte Screener-Trades gegen den Welt-ETF (Vorwärtstest)")
     vg.add_argument("--profil", required=True)
 
+    sub.add_parser("wochenbericht", help="alle Profile gegen den Welt-ETF über denselben Zeitraum (Tabelle)")
+
     ex = sub.add_parser("experiment", help="Vorab festgelegte Experimente A/B/E gegen die heutige Mittel-Regel")
     ex.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
     ex.add_argument("--broker", default="tr")
@@ -901,7 +913,7 @@ def cmd_snapshot(args, conn) -> None:
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
-            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "vergleich": cmd_vergleich, "web": cmd_web,
+            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "vergleich": cmd_vergleich, "wochenbericht": cmd_wochenbericht, "web": cmd_web,
             "snapshot": cmd_snapshot}
 
 
