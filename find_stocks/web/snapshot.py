@@ -197,13 +197,16 @@ def write_public(conn: sqlite3.Connection, scans: dict, folder: Path | None = No
     return target
 
 
-def write(conn: sqlite3.Connection, scans: dict, folder: Path | None = None) -> Path:
-    """Alle Profile in eine Datei schreiben (atomar)."""
+def write(conn: sqlite3.Connection, scans: dict, folder: Path | None = None, weekly: dict | None = None) -> Path:
+    """Alle Profile in eine Datei schreiben (atomar). `weekly`: Wochenbericht (Depots gegen Welt-ETF)."""
     folder = folder or config.home_dir() / "snapshot"
     folder.mkdir(parents=True, exist_ok=True)
     profiles = [p["name"] for p in portfolio.list_profiles(conn)]
     out = {"version": 1, "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
            "profiles": {p: build(conn, p, scans.get(p)) for p in profiles}}
+    if weekly:
+        from .server import clean
+        out["wochenbericht"] = clean(weekly)
     tmp = folder / "snapshot.json.tmp"
     tmp.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     target = folder / "snapshot.json"

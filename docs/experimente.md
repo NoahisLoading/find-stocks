@@ -202,3 +202,79 @@ die deutschen Indizes gibt es keine.
 nicht besser als ein Welt-ETF, eher etwas schlechter und mit tieferen Rückgängen. Mit Marktampel sieht es besser
 aus, das hängt aber an wenigen Krisenjahren. Die Entscheidung sollte der Vorwärtstest gegen den ETF liefern
 (`find-stocks vergleich`, App: Heatmap › Screener gegen ETF), nach 12 bis 18 Monaten.
+
+# Runde 3: Eigene Regeln je Sektor oder je Aktie? (festgelegt 4. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Bringt es etwas, für einzelne Sektoren oder Aktien eigene Regeln zu verwenden?
+
+**Warum nicht einfach die beste Regel je Aktie suchen:** Bei rund 700 Aktien und 6 Regeln findet sich für fast jede
+Aktie eine, die im Rückblick glänzt. Das ist reines Overfitting. Eine einzelne Aktie hat in 20 Jahren nur etwa 5 bis
+15 Mittel-Trades. Deshalb wird das *Verfahren* getestet, nicht die Einzelregel: Jedes Jahr ab 2012 wird je Gruppe
+nur mit den Daten davor gewählt (Walk-forward mit wachsendem Fenster), und gezählt wird nur das jeweilige Folgejahr.
+
+**Regel-Menü** (alle schon einzeln getestet, keine neuen Parameter): `basis` (Halteband 60 %), `band70`, `band50`,
+`einstieg95` (Einstieg erst ab Rang 95 %), `risiko_momentum` (N3), `marktampel` (N1).
+
+**Verfahren:**
+
+| Verfahren | Gruppe | Wahl | Mindest-Trades im Training |
+|---|---|---|---|
+| global | alle Aktien | beste Regel des Menüs, jedes Jahr neu (Kontrolle) | 100 |
+| sektor_regel | Markt + Sektor | beste Regel | 30 je Regel |
+| sektor_sperre | Markt + Sektor | Standardregel oder Sektor sperren, wenn bisher netto < 0 | 30 |
+| aktie_regel | Aktie | beste Regel | 8 je Regel |
+| aktie_sperre | Aktie | Standardregel oder Aktie sperren, wenn bisher netto < 0 | 5 |
+
+**Daten:** zeitpunktgenaue S&P-500-Liste mit ausgeschiedenen Firmen (PR 14), sonst heutige Listen. 3 Plätze à
+530 €, TR Bestpreis, Spread. Zusätzlich die Depot-Simulation nach Kosten und **Steuern** (depotsim, 100 Läufe mit
+zufälliger Auswahl unter gleichwertigen Signalen) gegen den Welt-ETF, ab 2012.
+
+**Erfolgskriterium:** gepaarte Differenz je Trade gegen `basis` > 0 mit t > 2 über 2012–2026 **und** Median der
+Depot-Läufe nach Steuern mindestens so gut wie `basis`. Versuchszähler: 5 Verfahren.
+
+```
+python -m find_stocks.spezial --testjahre-ab 2012
+```
+
+**Lauf Runde 3, 4. 12. 2026, echte Datenbank (1.832 Aktien ab Dezember 2006), Testjahre 2012–2026.** Achtung: Die
+zeitpunktgenaue S&P-500-Liste war noch nicht geladen, gerechnet wurde mit heutigen Indexmitgliedern
+(Survivorship-Bias).
+
+| Verfahren | Ø netto je Trade | Differenz je Trade (t) | Alpha je Trade | Depot nach Steuern, Median 100 Läufe (p10–p90) | schlägt ETF in % der Läufe | Wahl im Folgejahr gleich |
+|---|---|---|---|---|---|---|
+| basis | 5,41 % | – | 0,69 | 11,4 % (7,3–13,8) | 41 | – |
+| global | 5,50 % | +0,19 (0,8) | 0,72 | 11,3 % (7,9–15,5) | 43 | 93 % |
+| sektor_regel | 5,19 % | +0,21 (0,6) | 0,56 | 10,2 % (6,1–13,9) | 31 | 79 % |
+| sektor_sperre | 5,27 % | +0,03 (0,3) | 0,57 | 10,4 % (6,8–14,3) | 29 | 95 % |
+| aktie_regel | 5,36 % | +0,07 (0,7) | 0,70 | 12,0 % (8,7–15,8) | 56 | 88 % |
+| aktie_sperre | 5,42 % | +0,16 (1,0) | 0,80 | 14,6 % (11,0–18,7) | 85 | 92 % |
+
+Welt-ETF nach Steuern im selben Zeitraum: 11,7 % pro Jahr.
+
+**Urteil:** Kein Verfahren besteht, alle Differenzen je Trade liegen im Rahmen des Zufalls (t ≤ 1,0). Je Sektor
+gewählte Regeln sind sogar leicht schlechter. Der Grund steht in der Sektortabelle: Wie gut ein Sektor vor 2012 lief,
+sagt kaum etwas über die Zeit danach (DE Finanzen −7,8 % → +6,4 %, US Zyklischer Konsum +12,5 % → +4,5 %).
+`aktie_sperre` (Aktien sperren, die mit der Regel bisher netto verloren haben) sieht im Depot gut aus
+(Median 14,6 % statt 11,4 %), ist je Trade aber nicht signifikant. Kandidat für **genau einen** Nachtest mit der
+zeitpunktgenauen Liste (`find-stocks daten ausgeschiedene`), nicht übernehmen.
+
+Nebenbefund: Die Standardregel liegt nach Steuern im Median der Läufe (11,4 %) etwa beim Welt-ETF (11,7 %) und
+schlägt ihn nur in 41 % der Läufe.
+
+**Nachtest Runde 3 mit zeitpunktgenauer Liste, 4. 12. 2026.** Nach `find-stocks daten ausgeschiedene`: 584 US-Werte
+mit Mitgliedszeiten im S&P 500, davon 84 ausgeschiedene Firmen mit brauchbaren Kursen (195 ohne Kurse bei Yahoo,
+die Verzerrung ist also kleiner, aber nicht weg). US-Werte ohne S&P-500-Historie fallen heraus, zusammen 925 Aktien.
+Vorab galt: Nur `aktie_sperre` zählt (ein Versuch).
+
+| Verfahren | Ø netto je Trade | Differenz (t) | Alpha je Trade | Depot nach Steuern, Median (p10–p90) | schlägt ETF |
+|---|---|---|---|---|---|
+| basis | 4,66 % | – | **−0,36** | 10,8 % (7,0–14,9) | 39 % |
+| aktie_sperre | 4,85 % | +0,27 (1,8) | −0,20 | 9,5 % (6,0–13,7) | 28 % |
+| sektor_sperre | 4,72 % | +0,25 (1,8) | −0,33 | 10,9 % (7,2–14,4) | 43 % |
+| (übrige) | | ≤ +0,15 | | ≤ 10,9 % | ≤ 39 % |
+
+Welt-ETF nach Steuern: 11,7 % pro Jahr.
+
+**Urteil:** `aktie_sperre` besteht nicht (t 1,8, im Depot schlechter als die Basis). Wichtiger: Ohne den größten Teil
+des Survivorship-Bias fällt das Alpha der Standardregel je Trade von +0,69 % auf −0,36 %. Die Trades verdienen im Schnitt
+nicht mehr als der Index im selben Zeitraum, und das Depot liegt nach Steuern im Median unter dem Welt-ETF.

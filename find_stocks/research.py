@@ -42,6 +42,7 @@ class Variant:
     market_filter: str | None = None  # Runde 2: "ma200" = Index über MA200, "ruhig" = Index-Volatilität normal
     pullback_entry: bool = False      # Runde 2: nur an Tagen kaufen, an denen das Tief die MA20 berührt
     score_by: str = "standard"        # Runde 2: Auswahl bei knappen Plätzen: "standard", "near_high", "comp"
+    entry_rank: float | None = None   # Runde 3: eigener Einstiegs-Rang statt settings.entry_rank
 
 
 def variants() -> list[Variant]:
@@ -248,10 +249,10 @@ def prepare(data: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dic
 
 
 def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
-                start: str | None = None) -> list[TradeResult]:
+                start: str | None = None, members: dict[str, pd.Series] | None = None) -> list[TradeResult]:
     """momentum_trend long im Mittel-Horizont mit denselben Regeln wie backtest.run, plus Variante."""
     s = config.settings()
-    entry_rank = float(s.get("entry_rank", 0.90))
+    entry_rank = float(v.entry_rank or s.get("entry_rank", 0.90))
     min_px, min_turn = float(s.get("min_price", 2.0)), float(s.get("min_avg_turnover_eur", 0))
     max_gap = None if v.plan_entry else float(s.get("entry", {}).get("max_gap_atr", 0.5))
     hz_backup = copy.deepcopy(s["horizons"]["mittel"])
@@ -285,6 +286,8 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
             ma20 = f["ma20"].to_numpy()
             atr14 = f["atr14"].to_numpy()
             nh = f["near_high"].to_numpy()
+            mem = members.get(tk) if members else None
+            mem_arr = mem.reindex(idx, method="ffill").fillna(False).to_numpy(dtype=bool) if mem is not None else None
             busy_until = -1
             n = len(f)
             for i in range(260, n - 1):
@@ -310,6 +313,8 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                     continue
                 if v.filter_on == "stm" and np.isfinite(filt[i]) and filt[i] < 0:
                     continue
+                if mem_arr is not None and not mem_arr[i]:
+                    continue
                 if mflag is not None and not bool(mflag[i]):
                     continue
                 if v.pullback_entry and not (np.isfinite(ma20[i]) and low[i] <= ma20[i] + 0.25 * atr14[i]):
@@ -325,7 +330,8 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                 busy_until = sim_i + days + 1
                 buy_fee = 0.0 if v.buy_fee_zero else fm.order_fee(position_eur)
                 sell_fee = fm.order_fee(position_eur * (1 + gross))
-                c = (buy_fee + sell_fee) / position_eur * 100 + fees.spread_pct(f["turnover20"].iloc[i], mkt)
+                sp = fees.spread_pct(f["turnover20"].iloc[i], mkt)
+                c = (buy_fee + sell_fee) / position_eur * 100 + sp
                 if v.score_by == "near_high":
                     score = float(nh[i]) * 100 if np.isfinite(nh[i]) else 0.0
                 elif v.score_by == "comp":
@@ -338,7 +344,8 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                     if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
                         bench_ret = (b1 / b0 - 1) * 100
                 out.append(TradeResult(tk, "momentum_trend", "long", "mittel", idx[sim_i], days, gross * 100,
-                                       gross * 100 - c, reason, c, bench_ret, score))
+                                       gross * 100 - c, reason, c, bench_ret, score, mkt, sp, idx[sim_i + 1],
+                                       idx[min(n - 1, sim_i + 1 + days)], float(d0["Open"].iat[sim_i + 1]), "mittel"))
     finally:
         s["horizons"]["mittel"] = hz_backup
     return out
