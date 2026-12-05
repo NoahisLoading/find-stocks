@@ -106,7 +106,7 @@ GZIP_TYPES = {"application/json", "application/javascript", "text/javascript", "
 _MEMO: dict = {}
 _MEMO_LOCK = threading.Lock()
 _MEMO_TTL = 1800
-_MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "/api/peers"}
+_MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "/api/peers", "/api/etfrotation"}
 
 
 def memo_clear() -> None:
@@ -612,6 +612,9 @@ def _route_get(conn, path: str, q: dict, prof: str | None) -> bytes:
         obj = market.screener_payload(conn, prof, scan)
     elif path == "/api/search":
         obj = market.search_payload(conn, prof, scan)
+    elif path == "/api/etfrotation":   # US-Sektor-Rotation (Kandidat aus Runde 5)
+        from .. import etf_rotation
+        obj = etf_rotation.payload(conn)
     else:
         obj = market.peers_payload(conn, q["ticker"])
     return json.dumps(clean(obj), ensure_ascii=False).encode()
