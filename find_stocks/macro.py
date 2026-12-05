@@ -32,9 +32,10 @@ TICKERS = {"us10y": "^TNX", "us3m": "^IRX", "hy": "HYG", "ig": "IEF", "vix": "^V
 
 
 def all_tickers() -> list[str]:
-    """Hilfsreihen, die jeder Kurs-Update mitlädt: Zinsen/Kredit/VIX und der Vergleichs-ETF samt Ersatzreihen."""
-    from . import vergleich
-    return list(dict.fromkeys(list(TICKERS.values()) + vergleich.tickers()))
+    """Hilfsreihen, die jeder Kurs-Update mitlädt: Zinsen/Kredit/VIX, der Vergleichs-ETF samt Ersatzreihen
+    und die US-Sektor-ETFs für die Sektor-Rotation."""
+    from . import etf_rotation, vergleich
+    return list(dict.fromkeys(list(TICKERS.values()) + vergleich.tickers() + etf_rotation.tickers()))
 
 
 @dataclass

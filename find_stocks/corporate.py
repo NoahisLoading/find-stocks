@@ -3,8 +3,8 @@
 Splits: Die Kursdaten von Yahoo sind split-bereinigt. Ohne Anpassung stünden Einstieg, Stop und Ziele einer offenen
 Position nach einem Split im alten Maßstab, und die App würde einen falschen Stop-Bruch melden.
 
-Dividenden (nur Long-Aktien): Gutschrift am Ex-Tag (der Broker zahlt meist einige Tage später).
-Steuer: US-Quellensteuer 15 % (W-8BEN, bei Trade Republic und Scalable automatisch), angerechnet auf die deutsche
+Dividenden (Long-Aktien und ausschüttende ETFs): Gutschrift am Ex-Tag (der Broker zahlt meist einige Tage später).
+Steuer wie im Dividenden-Kalender (dividends.net_dividend): Quellensteuer je Land, angerechnet auf die deutsche
 Abgeltungssteuer; Rest über Freibetrag und allgemeinen Verlusttopf wie beim Broker. Schätzung, keine Steuerberatung.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import config, data, portfolio, tax
+from . import config, data, dividends, portfolio, tax
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS corp_actions (
@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS corp_actions (
     created TEXT NOT NULL, PRIMARY KEY (position_id, kind, day)
 );
 """
-WITHHOLDING = {"USD": 0.15}   # Quellensteuer nach DBA, anrechenbar bis 15 %
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -58,7 +57,7 @@ def apply_split(conn: sqlite3.Connection, pos: dict, day: str, ratio: float) -> 
 def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: float) -> dict | None:
     """Dividende gutschreiben (einmal je Position und Ex-Tag). per_share in Handelswährung."""
     ensure_schema(conn)
-    if pos["side"] != "long" or pos["instrument"] != "aktie" or per_share <= 0:
+    if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf") or per_share <= 0:
         return None
     if conn.execute("SELECT 1 FROM corp_actions WHERE position_id=? AND kind='dividende' AND day=?",
                     (pos["id"], day)).fetchone():
@@ -66,23 +65,19 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
     prof = portfolio.get_profile(conn, pos["profile"])
     fx = data.fx_rate(conn, pos["currency"], pd.Timestamp(day))
     gross = pos["shares"] * per_share * fx
-    qst = gross * WITHHOLDING.get(pos["currency"], 0.0)
     year = int(day[:4])
     st = tax._state(conn, prof["name"], year, prof["allowance"])
-    res = tax.apply(st, gross, False, prof["allowance"], prof.get("church_tax", 0.0))
-    # Anrechnung der Quellensteuer auf die Abgeltungssteuer (höchstens 25 % des steuerpflichtigen Teils)
-    rate = tax.combined_rate(prof.get("church_tax", 0.0))
-    credit = min(qst, res.taxable * 0.25)
-    de_tax = max(0.0, res.tax - credit * rate / 0.25)
-    st["tax_paid"] -= res.tax - de_tax
+    # gleiche Rechnung wie im Dividenden-Kalender (Quellensteuer je Land, Anrechnung, Teilfreistellung bei ETFs)
+    r = dividends.net_dividend(st, gross, pos["ticker"], pos["instrument"], prof["allowance"],
+                               prof.get("church_tax", 0.0))
     tax._save(conn, st)
-    net = gross - qst - de_tax
+    qst, de_tax, net = r["withholding"], r["tax"], r["net"]
     conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net, prof["name"]))
     conn.execute("INSERT INTO corp_actions VALUES (?,?,?,?,?,?,?)",
                  (pos["id"], "dividende", day, per_share, net, qst + de_tax, datetime.now().isoformat(timespec="seconds")))
     conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
                  "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (prof["name"], pos["id"], pos["ticker"], "long", "aktie", "dividende", pos["shares"], per_share, 0.0, day,
+                 (prof["name"], pos["id"], pos["ticker"], "long", pos["instrument"], "dividende", pos["shares"], per_share, 0.0, day,
                   round(gross, 2), round(qst + de_tax, 2), round(net, 2), "Dividende"))
     conn.commit()
     return {"gross": round(gross, 2), "withholding": round(qst, 2), "tax": round(de_tax, 2), "net": round(net, 2)}

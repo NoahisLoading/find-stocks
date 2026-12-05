@@ -1,4 +1,4 @@
-"""Runde 5: Momentum plus Bilanz-Qualität, zeitpunktgenau aus SEC EDGAR (Vorab-Karte in docs/experimente.md).
+"""Runde 6: Momentum plus Bilanz-Qualität, zeitpunktgenau aus SEC EDGAR (Vorab-Karte in docs/experimente.md).
 
 Bisher konnte der Backtest Qualität aus der Bilanz nicht ehrlich testen, weil die Datenbank nur den heutigen Stand
 kennt. Mit `find_stocks.edgar` gilt jede Kennzahl erst ab dem Tag nach ihrer Veröffentlichung bei der SEC.
@@ -62,7 +62,7 @@ def run_all(conn, fm, position_eur=530.0, first_test_year=2012, split_year=2019,
     if facts.empty:
         raise SystemExit("Keine SEC-Daten: zuerst `python -m find_stocks.edgar laden` (oder `import --csv`).")
     metrics = edgar.pit_metrics(facts[facts["ticker"].isin(dfs.keys())])
-    log(f"Runde 5 über {len(dfs)} US-Aktien, {metrics['ticker'].nunique()} mit SEC-Kennzahlen, "
+    log(f"Runde 6 über {len(dfs)} US-Aktien, {metrics['ticker'].nunique()} mit SEC-Kennzahlen, "
         f"Position {position_eur:.0f} €, {fm.name}, Test ab {first_test_year}.")
     prep = research.prepare(dfs, mk, sc, bench, shares)
     idx = prep.panel.comp_rank.index
@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> None:
     from pathlib import Path
 
     from . import db
-    ap = argparse.ArgumentParser(prog="python -m find_stocks.runde5")
+    ap = argparse.ArgumentParser(prog="python -m find_stocks.runde6")
     ap.add_argument("--db")
     ap.add_argument("--broker", default="tr")
     ap.add_argument("--tarif", default="bestpreis")

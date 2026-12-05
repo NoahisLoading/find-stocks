@@ -357,7 +357,89 @@ liegt bei 7 bis 8 Prozentpunkten pro Jahr, nur weil an einem Tag ein anderes von
 gekauft wird. Mit 3 Plätzen entscheidet also vor allem der Zufall, ob der Screener den ETF schlägt. Der ETF hat
 dabei sicher den kleineren Rückgang (−19 % statt −28 bis −35 %) und die Steuerstundung.
 
-# Runde 5: Momentum plus Bilanz-Qualität, zeitpunktgenau (festgelegt 5. 12. 2026, vor dem ersten Lauf)
+# Runde 5: Screener auf Sektor- und Länder-ETFs (festgelegt 5. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Schlägt eine Screener-Regel den Welt-ETF nach Kosten und Steuern, wenn sie statt Einzelaktien ganze
+Sektoren oder Länder kauft? Die Idee: Ein ETF streut über viele Firmen, also entscheidet weniger der Zufall einer
+einzelnen Aktie, und die Einbrüche sollten kleiner sein. Gegenpartei: Sektor- und Ländermomentum ist gut belegt
+(Moskowitz & Grinblatt 1999, Asness, Moskowitz & Pedersen 2013) und wird mit langsamer Umschichtung großer Anleger
+erklärt. Dagegen spricht, dass es in den letzten 15 Jahren schwächer war und ein Welt-ETF schon die Gewinner enthält.
+
+**Daten:** Tageskurse (inkl. Ausschüttungen) von Yahoo, geladen am 5. 12. 2026 auf dem Mac, in Euro umgerechnet.
+Bei Trade Republic sind nur UCITS-ETFs handelbar. Vor allem die Länder- und US-Sektor-UCITS-ETFs gibt es erst seit
+2015 bis 2018, deshalb dienen die älteren US-ETFs mit demselben Index als **Stellvertreter** (Kurs fast gleich,
+Unterschied vor allem Quellensteuer und Kostenquote, rund 0,2 bis 0,4 Prozentpunkte pro Jahr zugunsten des
+Stellvertreters). Die STOXX-600-Sektor-ETFs von iShares (EXV1.DE …) sind echte UCITS-ETFs, die es bei TR gibt.
+
+| Gruppe | ETFs | in der App kaufbar als |
+|---|---|---|
+| sektor_us | 9 bis 11 S&P-500-Sektoren (XLB … XLY, XLRE ab 2015, XLC ab 2018) | SPDR S&P US Select Sector UCITS / iShares S&P 500 Sektor UCITS |
+| sektor_eu | 19 STOXX-Europe-600-Sektoren (EXV1.DE … EXI5.DE) | dieselben |
+| laender | 21 Länder (EWJ, EWG, EWU, … , INDA ab 2012, SPY für die USA) | iShares/Xtrackers MSCI-Länder-UCITS |
+| alle | alle drei zusammen | |
+
+**Regeln** (Entscheidung einmal im Monat nach Schluss, Kauf und Verkauf zum Schlusskurs des nächsten Handelstags):
+
+| Regel | Einstieg | Ausstieg |
+|---|---|---|
+| V1_screener | wie momentum_trend: 12-1-Monats-Momentum im obersten Fünftel der Gruppe, Kurs über MA200, MA50 über MA200 | Rang unter 60 % (Halteband wie die Standardregel) oder Kurs unter MA200 |
+| V2_top3_12m | die 3 stärksten nach 12-1-Monats-Momentum, nur wenn das Momentum > 0 ist (absolutes Momentum) | nicht mehr unter den besten 5 oder Momentum ≤ 0 |
+| V3_top3_6m | wie V2, aber 6-Monats-Momentum | wie V2 |
+
+Freie Plätze bleiben Bargeld (ohne Zinsen), wie beim Screener. Versuchszähler: 3 Regeln × 4 Gruppen = 12 Varianten.
+
+**Rahmen:** 1.600 € Start, 3 Plätze, je Kauf ein Drittel des aktuellen Depotwerts, TR 1 € je Order, Spread
+0,15 % (Sektoren) bzw. 0,25 % (Länder), Bruchstücke erlaubt. Steuer: Abgeltungsteuer mit Soli, Freibetrag 1.000 €,
+30 % Teilfreistellung, Verluste in den allgemeinen Topf, Vorabpauschale für Positionen über den Jahreswechsel
+(ab 2018). Ausschüttungen werden wie bei einem thesaurierenden Fonds behandelt (leicht günstig für die Regel).
+Maßstab: Welt-ETF (VWCE ← EUNL ← SPY, wie in der App) mit Startkapital am ersten Tag, nach Steuern.
+Streuung: 20 Läufe, die sich nur im Entscheidungstag unterscheiden (1. bis 20. Handelstag des Monats).
+
+**Zeitraum:** 2008 bis 11/2026 (Signale brauchen 12 Monate Vorlauf), Hälften 2008–2016 und 2017–2026, dazu 2012–2026
+zum Vergleich mit Runde 3 und 4.
+
+**Erfolgskriterium** (alle Punkte): Median der 20 Läufe nach Steuern über dem ETF im ganzen Zeitraum **und** in
+beiden Hälften, ETF in mindestens 60 % der Läufe geschlagen, größter Rückgang (Median) nicht mehr als 5 Prozentpunkte
+tiefer als beim ETF. Weil 12 Varianten getestet werden, zählt eine Variante, die nur knapp besteht, als Kandidat für
+den Vorwärtstest, nicht als bewiesen. Besteht keine, kommt die ETF-Rotation nicht als Kaufsignal in die App.
+
+```
+python -m find_stocks.etf_rotation --kurse etf-kurse-20261205.csv.gz
+```
+
+**Lauf Runde 5, 5. 12. 2026.** 70 ETF-Kursreihen von Yahoo (Mac, 5. 12. 2026). Die STOXX-600-Sektor-ETFs gibt
+es bei Yahoo erst ab 2008, ihre Signale beginnen deshalb 2009. Depot nach Kosten und Steuern, % pro Jahr, Median
+der 20 Läufe (in Klammern: Anteil der Läufe über dem Welt-ETF):
+
+| Gruppe | Regel | 2008–2026 | 2008–2016 | 2017–2026 | 2012–2026 | größter Rückgang | Orders/Jahr | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| Welt-ETF | | 8,6 | 7,0 | 10,7 | 11,7 | −35 % | | |
+| S&P 500 (SPY in Euro) | | 11,8 | 10,5 | 12,9 | 14,5 | −35 % | | |
+| sektor_us | V1_screener | 9,6 (90 %) | 9,4 (100 %) | 9,3 (15 %) | 11,5 (50 %) | −20 % | 8 | nein |
+| sektor_us | **V2_top3_12m** | **12,9 (100 %)** | **13,8 (100 %)** | **12,8 (95 %)** | **14,1 (100 %)** | **−20 %** | 8 | **formal bestanden** |
+| sektor_us | V3_top3_6m | 8,4 (40 %) | 7,8 (80 %) | 8,3 (10 %) | 10,7 (20 %) | −27 % | 13 | nein |
+| sektor_eu | V1 / V2 / V3 | 4,4 / 5,7 / 3,9 | 7,0 / 6,4 / 5,0 | 1,8 / 4,6 / 2,5 | 5,0 / 6,9 / 4,5 | −39 / −27 / −32 % | 9–19 | nein |
+| laender | V1 / V2 / V3 | 3,8 / 4,0 / 3,8 | 3,7 / −1,2 / 2,4 | 3,4 / 8,0 / 4,4 | 4,3 / 6,9 / 6,3 | −36 / −33 / −36 % | 9–20 | nein |
+| alle | V1 / V2 / V3 | 7,3 / 6,9 / 3,6 | 6,0 / 5,0 / 0,4 | 7,6 / 7,9 / 6,3 | 8,9 / 9,6 / 7,1 | −27 / −30 / −37 % | 10–25 | nein |
+
+**Urteil:** Eine von 12 Varianten besteht das vorab festgelegte Kriterium: die 3 stärksten US-Sektoren nach
+12-1-Momentum mit absolutem Momentum (V2). Der Nachtest gegen den S&P 500 zeigt aber, woher der Vorsprung kommt:
+Gegen den eigenen Markt ist V2 nur 2008–2016 besser (13,8 % statt 10,5 %, weil die Regel 2008 rechtzeitig in
+Bargeld ging), 2017–2026 gleichauf (12,8 % gegen 12,9 %, in 50 % der Läufe vorn) und seit 2012 leicht schlechter
+(14,1 % gegen 14,5 %). Der Rest des Abstands zum Welt-ETF ist, dass die USA besser liefen als die Welt. Bei 12
+Versuchen ist ein Treffer auch per Zufall zu erwarten. Echter Nutzen bleibt der kleinere Absturz (−20 % statt −35 %),
+der aber an 2008 hängt. Länder- und Europa-Sektor-Rotation verlieren deutlich gegen den Welt-ETF: Wer zwischen
+Ländern wechselt, war seit 2008 fast immer zu spät dran, und die USA, das stärkste Land, liegen nur als eines
+von 21 im Topf.
+
+Folge: V2 auf US-Sektoren kommt als **Kandidat zum Beobachten** in die App (Heatmap › Sektor-Rotation USA, mit den
+SPDR-UCITS-Gegenstücken), nicht als Kaufsignal. Die Regel ist ohne Spielraum und lässt sich jederzeit aus den Kursen
+nachrechnen, ein Vorwärtstest braucht deshalb keinen eigenen Speicher. Entscheidung frühestens nach einem Bärenmarkt
+oder 3 Jahren: Erst dann zeigt sich, ob der kleinere Absturz trägt. Grenzen: US-ETFs als Stellvertreter (Quellensteuer
+der UCITS rund 0,2 bis 0,3 Prozentpunkte pro Jahr nicht abgezogen), Ausschüttungen wie thesaurierend behandelt,
+Kauf zum Schlusskurs statt Eröffnung.
+
+# Runde 6: Momentum plus Bilanz-Qualität, zeitpunktgenau (festgelegt 5. 12. 2026, vor dem ersten Lauf)
 
 **Frage:** Hilft Qualität aus der Bilanz (Gewinn, Bruttogewinn, Gewinnwachstum, Verschuldung) dem Momentum-Screener,
 wenn der Backtest jede Zahl erst ab ihrer Veröffentlichung kennt? Bisher war das nicht testbar (Runde 4). Wichtig
@@ -397,10 +479,10 @@ der Basis. Dann wird `composite_weights.quality` auf 0 gesetzt.
 
 ```
 python -m find_stocks.edgar laden --csv sec_facts.csv.gz     # auf dem Mac, braucht Zugang zu sec.gov
-python -m find_stocks.runde5 --testjahre-ab 2012
+python -m find_stocks.runde6 --testjahre-ab 2012
 ```
 
-**Lauf Runde 5, 5. 12. 2026.** SEC-Daten: 1.566 US-Ticker, 1.550 mit CIK (15 über den Namen), 1.540 Firmen mit
+**Lauf Runde 6, 5. 12. 2026.** SEC-Daten: 1.566 US-Ticker, 1.550 mit CIK (15 über den Namen), 1.540 Firmen mit
 Kennzahlen, 86.281 Veröffentlichungen ab April 2009. Getestet über die 513 US-Aktien der heutigen Indexlisten
 (Kurse vom Mac, Export 4. 12.), davon 509 mit Kennzahlen. Anteil mit Kennzahl am Jahresanfang: 2012 70 %, 2015 81 %,
 2019 87 %, 2026 96 %. ETF = iShares MSCI World (EUNL) in Euro nach Steuern.

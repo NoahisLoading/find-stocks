@@ -78,13 +78,13 @@ def test_norm_name_matches_variants():
 
 
 def test_quality_z_needs_three_parts():
-    from find_stocks import runde5
+    from find_stocks import runde6
     idx = pd.bdate_range("2020-01-01", periods=3)
     cols = [f"S{i}" for i in range(8)]
     rng = np.random.default_rng(0)
     fr = {c: pd.DataFrame(rng.normal(size=(3, 8)), index=idx, columns=cols) for c in edgar.METRICS}
     for c in ("gpa", "ni_growth", "leverage"):
         fr[c]["S0"] = np.nan                                     # nur ROA und Cashflow-Qualität -> kein Wert
-    z = runde5.quality_z(fr, {c: "IT" for c in cols}, {c: "us" for c in cols}, idx, cols)
+    z = runde6.quality_z(fr, {c: "IT" for c in cols}, {c: "us" for c in cols}, idx, cols)
     assert z["q_breit"]["S0"].isna().all() and z["q_breit"]["S1"].notna().all()
     assert set(z) == {"q_live", "gpa", "growth", "q_breit"}

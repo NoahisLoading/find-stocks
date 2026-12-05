@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, push, corporate, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, universe
+from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 
 STATIC = Path(__file__).parent / "static"
 
@@ -106,7 +106,7 @@ GZIP_TYPES = {"application/json", "application/javascript", "text/javascript", "
 _MEMO: dict = {}
 _MEMO_LOCK = threading.Lock()
 _MEMO_TTL = 1800
-_MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "/api/peers"}
+_MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "/api/peers", "/api/etfrotation"}
 
 
 def memo_clear() -> None:
@@ -246,6 +246,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "fx": fx, "fx_entry": p.get("fx_entry"),
             "value_eur": p["shares"] * (c.price_eur if c.price_eur == c.price_eur else p["entry_price"]),
             "role": c.role, "role_label": rules.ROLE_TEXT.get(c.role, c.role),
+            "journal": tradejournal.buy_note(conn, p["id"]),
         }))
     return out
 
@@ -456,6 +457,10 @@ def daily_job(news: bool = False) -> None:
                 extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in res["cands"]])
             except Exception:  # noqa: BLE001  (Termine sind Zusatzinfo, Tageslauf nicht abbrechen)
                 traceback.print_exc()
+            try:
+                extras.refresh_dividends(conn, name)
+            except Exception:  # noqa: BLE001  (Dividenden sind Zusatzinfo, Tageslauf nicht abbrechen)
+                traceback.print_exc()
             extras.watch_alerts(conn, name, res, add_alert)
             stock.plan_reminders(conn, name, add_alert)
             STATE.set_job(step=f"News ({name})")
@@ -608,6 +613,9 @@ def _route_get(conn, path: str, q: dict, prof: str | None) -> bytes:
         obj = market.screener_payload(conn, prof, scan)
     elif path == "/api/search":
         obj = market.search_payload(conn, prof, scan)
+    elif path == "/api/etfrotation":   # US-Sektor-Rotation (Kandidat aus Runde 5)
+        from .. import etf_rotation
+        obj = etf_rotation.payload(conn)
     else:
         obj = market.peers_payload(conn, q["ticker"])
     return json.dumps(clean(obj), ensure_ascii=False).encode()
@@ -717,6 +725,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(stock.etf_list())
             if u.path == "/api/compare":
                 return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
+            if u.path == "/api/dividends":
+                return self._json(clean(dividends.payload(conn, prof, int(q.get("days", 365)))))
             if u.path == "/api/tax":
                 return self._json(tax_payload(conn, prof))
             if u.path == "/api/sellpreview":   # Netto-Vorschau im Verkaufsformular, bucht nichts
@@ -727,6 +737,8 @@ class Handler(BaseHTTPRequestHandler):
                 if sh is not None and sh <= 0:
                     raise ValueError("Stückzahl muss größer als 0 sein")
                 return self._json(clean(portfolio.preview_sell(conn, pos, price, fx, sh)))
+            if u.path == "/api/tradejournal":   # Trade-Journal: Notizen je Trade und Auswertung
+                return self._json(clean(tradejournal.payload(conn, prof)))
             if u.path == "/api/trades":
                 return self._json(portfolio.trades(conn, prof, 50))
             if u.path == "/api/vergleich":   # Screener gegen Welt-ETF: echte Trades, Signale, Depot-Backtest
@@ -777,15 +789,20 @@ class Handler(BaseHTTPRequestHandler):
                                     instrument="knockout" if b.get("side") == "short" else "aktie",
                                     horizon=b.get("horizon", "mittel"), setup=b.get("setup") or "manuell",
                                     stop=float(b["stop"]), tp1=b.get("tp1"), tp2=b.get("tp2"), k=b.get("k"),
-                                    currency=sec["currency"], fx=fx)
+                                    currency=sec["currency"], fx=fx, journal=b.get("journal"),
+                                    entry_max=float(b["entry_max"]) if b.get("entry_max") else None,
+                                    confirmed_warnings=chk["warn"])
                 return self._json(pos)
             if u.path == "/api/sell":
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"] = float(b["price"]) / fx
-                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"))
+                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"),
+                                     journal=b.get("journal"), empfehlung=b.get("empfehlung"))
                 return self._json(res)
+            if u.path == "/api/tradejournal/note":   # Notiz zu einem Trade nachtragen oder ändern
+                return self._json(clean(tradejournal.update_note(conn, b["profil"], int(b["trade_id"]), b)))
             if u.path == "/api/stop":
                 portfolio.update_stop(conn, int(b["id"]), float(b["stop"]))
                 return self._json({"ok": True})
@@ -841,6 +858,8 @@ class Handler(BaseHTTPRequestHandler):
                 own = [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])]
                 watch = [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (b["profil"],))]
                 extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in (scan or {}).get("cands", [])])
+                dividends.refresh(conn, [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])
+                                         if p["side"] == "long" and p["instrument"] in ("aktie", "etf")], max_age_days=0)
                 return self._json({"ok": True})
             if u.path == "/api/alerts/seen":
                 conn.execute("UPDATE alerts SET seen=1")
