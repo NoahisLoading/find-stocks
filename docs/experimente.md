@@ -438,3 +438,89 @@ nachrechnen, ein Vorwärtstest braucht deshalb keinen eigenen Speicher. Entschei
 oder 3 Jahren: Erst dann zeigt sich, ob der kleinere Absturz trägt. Grenzen: US-ETFs als Stellvertreter (Quellensteuer
 der UCITS rund 0,2 bis 0,3 Prozentpunkte pro Jahr nicht abgezogen), Ausschüttungen wie thesaurierend behandelt,
 Kauf zum Schlusskurs statt Eröffnung.
+
+# Runde 6: Momentum plus Bilanz-Qualität, zeitpunktgenau (festgelegt 5. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Hilft Qualität aus der Bilanz (Gewinn, Bruttogewinn, Gewinnwachstum, Verschuldung) dem Momentum-Screener,
+wenn der Backtest jede Zahl erst ab ihrer Veröffentlichung kennt? Bisher war das nicht testbar (Runde 4). Wichtig
+auch für den Live-Scan: Dort zählt Qualität (ROA + Bruttomarge, heutiger Stand von Yahoo) schon mit 25 % im
+Composite, obwohl der Backtest sie nie gesehen hat.
+
+**Daten:** SEC EDGAR "companyfacts" (`find_stocks/edgar.py`). Jede Zahl trägt ihr Veröffentlichungsdatum (`filed`),
+sie gilt ab dem Kalendertag danach. Gewinn, Umsatz, Bruttogewinn und operativer Cashflow als Summe der letzten
+12 Monate (Geschäftsjahr, sonst Vorjahr + laufendes Jahr − Vorjahreszeitraum), Bilanzsumme, Verbindlichkeiten und
+Eigenkapital zum letzten Stichtag. Es zählt immer die **erste** Veröffentlichung einer Zahl (spätere Korrekturen
+nicht). Werte, deren Stichtag mehr als 15 Monate zurückliegt, gelten als veraltet. Nur US-Aktien.
+
+**Varianten** (Versuchszähler 5):
+
+| Variante | Regel | Begründung |
+|---|---|---|
+| F1_qualitaet_live | ROA + Bruttomarge, Gewicht 0,25 | genau der Qualitäts-Baustein des Live-Scans |
+| F2_bruttogewinn | Bruttogewinn je Bilanzsumme, Gewicht 0,15 | Novy-Marx (2013): die robusteste Profitabilitätskennzahl |
+| F3_gewinnwachstum | Veränderung des 12-Monats-Gewinns je Bilanzsumme, Gewicht 0,15 | Gewinn-Momentum: Anleger reagieren zu langsam auf Gewinnänderungen |
+| F4_qualitaet_filter | Kauf nur, wenn der breite Qualitätswert > 0 ist | „Momentum nur bei Qualitätsfirmen“, weniger Absturz-Kandidaten |
+| F5_qualitaet_breit | breiter Qualitätswert, Gewicht 0,25 | Qualität als Ganzes statt einer Kennzahl (Asness, Frazzini & Pedersen) |
+
+Breiter Qualitätswert = Mittel der Sektor-z-Werte von ROA, Bruttogewinn/Bilanzsumme, Gewinnwachstum, niedriger
+Verschuldung (Verbindlichkeiten/Bilanzsumme) und Cashflow-Qualität ((operativer Cashflow − Gewinn)/Bilanzsumme),
+mindestens 3 der 5 vorhanden.
+
+**Rahmen:** wie Runde 4 (3 Plätze, 1.600 € Start, Position 530 €, TR Bestpreis, ganze Stücke, Spread, Steuern,
+200 Läufe), aber nur US-Aktien, weil EDGAR nur US-Firmen hat. Test ab 2012 (XBRL für alle Firmen ab 2011), Hälften
+2012–2018 und 2019–2026.
+
+**Erfolgskriterium** (alle Punkte): wie Runde 4 (Median nach Steuern über ETF und Basis, ETF in ≥ 60 % der Läufe
+geschlagen, Median in beiden Hälften über dem ETF) **und** je Trade gepaart besser als die Basis mit t > 2.
+
+**Folge für den Live-Scan (vorab festgelegt):** Der Qualitäts-Baustein im Live-Scan bleibt, solange F1 nicht klar
+schadet. Klar schaden heißt: je Trade t < −2 **oder** Depot-Median in beiden Hälften mehr als 1 Prozentpunkt unter
+der Basis. Dann wird `composite_weights.quality` auf 0 gesetzt.
+
+```
+python -m find_stocks.edgar laden --csv sec_facts.csv.gz     # auf dem Mac, braucht Zugang zu sec.gov
+python -m find_stocks.runde6 --testjahre-ab 2012
+```
+
+**Lauf Runde 6, 5. 12. 2026.** SEC-Daten: 1.566 US-Ticker, 1.550 mit CIK (15 über den Namen), 1.540 Firmen mit
+Kennzahlen, 86.281 Veröffentlichungen ab April 2009. Getestet über die 513 US-Aktien der heutigen Indexlisten
+(Kurse vom Mac, Export 4. 12.), davon 509 mit Kennzahlen. Anteil mit Kennzahl am Jahresanfang: 2012 70 %, 2015 81 %,
+2019 87 %, 2026 96 %. ETF = iShares MSCI World (EUNL) in Euro nach Steuern.
+
+Je Trade gepaart gegen die Basis (t in Klammern):
+
+| Variante | Ø netto je Trade | Alpha je Trade | 2012–2026 | 2012–2018 | 2019–2026 |
+|---|---|---|---|---|---|
+| basis | 6,38 % | 0,82 | – | – | – |
+| F1_qualitaet_live | 6,28 % | 0,34 | +0,60 (1,0) | +1,29 (1,8) | −0,02 (0,0) |
+| F2_bruttogewinn | 6,88 % | 1,06 | −0,07 (−0,1) | +0,59 (0,8) | −0,66 (−0,8) |
+| F3_gewinnwachstum | 6,85 % | 1,30 | +0,76 (1,1) | +0,52 (0,7) | +0,97 (0,9) |
+| F4_qualitaet_filter | 6,05 % | 0,38 | −0,92 (−1,8) | −1,40 (−2,2) | −0,50 (−0,6) |
+| F5_qualitaet_breit | 6,87 % | 1,03 | +0,67 (1,0) | +0,46 (0,6) | +0,86 (0,9) |
+
+Depot nach Kosten und Steuern, % pro Jahr, Median der 200 Läufe (Anteil der Läufe über dem ETF):
+
+| Variante | 2012–2026 (ETF 12,0) | 2012–2018 (ETF 10,5) | 2019–2026 (ETF 14,2) | größter Rückgang (Median) | Urteil |
+|---|---|---|---|---|---|
+| basis | 12,7 (56 %) | 11,1 (57 %) | 17,7 (72 %) | −29 % (ETF −19 %) | |
+| F1_qualitaet_live | 13,3 (68 %) | 12,4 (74 %) | 16,0 (74 %) | −28 % | nein, je Trade t 1,0 |
+| F2_bruttogewinn | 15,9 (93 %) | 17,1 (98 %) | 14,1 (50 %) | −41 % | nein |
+| F3_gewinnwachstum | 14,1 (79 %) | 15,4 (92 %) | 18,5 (84 %) | −31 % | nein, je Trade t 1,1 |
+| F4_qualitaet_filter | 11,2 (38 %) | 13,1 (76 %) | 15,0 (59 %) | −25 % | nein |
+| F5_qualitaet_breit | 16,2 (91 %) | 14,6 (83 %) | 14,3 (54 %) | −30 % | nein, je Trade t 1,0 |
+
+**Urteil:** Keine Variante besteht. F1, F3 und F5 erfüllen alle Depot-Punkte, aber je Trade liegt keine Differenz
+über t = 1,1, das vorab verlangte t > 2 verfehlen alle deutlich. Die Depot-Vorteile kommen also eher aus der
+Auswahl einzelner großer Gewinner (Spanne p10–p90 weiterhin 7 bis 12 Punkte) als aus besseren Signalen. Qualität als
+Pflicht-Filter (F4) schadet: weniger als halb so viele Trades, je Trade schlechter (t −1,8). Keine Änderung an den
+Standardregeln.
+
+Folge für den Live-Scan nach der Vorab-Regel: F1 schadet nicht (t +1,0, Depot in keiner Hälfte mehr als 1 Punkt unter
+der Basis, 2019–2026 −1,7 Punkte, 2012–2018 +1,3), der Qualitäts-Baustein mit 25 % bleibt. Er hilft aber auch nicht
+nachweisbar.
+
+Einziger Kandidat für später: **Gewinnwachstum (F3)** ist als einzige Variante in beiden Hälften je Trade positiv und
+im Depot über ETF und Basis. Ein Nachtest lohnt erst mit mehr unabhängigen Daten (zeitpunktgenaue S&P-500-Liste,
+die im Cloud-Export fehlt, oder einige Jahre Vorwärtstest), nicht mit einer weiteren Variante auf denselben Jahren.
+Grenzen: heutige Indexlisten (Survivorship-Bias zugunsten der Aktien, betrifft alle Varianten), nur US, Kennzahlen
+2012 erst für 70 % der Aktien.
