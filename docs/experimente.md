@@ -524,3 +524,38 @@ im Depot über ETF und Basis. Ein Nachtest lohnt erst mit mehr unabhängigen Dat
 die im Cloud-Export fehlt, oder einige Jahre Vorwärtstest), nicht mit einer weiteren Variante auf denselben Jahren.
 Grenzen: heutige Indexlisten (Survivorship-Bias zugunsten der Aktien, betrifft alle Varianten), nur US, Kennzahlen
 2012 erst für 70 % der Aktien.
+
+# Runde 6b: Gewinnwachstum im Vorwärtstest (festgelegt 5. 12. 2026, vor dem ersten Live-Tag)
+
+**Frage:** Hält der Vorsprung von F3_gewinnwachstum (Runde 6) auf Tagen, die kein Backtest gesehen hat?
+
+**Ablauf** (`find_stocks/gewinnwachstum.py`, läuft im Tageslauf der App, Schritt „Gewinnwachstum beobachten“):
+Ab dem **7. 12. 2026** spielt der Tageslauf jeden Abend die Backtest-Regel für **Basis** und **F3** (Gewicht 0,15,
+sonst unverändert) ab diesem Tag auf den aktuellen Kursen nach. Nur US-Aktien. SEC-Zahlen werden höchstens einmal
+pro Woche neu geladen (Kontakt-Adresse nur lokal: `sec_user_agent` im Datenordner oder `SEC_USER_AGENT` in `.env`)
+und zählen ab dem Tag nach ihrer Veröffentlichung. Jeder Trade landet in der Tabelle `gw_trades`; Signaltag,
+Kauftag und Kaufkurs bleiben nach dem ersten Eintrag eingefroren, beendete Trades werden nicht mehr verändert.
+Die Treffer des Tages stehen in `gw_hits`. **Kein Kaufsignal**: Scan, Composite und Alarme bleiben unverändert.
+
+**Messung:** je Trade in Euro gegen den Welt-ETF im selben Zeitraum, gepaart F3 gegen Basis je Einstiegsmonat,
+und als Depot (1.600 €, 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer) gegen den Welt-ETF nach Steuern.
+
+**Erfolgskriterium** (erste Auswertung am **7. 6. 2027**, frühestens ab 30 beendeten F3-Trades; alle Punkte):
+1. Depot F3 nach Steuern über dem Welt-ETF,
+2. Depot F3 über der Basis,
+3. je Trade im Schnitt vor dem ETF,
+4. gepaart je Monat im Schnitt vor der Basis.
+
+Vorher zeigen App und Wochenbericht nur „zu früh“. Auch wenn alle Punkte erfüllt sind, wird F3 erst nach der
+zweiten Auswertung am **6. 12. 2027** (12 Monate) für die Standardregeln erwogen. Ein halbes Jahr mit 3 Plätzen ist
+statistisch dünn; es prüft vor allem, ob der Backtest-Vorsprung nicht sofort verschwindet.
+
+```
+python -m find_stocks.gewinnwachstum lauf          # wie im Tageslauf: SEC bei Bedarf, nachspielen, auswerten
+python -m find_stocks.gewinnwachstum               # letzte Auswertung anzeigen
+python -m find_stocks.gewinnwachstum sec           # SEC-Zahlen sofort neu laden
+```
+
+Probelauf mit dem Export vom 4. 12. 2026 (Start testweise 1. 6. 2026, nur zur Prüfung der Technik, zählt nicht):
+513 US-Aktien, 509 mit SEC-Zahlen, rund 2 Minuten. 173 F3- und 183 Basis-Trades. Diese Monate lagen schon im
+Testzeitraum von Runde 6 und sind deshalb kein Vorwärtstest.

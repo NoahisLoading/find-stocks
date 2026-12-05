@@ -140,7 +140,23 @@ def build(conn: sqlite3.Connection, today: pd.Timestamp | None = None) -> dict:
            "etf": cfg["etf"], "etf_name": vergleich.label(segs),
            "generated": datetime.now().astimezone().isoformat(timespec="seconds"), "profiles": rows}
     _add_week(conn, rep)
+    rep["gewinnwachstum"] = _gewinnwachstum(conn)
     return rep
+
+
+def _gewinnwachstum(conn: sqlite3.Connection) -> dict | None:
+    """Beobachtung Gewinnwachstum (Vorwärtstest), so wie der Tageslauf sie zuletzt gespeichert hat, ohne die
+    Trade-Listen."""
+    from . import gewinnwachstum
+    try:
+        g = gewinnwachstum.gespeichert(conn)
+    except sqlite3.Error:
+        return None
+    if not g:
+        return None
+    g = dict(g)
+    g["varianten"] = {k: {kk: vv for kk, vv in v.items() if kk != "trades"} for k, v in g["varianten"].items()}
+    return g
 
 
 def _add_week(conn: sqlite3.Connection, rep: dict) -> None:
@@ -208,6 +224,9 @@ def markdown(rep: dict) -> str:
     lines += ["", _summary(rep), "",
               "Über wenige Wochen entscheidet vor allem der Zufall. Aussagekräftig wird der Vergleich nach 12 bis 18 "
               "Monaten. Einzahlungen werden nicht erfasst."]
+    if rep.get("gewinnwachstum"):
+        from . import gewinnwachstum
+        lines += ["", gewinnwachstum.markdown(rep["gewinnwachstum"])]
     return "\n".join(lines)
 
 

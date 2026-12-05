@@ -475,6 +475,12 @@ def daily_job(news: bool = False) -> None:
                                   "warn" if r["direction"] < 0 else "info", name, tk)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
+        STATE.set_job(step="Gewinnwachstum beobachten (nur Vorwärtstest)")
+        try:
+            from .. import gewinnwachstum
+            gewinnwachstum.tageslauf(conn)
+        except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         STATE.set_job(step="Wochenbericht (Depots gegen Welt-ETF)")
         weekly = None
         try:
@@ -680,6 +686,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, body, "application/json; charset=utf-8")
             if u.path == "/api/overview":
                 return self._json(overview(conn, prof))
+            if u.path == "/api/gewinnwachstum":   # Beobachtung Gewinnwachstum (Kandidat aus Runde 6)
+                from .. import gewinnwachstum
+                return self._json(gewinnwachstum.gespeichert(conn) or {
+                    "leer": True, "start": gewinnwachstum.START, "pruefung": gewinnwachstum.CHECK,
+                    "regel": gewinnwachstum.REGEL})
             if u.path == "/api/scan":
                 hz = q.get("horizont") if q.get("horizont") in HORIZON_CHOICES else None
                 with STATE.lock:
