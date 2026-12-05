@@ -140,7 +140,10 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
     # Cash-Rückfluss: Long = Verkaufserlös; Short (über Zertifikat, vereinfacht) = Einsatz + Ergebnis
     cash_back = (value if pos["side"] == "long" else shares * entry_eur + gross) - fee
     return {"shares": shares, "fee": round(fee, 2), "gross": round(gross, 2),
-            "net_before_tax": round(net_before_tax, 2), "tax": t.tax, "tax_note": t.note,
+            "net_before_tax": round(net_before_tax, 2), "tax": t.tax,
+            "tax_note": (f"{tax.FUND_EXEMPTION[pos['instrument']] * 100:.0f} % Teilfreistellung; " + t.note
+                         if pos["instrument"] in tax.FUND_EXEMPTION and net_before_tax else t.note),
+            "value": round(value, 2), "cost": round(shares * entry_eur + pos["entry_fee"] * frac, 2),
             "net": round(net_before_tax - t.tax, 2), "cash_back": round(cash_back, 2), "is_stock": is_stock,
             "pct": round(net_before_tax / (shares * entry_eur) * 100, 2) if entry_eur else None}
 

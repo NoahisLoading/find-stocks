@@ -58,8 +58,19 @@ def test_web_endpoints(home):
         assert len(ct["trail"]) == len(ct["dates"]) and "trail_strategy" in ct
         cs = _get(port, f"/api/chart?ticker={c['ticker']}&full=1&days=130&hz=swing&k=2.5&side=long")
         assert cs["trail"][-1] is not None and cs["trail_strategy"] is True
+        pv = _get(port, f"/api/sellpreview?profil=P&ticker={c['ticker']}&price={c['price'] * 1.1}")
+        assert pv["net"] > 0 and pv["value"] > pv["cost"] and pv["tax"] == 0   # im Freibetrag
+        tx = _get(port, "/api/tax?profil=P")
+        assert tx["state"]["allowance_left"] == 1000 and tx["positions"][0]["ticker"] == c["ticker"]
+        assert "room" in tx and "tax_all" in tx
+        st = _post(port, "/api/tax/state", {"profil": "P", "allowance": 800, "allowance_used": 800, "stock_loss_pot": 50})
+        assert st["allowance_left"] == 0 and st["stock_loss_pot"] == 50
+        code, err = _post_raw(port, "/api/tax/state", {"profil": "P", "allowance": 5000})
+        assert code == 400
         res = _post(port, "/api/sell", {"profil": "P", "ticker": c["ticker"], "price": c["price"] * 1.1})
         assert res["net"] > 0
+        tx = _get(port, "/api/tax?profil=P")
+        assert tx["realized"]["verkauf"]["n"] == 1 and tx["positions"] == []
     finally:
         httpd.shutdown()
         conn.close()
