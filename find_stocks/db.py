@@ -108,6 +108,11 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
 ] + [
     # Marktampel je Profil: 1 = keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt
     ("profiles", "market_light", "INTEGER NOT NULL DEFAULT 0"),
+] + [
+    # Trade-Journal: Grund, Gefühl, Notiz, eigene Angabe "nach Plan", Empfehlung der App, erkannte Abweichungen
+    ("trades", c, t) for c, t in (
+        ("j_grund", "TEXT"), ("j_gefuehl", "TEXT"), ("j_notiz", "TEXT"), ("j_plan", "INTEGER"),
+        ("j_empfehlung", "TEXT"), ("j_abweichung", "TEXT"))
 ]
 
 

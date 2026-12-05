@@ -214,6 +214,13 @@ h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing
 .field label { color: var(--text-3); font-size: 12.5px; padding-left: 4px; }
 .field input, .field select { height: 46px; border-radius: 16px; border: 1px solid var(--line); background: rgba(0,0,0,0.18);
   color: var(--text); font: inherit; font-size: 16px; padding: 0 14px; outline: none; }
+.field textarea { border-radius: 16px; border: 1px solid var(--line); background: rgba(0,0,0,0.18); color: var(--text);
+  font: inherit; font-size: 16px; padding: 12px 14px; outline: none; resize: vertical; min-height: 64px; width: 100%; box-sizing: border-box; }
+.field textarea:focus { border-color: rgba(255,255,255,.3); }
+.j-form { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.j-note { padding: 0; white-space: pre-wrap; }
+.j-row { cursor: pointer; }
+tr.mut td { opacity: .55; }
 .field input:focus, .field select:focus { border-color: rgba(255,255,255,.3); }
 .btn { height: 50px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255,255,255,0.88); color: #111a17;
   font: inherit; font-size: 16px; font-weight: 400; cursor: pointer; padding: 0 22px; }
@@ -482,3 +489,4 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .kbar i:last-of-type { border-radius: 0 8px 8px 0; }
 .kmark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: 2px; }
 input[type="range"] { width: 100%; accent-color: var(--orange); }
+.tj-t td:not(:first-child), .tj-t th { white-space: nowrap; }

@@ -10,7 +10,7 @@ from rich.panel import Panel
 from rich.progress import Progress
 from rich.table import Table
 
-from . import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, universe
+from . import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, tradejournal, universe
 from .exits import calibrate_k, initial_levels, atr_col
 from .indicators import features
 from .risk import CLASS_ORDER
@@ -370,7 +370,8 @@ def cmd_kauf(args, conn) -> None:
     pos = portfolio.buy(conn, args.profil, t, args.stueck, args.preis, side=side,
                         instrument="knockout" if args.short else "aktie", horizon=args.horizont,
                         setup=args.setup or "manuell", stop=stop, tp1=tp1, tp2=tp2, k=k,
-                        currency=sec["currency"], fx=fx, on=args.datum)
+                        currency=sec["currency"], fx=fx, on=args.datum, journal=_journal_args(args),
+                        confirmed_warnings=chk["warn"] + (chk["block"] if args.trotzdem else []))
     console.print(f"[green]Gekauft:[/green] {_num(pos['shares'], 3)} × {t} zu {_num(pos['entry_price'])} "
                   f"({sec['currency']}), Gebühr {_eur(pos['entry_fee'])}. Stop {_num(stop)}, Ziel 1 {_num(tp1)}.")
     console.print("Setze die Stop-Order jetzt auch beim Broker.")
@@ -380,12 +381,60 @@ def cmd_verkauf(args, conn) -> None:
     t = args.ticker.upper()
     sec = universe.ensure_security(conn, t)
     res = portfolio.sell(conn, args.profil, t, args.preis, data.fx_rate(conn, sec["currency"]), args.stueck,
-                         reason=args.grund, on=args.datum)
+                         reason=args.grund, on=args.datum, journal=_journal_args(args))
     console.print(Panel(
         f"Verkauft {_num(res['shares'], 3)} × {t} zu {_num(args.preis)}\n"
         f"Brutto: {_eur(res['gross'])}   Gebühren: {_eur(res['fee'])}   vor Steuer: {_eur(res['net_before_tax'])}\n"
         f"Steuer: {_eur(res['tax'])} ({res['tax_note']})\n[bold]Netto: {_eur(res['net'])}[/bold]",
         title="Verkauf"))
+
+
+def _journal_args(args) -> dict:
+    """Journal-Angaben aus dem Terminal: --grund, --gefuehl, --notiz, --plan ja|nein."""
+    grund = getattr(args, "grund", None)
+    if grund == "manuell":
+        grund = None
+    j = {"grund": grund, "gefuehl": getattr(args, "gefuehl", None), "notiz": getattr(args, "notiz", None),
+         "plan": getattr(args, "plan", None)}
+    return {k: v for k, v in j.items() if v is not None}
+
+
+def cmd_tagebuch(args, conn) -> None:
+    if args.trade:
+        e = tradejournal.update_note(conn, args.profil, args.trade, _journal_args(args))
+        console.print(f"[green]Notiz gespeichert[/green] zu {e['ticker']} ({e['action']} am {e['date']}).")
+        return
+    pl = tradejournal.payload(conn, args.profil)
+    s = pl["summary"]
+    if not s.get("n"):
+        console.print("Noch keine abgeschlossenen Trades. Die Auswertung startet mit dem ersten Verkauf.")
+    else:
+        console.print(Panel(
+            f"{s['n']} abgeschlossene Trades · Trefferquote {_num(s['win_rate'], 0)} % · Ø {_num(s['avg_pct'])} % je Trade\n"
+            f"Summe nach Gebühren vor Steuer: {_eur(s['sum_eur'])} · Gewinnfaktor {_num(s['profit_factor'])}\n"
+            f"Ø Gewinner {_num(s['avg_win_pct'])} % · Ø Verlierer {_num(s['avg_loss_pct'])} % · Ø Haltedauer {_num(s['avg_days'], 0)} Tage",
+            title=f"Trade-Journal – {args.profil}"))
+        for g in pl["groups"]:
+            t = Table(title=g["label"])
+            for col in ("", "Trades", "Treffer", "Ø %", "Summe"):
+                t.add_column(col)
+            for r in g["rows"]:
+                t.add_row(r["name"], str(r["n"]), f"{_num(r['win_rate'], 0)} %", _num(r["avg_pct"]), _eur(r["sum_eur"]))
+            console.print(t)
+        for line in pl["insights"]:
+            console.print(f"• {line}")
+        if s["n"] < 10:
+            console.print(f"[dim]Erst {s['n']} Trades: Unterschiede sind noch weitgehend Zufall.[/dim]")
+    if pl["missing"]:
+        console.print(f"[yellow]{pl['missing']} Trades ohne Notiz.[/yellow] Nachtragen: find-stocks tagebuch --profil "
+                      f"{args.profil} --trade ID --grund … --gefuehl … --notiz …")
+    t = Table(title="Letzte Einträge")
+    for col in ("ID", "Datum", "Aktie", "Aktion", "Grund", "Gefühl", "Plan", "Notiz / Abweichung"):
+        t.add_column(col)
+    for e in pl["entries"][: args.anzahl]:
+        t.add_row(str(e["id"]), e["date"], e["ticker"], e["action"], e["grund"] or "", e["gefuehl"] or "",
+                  {1: "ja", 0: "nein"}.get(e["plan"], ""), "; ".join(filter(None, [e["notiz"], *e["flags"]])))
+    console.print(t)
 
 
 def cmd_check(args, conn) -> None:
@@ -822,14 +871,30 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--datum")
     k.add_argument("--trotzdem", action="store_true",
                    help="auch eintragen, wenn der Kauf eigene Limits reißt (nur für Käufe, die beim Broker schon ausgeführt sind)")
+    k.add_argument("--grund", help="Kaufgrund fürs Journal, z. B. " + ", ".join(f"„{g}“" for g in tradejournal.KAUF_GRUENDE[:3]))
+    k.add_argument("--gefuehl", help="Gefühl dabei, z. B. " + ", ".join(tradejournal.GEFUEHLE[:4]))
+    k.add_argument("--notiz", help="freie Notiz fürs Trade-Journal")
+    k.add_argument("--plan", choices=["ja", "nein"], help="nach deinen Regeln?")
 
     v = sub.add_parser("verkauf", help="Verkauf eintragen")
     v.add_argument("ticker")
     v.add_argument("--preis", type=float, required=True)
     v.add_argument("--stueck", type=float, help="nur einen Teil verkaufen")
     v.add_argument("--profil", required=True)
-    v.add_argument("--grund", default="manuell")
+    v.add_argument("--grund", default="manuell", help="z. B. " + ", ".join(f"„{g}“" for g in tradejournal.VERKAUF_GRUENDE[:4]))
     v.add_argument("--datum")
+    v.add_argument("--gefuehl", help="Gefühl dabei, z. B. " + ", ".join(tradejournal.GEFUEHLE[:4]))
+    v.add_argument("--notiz", help="freie Notiz fürs Trade-Journal")
+    v.add_argument("--plan", choices=["ja", "nein"], help="nach deinen Regeln?")
+
+    tb = sub.add_parser("tagebuch", help="Trade-Journal: Auswertung nach Grund, Signal, Gefühl und Regeln; Notizen nachtragen")
+    tb.add_argument("--profil", required=True)
+    tb.add_argument("--trade", type=int, help="Notiz zu diesem Trade (ID) speichern")
+    tb.add_argument("--grund")
+    tb.add_argument("--gefuehl", help="Gefühl dabei, z. B. " + ", ".join(tradejournal.GEFUEHLE[:4]))
+    tb.add_argument("--notiz", help="freie Notiz fürs Trade-Journal")
+    tb.add_argument("--plan", choices=["ja", "nein"], help="nach deinen Regeln?")
+    tb.add_argument("--anzahl", type=int, default=20)
 
     c = sub.add_parser("check", help="offene Positionen prüfen: halten oder verkaufen?")
     c.add_argument("--profil", required=True)
@@ -913,7 +978,7 @@ def cmd_snapshot(args, conn) -> None:
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
-            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "vergleich": cmd_vergleich, "wochenbericht": cmd_wochenbericht, "web": cmd_web,
+            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "tagebuch": cmd_tagebuch, "vergleich": cmd_vergleich, "wochenbericht": cmd_wochenbericht, "web": cmd_web,
             "snapshot": cmd_snapshot}
 
 

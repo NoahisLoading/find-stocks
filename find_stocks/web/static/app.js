@@ -500,6 +500,7 @@ function openSignal(c) {
         <div class="field"><label>Kaufkurs (${usd ? "€, wie beim Broker" : cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${deIn((c.entry_limit ?? c.price) * k)}"></div>
         <div class="field full"><label>Stop (${usd ? "€, so beim Broker setzen" : cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${deIn(c.stop * k)}"></div>
       </div>
+      ${journalFields("b", "kauf", { grund: "Signal der App" })}
       <p class="reason" id="b-sum" style="padding:0"></p>
       <div id="b-warn"></div>
       <div class="btn-row"><button class="btn" id="b-go">Kauf eintragen</button></div>
@@ -520,7 +521,7 @@ function openSignal(c) {
     try {
       const r = await api("/api/buy", { body: { profil: S.profile, ticker: c.ticker, side: c.side, horizon: c.horizon, setup: c.setup,
         shares: parseDe($("#b-shares").value), price: parseDe($("#b-price").value), stop: parseDe($("#b-stop").value), tp1: c.tp1, tp2: c.tp2, k: c.k,
-        price_currency: usd ? "EUR" : c.currency, confirm } });
+        price_currency: usd ? "EUR" : c.currency, confirm, entry_max: c.entry_max, journal: journalRead("b") } });
       if (r && r.needs_confirm) {
         if (!$("#b-warn")) return;
         $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Achtung, bitte prüfen:</b></p>`
@@ -557,10 +558,12 @@ const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixe
 
 async function renderDepot() {
   view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="psum">${depotSummary(null)}</div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
+    <h2 class="section">Trade-Journal</h2><div id="tj"><div class="skeleton"></div></div>
     <h2 class="section">Steuer</h2><div id="tax"><div class="skeleton"></div></div>
     <h2 class="section">Risiko</h2><div id="risk"><div class="skeleton"></div></div>
     <h2 class="section">Kern und Screener</h2><div id="kern"><div class="skeleton"></div></div>
     <h2 class="section">Sparpläne</h2><div id="plans"><div class="skeleton"></div></div>`;
+  loadJournal();
   loadTax();
   loadRisk();
   loadKern();
@@ -574,6 +577,97 @@ async function renderDepot() {
     $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
     hydrateCharts($("#plist"));
   } catch (e) { ($("#plist") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- Trade-Journal: Grund, Gefühl, Notiz je Trade und was davon funktioniert ---------- */
+// Gleiche Listen wie find_stocks/tradejournal.py
+const JC = {
+  kauf: ["Signal der App", "Eigene Analyse", "News / Ereignis", "Tipp / Empfehlung", "Bauchgefühl", "Langfristig (Kern, Sparplan)"],
+  verkauf: ["Stop erreicht", "Ziel erreicht", "Empfehlung der App", "Zeit abgelaufen", "Gewinn sichern", "Angst / Nervosität",
+    "News / Ereignis", "These hat sich geändert", "Geld gebraucht", "Sonstiges"],
+  gefuehl: ["ruhig", "zuversichtlich", "unsicher", "aufgeregt / FOMO", "ängstlich", "ungeduldig", "frustriert"],
+};
+const opts = (list, sel, empty = "–") => `<option value="">${empty}</option>` + list.concat(sel && !list.includes(sel) ? [sel] : [])
+  .map((x) => `<option${x === sel ? " selected" : ""}>${esc(x)}</option>`).join("");
+
+function journalFields(pre, kind, d = {}) {
+  const plan = d.plan === 1 ? "ja" : d.plan === 0 ? "nein" : "";
+  return `<div class="form j-form">
+    <div class="field"><label>${kind === "kauf" ? "Warum kaufst du?" : "Warum verkaufst du?"}</label><select id="${pre}-grund">${opts(JC[kind], d.grund)}</select></div>
+    <div class="field"><label>Gefühl dabei</label><select id="${pre}-gefuehl">${opts(JC.gefuehl, d.gefuehl)}</select></div>
+    <div class="field full"><label>Nach deinen Regeln?</label><select id="${pre}-plan">${opts(["ja", "nein"], plan)}</select></div>
+    <div class="field full"><label>Notiz fürs Journal (These, Plan, was dich bewegt)</label><textarea id="${pre}-notiz" rows="2">${esc(d.notiz || "")}</textarea></div>
+  </div>`;
+}
+function journalRead(pre) {
+  const v = (k) => ($(`#${pre}-${k}`)?.value || "").trim();
+  return { grund: v("grund"), gefuehl: v("gefuehl"), notiz: v("notiz"), plan: v("plan") };
+}
+function journalRows(e) {
+  return [e.grund ? `<div class="row"><span class="k">Grund</span><span class="v">${esc(e.grund)}</span></div>` : "",
+    e.gefuehl ? `<div class="row"><span class="k">Gefühl</span><span class="v">${esc(e.gefuehl)}</span></div>` : "",
+    e.plan != null ? `<div class="row"><span class="k">Nach Plan</span><span class="v">${e.plan ? "ja" : "nein"}</span></div>` : "",
+    e.notiz ? `<p class="reason j-note">${esc(e.notiz)}</p>` : "",
+    ...(e.flags || []).map((f) => `<div class="warn-line">${esc(f)}</div>`)].join("");
+}
+
+async function loadJournal(group) {
+  const box = $("#tj"); if (!box) return;
+  try {
+    const j = S.tj && group ? S.tj : await api(`/api/tradejournal?${q()}`);
+    S.tj = j; if (!$("#tj")) return;
+    const s = j.summary, g = j.groups.find((x) => x.key === (group || S.tjGroup || "kauf_grund")) || j.groups[0];
+    S.tjGroup = g.key;
+    const few = s.n && s.n < 10 ? `<p class="foot-note" style="margin:10px 0 0">Erst ${s.n} abgeschlossene Trade${s.n === 1 ? "" : "s"}: Unterschiede sind noch weitgehend Zufall. Aussagekräftig wird es ab etwa 20.</p>` : "";
+    box.innerHTML = `<div class="grid">
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Auswertung</h3><div class="card-sub">abgeschlossene Positionen · nach Gebühren, vor Steuer</div></div>${ICON.arrow}</div>
+      ${s.n ? `<div class="inset split">
+        <div>${bigNumber(s.win_rate, "%", 0)}<div class="big-label">Trefferquote (${s.wins} von ${s.n})</div></div>
+        <div style="text-align:right">${bigNumber(s.avg_pct, "%", 1)}<div class="big-label">Ø je Trade</div></div></div>
+      <div class="rows">
+        <div class="row"><span class="k">Summe</span><span class="v" style="color:${colorOf(s.sum_eur)}">${signEur(s.sum_eur)}</span></div>
+        <div class="row"><span class="k">Ø Gewinner · Ø Verlierer</span><span class="v">${pct(s.avg_win_pct)} · ${pct(s.avg_loss_pct)}</span></div>
+        <div class="row"><span class="k">Gewinnfaktor<br><small class="mut">Summe Gewinne ÷ Summe Verluste, über 1 = profitabel</small></span><span class="v">${num(s.profit_factor)}</span></div>
+        <div class="row"><span class="k">Haltedauer Gewinner · Verlierer</span><span class="v">${num(s.avg_days_win, 0)} · ${num(s.avg_days_loss, 0)} Tage</span></div>
+      </div>${few}` : '<div class="empty">Noch keine abgeschlossenen Trades.<br>Die Auswertung startet mit dem ersten Verkauf.</div>'}
+    </article>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Was auffällt</h3><div class="card-sub">ab ${j.min_n} Trades je Gruppe</div></div>${ICON.arrow}</div>
+      ${j.insights.length ? `<ul class="reason">${j.insights.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="reason" style="padding:0">Noch nichts Belastbares. Trag bei jedem Kauf und Verkauf Grund und Gefühl ein, dann zeigt sich hier, was bei dir funktioniert.</p>`}
+      ${j.flagged ? `<div class="warn-line">${j.flagged} Trade${j.flagged === 1 ? "" : "s"} mit Regel-Abweichung</div>` : ""}
+      ${j.missing ? `<div class="warn-line" style="color:var(--text-2)">${j.missing} Trade${j.missing === 1 ? "" : "s"} ohne Notiz. Unten antippen und nachtragen.</div>` : ""}
+    </article>
+    ${s.n ? `<article class="card"><div class="card-head"><div><h3 class="card-title">Ergebnis nach …</h3><div class="card-sub">${esc(g.label)}</div></div>${ICON.arrow}</div>
+      <div class="toolbar" style="margin-top:12px"><div class="segmented" id="tj-seg">${j.groups.map((x) => `<button data-g="${x.key}" class="${x.key === g.key ? "on" : ""}">${esc(x.label)}</button>`).join("")}</div></div>
+      <div class="scroll-x"><table class="bt tj-t"><thead><tr><th>${esc(g.label)}</th><th>Trades</th><th>Treffer</th><th>Ø</th><th>Summe</th></tr></thead><tbody>
+      ${g.rows.map((r) => `<tr${r.n < j.min_n ? ' class="mut"' : ""}><td>${esc(r.name)}</td><td>${r.n}</td><td>${num(r.win_rate, 0)} %</td>
+        <td style="color:${colorOf(r.avg_pct)}">${pct(r.avg_pct)}</td><td style="color:${colorOf(r.sum_eur)}">${signEur(r.sum_eur)}</td></tr>`).join("")}
+      </tbody></table></div></article>` : ""}
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Einträge</h3><div class="card-sub">antippen zum Ergänzen</div></div>${ICON.arrow}</div>
+      <div style="margin-top:8px">${j.entries.length ? j.entries.slice(0, 15).map((e, i) => `<div class="alert tap j-row" data-j="${i}"><span class="dot" style="background:${e.flags.length ? "var(--orange)" : e.action === "kauf" ? "var(--green)" : "var(--red)"}"></span>
+        <div><div class="t">${esc(e.ticker)} · ${e.action === "kauf" ? "Kauf" : "Verkauf"}${e.net_pnl != null ? ` <span style="color:${colorOf(e.net_pnl)}">${signEur(e.net_pnl)}</span>` : ""}</div>
+        <div class="d">${e.has_note ? esc([e.grund, e.gefuehl, e.plan === 0 ? "nicht nach Plan" : ""].filter(Boolean).join(" · ")) || "Notiz" : '<span class="mut">ohne Notiz, antippen</span>'}${e.notiz ? `<br>${esc(e.notiz.length > 90 ? e.notiz.slice(0, 90) + "…" : e.notiz)}` : ""}
+        ${e.flags.map((f) => `<br><span style="color:var(--orange)">${esc(f)}</span>`).join("")}</div></div>
+        <span class="time">${esc(e.date)}</span></div>`).join("") : '<div class="empty">Noch keine Trades.</div>'}</div></article>
+    </div>`;
+    box.querySelectorAll("#tj-seg button").forEach((b) => b.addEventListener("click", () => loadJournal(b.dataset.g)));
+    box.querySelectorAll("[data-j]").forEach((el) => el.addEventListener("click", () => openJournalEdit(j.entries[+el.dataset.j])));
+  } catch (e) { ($("#tj") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function openJournalEdit(e) {
+  openSheet(`
+    <div class="sheet-head"><div><h2>${esc(e.ticker)} · ${e.action === "kauf" ? "Kauf" : "Verkauf"}</h2><p>${esc(e.date)} · ${num(e.shares, 3)} × ${num(e.price)}${e.net_pnl != null ? ` · netto ${signEur(e.net_pnl)}` : ""}</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub"><div class="sub-title">Journal</div>
+      ${journalFields("je", e.action === "kauf" ? "kauf" : "verkauf", e)}
+      ${e.flags.length ? `<p class="reason" style="padding:0;margin-top:12px"><b>Von der App erkannt:</b></p>${e.flags.map((f) => `<div class="warn-line">${esc(f)}</div>`).join("")}` : ""}
+      ${e.empfehlung ? `<p class="reason" style="padding:0">Empfehlung der App beim Verkauf: ${esc(e.empfehlung)}</p>` : ""}
+      <div class="btn-row"><button class="btn" id="je-go">Speichern</button></div></div>`);
+  $("#je-go").addEventListener("click", async () => {
+    try {
+      await api("/api/tradejournal/note", { body: { profil: S.profile, trade_id: e.id, ...journalRead("je") } });
+      closeSheet(); toast("Notiz gespeichert"); S.tj = null; loadJournal();
+    } catch (err) { toast(err.message); }
+  });
 }
 
 // Steuer im Depot: Freibetrag, Verlusttöpfe, was ein Verkauf heute netto bringt
@@ -864,11 +958,14 @@ function openPosition(p) {
       ${p.action === "stop" ? `<div class="btn-row"><button class="btn" id="s-go">Stop auf ${num(p.new_stop)} ${cur(p.currency)}${p.currency !== "EUR" ? ` (${num(p.new_stop * p.fx)} €)` : ""} übernehmen</button></div>
         <p class="reason" style="padding:0">Danach den Stop auch beim Broker ändern.</p>` : ""}
     </div>
+    ${p.journal && p.journal.has_note ? `<div class="sub"><div class="sub-title">Deine Notiz beim Kauf</div>
+      <div class="rows">${journalRows(p.journal)}</div></div>` : ""}
     <div class="sub"><div class="sub-title">Verkauf eintragen</div>
       <div class="form">
         <div class="field"><label>Verkaufskurs (${p.currency !== "EUR" ? "€, wie beim Broker" : cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${deIn((p.price || p.entry) * (p.currency !== "EUR" ? p.fx : 1))}"></div>
         <div class="field"><label>Stück (leer = alle)</label><input id="v-shares" inputmode="decimal" value="${p.action === "teilverkauf" ? deIn(p.shares / 2, 3) : ""}"></div>
       </div>
+      ${journalFields("v", "verkauf", { grund: sell ? "Empfehlung der App" : "" })}
       <div id="v-prev" class="rows"></div>
       <div class="btn-row"><button class="btn ${sell ? "danger" : "ghost"}" id="v-go">Verkauf eintragen</button></div>
     </div>`);
@@ -898,7 +995,7 @@ function openPosition(p) {
     try {
       const sh = $("#v-shares").value.trim();
       const r = await api("/api/sell", { body: { profil: S.profile, ticker: p.ticker, price: parseDe($("#v-price").value), shares: sh ? parseDe(sh) : null,
-        price_currency: p.currency !== "EUR" ? "EUR" : p.currency } });
+        price_currency: p.currency !== "EUR" ? "EUR" : p.currency, journal: journalRead("v"), empfehlung: p.action } });
       closeSheet(); toast(`Verkauft: netto ${eur(r.net)}`); S.positions = null; await refreshOverview(); renderDepot();
     } catch (e) { toast(e.message); }
   });
