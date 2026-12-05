@@ -84,8 +84,10 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
         side: str = "long", instrument: str = "aktie", horizon: str = "swing", setup: str = "",
         stop: float | None = None, tp1: float | None = None, tp2: float | None = None, k: float | None = None,
         currency: str = "EUR", fx: float = 1.0, on: str | None = None, journal: dict | None = None,
-        entry_max: float | None = None, confirmed_warnings: list[str] | None = None) -> dict:
+        entry_max: float | None = None, confirmed_warnings: list[str] | None = None,
+        fee: float | None = None) -> dict:
     """Eröffnet eine Position. `price` in Handelswährung, `fx` = EUR je Einheit Handelswährung.
+    `fee`: tatsächliche Gebühr (z. B. aus der Broker-Abrechnung) statt der aus dem Tarif berechneten.
 
     `journal`: Grund, Gefühl, Notiz, nach Plan (siehe tradejournal). `entry_max` (Höchstkurs des Signals) und
     `confirmed_warnings` (bestätigte Limit-Hinweise) dienen nur dazu, Regelabweichungen zu erkennen."""
@@ -94,7 +96,7 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
     if instrument == "aktie" and ticker in {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}:
         instrument = "etf"   # Aktien-ETF: steuerlich ein Fonds (Teilfreistellung, allgemeiner Verlusttopf)
     value_eur = shares * price * fx
-    fee = fm.order_fee(value_eur)
+    fee = fm.order_fee(value_eur) if fee is None else float(fee)
     if value_eur + fee > p["cash"] + 1e-6:
         de = lambda v, d=2: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
         sym = "$" if currency == "USD" else currency if currency != "EUR" else "€"
@@ -128,8 +130,8 @@ def find_position(conn: sqlite3.Connection, profile: str, ticker: str) -> dict:
 
 
 def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 1.0,
-                 shares: float | None = None) -> dict:
-    """Ergebnis eines Verkaufs berechnen, ohne zu buchen."""
+                 shares: float | None = None, fee: float | None = None) -> dict:
+    """Ergebnis eines Verkaufs berechnen, ohne zu buchen. `fee`: tatsächliche Gebühr statt Tarif."""
     p = get_profile(conn, pos["profile"])
     fm = fees.model(p["broker"], p["tariff"])
     shares = pos["shares"] if shares is None else min(shares, pos["shares"])
@@ -137,7 +139,7 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
     entry_eur = pos["entry_price"] * pos["fx_entry"]
     exit_eur = price * fx
     value = shares * exit_eur
-    fee = fm.order_fee(value)
+    fee = fm.order_fee(value) if fee is None else float(fee)
     sign = 1 if pos["side"] == "long" else -1
     gross = sign * shares * (exit_eur - entry_eur)
     net_before_tax = gross - fee - pos["entry_fee"] * frac
@@ -157,13 +159,22 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
 
 def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: float = 1.0,
          shares: float | None = None, reason: str = "manuell", on: str | None = None,
-         journal: dict | None = None, empfehlung: str | None = None) -> dict:
-    """Verkauf buchen. `empfehlung`: was die App in dem Moment riet (halten, stop, verkaufen, teilverkauf)."""
+         journal: dict | None = None, empfehlung: str | None = None, fee: float | None = None,
+         actual_tax: float | None = None) -> dict:
+    """Verkauf buchen. `empfehlung`: was die App in dem Moment riet (halten, stop, verkaufen, teilverkauf).
+
+    `fee` und `actual_tax`: tatsächliche Gebühr und einbehaltene Steuer laut Broker-Abrechnung (negativ = Erstattung).
+    Verlusttöpfe und Freibetrag rechnet die App weiter selbst; die gezahlte Steuer im Jahresstand wird auf den
+    Betrag der Abrechnung korrigiert."""
     pos = find_position(conn, profile, ticker)
-    pv = preview_sell(conn, pos, price, fx, shares)
+    pv = preview_sell(conn, pos, price, fx, shares, fee=fee)
     p = get_profile(conn, profile)
     on = on or date.today().isoformat()
     t = tax.realize(conn, p, int(on[:4]), tax.taxable_part(pv["net_before_tax"], pos["instrument"]), pv["is_stock"])
+    if actual_tax is not None:
+        conn.execute("UPDATE tax_state SET tax_paid=tax_paid+? WHERE profile=? AND year=?",
+                     (round(actual_tax, 2) - t.tax, profile, int(on[:4])))
+        t = tax.TaxResult(round(actual_tax, 2), t.taxable, t.allowance_used, "laut Abrechnung des Brokers")
     remaining = pos["shares"] - pv["shares"]
     if remaining <= 1e-9:
         conn.execute("UPDATE positions SET open=0, shares=0 WHERE id=?", (pos["id"],))

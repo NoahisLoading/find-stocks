@@ -573,10 +573,90 @@ async function renderDepot() {
     if (!$("#plist")) return;
     const ps = S.positions;
     ($("#psum") || {}).innerHTML = depotSummary(ps);
-    ($("#plist") || {}).innerHTML = ps.length ? `<div class="cards">${ps.map(positionCard).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein.</div>';
+    ($("#plist") || {}).innerHTML = (ps.length ? `<div class="cards">${ps.map(positionCard).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein, oder lies deine Abrechnungen ein.</div>')
+      + '<div class="btn-row"><button class="btn ghost" id="tr-imp">Abrechnungen von Trade Republic einlesen</button></div>';
+    $("#tr-imp")?.addEventListener("click", openTrImport);
     $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
     hydrateCharts($("#plist"));
   } catch (e) { ($("#plist") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- TR-Abrechnungen (PDF) einlesen: Vorschau, Doppelte, Grund/Gefühl, dann buchen ---------- */
+const TRI_STATUS = { neu: ["neu", "green"], pruefen: ["prüfen", "orange"], doppelt: ["schon da", "grey"], "übersprungen": ["übersprungen", "grey"], fehler: ["nicht lesbar", "red"] };
+const readB64 = (f) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
+
+function openTrImport() {
+  openSheet(`
+    <div class="sheet-head"><div><h2>Abrechnungen einlesen</h2><p>Käufe, Verkäufe, Sparpläne und Dividenden aus Trade-Republic-PDFs</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub">
+      <p class="reason" style="padding:0">In der TR-App unter Profil › Aktivität › Dokumente die Abrechnung öffnen und als PDF sichern. Du kannst mehrere auf einmal wählen. Gebucht wird erst, wenn du bestätigst. Schon eingelesene Abrechnungen erkennt die App.</p>
+      <div class="form"><div class="field full"><label>PDF-Dateien</label><input type="file" id="tri-f" accept=".pdf,application/pdf" multiple style="padding-top:11px"></div></div>
+      <div class="btn-row"><button class="btn" id="tri-go">Lesen</button></div></div>
+    <div id="tri-out"></div>`);
+  $("#tri-go").addEventListener("click", async () => {
+    const files = [...($("#tri-f").files || [])];
+    if (!files.length) return toast("Bitte PDF-Dateien wählen");
+    $("#tri-go").disabled = true; $("#tri-out").innerHTML = '<div class="skeleton"></div>';
+    try {
+      const body = { profil: S.profile, files: await Promise.all(files.map(async (f) => ({ name: f.name, data: await readB64(f) }))) };
+      S.tri = await api("/api/trimport/preview", { body });
+      renderTrImport();
+    } catch (e) { $("#tri-out").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    finally { if ($("#tri-go")) $("#tri-go").disabled = false; }
+  });
+}
+
+function trItem(it, i) {
+  const [st, col] = TRI_STATUS[it.status] || [it.status, "grey"];
+  const can = ["neu", "pruefen"].includes(it.status);
+  const kind = it.kind === "verkauf" ? "verkauf" : "kauf";
+  const amount = it.net != null ? `<span style="color:${colorOf(it.net)}">${signEur(it.net)}</span>` : "";
+  const detail = it.kind === "dividende"
+    ? `${num(it.shares, 4).replace(/,?0+$/, "")} Stück · brutto ${eur(it.gross_eur)} · Quellensteuer ${eur(it.withholding)} · Steuer ${eur(it.tax)}`
+    : it.shares != null ? `${num(it.shares, 4).replace(/,?0+$/, "")} × ${num(it.gross_eur / it.shares)} € · Gebühr ${eur(it.fee)}${it.kind === "verkauf" ? ` · Steuer ${eur(it.tax)}` : ""}` : "";
+  return `<div class="sub tri" data-i="${i}">
+    <div class="sub-title" style="gap:10px">${can ? `<input type="checkbox" data-on ${it.on ? "checked" : ""} style="width:20px;height:20px">` : ""}
+      <span>${esc(it.label || "Abrechnung")}${it.name ? ` · ${esc(it.name)}` : ""}</span><span style="margin-left:auto">${status(st, col)}</span></div>
+    <div class="rows"><div class="row"><span class="k">${esc(it.date || "")}${it.ex_date ? ` <small class="mut">Ex-Tag ${esc(it.ex_date)}</small>` : ""}<br><small class="mut">${detail}</small></span><span class="v">${amount}</span></div></div>
+    ${(it.skip ? [it.skip] : []).concat(it.errors || []).map((x) => `<div class="warn-line" style="color:${it.status === "fehler" ? "var(--red)" : "var(--text-2)"}">${esc(x)}</div>`).join("")}
+    ${(it.notes || []).map((x) => `<div class="warn-line">${esc(x)}</div>`).join("")}
+    ${can ? `<div class="form">
+      <div class="field"><label>Kürzel${it.ticker_source ? ` (${esc(it.ticker_source)})` : ""}</label><input data-tk value="${esc(it.ticker || "")}" placeholder="${esc(it.isin || "")}"></div>
+      <div class="field"><label>ISIN</label><input value="${esc(it.isin || "")}" disabled></div>
+      ${it.kind !== "dividende" ? `<div class="field"><label>${kind === "kauf" ? "Warum gekauft?" : "Warum verkauft?"}</label><select data-grund>${opts(JC[kind], it.kind === "sparplan" ? JC.kauf[5] : "")}</select></div>
+      <div class="field"><label>Gefühl dabei</label><select data-gefuehl>${opts(JC.gefuehl, "")}</select></div>` : ""}
+    </div>` : ""}</div>`;
+}
+
+function renderTrImport() {
+  const d = S.tri, box = $("#tri-out"); if (!box) return;
+  const n = d.items.filter((x) => ["neu", "pruefen"].includes(x.status)).length;
+  box.innerHTML = `<p class="page-sub" style="margin:6px 8px 10px">${d.count} Datei${d.count === 1 ? "" : "en"} gelesen · ${n} buchbar · Grund und Gefühl kannst du auch später im Trade-Journal nachtragen</p>
+    ${d.items.map(trItem).join("")}
+    ${n ? `<div class="btn-row" style="margin:6px 8px 12px"><button class="btn" id="tri-book">Ausgewählte buchen</button></div>
+    <p class="foot-note" style="margin:0 10px 12px">Gebucht werden die Beträge der Abrechnung: Gebühr, Steuer und Quellensteuer wie bei TR. Reicht das Cash im Profil für einen Kauf nicht, zählt die App den fehlenden Betrag als Einzahlung und hebt das Startkapital an. Aktien ohne Signal der App kommen ohne Stop ins Depot: Stop danach in der Position setzen.</p>` : ""}`;
+  box.querySelectorAll(".tri").forEach((el) => {
+    const it = d.items[+el.dataset.i];
+    el.querySelector("[data-on]")?.addEventListener("change", (e) => { it.on = e.target.checked; });
+    el.querySelector("[data-tk]")?.addEventListener("input", (e) => { it.ticker = e.target.value.trim().toUpperCase(); if (it.ticker && !it.on && it.status === "pruefen" && !it.twin) { it.on = true; el.querySelector("[data-on]").checked = true; } });
+  });
+  $("#tri-book")?.addEventListener("click", async () => {
+    box.querySelectorAll(".tri").forEach((el) => {
+      const it = d.items[+el.dataset.i], g = el.querySelector("[data-grund]"), f = el.querySelector("[data-gefuehl]");
+      it.journal = { grund: g?.value || "", gefuehl: f?.value || "" };
+    });
+    $("#tri-book").disabled = true;
+    try {
+      const r = await api("/api/trimport/book", { body: { profil: S.profile, items: d.items } });
+      const msg = `${r.booked.length} gebucht` + (r.failed.length ? `, ${r.failed.length} nicht` : "");
+      const dep = r.booked.reduce((a, x) => a + (x.deposit || 0), 0);
+      toast(msg + (dep > 0.005 ? ` · Einzahlung ${eur(dep)} angenommen` : ""));
+      if (r.failed.length) {
+        box.innerHTML = `<div class="sub"><div class="sub-title">${esc(msg)}</div>${r.failed.map((f) => `<div class="warn-line">${esc(f.file || "")}: ${esc(f.error)}</div>`).join("")}</div>`;
+      } else closeSheet();
+      S.positions = null; S.tj = null; await refreshOverview(); if (S.tab === "depot") renderDepot();
+    } catch (e) { toast(e.message); if ($("#tri-book")) $("#tri-book").disabled = false; }
+  });
 }
 
 /* ---------- Trade-Journal: Grund, Gefühl, Notiz je Trade und was davon funktioniert ---------- */
