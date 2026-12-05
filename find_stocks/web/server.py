@@ -248,6 +248,28 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
     return out
 
 
+def tax_payload(conn, profile: str) -> dict:
+    """Steuer im Depot: Jahresstand, realisierte Ergebnisse, Netto-Vorschau je Position und für alles."""
+    prof = portfolio.get_profile(conn, profile)
+    year = date.today().year
+    items = []
+    for p in portfolio.open_positions(conn, prof["name"]):
+        df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
+        px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
+        pv = portfolio.preview_sell(conn, p, px, data.fx_rate(conn, p["currency"]))
+        sec = universe.ensure_security(conn, p["ticker"])
+        items.append({"ticker": p["ticker"], "name": sec.get("name"), "instrument": p["instrument"],
+                      "pnl": pv["net_before_tax"], "value": pv["value"], "fee": pv["fee"]})
+    summ = tax.summary(conn, prof, year)
+    view = tax.depot_view(summ, prof["allowance"], items, prof.get("church_tax", 0.0))
+    real = conn.execute(
+        "SELECT action, COUNT(*) n, COALESCE(SUM(gross_pnl),0) gross, COALESCE(SUM(tax),0) tax, "
+        "COALESCE(SUM(net_pnl),0) net FROM trades WHERE profile=? AND substr(date,1,4)=? "
+        "AND action IN ('verkauf','dividende') GROUP BY action", (prof["name"], str(year))).fetchall()
+    return clean({"year": year, "allowance": prof["allowance"], "church_tax": prof.get("church_tax", 0.0),
+                  "state": summ, "realized": {r["action"]: dict(r) for r in real}, **view})
+
+
 def overview(conn, profile: str | None) -> dict:
     profiles = portfolio.list_profiles(conn)
     if not profiles:
@@ -666,6 +688,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(stock.etf_list())
             if u.path == "/api/compare":
                 return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
+            if u.path == "/api/tax":
+                return self._json(tax_payload(conn, prof))
+            if u.path == "/api/sellpreview":   # Netto-Vorschau im Verkaufsformular, bucht nichts
+                pos = portfolio.find_position(conn, prof, q["ticker"])
+                fx = data.fx_rate(conn, pos["currency"])
+                price = float(q["price"]) / (fx if q.get("eur") == "1" and pos["currency"] != "EUR" else 1)
+                sh = float(q["shares"]) if q.get("shares") else None
+                if sh is not None and sh <= 0:
+                    raise ValueError("Stückzahl muss größer als 0 sein")
+                return self._json(clean(portfolio.preview_sell(conn, pos, price, fx, sh)))
             if u.path == "/api/trades":
                 return self._json(portfolio.trades(conn, prof, 50))
             if u.path == "/api/vergleich":   # Screener gegen Welt-ETF: echte Trades, Signale, Depot-Backtest
@@ -677,7 +709,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json([{"broker": b, "tariff": t, "name": name}
                                    for b, t, name in fees.list_tariffs()])
             return self._json({"error": "unbekannt"}, 404)
-        except portfolio.ProfileError as exc:
+        except (portfolio.ProfileError, ValueError, KeyError) as exc:
             return self._json({"error": str(exc)}, 400)
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -726,6 +758,20 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/stop":
                 portfolio.update_stop(conn, int(b["id"]), float(b["stop"]))
                 return self._json({"ok": True})
+            if u.path == "/api/tax/state":   # Freistellungsauftrag und Steuerstand von Hand korrigieren
+                if b.get("allowance") is not None:
+                    a = float(b["allowance"])
+                    if not 0 <= a <= 2000:
+                        raise ValueError("Freistellungsauftrag: 0 bis 2.000 € (1.000 € allein, 2.000 € verheiratet)")
+                    portfolio.update_profile(conn, b["profil"], allowance=a)
+                if b.get("church_tax") is not None:
+                    ct = float(b["church_tax"])
+                    if ct not in (0, 0.08, 0.09):
+                        raise ValueError("Kirchensteuer: 0, 8 oder 9 %")
+                    portfolio.update_profile(conn, b["profil"], church_tax=ct)
+                prof = portfolio.get_profile(conn, b["profil"])
+                vals = {k: b.get(k) for k in ("allowance_used", "stock_loss_pot", "general_loss_pot")}
+                return self._json(clean(tax.set_state(conn, prof, date.today().year, **vals)))
             if u.path == "/api/marktampel":
                 p = portfolio.update_profile(conn, b["profil"], market_light=1 if b.get("on") else 0)
                 with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft

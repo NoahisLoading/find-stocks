@@ -6,7 +6,7 @@ Konsolen-Screener, der US- und deutsche Aktien täglich nach **Long- und Short-S
 - **Stop-Loss, Ziele und Trailing ATR Stop (Chandelier)**, der ATR-Multiplikator wird **pro Aktie kalibriert**
 - **Ordergröße** aus dem Profil (Startkapital, freies Cash, Risiko pro Trade oder `auto` nach Risikoklasse)
 - **Gebühren** von Trade Republic (Bestpreis 1 €, Direktpreis 2 €) und Scalable Capital (FREE, PRIME+, gettex/Xetra) plus geschätzter Spread
-- **Steuern** (Abgeltungssteuer, Soli, Kirchensteuer, Sparer-Pauschbetrag, Aktien- und allgemeiner Verlusttopf)
+- **Steuern** (Abgeltungssteuer, Soli, Kirchensteuer, Sparer-Pauschbetrag, Aktien- und allgemeiner Verlusttopf). In der App unter Depot → Steuer: Freibetrag und Verlusttöpfe, was jede Position heute nach Gebühren und Steuer netto bringt (ETFs mit 30 % Teilfreistellung), Live-Vorschau im Verkaufsformular, Hinweise zum Jahresende und „Steuerstand anpassen“ für Werte aus der Broker-Abrechnung
 - **Verkaufsmeldungen** für offene Positionen (Stop, Ziel, Trendbruch, Signal gekippt, Zeitstop, Earnings)
 - **News** als Veto, Earnings-Warnung, US-Insiderkäufe (SEC Form 4)
 - **Backtest** nach Kosten mit Trefferquote pro Setup und Horizont

@@ -557,9 +557,11 @@ const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixe
 
 async function renderDepot() {
   view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="psum">${depotSummary(null)}</div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
+    <h2 class="section">Steuer</h2><div id="tax"><div class="skeleton"></div></div>
     <h2 class="section">Risiko</h2><div id="risk"><div class="skeleton"></div></div>
     <h2 class="section">Kern und Screener</h2><div id="kern"><div class="skeleton"></div></div>
     <h2 class="section">Sparpläne</h2><div id="plans"><div class="skeleton"></div></div>`;
+  loadTax();
   loadRisk();
   loadKern();
   loadPlans();
@@ -572,6 +574,75 @@ async function renderDepot() {
     $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
     hydrateCharts($("#plist"));
   } catch (e) { ($("#plist") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// Steuer im Depot: Freibetrag, Verlusttöpfe, was ein Verkauf heute netto bringt
+const signEur = (v) => (v == null ? "–" : `${v > 0.005 ? "+" : v < -0.005 ? "−" : ""}${eur(Math.abs(v))}`);
+const colorOf = (v) => (v > 0.005 ? "var(--green)" : v < -0.005 ? "var(--red)" : "inherit");
+
+async function loadTax() {
+  const box = $("#tax"); if (!box) return;
+  try {
+    const t = await api(`/api/tax?${q()}`);
+    if (!$("#tax")) return;
+    const st = t.state, used = st.allowance_used, al = t.allowance || 0;
+    const usedPct = al ? Math.min(100, used / al * 100) : 100;
+    const rl = t.realized || {}, sold = rl.verkauf || {}, div = rl.dividende || {};
+    const ps = t.positions || [];
+    box.innerHTML = `<div class="grid">
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Steuer ${t.year}</h3><div class="card-sub">Abgeltungsteuer ${num(st.rate * 100, 2)} % inkl. Soli${t.church_tax ? " und Kirchensteuer" : ""} · Schätzung</div></div>${ICON.arrow}</div>
+      <div class="inset split">
+        <div>${bigNumber(st.allowance_left, "€", 0)}<div class="big-label">Freibetrag übrig</div></div>
+        <div style="text-align:right">${bigNumber(st.tax_paid, "€", 2)}<div class="big-label">Steuer gezahlt ${t.year}</div></div>
+      </div>
+      <div class="wbar" title="Freibetrag genutzt"><i style="width:${usedPct.toFixed(1)}%;background:${usedPct >= 100 ? "var(--orange)" : "var(--green)"}"></i></div>
+      <div class="rows">
+        <div class="row"><span class="k">Freistellungsauftrag<br><small class="mut">genutzt ${eur(used)} von ${eur(al)}, verfällt am 31.12.</small></span><span class="v">${num(al, 0)} €</span></div>
+        <div class="row"><span class="k">Aktien-Verlusttopf<br><small class="mut">nur gegen Gewinne aus Einzelaktien</small></span><span class="v">${eur(st.stock_loss_pot)}</span></div>
+        <div class="row"><span class="k">Allgemeiner Verlusttopf<br><small class="mut">ETFs, Hebelpapiere, Dividenden: gegen alles</small></span><span class="v">${eur(st.general_loss_pot)}</span></div>
+        <div class="row"><span class="k">Verkäufe ${t.year} (${sold.n || 0})<br><small class="mut">nach Gebühren und Steuer</small></span><span class="v" style="color:${colorOf(sold.net)}">${signEur(sold.net || 0)}</span></div>
+        ${div.n ? `<div class="row"><span class="k">Dividenden ${t.year} (${div.n})<br><small class="mut">netto nach Quellen- und Abgeltungsteuer</small></span><span class="v">${eur(div.net)}</span></div>` : ""}
+        <div class="row"><span class="k">Steuerfrei realisierbar<br><small class="mut">Gewinn mit Aktien · mit ETFs (30 % Teilfreistellung)</small></span><span class="v">${eur(t.room.aktie)} · ${eur(t.room.etf)}</span></div>
+      </div>
+      <div class="btn-row"><button class="btn ghost" id="tx-edit">Steuerstand anpassen</button></div></article>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Wenn du heute verkaufst</h3><div class="card-sub">je Position einzeln, nach Kauf- und Verkaufsgebühr</div></div>${ICON.arrow}</div>
+      ${ps.length ? `<div class="scroll-x" style="margin-top:10px"><table class="bt"><thead><tr><th>Position</th><th>vor Steuer</th><th>Steuer</th><th>netto</th></tr></thead><tbody>
+        ${ps.map((x) => `<tr title="${esc(x.note)}"><td>${esc(x.ticker)}<br><small class="mut">${esc(x.instrument === "etf" ? "ETF" : x.instrument === "aktie" ? "Aktie" : x.instrument)}</small></td>
+          <td style="color:${colorOf(x.pnl)}">${signEur(x.pnl)}</td><td>${x.tax < -0.005 ? `<span style="color:var(--green)">${signEur(-x.tax)}</span><br><small class="mut">Erstattung</small>` : eur(Math.max(0, x.tax))}</td>
+          <td style="color:${colorOf(x.net)}">${signEur(x.net)}</td></tr>`).join("")}
+        </tbody></table></div>
+      <div class="rows">
+        <div class="row"><span class="k">Alles verkaufen: Steuer<br><small class="mut">Gewinne und Verluste miteinander verrechnet</small></span><span class="v">${t.tax_all < -0.005 ? `${eur(-t.tax_all)} zurück` : eur(t.tax_all)}</span></div>
+        <div class="row"><span class="k">Alles verkaufen: netto</span><span class="v" style="color:${colorOf(t.net_all)}">${signEur(t.net_all)}</span></div>
+      </div>` : '<div class="empty">Keine offenen Positionen.</div>'}
+      ${(t.hints || []).map((h) => `<div class="warn-line" style="color:var(--text-2)">${esc(h)}</div>`).join("")}
+      <p class="foot-note" style="margin:12px 0 0">Schätzung, keine Steuerberatung. Die echte Abrechnung macht der Broker. Tippe auf eine Position für die genaue Vorschau.</p></article>
+    </div>`;
+    $("#tx-edit").addEventListener("click", () => openTaxEdit(t));
+  } catch (e) { ($("#tax") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function openTaxEdit(t) {
+  const st = t.state;
+  openSheet(`
+    <div class="sheet-head"><div><h2>Steuerstand ${t.year}</h2><p>Werte aus der Abrechnung deines Brokers übernehmen</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub"><div class="form">
+      <div class="field"><label>Freistellungsauftrag bei diesem Broker (€)</label><input id="tx-al" inputmode="decimal" value="${deIn(t.allowance, 0)}"></div>
+      <div class="field"><label>Davon schon genutzt (€)</label><input id="tx-used" inputmode="decimal" value="${deIn(st.allowance_used)}"></div>
+      <div class="field"><label>Aktien-Verlusttopf (€)</label><input id="tx-sp" inputmode="decimal" value="${deIn(st.stock_loss_pot)}"></div>
+      <div class="field"><label>Allgemeiner Verlusttopf (€)</label><input id="tx-gp" inputmode="decimal" value="${deIn(st.general_loss_pot)}"></div>
+      <div class="field"><label>Kirchensteuer</label><select id="tx-ct"><option value="0">keine</option><option value="0.08">8 % (Bayern, Baden-Württemberg)</option><option value="0.09">9 %</option></select></div>
+    </div>
+    <p class="reason" style="padding:0">Den Freistellungsauftrag (bis 1.000 €, verheiratet 2.000 €) kannst du auf mehrere Broker aufteilen. Verlusttöpfe stehen in der Jahresabrechnung oder im Steuerreport des Brokers.</p>
+    <div class="btn-row"><button class="btn" id="tx-go">Speichern</button></div></div>`);
+  $("#tx-ct").value = String(t.church_tax || 0);
+  $("#tx-go").addEventListener("click", async () => {
+    try {
+      await api("/api/tax/state", { body: { profil: S.profile, allowance: parseDe($("#tx-al").value), allowance_used: parseDe($("#tx-used").value),
+        stock_loss_pot: parseDe($("#tx-sp").value), general_loss_pot: parseDe($("#tx-gp").value), church_tax: +$("#tx-ct").value } });
+      closeSheet(); toast("Steuerstand gespeichert"); S.positions = null; await refreshOverview(); renderDepot();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 async function loadRisk() {
@@ -798,8 +869,30 @@ function openPosition(p) {
         <div class="field"><label>Verkaufskurs (${p.currency !== "EUR" ? "€, wie beim Broker" : cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${deIn((p.price || p.entry) * (p.currency !== "EUR" ? p.fx : 1))}"></div>
         <div class="field"><label>Stück (leer = alle)</label><input id="v-shares" inputmode="decimal" value="${p.action === "teilverkauf" ? deIn(p.shares / 2, 3) : ""}"></div>
       </div>
+      <div id="v-prev" class="rows"></div>
       <div class="btn-row"><button class="btn ${sell ? "danger" : "ghost"}" id="v-go">Verkauf eintragen</button></div>
     </div>`);
+  let prevT = 0, prevN = 0;
+  const preview = async () => {
+    const n = ++prevN, box = $("#v-prev"); if (!box) return;
+    const price = parseDe($("#v-price").value), sh = $("#v-shares").value.trim();
+    if (!(price > 0)) { box.innerHTML = ""; return; }
+    try {
+      const r = await api(`/api/sellpreview?${q()}&ticker=${encodeURIComponent(p.ticker)}&price=${price}${sh ? `&shares=${parseDe(sh)}` : ""}${p.currency !== "EUR" ? "&eur=1" : ""}`);
+      if (n !== prevN || !$("#v-prev")) return;
+      box.innerHTML = `<div class="row"><span class="k">Verkaufswert (${num(r.shares, 3)} Stk)</span><span class="v">${eur(r.value)}</span></div>
+        <div class="row"><span class="k">Einstand inkl. Kaufgebühr</span><span class="v">${eur(r.cost)}</span></div>
+        <div class="row"><span class="k">Verkaufsgebühr</span><span class="v">${eur(r.fee)}</span></div>
+        <div class="row"><span class="k">Gewinn vor Steuer</span><span class="v" style="color:${colorOf(r.net_before_tax)}">${signEur(r.net_before_tax)}</span></div>
+        <div class="row"><span class="k">${r.tax < -0.005 ? "Steuererstattung" : "Steuer"}<br><small class="mut">${esc(r.tax_note)}</small></span><span class="v">${eur(Math.abs(r.tax))}</span></div>
+        <div class="row"><span class="k"><b>Ergebnis netto</b></span><span class="v" style="color:${colorOf(r.net)}"><b>${signEur(r.net)}</b></span></div>
+        <div class="row"><span class="k">Gutschrift aufs Konto</span><span class="v">${eur(r.cash_back - r.tax)}</span></div>`;
+    } catch (e) { if (n === prevN && $("#v-prev")) box.innerHTML = `<div class="warn-line">${esc(e.message)}</div>`; }
+  };
+  const later = () => { clearTimeout(prevT); prevT = setTimeout(preview, 250); };
+  $("#v-price").addEventListener("input", later);
+  $("#v-shares").addEventListener("input", later);
+  preview();
   $("#s-go")?.addEventListener("click", async () => { await api("/api/stop", { body: { id: p.id, stop: p.new_stop } }); closeSheet(); toast("Stop übernommen. Beim Broker anpassen!"); S.positions = null; renderDepot(); });
   $("#v-go").addEventListener("click", async () => {
     try {
@@ -943,6 +1036,7 @@ async function renderProfil() {
       <div class="rows">
         <div class="row"><span class="k">Steuersatz</span><span class="v">${num((o.tax?.rate || 0) * 100, 3)} %</span></div>
         <div class="row"><span class="k">Gezahlte Steuer</span><span class="v">${eur(o.tax?.tax_paid)}</span></div>
+        <div class="row"><span class="k">Freistellungsauftrag</span><span class="v">${eur(p.allowance)}</span></div>
         <div class="row"><span class="k">Freibetrag genutzt / übrig</span><span class="v">${eur(o.tax?.allowance_used)} / ${eur(o.tax?.allowance_left)}</span></div>
         <div class="row"><span class="k">Aktien-Verlusttopf</span><span class="v">${eur(o.tax?.stock_loss_pot)}</span></div>
         <div class="row"><span class="k">Allgemeiner Verlusttopf</span><span class="v">${eur(o.tax?.general_loss_pot)}</span></div>

@@ -95,7 +95,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 
 # Spalten, die nach der ersten Version dazugekommen sind: (Tabelle, Spalte, Typ)
-_ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL")] + [
+_ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
+                  ("tax_state", "allowance_stock", "REAL NOT NULL DEFAULT 0")] + [
     ("backtest_stats", c, "REAL") for c in ("alpha_pct", "dsr", "n_min", "pos_years", "avg_win_pct", "avg_loss_pct",
                                             "net_2x_pct", "sharpe")
 ] + [
