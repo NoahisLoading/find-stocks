@@ -406,3 +406,35 @@ den Vorwärtstest, nicht als bewiesen. Besteht keine, kommt die ETF-Rotation nic
 ```
 python -m find_stocks.etf_rotation --kurse etf-kurse-20261205.csv.gz
 ```
+
+**Lauf Runde 5, 5. 12. 2026.** 70 ETF-Kursreihen von Yahoo (Mac, 5. 12. 2026). Die STOXX-600-Sektor-ETFs gibt
+es bei Yahoo erst ab 2008, ihre Signale beginnen deshalb 2009. Depot nach Kosten und Steuern, % pro Jahr, Median
+der 20 Läufe (in Klammern: Anteil der Läufe über dem Welt-ETF):
+
+| Gruppe | Regel | 2008–2026 | 2008–2016 | 2017–2026 | 2012–2026 | größter Rückgang | Orders/Jahr | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| Welt-ETF | | 8,6 | 7,0 | 10,7 | 11,7 | −35 % | | |
+| S&P 500 (SPY in Euro) | | 11,8 | 10,5 | 12,9 | 14,5 | −35 % | | |
+| sektor_us | V1_screener | 9,6 (90 %) | 9,4 (100 %) | 9,3 (15 %) | 11,5 (50 %) | −20 % | 8 | nein |
+| sektor_us | **V2_top3_12m** | **12,9 (100 %)** | **13,8 (100 %)** | **12,8 (95 %)** | **14,1 (100 %)** | **−20 %** | 8 | **formal bestanden** |
+| sektor_us | V3_top3_6m | 8,4 (40 %) | 7,8 (80 %) | 8,3 (10 %) | 10,7 (20 %) | −27 % | 13 | nein |
+| sektor_eu | V1 / V2 / V3 | 4,4 / 5,7 / 3,9 | 7,0 / 6,4 / 5,0 | 1,8 / 4,6 / 2,5 | 5,0 / 6,9 / 4,5 | −39 / −27 / −32 % | 9–19 | nein |
+| laender | V1 / V2 / V3 | 3,8 / 4,0 / 3,8 | 3,7 / −1,2 / 2,4 | 3,4 / 8,0 / 4,4 | 4,3 / 6,9 / 6,3 | −36 / −33 / −36 % | 9–20 | nein |
+| alle | V1 / V2 / V3 | 7,3 / 6,9 / 3,6 | 6,0 / 5,0 / 0,4 | 7,6 / 7,9 / 6,3 | 8,9 / 9,6 / 7,1 | −27 / −30 / −37 % | 10–25 | nein |
+
+**Urteil:** Eine von 12 Varianten besteht das vorab festgelegte Kriterium: die 3 stärksten US-Sektoren nach
+12-1-Momentum mit absolutem Momentum (V2). Der Nachtest gegen den S&P 500 zeigt aber, woher der Vorsprung kommt:
+Gegen den eigenen Markt ist V2 nur 2008–2016 besser (13,8 % statt 10,5 %, weil die Regel 2008 rechtzeitig in
+Bargeld ging), 2017–2026 gleichauf (12,8 % gegen 12,9 %, in 50 % der Läufe vorn) und seit 2012 leicht schlechter
+(14,1 % gegen 14,5 %). Der Rest des Abstands zum Welt-ETF ist, dass die USA besser liefen als die Welt. Bei 12
+Versuchen ist ein Treffer auch per Zufall zu erwarten. Echter Nutzen bleibt der kleinere Absturz (−20 % statt −35 %),
+der aber an 2008 hängt. Länder- und Europa-Sektor-Rotation verlieren deutlich gegen den Welt-ETF: Wer zwischen
+Ländern wechselt, war seit 2008 fast immer zu spät dran, und die USA, das stärkste Land, liegen nur als eines
+von 21 im Topf.
+
+Folge: V2 auf US-Sektoren kommt als **Kandidat zum Beobachten** in die App (Heatmap › Sektor-Rotation USA, mit den
+SPDR-UCITS-Gegenstücken), nicht als Kaufsignal. Die Regel ist ohne Spielraum und lässt sich jederzeit aus den Kursen
+nachrechnen, ein Vorwärtstest braucht deshalb keinen eigenen Speicher. Entscheidung frühestens nach einem Bärenmarkt
+oder 3 Jahren: Erst dann zeigt sich, ob der kleinere Absturz trägt. Grenzen: US-ETFs als Stellvertreter (Quellensteuer
+der UCITS rund 0,2 bis 0,3 Prozentpunkte pro Jahr nicht abgezogen), Ausschüttungen wie thesaurierend behandelt,
+Kauf zum Schlusskurs statt Eröffnung.

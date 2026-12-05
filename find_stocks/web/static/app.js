@@ -914,6 +914,7 @@ async function renderMarkt() {
     const bt = await api(`/api/backtest?${q()}`);
     const jr = await api(`/api/journal?${q()}`).catch(() => null);
     const vg = await api(`/api/vergleich?${q()}`).catch(() => null);
+    const er = await api("/api/etfrotation").catch(() => null);
     if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
     ($("#mk") || {}).innerHTML = `<div class="grid">
@@ -936,6 +937,7 @@ async function renderMarkt() {
         ${Object.entries(lim.sector_limits || {}).map(([s, n]) => `<div class="row"><span class="k">${esc(s)}</span><span class="v">${n}</span></div>`).join("")}
       </div>${(lim.notes || []).map((n) => `<div class="warn-line">${esc(n)}</div>`).join("")}` : '<div class="empty">Noch kein Scan.</div>'}
     </article>
+    ${er ? etfRotationCard(er) : ""}
     <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv</div></div>${ICON.arrow}</div>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
@@ -954,6 +956,28 @@ async function renderMarkt() {
     </article>
     ${vg ? vergleichCards(vg) : ""}</div>`;
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* ---------- US-Sektor-Rotation (Kandidat aus Runde 5, nur Vorwärtstest) ---------- */
+
+function etfRotationCard(er) {
+  const bt = er.backtest || {}, dd = bt.dd || {};
+  const head = `<div class="card-head"><div><h3 class="card-title">Sektor-Rotation USA</h3><div class="card-sub">die 3 stärksten US-Sektoren nach 12-Monats-Momentum, einmal im Monat prüfen · Kandidat, noch kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  const btTable = `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Backtest nach Steuern</th><th>Rotation</th><th>Welt-ETF</th><th>S&amp;P 500</th></tr></thead><tbody>
+    ${(bt.zeilen || []).map((z) => `<tr><td>${esc(z.zeitraum)}</td><td class="${z.rotation >= z.sp500 ? "pos" : "neg"}">${pct(z.rotation)}</td><td>${pct(z.welt)}</td><td>${pct(z.sp500)}</td></tr>`).join("")}
+    <tr><td>größter Rückgang</td><td>${pct(dd.rotation, 0)}</td><td>${pct(dd.welt, 0)}</td><td>${pct(dd.sp500, 0)}</td></tr></tbody></table></div>
+    <p class="foot-note" style="margin:10px 0 0">Pro Jahr, Median von 20 Läufen, 1.600 € und 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer mit 30 % Teilfreistellung. Gegen den Welt-ETF vorn, gegen den S&amp;P 500 nur bis 2016 (2008 rechtzeitig raus), seit 2017 gleichauf. Von 12 getesteten Varianten hat nur diese bestanden, Länder- und Europa-Sektoren lagen klar hinter dem ETF. Deshalb: beobachten, nicht umschichten. Rund ${num(bt.orders_pa, 0)} Orders im Jahr.</p>`;
+  if (!er.available) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc((er.missing || []).join(", "))}. Der nächste Tageslauf lädt sie.</div>${btTable}</article>`;
+  const rows = er.ranking.map((r) => `<tr><td>${r.platz}</td><td>${esc(r.name)} <small style="color:var(--text-3)">${esc(r.ticker)}</small>${r.ucits ? `<br><small class="mut">${esc(r.ucits.xetra)} · ${esc(r.ucits.isin)}</small>` : '<br><small class="mut">kein UCITS-Gegenstück</small>'}</td>
+    <td class="${r.mom12 >= 0 ? "pos" : "neg"}">${pct(r.mom12, 0)}</td><td>${r.mom6 == null ? "–" : pct(r.mom6, 0)}</td><td>${r.ueber_ma200 ? "ja" : "nein"}</td>
+    <td>${r.im_modell ? status("im Modell", "green") : ""}</td></tr>`).join("");
+  const ch = (er.changes || []).slice().reverse().map((c) => `${esc(c.date)}: ${c.rein.length ? "rein " + esc(c.rein.join(", ")) : ""}${c.rein.length && c.raus.length ? ", " : ""}${c.raus.length ? "raus " + esc(c.raus.join(", ")) : ""}`).join(" · ");
+  return `<article class="card" style="grid-column:1/-1">${head}
+    <p class="reason" style="padding:0">Modell heute (${esc(er.date)}): ${er.held.length ? er.held.map((t) => `<b>${esc((er.ranking.find((r) => r.ticker === t) || {}).name || t)}</b>`).join(", ") : "kein Sektor mit positivem Momentum, alles Bargeld"}. Nächste Prüfung: erster Handelstag ab ${esc(er.next_decision || "")}.</p>
+    <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>#</th><th>Sektor · bei TR kaufbar als</th><th>12-1 Mon.</th><th>6 Mon.</th><th>über MA200</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${ch ? `<p class="foot-note" style="margin:10px 0 0">Letzte Wechsel: ${ch}</p>` : ""}
+    <p class="foot-note" style="margin:6px 0 0">Regel: ${esc(er.regel)}. Kurse der US-ETFs in Euro; kaufen würde man den UCITS-ETF mit demselben Index (Kürzel und ISIN unter dem Namen).</p>
+    ${btTable}</article>`;
 }
 
 /* ---------- Screener gegen Welt-ETF (Vorwärtstest und Depot-Backtest) ---------- */
