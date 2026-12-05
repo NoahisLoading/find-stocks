@@ -3,6 +3,7 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from find_stocks import data, portfolio
 from find_stocks.web import newsfeed, server, stock
@@ -223,3 +224,41 @@ def test_profile_prefers_checked_isin_over_yahoo(conn, home, monkeypatch):
     assert stock.profile_payload(conn, "MC.PA")["isin"] == "FR0000121014"
     monkeypatch.setattr(stock, "_yf_profile", lambda t: {"longName": "Other", "currency": "USD", "isin": "US0378331005"})
     assert stock.profile_payload(conn, "AAPL")["isin"] == "US0378331005"   # nicht in der Liste -> Yahoo
+
+
+def test_kernplan_payload(home):
+    """ETF-Kern (Sparplan) und Screener-Teil (Profil): Ist-Stand, Entwicklung bis heute, Plan und Hinweise."""
+    from find_stocks.web import kernplan
+
+    from .conftest import make_prices
+    conn = server._conn()
+    portfolio.create_profile(conn, "S", 1000, "tr", "bestpreis")
+    conn.execute("UPDATE profiles SET created=? WHERE name='S'",
+                  ((pd.Timestamp.today() - pd.DateOffset(months=8)).isoformat(),))
+    for tk in ("EUNL.DE", "VWCE.DE", "SAP.DE"):
+        conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES (?,?,'de','EUR')", (tk, tk))
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
+    px = np.linspace(80, 100, 300)
+    for tk in ("EUNL.DE", "VWCE.DE"):
+        data.store_prices(conn, tk, pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": 1e5}, index=idx))
+    data.store_prices(conn, "SAP.DE", make_prices(300, drift=0.001))
+    start = (pd.Timestamp.today() - pd.DateOffset(months=6)).date().isoformat()
+    stock.plan_add(conn, "S", {"ticker": "EUNL.DE", "amount": "200", "rhythm": "monatlich", "day": 2, "start": start})
+    portfolio.buy(conn, "S", "SAP.DE", 2, 100, on=(pd.Timestamp.today() - pd.DateOffset(months=4)).date().isoformat(), stop=90)
+    r = kernplan.payload(conn, "S")
+    n, h = r["now"], r["history"]
+    assert n["core"] > 0 and n["screener"] > 0 and abs(n["total"] - n["core"] - n["screener"]) < 1e-6
+    # nachgerechnete Entwicklung endet beim heutigen Stand
+    assert abs(h["core"][-1] - n["core"]) < 1 and abs(h["screener"][-1] - n["screener"]) < 1
+    assert h["paid"][-1] > 1000 and h["all_etf"][-1] > 0
+    assert r["monthly"]["total"] == 200 and r["monthly"]["screener"] == 0
+    assert any("über deiner Grenze" in x["text"] for x in r["hints"])   # Screener ~45 % > 10 %
+    p = r["projection"]
+    assert p["screener_p50"][-1] <= p["total_p50"][-1] * 0.2   # Grenze schichtet in den Kern um
+    assert p["total_p90"][-1] > p["total_p50"][-1] > p["total_p10"][-1]
+    kernplan.save_settings(conn, "S", {"monthly_total": "300", "screener_monthly": "50", "max_pct": "15", "mu_core": "7"})
+    r2 = kernplan.payload(conn, "S")
+    assert r2["monthly"]["core"] == 250 and r2["assumptions"]["mu_core"] == 7
+    assert any("geplant sind 250" in x["text"] for x in r2["hints"])
+    with pytest.raises(portfolio.ProfileError):
+        kernplan.save_settings(conn, "S", {"monthly_total": "10", "screener_monthly": "50"})

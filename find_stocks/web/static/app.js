@@ -558,8 +558,10 @@ const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixe
 async function renderDepot() {
   view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="psum">${depotSummary(null)}</div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
     <h2 class="section">Risiko</h2><div id="risk"><div class="skeleton"></div></div>
+    <h2 class="section">Kern und Screener</h2><div id="kern"><div class="skeleton"></div></div>
     <h2 class="section">Sparpläne</h2><div id="plans"><div class="skeleton"></div></div>`;
   loadRisk();
+  loadKern();
   loadPlans();
   try {
     S.positions = S.positions || await api(`/api/positions?${q()}`);
@@ -1190,6 +1192,106 @@ function drawProjection(el, pr) {
     <path d="${line(pr.paid)}" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5" stroke-dasharray="4 4"/>
     <path d="${line(pr.p50)}" fill="none" stroke="var(--green)" stroke-width="2.2"/>
     ${pr.years.filter((v) => v % 2 === 0).map((v) => `<text x="${x(v)}" y="${H - 4}" fill="rgba(255,255,255,.45)" font-size="11" text-anchor="${v ? "middle" : "start"}">${v ? v + " J" : "heute"}</text>`).join("")}
+  </svg>`;
+}
+
+/* ---------- Kern und Screener ---------- */
+// ETF-Kern (Großteil) und Screener-Teil (klein, Lernprojekt): Aufteilung planen, Ist-Stand und Entwicklung beider.
+
+const C_CORE = "var(--green)", C_SCR = "var(--orange)", C_ALL = "rgba(255,255,255,.55)";
+
+async function loadKern() {
+  const box = $("#kern"); if (!box) return;
+  let r;
+  try { r = await api(`/api/kernplan?${q()}`); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (!$("#kern")) return;
+  const n = r.now, a = r.assumptions, m = r.monthly, st = r.settings, pr = r.projection, h = r.history;
+  const sp = n.screener_pct, over = sp != null && sp > st.max_pct + 0.05;
+  const src = a.source === "backtest"
+    ? `aus deinem Depot-Backtest nach Steuern (${esc(a.variant.replace("_", ", ").replace("standard", "Standard").replace("marktampel", "Marktampel"))}, ${esc(a.period)}${a.screener_p10 != null ? `, Screener ${pct(a.screener_p10)} bis ${pct(a.screener_p90)} je nach Lauf` : ""})`
+    : "Standardwerte, weil noch kein Depot-Backtest gespeichert ist (find-stocks backtest --depot)";
+  const own = st.mu_core != null || st.mu_screener != null;
+  box.innerHTML = `<div class="grid">
+    <article class="card"><div class="card-head"><div><h3 class="card-title">${eur(n.total)}</h3>
+      <div class="card-sub">Kern ${eur(n.core)} · Screener ${eur(n.screener)}</div></div>${ICON.arrow}</div>
+      <div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${n.total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
+        <b class="kmark" style="left:${100 - st.max_pct}%" title="Grenze ${num(st.max_pct, 0)} %"></b></div>
+      <div class="cmp-legend"><span><i style="background:${C_CORE}"></i>ETF-Kern ${sp != null ? num(100 - sp, 1) + " %" : "–"}</span>
+        <span><i style="background:${C_SCR}"></i>Screener ${sp != null ? num(sp, 1) + " %" : "–"}</span><span>Grenze Screener ${num(st.max_pct, 0)} %</span></div>
+      ${r.hints.map((x) => `<p class="${x.level === "gelb" ? "warn-line" : "reason"}" style="padding:0;margin-top:10px">${esc(x.text)}</p>`).join("")}
+      <p class="foot-note" style="margin:10px 0 0">Kern: deine Sparpläne plus ETF-Käufe in diesem Profil. Screener: Cash des Profils plus Aktien und Knock-outs.</p>
+    </article>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Aufteilung planen</h3>
+      <div class="card-sub">${eur(m.total)} im Monat · ${eur(m.core)} Kern · ${eur(m.screener)} Screener</div></div></div>
+      <div class="form">
+        <div class="field"><label>Monatlich gesamt (€)</label><input id="k-tot" inputmode="decimal" value="${deIn(m.total)}"></div>
+        <div class="field"><label>davon Screener (€)</label><input id="k-scr" inputmode="decimal" value="${deIn(m.screener)}"></div>
+        <div class="field full"><label>Screener höchstens <b id="k-maxv">${num(st.max_pct, 0)} %</b> vom Ganzen</label>
+          <input id="k-max" type="range" min="0" max="30" step="1" value="${st.max_pct}"></div>
+        <div class="field"><label>Rendite Kern p. a. (%)</label><input id="k-mc" inputmode="decimal" placeholder="${deIn(a.core, 1)}" value="${st.mu_core != null ? deIn(st.mu_core, 1) : ""}"></div>
+        <div class="field"><label>Rendite Screener p. a. (%)</label><input id="k-ms" inputmode="decimal" placeholder="${deIn(a.screener, 1)}" value="${st.mu_screener != null ? deIn(st.mu_screener, 1) : ""}"></div>
+      </div>
+      <div class="btn-row"><button class="btn" id="k-go">Plan speichern</button></div>
+      <p class="foot-note" style="margin:10px 0 0">Renditen nach Steuern ${own ? "von dir gesetzt (leer lassen für die Werte aus dem Backtest)" : src}. Die Grenze ist ein Schutz: Wächst der Screener darüber, wird der Überschuss einmal im Jahr in den Kern umgeschichtet. Der Screener braucht kein Monatsgeld, 0 € heißt: nur das Startkapital.</p>
+    </article>
+    <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Hochrechnung 10 Jahre</h3>
+      <div class="card-sub">Kern ${num(a.mu_core, 1)} %, Screener ${num(a.mu_screener, 1)} % im Jahr nach Steuern · Schwankung ${num(a.sigma_core, 0)} % und ${num(a.sigma_screener, 0)} %</div></div>${ICON.arrow}</div>
+      <div class="proj" id="kproj"></div>
+      <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.8)"></i>Gesamt (Spanne schattiert)</span><span><i style="background:${C_CORE}"></i>Kern ${eur(pr.core_p50.at(-1))}</span><span><i style="background:${C_SCR}"></i>Screener ${eur(pr.screener_p50.at(-1))}</span>
+        <span><i style="background:${C_ALL}"></i>Alles in den ETF ${eur(pr.all_etf_p50.at(-1))}</span><span><i style="background:rgba(255,255,255,.25)"></i>Eingezahlt ${eur(pr.paid.at(-1))}</span></div>
+      <p class="reason" style="padding:0">Gesamt im Mittel <b>${eur(pr.total_p50.at(-1))}</b>, in 8 von 10 Verläufen zwischen ${eur(pr.total_p10.at(-1))} und ${eur(pr.total_p90.at(-1))}.
+        ${pr.cost_p50 >= 1 ? `Gegenüber „alles in den ETF“ im Mittel ${eur(pr.cost_p50)} weniger: das Lehrgeld für den Screener.` : `Gegenüber „alles in den ETF“ im Mittel ${eur(-pr.cost_p50)} mehr.`}
+        Die Mischung liegt in ${num(pr.beat_pct, 0)} % der Verläufe vorn.${pr.moved.at(-1) >= 1 ? ` Durch die Grenze wandern im Mittel ${eur(pr.moved.at(-1))} vom Screener in den Kern.` : ""}</p>
+      <p class="reason" style="padding:0">Grobe Simulation, keine Garantie. Steuern beim Umschichten sind nicht eingerechnet.</p>
+    </article>
+    ${h && h.dates.length > 1 ? `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Entwicklung bisher</h3>
+      <div class="card-sub">Monatsende seit ${new Date(h.dates[0]).toLocaleDateString("de-DE", { month: "long", year: "numeric" })} · ${eur(h.paid.at(-1))} eingesetzt</div></div>${ICON.arrow}</div>
+      <div class="proj" id="khist"></div>
+      <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.8)"></i>Gesamt ${eur(h.core.at(-1) + h.screener.at(-1))}</span><span><i style="background:${C_CORE}"></i>Kern ${eur(h.core.at(-1))}</span><span><i style="background:${C_SCR}"></i>Screener ${eur(h.screener.at(-1))}</span>
+        ${h.all_etf ? `<span><i style="background:${C_ALL}"></i>Alles im ETF ${eur(h.all_etf.at(-1))}</span>` : ""}<span><i style="background:rgba(255,255,255,.25)"></i>Eingesetzt</span></div>
+      <p class="reason" style="padding:0">„Alles im ETF“: Startkapital des Profils und jede Sparrate am selben Tag in den Welt-ETF. Der Screener-Teil ist aus deinen Trades nachgerechnet (Short vereinfacht zum Einstand).</p>
+    </article>` : ""}</div>`;
+  $("#k-max").addEventListener("input", (e) => { $("#k-maxv").textContent = num(+e.target.value, 0) + " %"; });
+  $("#k-go").addEventListener("click", async () => {
+    const b = $("#k-go"); b.disabled = true;
+    const opt = (id) => { const v = $(id).value.trim(); return v === "" ? "" : parseDe(v); };
+    try {
+      await api("/api/kernplan/save", { body: { profil: S.profile, monthly_total: opt("#k-tot"), screener_monthly: parseDe($("#k-scr").value || "0"),
+        max_pct: +$("#k-max").value || 1, mu_core: opt("#k-mc"), mu_screener: opt("#k-ms") } });
+      toast("Plan gespeichert"); loadKern();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  });
+  const yearsLbl = pr.years.map((v) => (v ? v + " J" : "heute"));
+  drawLines($("#kproj"), yearsLbl, [
+    { v: pr.paid, c: "rgba(255,255,255,.25)", dash: true },
+    { v: pr.all_etf_p50, c: C_ALL, dash: true },
+    { v: pr.core_p50, c: C_CORE }, { v: pr.screener_p50, c: C_SCR }], { band: [pr.total_p10, pr.total_p90], total: pr.total_p50 });
+  if (h && h.dates.length > 1) {
+    const lbl = h.dates.map((d) => new Date(d).toLocaleDateString("de-DE", { month: "short", year: "2-digit" }));
+    drawLines($("#khist"), lbl, [
+      { v: h.paid, c: "rgba(255,255,255,.25)", dash: true },
+      ...(h.all_etf ? [{ v: h.all_etf, c: C_ALL, dash: true }] : []),
+      { v: h.core, c: C_CORE }, { v: h.screener, c: C_SCR }], { total: h.core.map((v, i) => v + h.screener[i]) });
+  }
+}
+
+// Mehrere Linien auf einer Achse; band = Spanne (10./90. Perzentil) der Summe, total = Summe als dünne Linie.
+function drawLines(el, labels, series, o = {}) {
+  if (!el) return;
+  const W = Math.max(320, Math.min(900, el.clientWidth || 600)), H = 210, n = Math.max(1, labels.length - 1);
+  const all = series.flatMap((s) => s.v).concat(o.band ? o.band[1] : []).filter((v) => v != null);
+  const mx = Math.max(1, ...all) * 1.05;
+  const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - (v / mx) * (H - 34);
+  const line = (a) => a.map((v, i) => (v == null ? "" : `${i && a[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)).join("");
+  const band = o.band ? line(o.band[1]) + o.band[0].map((v, i) => [i, v]).reverse().map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") + "Z" : "";
+  const ticks = [0, 0.5, 1].map((f) => mx * f / 1.05);
+  const every = Math.max(1, Math.ceil(labels.length / (W < 500 ? 4 : 6)));
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+    ${ticks.map((t) => `<line x1="0" x2="${W - 46}" y1="${y(t)}" y2="${y(t)}" stroke="rgba(255,255,255,.06)"/><text x="${W - 42}" y="${y(t) + 4}" fill="rgba(255,255,255,.45)" font-size="11">${big(t)}</text>`).join("")}
+    ${band ? `<path d="${band}" fill="rgba(255,255,255,.06)"/>` : ""}
+    ${o.total ? `<path d="${line(o.total)}" fill="none" stroke="rgba(255,255,255,.8)" stroke-width="1.2"/>` : ""}
+    ${series.map((s) => `<path d="${line(s.v)}" fill="none" stroke="${s.c}" stroke-width="${s.dash ? 1.5 : 2.2}"${s.dash ? ' stroke-dasharray="4 4"' : ""}/>`).join("")}
+    ${labels.map((l, i) => ((i % every === 0 && n - i >= every * 0.8) || i === n ? `<text x="${x(i)}" y="${H - 4}" fill="rgba(255,255,255,.45)" font-size="11" text-anchor="${i ? (i === n ? "end" : "middle") : "start"}">${esc(l)}</text>` : "")).join("")}
   </svg>`;
 }
 
