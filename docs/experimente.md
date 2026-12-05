@@ -356,3 +356,46 @@ Gesamtbild nach vier Runden und 30 Varianten: Die Spanne zwischen den 10 % schle
 liegt bei 7 bis 8 Prozentpunkten pro Jahr, nur weil an einem Tag ein anderes von mehreren gleichwertigen Signalen
 gekauft wird. Mit 3 Plätzen entscheidet also vor allem der Zufall, ob der Screener den ETF schlägt. Der ETF hat
 dabei sicher den kleineren Rückgang (−19 % statt −28 bis −35 %) und die Steuerstundung.
+
+# Runde 5: Momentum plus Bilanz-Qualität, zeitpunktgenau (festgelegt 5. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Hilft Qualität aus der Bilanz (Gewinn, Bruttogewinn, Gewinnwachstum, Verschuldung) dem Momentum-Screener,
+wenn der Backtest jede Zahl erst ab ihrer Veröffentlichung kennt? Bisher war das nicht testbar (Runde 4). Wichtig
+auch für den Live-Scan: Dort zählt Qualität (ROA + Bruttomarge, heutiger Stand von Yahoo) schon mit 25 % im
+Composite, obwohl der Backtest sie nie gesehen hat.
+
+**Daten:** SEC EDGAR "companyfacts" (`find_stocks/edgar.py`). Jede Zahl trägt ihr Veröffentlichungsdatum (`filed`),
+sie gilt ab dem Kalendertag danach. Gewinn, Umsatz, Bruttogewinn und operativer Cashflow als Summe der letzten
+12 Monate (Geschäftsjahr, sonst Vorjahr + laufendes Jahr − Vorjahreszeitraum), Bilanzsumme, Verbindlichkeiten und
+Eigenkapital zum letzten Stichtag. Es zählt immer die **erste** Veröffentlichung einer Zahl (spätere Korrekturen
+nicht). Werte, deren Stichtag mehr als 15 Monate zurückliegt, gelten als veraltet. Nur US-Aktien.
+
+**Varianten** (Versuchszähler 5):
+
+| Variante | Regel | Begründung |
+|---|---|---|
+| F1_qualitaet_live | ROA + Bruttomarge, Gewicht 0,25 | genau der Qualitäts-Baustein des Live-Scans |
+| F2_bruttogewinn | Bruttogewinn je Bilanzsumme, Gewicht 0,15 | Novy-Marx (2013): die robusteste Profitabilitätskennzahl |
+| F3_gewinnwachstum | Veränderung des 12-Monats-Gewinns je Bilanzsumme, Gewicht 0,15 | Gewinn-Momentum: Anleger reagieren zu langsam auf Gewinnänderungen |
+| F4_qualitaet_filter | Kauf nur, wenn der breite Qualitätswert > 0 ist | „Momentum nur bei Qualitätsfirmen“, weniger Absturz-Kandidaten |
+| F5_qualitaet_breit | breiter Qualitätswert, Gewicht 0,25 | Qualität als Ganzes statt einer Kennzahl (Asness, Frazzini & Pedersen) |
+
+Breiter Qualitätswert = Mittel der Sektor-z-Werte von ROA, Bruttogewinn/Bilanzsumme, Gewinnwachstum, niedriger
+Verschuldung (Verbindlichkeiten/Bilanzsumme) und Cashflow-Qualität ((operativer Cashflow − Gewinn)/Bilanzsumme),
+mindestens 3 der 5 vorhanden.
+
+**Rahmen:** wie Runde 4 (3 Plätze, 1.600 € Start, Position 530 €, TR Bestpreis, ganze Stücke, Spread, Steuern,
+200 Läufe), aber nur US-Aktien, weil EDGAR nur US-Firmen hat. Test ab 2012 (XBRL für alle Firmen ab 2011), Hälften
+2012–2018 und 2019–2026.
+
+**Erfolgskriterium** (alle Punkte): wie Runde 4 (Median nach Steuern über ETF und Basis, ETF in ≥ 60 % der Läufe
+geschlagen, Median in beiden Hälften über dem ETF) **und** je Trade gepaart besser als die Basis mit t > 2.
+
+**Folge für den Live-Scan (vorab festgelegt):** Der Qualitäts-Baustein im Live-Scan bleibt, solange F1 nicht klar
+schadet. Klar schaden heißt: je Trade t < −2 **oder** Depot-Median in beiden Hälften mehr als 1 Prozentpunkt unter
+der Basis. Dann wird `composite_weights.quality` auf 0 gesetzt.
+
+```
+python -m find_stocks.edgar laden --csv sec_facts.csv.gz     # auf dem Mac, braucht Zugang zu sec.gov
+python -m find_stocks.runde5 --testjahre-ab 2012
+```

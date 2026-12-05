@@ -241,27 +241,30 @@ def ttm_series(d: pd.DataFrame) -> pd.DataFrame:
     d["dur"] = (d["e"] - d["s"]).dt.days
     d = d[(d["dur"] >= 80) & (d["dur"] <= 380)]
     out = []
+    have: set = set()
     recs = d.to_dict("records")
     for f in sorted(d["f"].unique()):
         known = [r for r in recs if r["f"] <= f]
-        new = [r for r in recs if r["f"] == f]
-        E = max(r["e"] for r in new)
-        ann = [r for r in known if r["e"] == E and 350 <= r["dur"] <= 380]
-        if ann:
-            out.append((f, E, float(ann[0]["val"])))
-            continue
-        ytd = sorted([r for r in known if r["e"] == E and r["dur"] < 300], key=lambda r: -r["dur"])
-        done = False
-        for y in ytd:
-            prev = [r for r in known if abs((y["e"] - r["e"]).days - 365) <= 15 and abs(r["dur"] - y["dur"]) <= 12]
-            fy = [r for r in known if 350 <= r["dur"] <= 380 and 0 <= (y["s"] - r["e"]).days <= 12]
-            if prev and fy:
-                out.append((f, E, float(fy[0]["val"]) + float(y["val"]) - float(prev[0]["val"])))
-                done = True
-                break
-        if not done:
-            continue
+        for E in sorted({r["e"] for r in recs if r["f"] == f}):   # auch Vorjahreszahlen derselben Meldung
+            if E in have:
+                continue
+            v = _ttm_at(known, E)
+            if v is not None:
+                out.append((f, E, v))
+                have.add(E)
     return pd.DataFrame(out, columns=["filed", "end", "ttm"])
+
+
+def _ttm_at(known: list[dict], E) -> float | None:
+    ann = [r for r in known if r["e"] == E and 350 <= r["dur"] <= 380]
+    if ann:
+        return float(ann[0]["val"])
+    for y in sorted([r for r in known if r["e"] == E and r["dur"] < 300], key=lambda r: -r["dur"]):
+        prev = [r for r in known if abs((y["e"] - r["e"]).days - 365) <= 15 and abs(r["dur"] - y["dur"]) <= 12]
+        fy = [r for r in known if 350 <= r["dur"] <= 380 and 0 <= (y["s"] - r["e"]).days <= 12]
+        if prev and fy:
+            return float(fy[0]["val"]) + float(y["val"]) - float(prev[0]["val"])
+    return None
 
 
 def instant_series(d: pd.DataFrame) -> pd.DataFrame:
@@ -281,15 +284,26 @@ def instant_series(d: pd.DataFrame) -> pd.DataFrame:
 def _asof(series: pd.DataFrame, col: str, dates: pd.DatetimeIndex) -> tuple[np.ndarray, np.ndarray]:
     """Für jedes Datum den letzten bekannten Wert und dessen Stichtag."""
     if series.empty:
-        return np.full(len(dates), np.nan), np.full(len(dates), np.datetime64("NaT"), dtype="datetime64[ns]")
-    s = series.sort_values("filed")
+        return np.full(len(dates), np.nan), np.full(len(dates), np.datetime64("NaT", "ns"), dtype="datetime64[ns]")
+    s = _running_latest(series)
     pos = np.searchsorted(s["filed"].to_numpy(dtype="datetime64[ns]"), dates.to_numpy(dtype="datetime64[ns]"),
                           side="right") - 1
     vals = s[col].to_numpy(dtype=float)
     ends = s["end"].to_numpy(dtype="datetime64[ns]")
     v = np.where(pos >= 0, vals[np.clip(pos, 0, None)], np.nan)
-    e = np.where(pos >= 0, ends[np.clip(pos, 0, None)], np.datetime64("NaT"))
+    e = np.where(pos >= 0, ends[np.clip(pos, 0, None)], np.datetime64("NaT", "ns"))
     return v, e
+
+
+def _running_latest(series: pd.DataFrame) -> pd.DataFrame:
+    """Je Veröffentlichungsdatum der Wert mit dem jüngsten Stichtag, der bis dahin bekannt war."""
+    s = series.sort_values(["filed", "end"])
+    keep, best = [], None
+    for i, e in zip(s.index, s["end"]):
+        if best is None or e >= best:
+            keep.append(i)
+            best = e
+    return s.loc[keep].drop_duplicates("filed", keep="last")
 
 
 def _lagged_ttm(ttm: pd.DataFrame, at_filed: pd.Timestamp, end: pd.Timestamp) -> float:
