@@ -95,6 +95,17 @@ def norm_name(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _local_ua() -> str | None:
+    """User-Agent aus ~/.find_stocks/sec_user_agent (nur lokal, nie im Repo). Die SEC verlangt eine echte
+    Kontaktadresse, z. B. "find-stocks research name@example.com"."""
+    p = os.path.expanduser("~/.find_stocks/sec_user_agent")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return fh.read().strip() or None
+    except OSError:
+        return None
+
+
 def ticker_map(ua: str) -> dict[str, int]:
     js = json.loads(_get(TICKERS_URL, ua))
     out = {}
@@ -145,7 +156,7 @@ def extract(facts: dict) -> list[dict]:
 
 def fetch(conn: sqlite3.Connection, ua: str | None = None, csv_out: str | None = None, only: list[str] | None = None,
           pause: float = 0.12, log=print) -> dict:
-    ua = ua or os.environ.get("SEC_USER_AGENT") or DEFAULT_UA
+    ua = ua or os.environ.get("SEC_USER_AGENT") or _local_ua() or DEFAULT_UA
     conn.executescript(SCHEMA)
     tickers = us_tickers(conn)
     if only:
