@@ -70,6 +70,21 @@ Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Posit
 
 Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = verkaufen, orange = Stop nachziehen oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
 
+## Push-Alarme aufs iPhone (ntfy, kostenlos)
+
+Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntfy.sh), ohne Konto und ohne Kosten.
+
+1. App **ntfy** aus dem App Store laden.
+2. In find-stocks unter **Profil › Push-Alarme** auf „Thema erzeugen“ tippen.
+3. In ntfy auf + tippen, das angezeigte Thema eintragen (Server ntfy.sh) und abonnieren. Dann „Test senden“.
+
+Standardmäßig kommen: **neue Signale** (nach dem Tageslauf in einer Nachricht gebündelt), **Stop erreicht** und **Ziel erreicht** (im Handel alle 10 Minuten geprüft: Xetra 9–17:45 Uhr, USA 15:30–22:15 Uhr, anhand des Tagestiefs bzw. -hochs aus 5-Minuten-Kursen), **verkaufen** und **Stop nachziehen** aus dem Tageslauf. Watchlist-Marken und News lassen sich zuschalten. Jede Meldung kommt höchstens einmal am Tag.
+
+- Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit. „Neues Thema“ erzeugt ein anderes.
+- Optional eine App-Adresse (z. B. `http://192.168.178.20:8765`) eintragen, dann öffnet ein Tipp auf die Nachricht die App.
+- Alternativ per Umgebungsvariable `FIND_STOCKS_NTFY_TOPIC` (z. B. in `.env` und `docker-compose.yml`).
+- Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml.
+
 ## Mac-App mit Docker (dauerhaft im Hintergrund)
 
 Wie der bisherige Aktien Screener: Der Server läuft als Docker-Container `find_stocks` (`restart: unless-stopped`, Zeitzone Europe/Berlin für den 22:45-Tageslauf), die Mac-App ist ein natives Fenster darum.
