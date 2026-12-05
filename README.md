@@ -85,6 +85,21 @@ Standardmäßig kommen: **neue Signale** (nach dem Tageslauf in einer Nachricht 
 - Alternativ per Umgebungsvariable `FIND_STOCKS_NTFY_TOPIC` (z. B. in `.env` und `docker-compose.yml`).
 - Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml.
 
+## Abrechnungen von Trade Republic einlesen
+
+Depot › „Abrechnungen von Trade Republic einlesen“: PDFs auswählen (mehrere gehen), Vorschau prüfen, „Ausgewählte buchen“.
+Im Terminal: `find-stocks import ~/Downloads/TR --profil Haupt` (Vorschau), mit `--buchen` buchen.
+
+- Erkannt werden Käufe, Verkäufe, Sparplan-/Saveback-Ausführungen und Dividenden, im alten Layout und im Layout seit 2026.
+- Gebucht werden die echten Beträge: Gebühr, einbehaltene Steuer und Quellensteuer laut Abrechnung. Verlusttöpfe und
+  Freibetrag rechnet die App weiter selbst, die gezahlte Steuer im Jahresstand stimmt danach mit TR überein.
+- Doppelte: jede Abrechnung wird über ihre Ausführungsnummer wiedererkannt. Sieht ein Trade aus wie ein schon von Hand
+  eingetragener, ist er nicht angekreuzt. Eine von der App geschätzte Dividende wird durch die echte ersetzt.
+- Sparpläne, die in der App schon als Sparplan laufen, sind nicht angekreuzt (sonst doppelt gezählt).
+- Reicht das Cash im Profil für einen Kauf nicht, gilt der Rest als Einzahlung und das Startkapital steigt mit.
+- Kürzel: aus der ETF-Liste, der TR-Liste, früheren Importen oder der Yahoo-Suche; sonst in der Vorschau eintragen.
+- Nicht eingelesen: Kosteninformationen, Stornos, Zinsen, Steuerkorrekturen, Vorabpauschale, Kapitalmaßnahmen.
+
 ## Mac-App mit Docker (dauerhaft im Hintergrund)
 
 Wie der bisherige Aktien Screener: Der Server läuft als Docker-Container `find_stocks` (`restart: unless-stopped`, Zeitzone Europe/Berlin für den 22:45-Tageslauf), die Mac-App ist ein natives Fenster darum.

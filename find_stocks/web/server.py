@@ -739,6 +739,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(clean(portfolio.preview_sell(conn, pos, price, fx, sh)))
             if u.path == "/api/tradejournal":   # Trade-Journal: Notizen je Trade und Auswertung
                 return self._json(clean(tradejournal.payload(conn, prof)))
+            if u.path == "/api/trimport":   # bisher eingelesene TR-Abrechnungen
+                from .. import trimport
+                return self._json(trimport.history(conn, prof))
             if u.path == "/api/trades":
                 return self._json(portfolio.trades(conn, prof, 50))
             if u.path == "/api/vergleich":   # Screener gegen Welt-ETF: echte Trades, Signale, Depot-Backtest
@@ -801,6 +804,18 @@ class Handler(BaseHTTPRequestHandler):
                 res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"),
                                      journal=b.get("journal"), empfehlung=b.get("empfehlung"))
                 return self._json(res)
+            if u.path == "/api/trimport/preview":   # TR-Abrechnungen (PDF) lesen und prüfen, bucht nichts
+                from .. import trimport
+                files = b.get("files") or []
+                if not files or len(files) > 60:
+                    raise ValueError("1 bis 60 PDF-Dateien auswählen")
+                return self._json(clean(trimport.preview(conn, b["profil"], [trimport.decode_upload(f) for f in files])))
+            if u.path == "/api/trimport/book":   # ausgewählte Abrechnungen buchen
+                from .. import trimport
+                res = trimport.book(conn, b["profil"], b.get("items") or [])
+                with STATE.lock:
+                    STATE.scans.pop(b["profil"], None)
+                return self._json(clean(res))
             if u.path == "/api/tradejournal/note":   # Notiz zu einem Trade nachtragen oder ändern
                 return self._json(clean(tradejournal.update_note(conn, b["profil"], int(b["trade_id"]), b)))
             if u.path == "/api/stop":

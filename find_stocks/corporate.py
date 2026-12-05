@@ -62,6 +62,10 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
     if conn.execute("SELECT 1 FROM corp_actions WHERE position_id=? AND kind='dividende' AND day=?",
                     (pos["id"], day)).fetchone():
         return None
+    # Schon aus der Broker-Abrechnung eingelesen (trimport): Zahltag liegt bis zu 45 Tage nach dem Ex-Tag
+    if conn.execute("SELECT 1 FROM corp_actions WHERE position_id=? AND kind='dividende_tr' AND day BETWEEN ? AND "
+                    "date(?, '+45 days')", (pos["id"], day, day)).fetchone():
+        return None
     prof = portfolio.get_profile(conn, pos["profile"])
     fx = data.fx_rate(conn, pos["currency"], pd.Timestamp(day))
     gross = pos["shares"] * per_share * fx

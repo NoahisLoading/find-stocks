@@ -437,6 +437,42 @@ def cmd_tagebuch(args, conn) -> None:
     console.print(t)
 
 
+def cmd_import(args, conn) -> None:
+    """TR-Abrechnungen (PDF) einlesen: erst Vorschau, mit --buchen buchen."""
+    from pathlib import Path
+
+    from . import trimport
+
+    files = []
+    for f in args.dateien:
+        p = Path(f).expanduser()
+        for x in (sorted(p.glob("*.pdf")) + sorted(p.glob("*.PDF")) if p.is_dir() else [p]):
+            files.append((x.name, x.read_bytes()))
+    if not files:
+        raise ValueError("Keine PDF-Dateien gefunden")
+    pv = trimport.preview(conn, args.profil, files)
+    t = Table(title=f"TR-Abrechnungen – {args.profil}")
+    for col in ("", "Datei", "Art", "Datum", "Aktie", "Stück", "Betrag", "Hinweis"):
+        t.add_column(col)
+    for it in pv["items"]:
+        mark = "[green]✓[/green]" if it.get("on") else "–"
+        t.add_row(mark, it.get("file") or "", it.get("label") or it.get("status", ""), it.get("date") or "",
+                  it.get("ticker") or it.get("isin") or "", _num(it.get("shares"), 4) if it.get("shares") else "",
+                  _eur(it.get("net")) if it.get("net") is not None else "",
+                  "; ".join([it.get("skip") or "", *it.get("errors", []), *it.get("notes", [])]).strip("; "))
+    console.print(t)
+    if not args.buchen:
+        console.print(f"{pv['bookable']} von {pv['count']} buchbar. Buchen mit: find-stocks import {' '.join(args.dateien)} "
+                      f"--profil {args.profil} --buchen")
+        return
+    res = trimport.book(conn, args.profil, pv["items"])
+    console.print(f"[green]{len(res['booked'])} gebucht[/green], Cash jetzt {_eur(res['cash'])}.")
+    for f in res["failed"]:
+        console.print(f"[yellow]{f['file']}:[/yellow] {f['error']}")
+    if res["booked"]:
+        console.print("Grund und Gefühl nachtragen: find-stocks tagebuch --profil " + args.profil)
+
+
 def cmd_check(args, conn) -> None:
     checks = scanner.check(conn, args.profil, with_news=args.news)
     if not checks:
@@ -896,6 +932,11 @@ def build_parser() -> argparse.ArgumentParser:
     tb.add_argument("--plan", choices=["ja", "nein"], help="nach deinen Regeln?")
     tb.add_argument("--anzahl", type=int, default=20)
 
+    im = sub.add_parser("import", help="Trade-Republic-Abrechnungen (PDF) einlesen: Käufe, Verkäufe, Sparpläne, Dividenden")
+    im.add_argument("dateien", nargs="+", help="PDF-Dateien oder Ordner")
+    im.add_argument("--profil", required=True)
+    im.add_argument("--buchen", action="store_true", help="ohne: nur Vorschau")
+
     c = sub.add_parser("check", help="offene Positionen prüfen: halten oder verkaufen?")
     c.add_argument("--profil", required=True)
     c.add_argument("--news", action="store_true")
@@ -978,7 +1019,7 @@ def cmd_snapshot(args, conn) -> None:
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
-            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "tagebuch": cmd_tagebuch, "vergleich": cmd_vergleich, "wochenbericht": cmd_wochenbericht, "web": cmd_web,
+            "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "tagebuch": cmd_tagebuch, "import": cmd_import, "vergleich": cmd_vergleich, "wochenbericht": cmd_wochenbericht, "web": cmd_web,
             "snapshot": cmd_snapshot}
 
 
