@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, universe
+from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 
 STATIC = Path(__file__).parent / "static"
 
@@ -246,6 +246,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "fx": fx, "fx_entry": p.get("fx_entry"),
             "value_eur": p["shares"] * (c.price_eur if c.price_eur == c.price_eur else p["entry_price"]),
             "role": c.role, "role_label": rules.ROLE_TEXT.get(c.role, c.role),
+            "journal": tradejournal.buy_note(conn, p["id"]),
         }))
     return out
 
@@ -736,6 +737,8 @@ class Handler(BaseHTTPRequestHandler):
                 if sh is not None and sh <= 0:
                     raise ValueError("Stückzahl muss größer als 0 sein")
                 return self._json(clean(portfolio.preview_sell(conn, pos, price, fx, sh)))
+            if u.path == "/api/tradejournal":   # Trade-Journal: Notizen je Trade und Auswertung
+                return self._json(clean(tradejournal.payload(conn, prof)))
             if u.path == "/api/trades":
                 return self._json(portfolio.trades(conn, prof, 50))
             if u.path == "/api/vergleich":   # Screener gegen Welt-ETF: echte Trades, Signale, Depot-Backtest
@@ -786,15 +789,20 @@ class Handler(BaseHTTPRequestHandler):
                                     instrument="knockout" if b.get("side") == "short" else "aktie",
                                     horizon=b.get("horizon", "mittel"), setup=b.get("setup") or "manuell",
                                     stop=float(b["stop"]), tp1=b.get("tp1"), tp2=b.get("tp2"), k=b.get("k"),
-                                    currency=sec["currency"], fx=fx)
+                                    currency=sec["currency"], fx=fx, journal=b.get("journal"),
+                                    entry_max=float(b["entry_max"]) if b.get("entry_max") else None,
+                                    confirmed_warnings=chk["warn"])
                 return self._json(pos)
             if u.path == "/api/sell":
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"] = float(b["price"]) / fx
-                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"))
+                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"),
+                                     journal=b.get("journal"), empfehlung=b.get("empfehlung"))
                 return self._json(res)
+            if u.path == "/api/tradejournal/note":   # Notiz zu einem Trade nachtragen oder ändern
+                return self._json(clean(tradejournal.update_note(conn, b["profil"], int(b["trade_id"]), b)))
             if u.path == "/api/stop":
                 portfolio.update_stop(conn, int(b["id"]), float(b["stop"]))
                 return self._json({"ok": True})

@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime
 
-from . import config, fees, tax
+from . import config, fees, tax, tradejournal
 from .risk import CLASS_ORDER
 
 
@@ -83,8 +83,12 @@ def open_positions(conn: sqlite3.Connection, profile: str) -> list[dict]:
 def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, price: float, *,
         side: str = "long", instrument: str = "aktie", horizon: str = "swing", setup: str = "",
         stop: float | None = None, tp1: float | None = None, tp2: float | None = None, k: float | None = None,
-        currency: str = "EUR", fx: float = 1.0, on: str | None = None) -> dict:
-    """Eröffnet eine Position. `price` in Handelswährung, `fx` = EUR je Einheit Handelswährung."""
+        currency: str = "EUR", fx: float = 1.0, on: str | None = None, journal: dict | None = None,
+        entry_max: float | None = None, confirmed_warnings: list[str] | None = None) -> dict:
+    """Eröffnet eine Position. `price` in Handelswährung, `fx` = EUR je Einheit Handelswährung.
+
+    `journal`: Grund, Gefühl, Notiz, nach Plan (siehe tradejournal). `entry_max` (Höchstkurs des Signals) und
+    `confirmed_warnings` (bestätigte Limit-Hinweise) dienen nur dazu, Regelabweichungen zu erkennen."""
     p = get_profile(conn, profile)
     fm = fees.model(p["broker"], p["tariff"])
     if instrument == "aktie" and ticker in {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}:
@@ -105,11 +109,14 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
          price, price, currency, fx),
     )
     conn.execute("UPDATE profiles SET cash=cash-? WHERE name=?", (value_eur + fee, profile))
-    conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, reason) "
-                 "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                 (profile, cur.lastrowid, ticker, side, instrument, "kauf", shares, price, fee, on, setup))
+    tr = conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, reason) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (profile, cur.lastrowid, ticker, side, instrument, "kauf", shares, price, fee, on, setup))
+    tradejournal.save(conn, tr.lastrowid, journal, commit=False, flags=tradejournal.buy_flags(
+        side=side, price=price, stop=stop, entry_max=entry_max, confirmed_warnings=confirmed_warnings,
+        instrument=instrument, horizon=horizon))
     conn.commit()
-    return dict(conn.execute("SELECT * FROM positions WHERE id=?", (cur.lastrowid,)).fetchone())
+    return {**dict(conn.execute("SELECT * FROM positions WHERE id=?", (cur.lastrowid,)).fetchone()), "trade_id": tr.lastrowid}
 
 
 def find_position(conn: sqlite3.Connection, profile: str, ticker: str) -> dict:
@@ -149,7 +156,9 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
 
 
 def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: float = 1.0,
-         shares: float | None = None, reason: str = "manuell", on: str | None = None) -> dict:
+         shares: float | None = None, reason: str = "manuell", on: str | None = None,
+         journal: dict | None = None, empfehlung: str | None = None) -> dict:
+    """Verkauf buchen. `empfehlung`: was die App in dem Moment riet (halten, stop, verkaufen, teilverkauf)."""
     pos = find_position(conn, profile, ticker)
     pv = preview_sell(conn, pos, price, fx, shares)
     p = get_profile(conn, profile)
@@ -163,12 +172,17 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
         conn.execute("UPDATE positions SET shares=?, entry_fee=?, tp1_done=1 WHERE id=?",
                      (remaining, pos["entry_fee"] * frac_left, pos["id"]))
     conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (pv["cash_back"] - t.tax, profile))
-    conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
-                 "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (profile, pos["id"], ticker, pos["side"], pos["instrument"], "verkauf", pv["shares"], price,
-                  pv["fee"], on, pv["gross"], t.tax, pv["net_before_tax"] - t.tax, reason))
+    tr = conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
+                      "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (profile, pos["id"], ticker, pos["side"], pos["instrument"], "verkauf", pv["shares"], price,
+                       pv["fee"], on, pv["gross"], t.tax, pv["net_before_tax"] - t.tax, reason))
+    j = dict(journal or {})
+    if not j.get("grund") and reason in tradejournal.VERKAUF_GRUENDE:
+        j["grund"] = reason
+    tradejournal.save(conn, tr.lastrowid, j, empfehlung=empfehlung, commit=False,
+                      flags=tradejournal.sell_flags(pos, price, empfehlung, j.get("grund")))
     conn.commit()
-    return {**pv, "tax": t.tax, "tax_note": t.note, "net": round(pv["net_before_tax"] - t.tax, 2)}
+    return {**pv, "tax": t.tax, "tax_note": t.note, "net": round(pv["net_before_tax"] - t.tax, 2), "trade_id": tr.lastrowid}
 
 
 def update_stop(conn: sqlite3.Connection, position_id: int, stop: float, highest: float | None = None,
