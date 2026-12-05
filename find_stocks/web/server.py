@@ -463,12 +463,21 @@ def daily_job(news: bool = False) -> None:
                                   "warn" if r["direction"] < 0 else "info", name, tk)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
+        STATE.set_job(step="Wochenbericht (Depots gegen Welt-ETF)")
+        weekly = None
+        try:
+            from .. import wochenbericht
+            weekly = wochenbericht.build(conn)
+            wochenbericht.record(conn, weekly)
+            wochenbericht.write_file(weekly)
+        except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         STATE.set_job(step="Datenstand für den Chat")
         try:
             from . import snapshot
             with STATE.lock:
                 scans = dict(STATE.scans)
-            snapshot.write(conn, scans)
+            snapshot.write(conn, scans, weekly=weekly)
             snapshot.write_public(conn, scans)   # Ansicht zum Teilen, ohne Depot
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
