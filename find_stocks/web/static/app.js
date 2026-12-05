@@ -1046,6 +1046,7 @@ async function renderMarkt() {
     const jr = await api(`/api/journal?${q()}`).catch(() => null);
     const vg = await api(`/api/vergleich?${q()}`).catch(() => null);
     const er = await api("/api/etfrotation").catch(() => null);
+    const gw = await api("/api/gewinnwachstum").catch(() => null);
     if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
     ($("#mk") || {}).innerHTML = `<div class="grid">
@@ -1069,6 +1070,7 @@ async function renderMarkt() {
       </div>${(lim.notes || []).map((n) => `<div class="warn-line">${esc(n)}</div>`).join("")}` : '<div class="empty">Noch kein Scan.</div>'}
     </article>
     ${er ? etfRotationCard(er) : ""}
+    ${gw ? gewinnwachstumCard(gw) : ""}
     <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv</div></div>${ICON.arrow}</div>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
@@ -1109,6 +1111,39 @@ function etfRotationCard(er) {
     ${ch ? `<p class="foot-note" style="margin:10px 0 0">Letzte Wechsel: ${ch}</p>` : ""}
     <p class="foot-note" style="margin:6px 0 0">Regel: ${esc(er.regel)}. Kurse der US-ETFs in Euro; kaufen würde man den UCITS-ETF mit demselben Index (Kürzel und ISIN unter dem Namen).</p>
     ${btTable}</article>`;
+}
+
+/* ---------- Gewinnwachstum (Kandidat aus Runde 6, nur Beobachtung) ---------- */
+
+const deDate = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
+
+function gewinnwachstumCard(gw) {
+  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Gewinnwachstum</h3><div class="card-sub">Momentum plus Gewinnwachstum aus SEC-Zahlen, nur US-Aktien · läuft seit ${esc(deDate(gw.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  if (gw.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem ersten Tageslauf ab ${esc(deDate(gw.start))}. Erste Auswertung am ${esc(deDate(gw.pruefung))}.</div></article>`;
+  const v = gw.varianten || {}, f = v.F3 || {}, b = v.basis || {};
+  const tf = f.je_trade || {}, tb = b.je_trade || {}, df = f.depot || {}, db = b.depot || {};
+  const u = gw.urteil || {};
+  const col = { "hält": "green", "hält nicht": "red" };
+  const row = (k, a, c) => `<tr><td>${k}</td><td>${a}</td><td>${c}</td></tr>`;
+  const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
+  const p = (x) => (x == null ? "–" : pct(x));
+  const hits = (gw.treffer || {}).liste || [];
+  const hitRows = hits.slice(0, 12).map((h) => `<tr><td>${esc(h.ticker)}</td><td>${h.art === "nur Gewinnwachstum" ? status("nur Gewinnwachstum", "green") : h.art === "nur Basis" ? status("nur Basis", "grey") : "beide"}</td>
+    <td>${h.wachstum == null ? "–" : pct(h.wachstum * 100, 1)}</td><td>${h.gemeldet ? esc(deDate(h.gemeldet)) : "–"}</td></tr>`).join("");
+  return `<article class="card" style="grid-column:1/-1">${head}
+    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+    <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>seit Start</th><th>Gewinnwachstum</th><th>Basis</th></tr></thead><tbody>
+      ${row("Trades (beendet)", `${tf.trades || 0} (${tf.beendet || 0})`, `${tb.trades || 0} (${tb.beendet || 0})`)}
+      ${row("Ø je Trade in Euro", `<span class="${cls(tf.avg_netto_pct)}">${p(tf.avg_netto_pct)}</span>`, `<span class="${cls(tb.avg_netto_pct)}">${p(tb.avg_netto_pct)}</span>`)}
+      ${row("Ø Welt-ETF im selben Zeitraum", p(tf.avg_etf_pct), p(tb.avg_etf_pct))}
+      ${row("Ø Vorsprung vor dem ETF", `<span class="${cls(tf.avg_vorsprung_pct)}">${p(tf.avg_vorsprung_pct)}</span>`, `<span class="${cls(tb.avg_vorsprung_pct)}">${p(tb.avg_vorsprung_pct)}</span>`)}
+      ${row("Depot 1.600 € nach Steuern", `<span class="${cls(df.rendite_pct)}">${p(df.rendite_pct)}</span>`, `<span class="${cls(db.rendite_pct)}">${p(db.rendite_pct)}</span>`)}
+      ${row("Welt-ETF nach Steuern", p(df.etf_rendite_pct), p(db.etf_rendite_pct))}
+    </tbody></table></div>
+    ${hits.length ? `<p class="reason" style="padding:0;margin-top:10px">Neue Treffer am ${esc(deDate(gw.treffer.datum))} (würden am nächsten Handelstag gekauft, wenn die Regel gälte):</p>
+      <div class="scroll-x"><table class="bt"><thead><tr><th>Aktie</th><th>Regel</th><th>Gewinnwachstum je Bilanzsumme</th><th>Zahlen vom</th></tr></thead><tbody>${hitRows}</tbody></table></div>` : `<p class="reason" style="padding:0;margin-top:10px">Heute keine neuen Treffer. Offene Trades der Regel: ${(gw.im_modell || []).length}.</p>`}
+    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(gw.regel || "")}. Im Backtest 2012–2026 (Runde 6) nach Steuern 14,1 % pro Jahr gegen 12,0 % beim Welt-ETF, in beiden Zeithälften vorn, je Trade aber nur t ≈ 1. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(gw.pruefung))}, zweite am ${esc(deDate(gw.pruefung_2))}.${gw.sec_hinweis ? " " + esc(gw.sec_hinweis) + "." : ""}</p>
+  </article>`;
 }
 
 /* ---------- Screener gegen Welt-ETF (Vorwärtstest und Depot-Backtest) ---------- */
