@@ -278,3 +278,81 @@ Welt-ETF nach Steuern: 11,7 % pro Jahr.
 **Urteil:** `aktie_sperre` besteht nicht (t 1,8, im Depot schlechter als die Basis). Wichtiger: Ohne den größten Teil
 des Survivorship-Bias fällt das Alpha der Standardregel je Trade von +0,69 % auf −0,36 %. Die Trades verdienen im Schnitt
 nicht mehr als der Index im selben Zeitraum, und das Depot liegt nach Steuern im Median unter dem Welt-ETF.
+
+# Runde 4: Nur bei Marktstärke kaufen, Momentum plus Qualität (festgelegt 5. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Gibt es eine Regel, die den Welt-ETF nach Kosten und Steuern im Depot schlägt? Bisher nicht: Mit
+zeitpunktgenauer Liste liegt die Standardregel bei 10,8 % pro Jahr, der ETF bei 11,7 % (Runde 3, ab 2012).
+
+**Varianten** (Kaufsperre heißt: keine neuen Käufe, laufende Positionen laufen nach ihren Regeln weiter):
+
+| Variante | Regel | Begründung |
+|---|---|---|
+| R1_ampel200 | Kauf nur, wenn der Index über seiner 200-Tage-Linie liegt (wie N1) | Momentum-Gewinner fallen in Bärenmärkten am tiefsten. Hier zum ersten Mal als Depot-Test über alle Jahre. |
+| R2_breite | Kauf nur, wenn mehr als die Hälfte der Aktien des Marktes über ihrer 200-Tage-Linie liegt | Marktbreite statt Index: reagiert, wenn wenige große Werte den Index tragen |
+| R3_abs_momentum | Kauf nur, wenn der Index in den letzten 12 Monaten gestiegen ist | Absolutes Momentum (Antonacci 2014), langsamer als die 200-Tage-Linie, weniger Fehlsignale |
+| Q1_risiko_momentum | Momentum je Volatilität mit Gewicht 0,15 (wie N3) | In Runde 2 je Trade besser (t 2,2 / 1,2), im Depot aber nicht |
+| Q2_ruhige_aktien | Kauf nur bei Aktien, die weniger schwanken als ihr Sektor (z-Wert niedrige Volatilität > 0) | Qualität aus dem Kurs: Qualitätsfirmen schwanken weniger (Asness, Frazzini & Pedersen 2019) |
+| K1_ampel_plus_qualitaet | R1 und Q1 zusammen | Kombination der beiden stärksten Kandidaten aus Runde 2 |
+
+**Was nicht getestet wird:** Qualität aus Bilanzdaten (Gewinnwachstum, Bruttomarge, Verschuldung). Die Datenbank
+kennt nur den heutigen Stand, ein Backtest damit würde die Zukunft kennen. Ehrlich testbar wäre das erst mit
+zeitpunktgenauen Bilanzdaten (z. B. SEC EDGAR für US-Aktien ab etwa 2009).
+
+**Rahmen:** 3 Plätze, 1.600 € Start, TR Bestpreis, ganze Stücke, Spread, Abgeltungsteuer mit Freibetrag und
+Verlusttopf (depotsim). 200 Läufe mit zufälliger Auswahl unter den Signalen eines Tages. Zeitraum ab 2012
+(wie Runde 3), dazu getrennt die Hälften 2012–2018 und 2019–2026.
+
+**Erfolgskriterium** (alle Punkte): Median der 200 Läufe nach Steuern über dem ETF nach Steuern **und** über der
+Basis, ETF in mindestens 60 % der Läufe geschlagen, und der Median liegt in **beiden** Hälften über dem ETF.
+Versuchszähler: 6 Varianten. Läuft der Test zuerst mit heutigen Indexlisten (Survivorship-Bias zugunsten der
+Aktien): Eine Variante, die dort schon scheitert, scheitert erst recht mit zeitpunktgenauer Liste. Besteht eine,
+muss sie den Nachtest mit zeitpunktgenauer Liste bestehen, bevor sie Standard wird.
+
+```
+python -m find_stocks.runde4 --testjahre-ab 2012
+```
+
+**Lauf Runde 4, 5. 12. 2026, Kursdaten vom Mac (Export 4. 12., 1.832 Aktien ab Dezember 2006), heutige
+Indexlisten, Test ab 2012, ETF = iShares MSCI World (EUNL) in Euro nach Steuern.** Je Trade gepaart gegen die Basis:
+
+| Variante | Ø netto je Trade | Alpha je Trade | Differenz (t) |
+|---|---|---|---|
+| basis | 5,43 % | 0,71 | – |
+| R1_ampel200 | 4,88 % | 0,71 | −0,50 (−1,5) |
+| R2_breite | 4,79 % | 0,70 | −0,41 (−1,2) |
+| R3_abs_momentum | 5,27 % | 0,94 | −0,22 (−0,7) |
+| Q1_risiko_momentum | 6,04 % | 1,07 | +1,20 (2,6) |
+| Q2_ruhige_aktien | 4,86 % | 0,04 | −0,33 (−1,1) |
+| K1_ampel_plus_qualitaet | 5,24 % | 0,96 | +0,32 (0,6) |
+
+Depot nach Kosten und Steuern, % pro Jahr, Median der 200 Läufe (in Klammern: ETF im selben Zeitraum, Anteil der
+Läufe über dem ETF):
+
+| Variante | 2012–2026 | 2012–2018 | 2019–2026 | größter Rückgang (Median) | Urteil |
+|---|---|---|---|---|---|
+| basis | 11,8 (ETF 12,0; 48 %) | 11,2 (10,6; 56 %) | 14,4 (14,1; 55 %) | −34 % (ETF −19 %) | |
+| R1_ampel200 | 11,3 (38 %) | 11,6 (66 %) | 9,4 (ETF 13,0; 22 %) | −29 % | nein |
+| R2_breite | 13,0 (66 %) | 15,5 (86 %) | 10,1 (ETF 13,2; 28 %) | −28 % | nein, nur erste Hälfte |
+| R3_abs_momentum | 11,5 (42 %) | 11,8 (65 %) | 11,1 (ETF 13,0; 36 %) | −35 % | nein |
+| Q1_risiko_momentum | 13,5 (70 %) | 8,9 (ETF 10,6; 34 %) | 20,6 (95 %) | −33 % | nein, nur zweite Hälfte |
+| Q2_ruhige_aktien | 12,1 (51 %) | 10,6 (50 %) | 16,3 (70 %) | −24 % | nein |
+| K1_ampel_plus_qualitaet | 11,0 (36 %) | 10,5 (50 %) | 9,4 (24 %) | −32 % | nein |
+
+Kaufsperre aktiv ab 2012: USA 11 bis 15 % der Handelstage, Deutschland 22 bis 25 %.
+
+**Urteil:** Keine Variante besteht, obwohl die heutigen Indexlisten die Aktien noch begünstigen. Ein Nachtest mit
+zeitpunktgenauer Liste ist deshalb nicht nötig, er kann das Ergebnis nur verschlechtern. Die beiden Varianten, die
+über den ganzen Zeitraum vorn liegen, tun das jeweils nur in einer Hälfte: Die Marktbreite (R2) half 2012–2018 und
+schadete 2019–2026 (schnelle Erholungen 2020 und 2023 verpasst), Risiko-Momentum (Q1) war 2012–2018 schlechter als
+der ETF und 2019–2026 viel besser. Das ist Zeitraum-Glück, keine verlässliche Regel. Die Marktampel (R1) kostet
+seit 2012 Rendite: Nach 2008 gab es kaum lange Bärenmärkte, dafür viele kurze Fehlsignale.
+
+Bemerkenswert bleibt Q1 je Trade: +1,20 Prozentpunkte (t 2,6), nach +0,83 (t 2,2) und +1,11 (t 1,2) in Runde 2.
+Die Zeiträume überlappen, das ist keine unabhängige Bestätigung. Im Depot mit 3 Plätzen kommt der Vorteil aber nicht
+verlässlich an. Keine Änderung an den Standardregeln, die Marktampel bleibt standardmäßig aus.
+
+Gesamtbild nach vier Runden und 30 Varianten: Die Spanne zwischen den 10 % schlechtesten und den 10 % besten Läufen
+liegt bei 7 bis 8 Prozentpunkten pro Jahr, nur weil an einem Tag ein anderes von mehreren gleichwertigen Signalen
+gekauft wird. Mit 3 Plätzen entscheidet also vor allem der Zufall, ob der Screener den ETF schlägt. Der ETF hat
+dabei sicher den kleineren Rückgang (−19 % statt −28 bis −35 %) und die Steuerstundung.

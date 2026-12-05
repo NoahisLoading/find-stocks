@@ -313,6 +313,8 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                     continue
                 if v.filter_on == "stm" and np.isfinite(filt[i]) and filt[i] < 0:
                     continue
+                if v.filter_on not in (None, "fip", "stm") and not (np.isfinite(filt[i]) and filt[i] > 0):
+                    continue
                 if mem_arr is not None and not mem_arr[i]:
                     continue
                 if mflag is not None and not bool(mflag[i]):
