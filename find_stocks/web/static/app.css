@@ -474,3 +474,11 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .tv-note { margin: 8px 2px 0; font-size: 12.5px; line-height: 1.45; color: var(--text-3); }
 .tv-note i { display: inline-block; width: 14px; height: 2px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .tv-note b { color: var(--text-2); font-weight: 600; }
+
+/* Kern und Screener: Aufteilungsbalken mit Grenze */
+.kbar { position: relative; display: flex; height: 12px; border-radius: 8px; overflow: visible; background: var(--glass-2); margin: 14px 0 4px; }
+.kbar i { display: block; height: 100%; }
+.kbar i:first-child { border-radius: 8px 0 0 8px; }
+.kbar i:last-of-type { border-radius: 0 8px 8px 0; }
+.kmark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: 2px; }
+input[type="range"] { width: 100%; accent-color: var(--orange); }

@@ -650,6 +650,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"build": BUILD, "unseen": unseen})
             if u.path == "/api/plans":
                 return self._json(stock.plans_payload(conn, prof))
+            if u.path == "/api/kernplan":   # ETF-Kern und Screener-Teil gemeinsam planen
+                from . import kernplan
+                return self._json(kernplan.payload(conn, prof))
             if u.path == "/api/etfs":
                 return self._json(stock.etf_list())
             if u.path == "/api/compare":
@@ -730,6 +733,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(extras.watch_add(conn, b["profil"], b["ticker"], b.get("above"), b.get("below"), b.get("note")))
             if u.path == "/api/plan/add":
                 return self._json(stock.plan_add(conn, b["profil"], b))
+            if u.path == "/api/kernplan/save":
+                from . import kernplan
+                return self._json(kernplan.save_settings(conn, b["profil"], b))
             if u.path == "/api/plan/remove":
                 return self._json(stock.plan_remove(conn, b["profil"], int(b["id"])))
             if u.path == "/api/watch/remove":
