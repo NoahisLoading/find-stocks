@@ -726,23 +726,57 @@ function openWatch(w) {
   });
 }
 
+const dayFmt = (d, wd = true) => new Date(d).toLocaleDateString("de-DE", wd ? { weekday: "short", day: "2-digit", month: "2-digit" } : { day: "2-digit", month: "2-digit" });
+
 async function loadCalendar(box) {
   if (!box) return;
   try {
-    const ev = await api(`/api/calendar?${q()}`);
+    const [ev, dv] = await Promise.all([api(`/api/calendar?${q()}`), api(`/api/dividends?${q()}`).catch(() => null)]);
     const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey"), makro: status("Termin", "grey") };
-    box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Quartalszahlen und Termine</h3>
+    const line = (e) => e.kind === "Dividende"
+      ? `<span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span><br><span class="mut">Ex-Tag · Zahlung ${dayFmt(e.pay_date, false)} · ${e.net == null ? num(e.per_share) + " " + esc(e.currency) + " je Stück" : "netto " + eur(e.net)}${e.status === "geschätzt" ? " · geschätzt" : ""}</span></span>${status("Dividende", "green")}`
+      : `<span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span></span>${tag[e.group] || ""}`;
+    box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Quartalszahlen, Dividenden und Termine</h3>
       <div class="card-sub">nächste 45 Tage · Depot, Watchlist und aktuelle Signale</div></div>
       <button class="pill-btn" id="cal-r" title="Termine neu laden">${ICON.refresh}</button></div>
-      <div class="cal-list">${ev.length ? ev.map((e) => `<div class="ev"><span class="d">${new Date(e.date).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" })}</span>
-        <span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span></span>${tag[e.group] || ""}</div>`).join("")
-        : '<div class="empty">Keine Termine gespeichert. Der Tageslauf lädt sie, oder tippe oben auf Aktualisieren.</div>'}</div></article>`;
+      <div class="cal-list">${ev.length ? ev.map((e) => `<div class="ev"><span class="d">${dayFmt(e.date)}</span>${line(e)}</div>`).join("")
+        : '<div class="empty">Keine Termine gespeichert. Der Tageslauf lädt sie, oder tippe oben auf Aktualisieren.</div>'}</div></article>
+      ${dv ? dividendCard(dv) : ""}`;
     $("#cal-r").addEventListener("click", async () => {
-      $("#cal-r").disabled = true; toast("Termine werden geladen …");
+      $("#cal-r").disabled = true; toast("Termine und Dividenden werden geladen …");
       try { await api("/api/earnings/refresh", { body: { profil: S.profile } }); } catch (e) { toast(e.message); }
       loadCalendar(box);
     });
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function dividendCard(d) {
+  const t = d.total, seen = new Set(), SHOW = 8;
+  const rows = d.items.map((r, i) => {
+    const first = !seen.has(r.ticker); seen.add(r.ticker);
+    const note = first ? (r.note || "").replace(/^Betrag wie letzte Zahlung;? ?/, "") : "";
+    const hide = i >= SHOW ? ' data-more hidden' : "";
+    return `<tr${hide}><td>${esc(r.name).slice(0, 26)} <span class="mut">${esc(r.ticker)}</span></td>
+    <td>${dayFmt(r.ex_date, false)}</td><td>${dayFmt(r.pay_date, false)}</td>
+    <td class="opt">${num(r.per_share, 4).replace(/0{1,2}$/, "")} ${cur(r.currency)}${r.amount_known ? "" : '<span class="mut">*</span>'}</td>
+    <td class="opt">${r.gross == null ? "–" : eur(r.gross)}</td><td class="opt dn">${r.withholding ? "−" + eur(r.withholding) : "–"}</td>
+    <td class="opt dn">${r.tax ? "−" + eur(r.tax) : "–"}</td><td><b>${r.net == null ? "–" : eur(r.net)}</b></td>
+    <td class="opt">${r.status === "geschätzt" ? status("geschätzt", "grey") : status("angekündigt", "green")}</td></tr>
+    ${note ? `<tr class="note"${hide}><td colspan="9" class="mut">${esc(note)}</td></tr>` : ""}`;
+  }).join("");
+  const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" onclick="this.closest('article').querySelectorAll('[data-more]').forEach((x) => x.hidden = false); this.remove()">alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Dividenden nach Steuern</h3>
+    <div class="card-sub">nächste 12 Monate · offene Depotpositionen · Schätzung, keine Steuerberatung</div></div></div>
+    <div class="kpis div-kpis">
+      <div><span class="mut">nächste 30 Tage netto</span><b>${eur(d.next_30.net)}</b></div>
+      <div><span class="mut">12 Monate netto</span><b>${eur(t.net)}</b><span class="mut">brutto ${eur(t.gross)}</span></div>
+      <div><span class="mut">Quellensteuer + Steuer</span><b>${eur(t.withholding + t.tax)}</b></div>
+      <div><span class="mut">Freibetrag ${new Date().getFullYear()} übrig</span><b>${eur(d.allowance_left)}</b></div></div>
+    ${d.items.length ? `<div class="tscroll"><table class="t div-t"><thead><tr><th>Aktie</th><th>Ex-Tag</th><th>Zahltag</th><th class="opt">je Stück</th><th class="opt">Brutto</th><th class="opt">Quellenst.</th><th class="opt">Steuer</th><th>Netto</th><th class="opt"></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>${more}
+      <p class="mut small">Ex-Tag: Wer die Aktie am Vortag hält, bekommt die Dividende. * Betrag noch nicht angekündigt, gerechnet mit der letzten Zahlung. „geschätzt“: Termin aus dem üblichen Rhythmus fortgeschrieben. Steuer in Reihenfolge der Zahltage gegen Freibetrag und allgemeinen Verlusttopf.</p>`
+      : '<div class="empty">Keine Dividenden in den nächsten 12 Monaten erwartet.</div>'}
+    ${(d.hints || []).map((h) => `<p class="mut small">${esc(h)}</p>`).join("")}</article>`;
 }
 
 /* ---------- Vergleich gegen Index und Sektor ---------- */

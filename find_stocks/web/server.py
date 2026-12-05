@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, push, corporate, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, universe
+from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, universe
 
 STATIC = Path(__file__).parent / "static"
 
@@ -456,6 +456,10 @@ def daily_job(news: bool = False) -> None:
                 extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in res["cands"]])
             except Exception:  # noqa: BLE001  (Termine sind Zusatzinfo, Tageslauf nicht abbrechen)
                 traceback.print_exc()
+            try:
+                extras.refresh_dividends(conn, name)
+            except Exception:  # noqa: BLE001  (Dividenden sind Zusatzinfo, Tageslauf nicht abbrechen)
+                traceback.print_exc()
             extras.watch_alerts(conn, name, res, add_alert)
             stock.plan_reminders(conn, name, add_alert)
             STATE.set_job(step=f"News ({name})")
@@ -717,6 +721,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(stock.etf_list())
             if u.path == "/api/compare":
                 return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
+            if u.path == "/api/dividends":
+                return self._json(clean(dividends.payload(conn, prof, int(q.get("days", 365)))))
             if u.path == "/api/tax":
                 return self._json(tax_payload(conn, prof))
             if u.path == "/api/sellpreview":   # Netto-Vorschau im Verkaufsformular, bucht nichts
@@ -841,6 +847,8 @@ class Handler(BaseHTTPRequestHandler):
                 own = [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])]
                 watch = [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (b["profil"],))]
                 extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in (scan or {}).get("cands", [])])
+                dividends.refresh(conn, [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])
+                                         if p["side"] == "long" and p["instrument"] in ("aktie", "etf")], max_age_days=0)
                 return self._json({"ok": True})
             if u.path == "/api/alerts/seen":
                 conn.execute("UPDATE alerts SET seen=1")
