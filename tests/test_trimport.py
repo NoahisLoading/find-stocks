@@ -283,3 +283,37 @@ def test_decode_upload_data_url():
 
     name, raw = trimport.decode_upload({"name": "a.pdf", "data": "data:application/pdf;base64," + base64.b64encode(b"%PDF").decode()})
     assert (name, raw) == ("a.pdf", b"%PDF")
+
+
+def test_dividend_replaces_estimates_of_all_buys(conn):
+    """Zwei Käufe derselben Aktie: der Tageslauf schätzt je Kauf, die Abrechnung ersetzt beide (#33)."""
+    portfolio.create_profile(conn, "P", 3000, "tr", "bestpreis")
+    p1 = portfolio.buy(conn, "P", "AAPL", 5, 170.0, currency="USD", fx=0.9, stop=150, on="2025-01-10")
+    p2 = portfolio.buy(conn, "P", "AAPL", 5, 175.0, currency="USD", fx=0.9, stop=150, on="2025-02-10")
+    conn.executemany("INSERT INTO prices (ticker, date, close) VALUES ('EURUSD=X', ?, ?)", [("2025-05-12", 1.13)])
+    conn.commit()
+    ests = [corporate.credit_dividend(conn, dict(conn.execute("SELECT * FROM positions WHERE id=?", (p["id"],)).fetchone()),
+                                      "2025-05-12", 0.26) for p in (p1, p2)]
+    assert all(ests)
+    cash = portfolio.get_profile(conn, "P")["cash"]
+    pv = trimport.preview(conn, "P", _files("dividende_alt"), lookup=no_lookup)
+    assert "2 geschätzte Gutschriften" in pv["items"][0]["notes"][-1]
+    trimport.book(conn, "P", pv["items"])
+    divs = [t for t in portfolio.trades(conn, "P") if t["action"] == "dividende"]
+    assert len(divs) == 1 and divs[0]["net_pnl"] == pytest.approx(1.80)
+    assert portfolio.get_profile(conn, "P")["cash"] == pytest.approx(cash - sum(e["net"] for e in ests) + 1.80)
+    assert corporate.dividends_received(conn, "P", 2025) == pytest.approx(1.80)
+    # Der Tageslauf schreibt für keinen der beiden Käufe noch einmal gut
+    for p in portfolio.open_positions(conn, "P"):
+        assert corporate.credit_dividend(conn, p, "2025-05-09", 0.26) is None
+
+
+def test_buy_with_outside_money_records_deposit(conn):
+    portfolio.create_profile(conn, "P", 500, "tr", "bestpreis")
+    conn.executemany("INSERT INTO prices (ticker, date, close) VALUES ('EURUSD=X', ?, ?)", [("2026-10-02", 1.12)])
+    conn.commit()
+    pv = trimport.preview(conn, "P", _files("kauf_neu"), lookup=no_lookup)
+    res = trimport.book(conn, "P", pv["items"])
+    assert res["booked"], res
+    rows = conn.execute("SELECT date, amount FROM deposits WHERE profile='P'").fetchall()
+    assert len(rows) == 1 and rows[0]["amount"] > 500
