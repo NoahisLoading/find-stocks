@@ -715,6 +715,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/ki/status":
                 from . import kiscreener
                 return self._json(kiscreener.status())
+            if u.path == "/api/ampel":
+                from . import ampel
+                return self._json(ampel.payload(conn, q["ticker"]))
             if u.path == "/api/stock":
                 return self._json(stock.profile_payload(conn, q["ticker"]))
             if u.path == "/api/financials":

@@ -504,3 +504,8 @@ p.small { font-size: 12px; margin: 8px 2px 0; line-height: 1.45; }
 .ki-row { display: flex; gap: 8px; margin-top: 12px; }
 .ki-row input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--glass-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .ki-card { margin-bottom: 12px; }
+/* Technik-Ampel */
+.amp { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:8px; vertical-align:1px; }
+.amp.green { background: var(--green); } .amp.orange { background: var(--orange); } .amp.red { background: var(--red); }
+.ampel-sum { margin: 2px 0 8px; }
+.ampel-rows .v { white-space: nowrap; padding-left: 10px; }
