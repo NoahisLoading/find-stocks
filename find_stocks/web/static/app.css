@@ -499,3 +499,9 @@ input[type="range"] { width: 100%; accent-color: var(--orange); }
 .div-t tr:has(+ tr.note) td { border-bottom: 0; }
 p.small { font-size: 12px; margin: 8px 2px 0; line-height: 1.45; }
 @media (max-width: 600px) { .div-t .opt { display: none; } }
+
+/* Technik-Ampel */
+.amp { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:8px; vertical-align:1px; }
+.amp.green { background: var(--green); } .amp.orange { background: var(--orange); } .amp.red { background: var(--red); }
+.ampel-sum { margin: 2px 0 8px; }
+.ampel-rows .v { white-space: nowrap; padding-left: 10px; }

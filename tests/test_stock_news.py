@@ -262,3 +262,22 @@ def test_kernplan_payload(home):
     assert any("geplant sind 250" in x["text"] for x in r2["hints"])
     with pytest.raises(portfolio.ProfileError):
         kernplan.save_settings(conn, "S", {"monthly_total": "10", "screener_monthly": "50"})
+
+
+def test_ampel_lights_trend_and_rsi():
+    import numpy as np
+    import pandas as pd
+    from find_stocks import indicators
+    from find_stocks.web import ampel
+    idx = pd.bdate_range("2024-01-01", periods=320)
+    up = pd.Series(np.linspace(50, 150, 320), index=idx)
+    df = pd.DataFrame({"Open": up, "High": up * 1.01, "Low": up * 0.99, "Close": up, "Volume": 1e6})
+    f = indicators.features(df)
+    ls = {x["key"]: x for x in ampel.lights(f, f)}
+    assert ls["trend"]["color"] == "green" and ls["momentum"]["color"] == "green"
+    assert ls["high"]["color"] == "green" and ls["market"]["color"] == "green"
+    assert ls["relative"]["color"] == "orange"          # gleich stark wie der "Index"
+    assert ls["rsi"]["color"] == "red"                    # nur steigende Kurse -> RSI 100
+    down = df.iloc[::-1].set_axis(idx)
+    ld = {x["key"]: x for x in ampel.lights(indicators.features(down), None)}
+    assert ld["trend"]["color"] == "red" and ld["momentum"]["color"] == "red" and "market" not in ld

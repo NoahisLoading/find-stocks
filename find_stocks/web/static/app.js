@@ -1380,7 +1380,21 @@ const big = (v, c = "") => {
 const REC = { strong_buy: "Starker Kauf", buy: "Kaufen", hold: "Halten", underperform: "Untergewichten", sell: "Verkaufen" };
 
 function stockBlock(ticker) {
-  return `<div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+  return `<div class="sub" data-ampel="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+}
+
+/* Technik-Ampel: Kurszustand in sieben Lampen, aus echten Tageskursen (kein Kaufsignal) */
+async function renderAmpel(box) {
+  let d;
+  try { d = await api(`/api/ampel?ticker=${encodeURIComponent(box.dataset.ampel)}`); } catch (e) { box.remove(); return; }
+  if (!box.isConnected) return;
+  if (!d.lights || !d.lights.length) { box.remove(); return; }
+  const word = { green: "grün", orange: "gelb", red: "rot" };
+  const n = d.count || {};
+  box.innerHTML = `<div class="sub-title">Technik-Ampel ${ICON.arrow}</div>
+    <div class="ampel-sum">${status(`${n.green || 0} grün · ${n.orange || 0} gelb · ${n.red || 0} rot`, d.overall)}</div>
+    <div class="rows ampel-rows">${d.lights.map((l) => `<div class="row"><span class="k"><i class="amp ${l.color}" aria-label="${word[l.color]}"></i>${esc(l.label)}<br><small class="mut">${esc(l.text)}</small></span><span class="v">${esc(l.value)}</span></div>`).join("")}</div>
+    <p class="foot-note" style="margin:8px 0 0">Beschreibt nur den Kurszustand am ${esc((d.date || "").split("-").reverse().join("."))}, keine Kaufempfehlung. Gesamtmarkt und Stärke gegen ${esc(d.benchmark === "^GDAXI" ? "DAX" : d.benchmark === "SPY" ? "S&P 500" : d.benchmark || "Index")}.</p>`;
 }
 
 async function renderStock(wrap) {
@@ -2131,6 +2145,7 @@ function openSheet(html) {
   hydrateTV($("#sheet-body"));
   $("#sheet-body").querySelectorAll("[data-cmp]").forEach(renderCompare);
   $("#sheet-body").querySelectorAll("[data-stock]").forEach(renderStock);
+  $("#sheet-body").querySelectorAll("[data-ampel]").forEach(renderAmpel);
   $("#sheet-body").querySelectorAll("[data-watch]").forEach((b) => b.addEventListener("click", async () => {
     try { await api("/api/watch/add", { body: { profil: S.profile, ticker: b.dataset.watch } }); toast("Zur Watchlist hinzugefügt"); b.disabled = true; S.search = null; }
     catch (e) { toast(e.message); }
