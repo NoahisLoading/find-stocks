@@ -712,6 +712,9 @@ class Handler(BaseHTTPRequestHandler):
                     scan = STATE.scans.get(prof)
                 fn = extras.watch_payload if u.path == "/api/watchlist" else extras.calendar_payload
                 return self._json(fn(conn, prof, scan))
+            if u.path == "/api/ki/status":
+                from . import kiscreener
+                return self._json(kiscreener.status())
             if u.path == "/api/stock":
                 return self._json(stock.profile_payload(conn, q["ticker"]))
             if u.path == "/api/financials":
@@ -780,6 +783,17 @@ class Handler(BaseHTTPRequestHandler):
         conn = _conn()
         try:
             b = self._body()
+            if u.path == "/api/ki/screener":
+                from . import kiscreener
+                frage = (b.get("frage") or "").strip()
+                if not frage:
+                    raise ValueError("Bitte eine Frage eingeben.")
+                if not kiscreener.api_key():
+                    raise ValueError("KI-Screener: kein Claude-API-Schlüssel hinterlegt.")
+                prof = b.get("profil")
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                return self._json(clean(kiscreener.run(conn, prof, scan, frage)))
             if u.path == "/api/buy":
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])

@@ -1861,7 +1861,14 @@ async function renderScreener(box) {
   const d = S.scrData;
   const opt = (v, l, cur_) => `<option value="${esc(v)}" ${String(cur_) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
   const inp = (k, label, ph) => `<div class="field"><label>${label}</label><input data-f="${k}" inputmode="decimal" placeholder="${ph}" value="${f[k] === "" || f[k] == null ? "" : String(f[k]).replace(".", ",")}"></div>`;
+  if (S.kiStatus == null) { try { S.kiStatus = await api("/api/ki/status"); } catch (e) { S.kiStatus = { available: false }; } }
   box.innerHTML = `
+    <article class="card ki-card"><div class="card-head"><div><h3 class="card-title">Frag den Screener</h3>
+      <div class="card-sub">${S.kiStatus.available ? "Claude übersetzt deine Frage in Filter, gefiltert wird mit den echten Kennzahlen" : "braucht einen eigenen Claude-API-Schlüssel"}</div></div></div>
+      ${S.kiStatus.available ? `<div class="ki-row"><input id="ki-q" placeholder="z. B. Günstige US-Techwerte mit über 20 % Umsatzwachstum nahe am Hoch" value="${esc(S.ki?.question || "")}" enterkeyhint="search"><button class="btn" id="ki-go">Suchen</button></div>
+      <div id="ki-info"></div>`
+      : `<p class="foot-note" style="margin:10px 0 0">Schlüssel bei console.anthropic.com anlegen und als eine Zeile in die Datei <b>${esc(S.kiStatus.key_file || "anthropic_api_key")}</b> legen (auf dem Mac: ~/.find_stocks/anthropic_api_key). Danach die App neu laden. Jede Frage kostet ein paar Cent.</p>`}
+    </article>
     <div class="nfilter">${SCR_PRESETS.map(([l], i) => `<button class="fchip" data-preset="${i}">${l}</button>`).join("")}</div>
     <article class="card"><div class="form scr-form">
       <div class="field"><label>Markt</label><select data-f="market">${opt("alle", "Alle", f.market)}${opt("us", "USA", f.market)}${opt("de", "Europa (Euro)", f.market)}</select></div>
@@ -1884,7 +1891,19 @@ async function renderScreener(box) {
   box.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
     S.scr = { ...SCR_DEFAULT, market: f.market, ...SCR_PRESETS[+b.dataset.preset][1] }; scrSave(); renderScreener(box);
   }));
-  $("#scr-reset").addEventListener("click", () => { S.scr = { ...SCR_DEFAULT }; scrSave(); renderScreener(box); });
+  $("#scr-reset").addEventListener("click", () => { S.scr = { ...SCR_DEFAULT }; S.ki = null; scrSave(); renderScreener(box); });
+  const go = async () => {
+    const frage = ($("#ki-q")?.value || "").trim(); if (!frage) return;
+    const b = $("#ki-go"); b.disabled = true; b.textContent = "Denkt …";
+    $("#ki-info").innerHTML = '<div class="skeleton" style="height:40px;margin-top:10px"></div>';
+    try { S.ki = await api("/api/ki/screener", { body: { profil: S.profile, frage } }); }
+    catch (e) { S.ki = null; if ($("#ki-info")) $("#ki-info").innerHTML = `<div class="warn-line">${esc(e.message)}</div>`; }
+    finally { if ($("#ki-go")) { $("#ki-go").disabled = false; $("#ki-go").textContent = "Suchen"; } }
+    if (S.ki) { kiInfo(); drawScreener(); }
+  };
+  $("#ki-go")?.addEventListener("click", go);
+  $("#ki-q")?.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  kiInfo();
   drawScreener();
 }
 
@@ -1903,9 +1922,20 @@ function scrFilter(rows, f) {
     riskOk(r, f.risk_max) && (!f.signal || r.signal));
 }
 
+function kiInfo() {
+  const box = $("#ki-info"); if (!box) return;
+  const k = S.ki;
+  box.innerHTML = !k ? "" : `<p class="reason" style="padding:10px 0 0">${esc(k.explanation || "")}</p>
+    ${k.not_possible ? `<div class="warn-line">${esc(k.not_possible)}</div>` : ""}
+    <div class="nfilter" style="margin-top:8px">${(k.filters || []).map((x) => `<span class="fchip on">${esc(x)}</span>`).join("")}${k.sort ? `<span class="fchip">sortiert: ${esc(k.sort)} ${k.sort_desc ? "↓" : "↑"}</span>` : ""}</div>
+    <div class="btn-row"><button class="btn ghost" id="ki-clear">KI-Filter aufheben</button></div>`;
+  $("#ki-clear")?.addEventListener("click", () => { S.ki = null; kiInfo(); drawScreener(); });
+}
+
 function drawScreener() {
   const box = $("#scr-res"); if (!box || !S.scrData) return;
   const f = S.scr, d = S.scrData;
+  if (S.ki) return drawKi(box);
   const rows = scrFilter(d.rows, f).sort((a, b) => {
     const x = a[f.sort], y = b[f.sort];
     if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
@@ -1938,6 +1968,39 @@ function drawScreener() {
   box.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.sort; if (f.sort === k) f.dir = -f.dir; else { f.sort = k; f.dir = k === "name" ? 1 : -1; } scrSave(); drawScreener();
   }));
+  box.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => openStock(tr.dataset.t)));
+}
+
+// Ergebnis des KI-Screeners: dieselbe Tabelle, Spalten der gewählten Filter zuerst
+function drawKi(box) {
+  const k = S.ki, d = S.scrData;
+  const p0 = (v) => (v == null ? "–" : nf(1).format(v * 100) + " %");
+  const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
+  const pc = (v) => `<span class="${cl(v)}">${pct(v, 0)}</span>`;
+  const COLS = {
+    name: ["Firma", (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`],
+    price_eur: ["Kurs €", (r) => num(r.price_eur)], cap_eur: ["Marktwert €", (r) => big(r.cap_eur, "€")],
+    trailing_pe: ["KGV", (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–")], forward_pe: ["KGV erw.", (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–")],
+    revenue_growth: ["Umsatz +", (r) => `<span class="${cl(r.revenue_growth)}">${p0(r.revenue_growth)}</span>`],
+    earnings_growth: ["Gewinn +", (r) => `<span class="${cl(r.earnings_growth)}">${p0(r.earnings_growth)}</span>`],
+    gross_margin: ["Bruttomarge", (r) => p0(r.gross_margin)], profit_margin: ["Nettomarge", (r) => p0(r.profit_margin)],
+    operating_margin: ["Op. Marge", (r) => p0(r.operating_margin)], roe: ["EK-Rendite", (r) => p0(r.roe)],
+    dividend_yield: ["Div.-Rendite", (r) => (r.dividend_yield == null ? "–" : nf(2).format(r.dividend_yield * 100) + " %")],
+    payout_ratio: ["Ausschüttung", (r) => p0(r.payout_ratio)], debt_to_equity: ["Schulden/EK", (r) => num(r.debt_to_equity, 0)],
+    ev_to_ebitda: ["EV/EBITDA", (r) => num(r.ev_to_ebitda, 1)], price_to_book: ["KBV", (r) => num(r.price_to_book, 1)], beta: ["Beta", (r) => num(r.beta, 2)],
+    r1d: ["1 T", (r) => pc(r.r1d)], r1w: ["1 W", (r) => pc(r.r1w)], r1m: ["1 M", (r) => pc(r.r1m)], r3m: ["3 M", (r) => pc(r.r3m)],
+    ytd: ["seit 1.1.", (r) => pc(r.ytd)], r1y: ["1 J", (r) => pc(r.r1y)], mom: ["Mom. 12-1", (r) => pc(r.mom)],
+    near_high: ["vom 52W-Hoch", (r) => (r.near_high == null ? "–" : num(r.near_high, 0) + " %")],
+    atr_pct: ["Schwankung/Tag", (r) => (r.atr_pct == null ? "–" : num(r.atr_pct, 1) + " %")], risk_idx: ["Risiko", (r) => riskBadge(r.risk)],
+    sector: ["Sektor", (r) => esc(r.sector || "–")], industry: ["Branche", (r) => esc(r.industry || "–")],
+  };
+  const used = [...new Set([...(k.filters_raw || []).map((x) => x.field), k.sort_key].filter((x) => COLS[x] && x !== "name"))];
+  const cols = ["name", ...used, ...["price_eur", "cap_eur", "trailing_pe", "r1y", "risk_idx"].filter((x) => !used.includes(x))];
+  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${k.rows.length} gezeigt von ${k.total} Treffern unter ${d.rows.length} Aktien</p>
+    <article class="card"><div class="scroll-x"><table class="t scr-t"><thead><tr>${cols.map((c) => `<th class="${used.includes(c) ? "act" : ""}">${COLS[c][0]}</th>`).join("")}</tr></thead>
+    <tbody>${k.rows.map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${cols.map((c) => `<td>${COLS[c][1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    ${!k.rows.length ? '<p class="empty">Keine Aktie passt zu allen Filtern. Frage lockerer stellen.</p>' : ""}</article>
+    <p class="foot-note">Die Filter kommen von Claude, alle Zahlen aus deiner Datenbank (Kennzahlen von Yahoo Finance, Stand ${esc(k.fund_date || "–")}). Aktien ohne Wert für einen Filter fallen heraus. Keine Anlageberatung.</p>`;
   box.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => openStock(tr.dataset.t)));
 }
 
