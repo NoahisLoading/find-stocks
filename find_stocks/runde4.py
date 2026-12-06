@@ -74,13 +74,14 @@ def per_trade(results: dict[str, list[TradeResult]], start: pd.Timestamp) -> pd.
 
 
 def depot(conn, dfs, results: dict[str, list[TradeResult]], fm: fees.FeeModel, periods: list[tuple[str, str | None]],
-          slots: int = 3, capital: float = 1600.0, runs: int = 200, log=print) -> pd.DataFrame:
+          slots: int = 3, capital: float = 1600.0, runs: int = 200, log=print, fx=None) -> pd.DataFrame:
+    """fx: Devisen für die Depot-Simulation, Standard EUR/USD (data.fx_book für Aktien in mehreren Währungen)."""
     """Depot nach Kosten und Steuern je Variante und Zeitraum (Einstieg im Zeitraum), Median über `runs` Läufe."""
     from . import data, depotsim, vergleich
     etf, segs = vergleich.etf_series(conn)
     log(f"ETF-Reihe: {vergleich.label(segs)}")
     closes = {tk: df["Close"] for tk, df in dfs.items()}
-    fx = data.fx_series(conn)
+    fx = data.fx_series(conn) if fx is None else fx
     cfg = depotsim.DepotConfig(capital=capital, slots=slots)
     rows = []
     for p0, p1 in periods:
@@ -92,6 +93,9 @@ def depot(conn, dfs, results: dict[str, list[TradeResult]], fm: fees.FeeModel, p
                 sel = [_cut(r, b, closes) for r in sel]
             label = f"{p0[:4]}–{int(p1[:4]) - 1 if p1 else 2026}"
             log(f"  Depot {label} {name} ({len(sel)} Trades)")
+            if not sel:
+                rows.append({"zeitraum": label, "variante": name})
+                continue
             real = depotsim.simulate(sel, closes, fx, fm, cfg, etf)
             sp = depotsim.spread_runs(sel, closes, fx, fm, cfg, etf, runs, real.get("etf_cagr_after_tax"))
             rows.append({"zeitraum": label, "variante": name,

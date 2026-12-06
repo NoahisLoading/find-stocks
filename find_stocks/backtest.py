@@ -28,6 +28,7 @@ import pandas as pd
 from statistics import NormalDist
 
 from . import config, factors, fees, macro
+from . import markets as markets_mod
 from .exits import atr_col, trail_level
 from .indicators import features
 from .signals import detect_row
@@ -205,7 +206,8 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         comp_arr = comp[tk].reindex(idx).to_numpy() if tk in comp.columns else np.full(len(idx), np.nan)
         mom_arr = mom[tk].reindex(idx).to_numpy() if tk in mom.columns else np.full(len(idx), np.nan)
         close_arr = f["close"].to_numpy() if "close" in f.columns else df["Close"].reindex(idx).to_numpy()
-        turn_arr = (f["turnover20"].to_numpy() * (1.0 if mkt == "de" else 0.9) if "turnover20" in f.columns
+        turn_arr = (f["turnover20"].to_numpy() * markets_mod.approx_eur(markets_mod.currency_of(tk))
+                    if "turnover20" in f.columns
                     else np.full(len(idx), np.inf))
         for i in range(260, len(f) - 1):
             d = idx[i]

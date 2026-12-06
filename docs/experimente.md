@@ -559,3 +559,65 @@ python -m find_stocks.gewinnwachstum sec           # SEC-Zahlen sofort neu laden
 Probelauf mit dem Export vom 4. 12. 2026 (Start testweise 1. 6. 2026, nur zur Prüfung der Technik, zählt nicht):
 513 US-Aktien, 509 mit SEC-Zahlen, rund 2 Minuten. 173 F3- und 183 Basis-Trades. Diese Monate lagen schon im
 Testzeitraum von Runde 6 und sind deshalb kein Vorwärtstest.
+
+# Runde 7: Tragen die Signale auch auf Nebenwerten und weiteren Ländern? (festgelegt 6. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Der tägliche Signal-Scan prüft bisher nur die Märkte, auf denen die Regeln getestet sind (S&P 500,
+Nasdaq-100, DAX-Familie, Euro Stoxx 50; rund 700 Aktien). Funktioniert dieselbe Regel auch auf US-Mittel- und
+Nebenwerten, den übrigen Euro-Ländern und neuen Ländern? Nur Märkte, die den Test bestehen, kommen in den Scan,
+der Rest bleibt in Screener, Suche und Heatmap.
+
+**Gegenpartei / Begründung:** Momentum ist in vielen Ländern belegt (Asness, Moskowitz & Pedersen 2013, auch
+Japan schwach), bei kleinen Werten oft stärker, aber dort fressen Spread und Umsatzfilter einen Teil. Dazu kommen
+für Aktien außerhalb von Euro und Dollar höhere Spreads bei Trade Republic (Handel in Euro an deutschen Plätzen,
+oft während die Heimatbörse geschlossen ist).
+
+**Regel:** unverändert die Standardregel (momentum_trend long, Mittel-Horizont, Einstieg ab Composite-Rang 90 %,
+Halteband 60 %, bestehende Exits: ATR-Stop, Chandelier-Trailing, Zeitstops), nur Long. Jeder Markt wird **für sich**
+gerankt und mit seinem eigenen Index verglichen, genau so, wie er in den Scan käme. Die bisherigen Signale in
+"us" und "de" ändern sich dadurch nicht.
+
+| Markt (Schlüssel) | Indexlisten | Vergleichsindex | Währung | Spread-Zuschlag |
+|---|---|---|---|---|
+| us_mid | S&P MidCap 400 | ^SP400 | USD | +0,10 % |
+| us_small | S&P SmallCap 600 | ^SP600 | USD | +0,15 % |
+| eu | CAC 40, AEX, AMX, FTSE MIB, IBEX 35, OMXH25, PSI (ohne Euro-Stoxx-Werte) | STOXX Europe 600 | EUR | – |
+| uk | FTSE 100, FTSE 250 (ohne Investment Trusts) | FTSE 100 | GBp | +0,10 % |
+| ch_nord | SMI, SMIM, OMXS30, OMXC25, OBX | STOXX Europe 600 | CHF, SEK, DKK, NOK | +0,10 % |
+| jp | Nikkei 225 | Nikkei 225 | JPY | +0,25 % |
+| au | S&P/ASX 200 | S&P/ASX 200 | AUD | +0,25 % |
+| ca | S&P/TSX 60, S&P/TSX Composite | S&P/TSX Composite | CAD | +0,15 % |
+| asien | Hang Seng, Straits Times | Hang Seng | HKD, SGD | +0,25 % |
+
+Spread je Aktie wie bisher nach Tagesumsatz (in Euro umgerechnet), plus Zuschlag. Schwellenländer (Indien, Brasilien,
+Korea, Taiwan, China A) fehlen: Kurse gibt es, aber bei Trade Republic sind sie als Einzelaktien kaum handelbar.
+
+**Kontrolle:** der heutige Scan ("us" + "de") mit demselben Code.
+
+**Rahmen:** wie Runde 4 (3 Plätze, 1.600 € Start, Position 530 €, TR Bestpreis 1 € je Order, ganze Stücke, Spread,
+Abgeltungsteuer mit Freibetrag und Verlusttopf, 200 Läufe mit zufälliger Auswahl unter den Signalen eines Tages),
+Kurse in Euro zum jeweiligen Tageskurs. Test ab 2012, Hälften 2012–2018 und 2019–2026. Kurse ab 12/2006 von Yahoo,
+heutige Indexlisten (Survivorship-Bias, für alle Märkte und die Kontrolle gleich; bei Nebenwerten fehlen zusätzlich
+die Aufsteiger, die heute in einem größeren Index stehen).
+
+**Erfolgskriterium je Markt** (alle Punkte):
+1. mindestens 150 Trades ab 2012,
+2. Ø Alpha je Trade gegen den eigenen Index (netto nach Kosten) in **beiden** Hälften > 0,
+3. Depot nur mit den Signalen dieses Marktes: Median nach Steuern 2012–2026 höchstens 1 Prozentpunkt unter der
+   Kontrolle, in jeder Hälfte höchstens 2 Punkte darunter,
+4. größter Rückgang (Median) höchstens 5 Punkte tiefer als bei der Kontrolle.
+
+**Warum nicht „schlägt den Welt-ETF“:** Die Kontrolle selbst schlägt den ETF nach Steuern nicht verlässlich
+(Runde 3, 4 und 6). Die Frage hier ist, ob ein Markt den Scan **nicht schlechter** macht und seine Signale dort
+überhaupt etwas taugen (Alpha gegen den eigenen Markt). Der Vergleich mit dem ETF wird trotzdem gezeigt, ebenso das
+Depot „Kontrolle plus Markt“ (so sähe der Scan nach der Aufnahme aus), beides nur als Information.
+
+Versuchszähler: 8 Märkte. Bei 8 Versuchen besteht einer womöglich per Zufall; ein Markt, der nur knapp besteht, kommt
+trotzdem in den Scan, weil die Regel nicht verändert wird und der Vorwärtstest (`find-stocks vergleich`) ihn mit
+abdeckt. Wer nicht besteht, bleibt in Screener und Suche.
+
+```
+python -m find_stocks.runde7 laden       # Indexlisten, 20 Jahre Kurse, Indizes, Devisen (Mac, braucht Yahoo)
+python -m find_stocks.runde7 test        # Ergebnis-Tabellen und Urteil
+python -m find_stocks.runde7 laufzeit    # wie viel länger der Scan-Aufbau mit allen Märkten dauert
+```

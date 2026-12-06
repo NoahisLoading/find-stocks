@@ -11,6 +11,7 @@ from rich.progress import Progress
 from rich.table import Table
 
 from . import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, tradejournal, universe
+from . import markets as mkts
 from .exits import calibrate_k, initial_levels, atr_col
 from .indicators import features
 from .risk import CLASS_ORDER
@@ -106,13 +107,14 @@ def cmd_tarife(args, conn) -> None:
 # ---------------- Daten ----------------
 
 def cmd_daten(args, conn) -> None:
-    markets = args.markt
+    all_m = args.markt or mkts.all_keys()          # Indexlisten und Screener: alle Märkte
+    markets = args.markt or mkts.signal_keys()     # volle Historie: Märkte des Signal-Scans
     if args.aktion in ("universum", "update"):
-        n = universe.refresh(conn, markets, log=console.print)
+        n = universe.refresh(conn, all_m, log=console.print)
         sectors.normalize_universe(conn)
-        console.print(f"Universum: {n} Aktien ({', '.join(markets)}).")
+        console.print(f"Universum: {n} Aktien ({', '.join(all_m)}).")
     if args.aktion == "info":
-        secs = universe.load(conn, markets, screener=True)
+        secs = universe.load(conn, all_m, screener=True)
         console.print(f"Lade Sektor, Land, Qualität, Value und Short-Daten für {len(secs)} Aktien "
                       "(dauert einige Minuten, wird 30 Tage zwischengespeichert) …")
         with Progress(console=console) as prog:
@@ -140,8 +142,8 @@ def cmd_daten(args, conn) -> None:
     if args.aktion == "historie":
         secs = universe.load(conn, markets)
         s = config.settings()
-        tickers = list(dict.fromkeys([x["ticker"] for x in secs] + [s["benchmarks"][m] for m in markets]
-                                     + [data.FX_TICKER] + macro.all_tickers()))
+        tickers = list(dict.fromkeys([x["ticker"] for x in secs] + list(mkts.benchmarks().values())
+                                     + mkts.fx_tickers() + macro.all_tickers()))
         jahre = args.jahre if args.jahre != 6 else 20
         console.print(f"Lade {jahre} Jahre Historie für {len(tickers)} Werte (einmalig, dauert eine Weile) …")
         with Progress(console=console) as prog:
@@ -152,7 +154,7 @@ def cmd_daten(args, conn) -> None:
     if args.aktion == "update":
         secs = universe.load(conn, markets)
         s = config.settings()
-        tickers = ([x["ticker"] for x in secs] + [s["benchmarks"][m] for m in markets] + [data.FX_TICKER]
+        tickers = ([x["ticker"] for x in secs] + list(mkts.benchmarks().values()) + mkts.fx_tickers()
                    + macro.all_tickers())
         held = [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
         tickers = list(dict.fromkeys(tickers + held))
@@ -160,7 +162,7 @@ def cmd_daten(args, conn) -> None:
             task = prog.add_task("Kurse laden", total=len(tickers))
             stored = data.update(conn, tickers, years=args.jahre, log=console.print,
                                  progress=lambda n: prog.advance(task, n))
-        extra = [x["ticker"] for x in universe.load(conn, markets, screener=True) if x["ticker"] not in set(tickers)]
+        extra = [x["ticker"] for x in universe.load(conn, all_m, screener=True) if x["ticker"] not in set(tickers)]
         if extra:   # nur Screener und Suche: zwei Jahre Historie reichen
             with Progress(console=console) as prog:
                 task = prog.add_task("Kurse laden (Screener)", total=len(extra))
@@ -578,6 +580,7 @@ def cmd_trades(args, conn) -> None:
 def cmd_backtest(args, conn) -> None:
     prof = portfolio.get_profile(conn, args.profil)
     fm = fees.model(prof["broker"], prof["tariff"])
+    args.markt = args.markt or mkts.signal_keys()
     secs = universe.load(conn, args.markt)
     if args.max_aktien:
         secs = secs[: args.max_aktien]
@@ -593,7 +596,7 @@ def cmd_backtest(args, conn) -> None:
     if not dfs:
         console.print("[yellow]Keine Kursdaten. Zuerst: find-stocks daten update[/yellow]")
         return
-    bench = {m: data.load_prices(conn, s["benchmarks"][m]) for m in args.markt}
+    bench = {m: data.load_prices(conn, mkts.benchmark(m)) for m in args.markt}
     ms = {k: data.load_prices(conn, t)["Close"] for k, t in macro.TICKERS.items()
           if not data.load_prices(conn, t).empty}
     if args.mittel_variante == "chandelier":
@@ -659,7 +662,7 @@ def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) ->
                                church_tax=prof.get("church_tax") or 0.0)
     etf, segs = vergleich.etf_series(conn)
     closes = {tk: df["Close"] for tk, df in dfs.items()}
-    out = depotsim.run_all(res, closes, data.fx_series(conn), fm, cfg, etf, depotsim.stats_from_table(table),
+    out = depotsim.run_all(res, closes, data.fx_book(conn), fm, cfg, etf, depotsim.stats_from_table(table),
                            runs=args.laeufe)
     if not out.get("trades"):
         console.print("[yellow]Depot-Simulation: keine Trades.[/yellow]")
@@ -872,7 +875,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="update = Kurse, universum = Indexlisten, info = Fundamentaldaten/Sektoren/Länder, "
                         "historie = 20 Jahre Kurse für Backtests nachladen, ausgeschiedene = S&P-500-Änderungen und "
                         "Kurse ausgeschiedener Firmen (für backtest --zeitpunktgenau)")
-    d.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
+    d.add_argument("--markt", nargs="+", choices=mkts.all_keys(), default=None,
+                   help="Märkte (Standard: Signal-Scan laut settings.yaml)")
     d.add_argument("--jahre", type=int, default=6, help="Historie beim ersten Laden")
 
     sc = sub.add_parser("scan", help="Kauf- und Short-Kandidaten finden")
@@ -880,7 +884,8 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--seite", choices=["long", "short", "beide"], default="beide")
     sc.add_argument("--horizont", choices=HORIZONS)
     sc.add_argument("--risiko-max", choices=CLASS_ORDER, help="nur bis zu dieser Risikoklasse")
-    sc.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
+    sc.add_argument("--markt", nargs="+", choices=mkts.all_keys(), default=None,
+                   help="Märkte (Standard: Signal-Scan laut settings.yaml)")
     sc.add_argument("--top", type=int, default=15)
     sc.add_argument("--details", type=int, default=5, help="für die ersten N Details anzeigen")
     sc.add_argument("--news", action="store_true", help="News und Earnings-Termine laden (Veto bei Gegen-News)")
@@ -954,7 +959,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     bt = sub.add_parser("backtest", help="Setups historisch testen (nach Gebühren)")
     bt.add_argument("--profil", required=True)
-    bt.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
+    bt.add_argument("--markt", nargs="+", choices=mkts.all_keys(), default=None,
+                   help="Märkte (Standard: Signal-Scan laut settings.yaml)")
     bt.add_argument("--start", help="ab Datum, z. B. 2021-01-01")
     bt.add_argument("--max-aktien", type=int)
     bt.add_argument("--positionsgroesse", type=float)
@@ -981,7 +987,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("wochenbericht", help="alle Profile gegen den Welt-ETF über denselben Zeitraum (Tabelle)")
 
     ex = sub.add_parser("experiment", help="Vorab festgelegte Experimente A/B/E gegen die heutige Mittel-Regel")
-    ex.add_argument("--markt", nargs="+", choices=["us", "de"], default=["us", "de"])
+    ex.add_argument("--markt", nargs="+", choices=mkts.all_keys(), default=None,
+                   help="Märkte (Standard: Signal-Scan laut settings.yaml)")
     ex.add_argument("--broker", default="tr")
     ex.add_argument("--tarif", default="bestpreis")
     ex.add_argument("--positionsgroesse", type=float, default=200.0)

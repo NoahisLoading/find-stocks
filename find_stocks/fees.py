@@ -67,6 +67,9 @@ def spread_pct(avg_turnover_eur: float | None, market: str) -> float:
             break
     if market == "us":
         spread += cfg.get("us_spread_extra_pct", 0.0)
+    else:   # Auslandswerte in Euro an deutschen Plätzen, oft außerhalb der Heimat-Handelszeit (markets.py)
+        from . import markets
+        spread += markets.spread_extra(market)
     return float(spread)
 
 

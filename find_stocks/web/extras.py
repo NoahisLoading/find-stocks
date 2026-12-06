@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .. import config, data, dividends, limits, news, portfolio, rules, scanner, sectors, universe
+from .. import markets as markets_mod
 
 WATCH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -22,7 +23,7 @@ CREATE TABLE IF NOT EXISTS watchlist (
 def context(conn: sqlite3.Connection):
     """Querschnitts-Kontext (Ränge, Marktlage, Limits); der Scanner speichert ihn zwischen, solange sich die Kurse
     nicht ändern. Positionen, Scan und Risiko teilen sich so denselben Aufbau."""
-    return scanner.build_context(conn, ["us", "de"])
+    return scanner.build_context(conn, markets_mod.signal_keys())
 
 
 def invalidate() -> None:
@@ -60,7 +61,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
     s = config.settings()
     prof = portfolio.get_profile(conn, profile)
     pos = portfolio.open_positions(conn, profile)
-    bench = {m: _closes(conn, t, 300) for m, t in s["benchmarks"].items()}
+    bench = {m: _closes(conn, t, 300) for m, t in markets_mod.benchmarks().items()}
     fund = fundamentals_db(conn)
     rows, rets = [], {}
     for p in pos:
@@ -307,8 +308,8 @@ def compare_payload(conn: sqlite3.Connection, ticker: str, days: int = 255) -> d
     stock = _closes(conn, ticker, days)
     if stock.empty:
         return {"ticker": ticker, "dates": []}
-    idx = _closes(conn, s["benchmarks"][sec["market"]], days + 5).reindex(stock.index).ffill()
-    peers = [x["ticker"] for x in universe.load(conn, [sec["market"]])
+    idx = _closes(conn, markets_mod.benchmark(sec["market"]), days + 5).reindex(stock.index).ffill()
+    peers = [x["ticker"] for x in universe.load(conn, [sec["market"]], screener=True)
              if x["ticker"] != ticker and _sector(fund, x) == sector]
     sect = None
     if sector != "?" and peers:
@@ -322,7 +323,8 @@ def compare_payload(conn: sqlite3.Connection, ticker: str, days: int = 255) -> d
     norm = lambda x: (x / x.dropna().iloc[0] * 100).round(2)  # noqa: E731
     out = {"ticker": ticker, "name": sec.get("name") or ticker, "dates": [d.strftime("%Y-%m-%d") for d in stock.index],
            "stock": norm(stock).tolist(), "index": norm(idx).tolist(),
-           "index_name": "S&P 500" if sec["market"] == "us" else "DAX",
+           "index_name": (markets_mod.MARKETS[sec["market"]].benchmark_label if sec["market"] in markets_mod.MARKETS
+                          else "S&P 500"),
            "sector": norm(sect).tolist() if sect is not None else None, "sector_name": sector, "peers": len(peers)}
     return out
 

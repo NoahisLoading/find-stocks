@@ -26,6 +26,7 @@ import pandas as pd
 
 from . import extras, market, newsfeed, stock
 from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, tradejournal, universe
+from .. import markets as markets_mod
 
 STATIC = Path(__file__).parent / "static"
 
@@ -384,17 +385,17 @@ def daily_job(news: bool = False) -> None:
         last_uni = _kv_get(conn, "universe_refreshed")
         if not last_uni or last_uni < (date.today() - timedelta(days=7)).isoformat():
             STATE.set_job(step="Indexlisten aktualisieren")
-            universe.refresh(conn, ["us", "de"], log=lambda *_: None)
+            universe.refresh(conn, None, log=lambda *_: None)
             sectors.normalize_universe(conn)
             _kv_set(conn, "universe_refreshed", date.today().isoformat())
-        secs = universe.load(conn, ["us", "de"])
-        tickers = ([x["ticker"] for x in secs] + list(s["benchmarks"].values()) + [data.FX_TICKER]
+        secs = universe.load(conn)   # Märkte des Signal-Scans (settings.yaml: signal_markets)
+        tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + markets_mod.fx_tickers()
                    + macro.all_tickers())
         tickers += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
         data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
         # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
-        extra = [x["ticker"] for x in universe.load(conn, ["us", "de"], screener=True) if x["ticker"] not in set(tickers)]
+        extra = [x["ticker"] for x in universe.load(conn, screener=True) if x["ticker"] not in set(tickers)]
         if extra:
             STATE.set_job(step=f"Kurse laden, Screener ({len(extra)} Werte)")
             data.update(conn, extra, years=2, log=lambda *_: None)
@@ -403,7 +404,7 @@ def daily_job(news: bool = False) -> None:
         old_rows = conn.execute("SELECT COUNT(*) FROM fundamentals WHERE IFNULL(v,0)<2").fetchone()[0]
         if not last_info or old_rows or last_info < (date.today() - timedelta(days=7)).isoformat():
             STATE.set_job(step="Fundamentaldaten (wöchentlich)")
-            sectors.update(conn, [x["ticker"] for x in universe.load(conn, ["us", "de"], screener=True)],
+            sectors.update(conn, [x["ticker"] for x in universe.load(conn, screener=True)],
                            max_age_days=7, log=lambda *_: None)
             _kv_set(conn, "fundamentals_refreshed", date.today().isoformat())
         extras.invalidate()

@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, rules, sectors, tr_universe, universe
+from . import markets as markets_mod
 from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
@@ -74,7 +75,7 @@ class Candidate:
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
-    return data.load_prices(conn, config.settings()["benchmarks"][market])
+    return data.load_prices(conn, markets_mod.benchmark(market))
 
 
 def _load(conn: sqlite3.Connection, ticker: str) -> tuple[pd.DataFrame, pd.DataFrame] | None:
@@ -229,7 +230,7 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     s = config.settings()
     prof = portfolio.get_profile(conn, profile_name)
     fm = fees.model(prof["broker"], prof["tariff"])
-    markets = markets or ["us", "de"]
+    markets = markets or markets_mod.signal_keys()
     horizon = horizon or (None if prof["horizon"] == "auto" else prof["horizon"])
     max_risk = max_risk or prof["max_risk_class"]
     want_long = side in ("long", "beide")
@@ -296,6 +297,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
         for sig in sigs:
             if (sig.side == "long" and not want_long) or (sig.side == "short" and not want_short):
                 continue
+            if sig.side == "short" and sec["market"] in markets_mod.MARKETS and markets_mod.get(sec["market"]).long_only:
+                continue   # Turbo Puts gibt es praktisch nur auf US- und deutsche Werte, getestet ist nur Long
             hz = sig.horizon
             if horizon is None:
                 hz = backtest.best_horizon(stats_map, sig.setup) or sig.horizon
@@ -486,9 +489,16 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     entry_note = (f"Limit-{'Kauf' if sig.side == 'long' else 'Order'} {de(entry_limit)} am nächsten Handelstag (gültig 1 Tag). "
                   f"Eröffnet die Aktie {'über' if sig.side == 'long' else 'unter'} {de(entry_max)}, nicht hinterherkaufen "
                   f"und den nächsten Scan abwarten. Stop bleibt bei {de(lv.stop)}.")
-    if sec["market"] == "us":
+    if sec["market"] in ("us", "us_mid", "us_small"):
         entry_note += " US-Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
-        entry_note += (f" In Euro beim Broker (Euro-Dollar {1 / fx:.4f}".replace(".", ",") +
+    elif sec["market"] in ("jp", "au", "asien"):
+        entry_note += (" Die Heimatbörse ist während der deutschen Handelszeit geschlossen: Spreads sind breiter, "
+                       "deshalb nur mit Limit kaufen, am besten vormittags.")
+    elif sec["market"] == "ca":
+        entry_note += " Kanadische Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
+    if sec["currency"] != "EUR":
+        cur = {"USD": "Euro-Dollar", "GBp": "Euro-Pfund (Kurs in Pence)"}.get(sec["currency"], f"Euro-{sec['currency']}")
+        entry_note += (f" In Euro beim Broker ({cur} {1 / fx:.4f}".replace(".", ",") +
                        f"): Limit {de(entry_limit * fx)} €, nicht über {de(entry_max * fx)} €, Stop {de(lv.stop * fx)} €.")
     sz = size_position(trade_equity, prof["cash"], entry_limit * fx, lv.stop * fx, prof["risk"], cls, fm,
                        gap_buffer_pct=gap / 2, risk_mult=mult, max_risk_pct=kcap, account_size=prof["capital"])
@@ -562,7 +572,8 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
         risk_eur=sz.risk_eur, sizing_ok=sz.ok, sizing_note=sz.reason, costs_eur=costs["total"],
         costs_pct=costs["pct"], gross_pct=round(gross_pct, 2), net_pct=round(net_pct, 2), crv_net=round(crv, 2),
         score=round(score, 1), reasons=reasons, earnings=earnings, stats=stat, ko_barrier=ko_barrier,
-        sector=sector, country=fund.get("country") or ("Deutschland" if sec["market"] == "de" else "USA"),
+        sector=sector, country=fund.get("country") or (markets_mod.get(sec["market"]).country if sec["market"] in markets_mod.MARKETS
+                                         else "USA"),
         evidence=SETUPS[sig.setup][3], comp_rank=comp, mom_rank=mom, factors=fz, sector_note=sector_note,
         warnings=warnings, expected_note=expected, entry_limit=round(entry_limit, 4), entry_max=round(entry_max, 4),
         entry_note=entry_note, tech=tech,
@@ -621,7 +632,7 @@ def _journal_market(conn: sqlite3.Connection, row) -> str:
     sec = conn.execute("SELECT market FROM securities WHERE ticker=?", (row["ticker"],)).fetchone()
     if sec and sec["market"]:
         return sec["market"]
-    return "de" if row["ticker"].endswith(".DE") else "us"
+    return markets_mod.market_of_suffix(row["ticker"])
 
 
 def _journal_fee_model(conn: sqlite3.Connection, row, fallback: fees.FeeModel | None) -> fees.FeeModel:
