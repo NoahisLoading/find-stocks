@@ -388,7 +388,7 @@ function pollJob() {
   jobTimer = setInterval(async () => {
     const j = await api("/api/job");
     if (S.overview) S.overview.job = j;
-    if (!j.running) { clearInterval(jobTimer); S.scan = null; S.positions = null; S.scrData = null; S.search = null; await refreshOverview(); toast(j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig"); }
+    if (!j.running) { clearInterval(jobTimer); S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null; await refreshOverview(); toast(j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig"); }
     else if (S.tab === "start" && $("#job-sub")) { $("#job-sub").textContent = j.step; }
   }, 2500);
 }
@@ -575,11 +575,12 @@ function openSignal(c) {
   const resetConfirm = () => { if (!confirm) return; confirm = false; $("#b-warn").innerHTML = ""; $("#b-go").textContent = "Kauf eintragen"; };
   ["#b-shares", "#b-price"].forEach((id) => $(id).addEventListener("input", upd)); upd();
   ["#b-shares", "#b-price", "#b-stop"].forEach((id) => $(id).addEventListener("input", resetConfirm));
+  const body = () => ({ profil: S.profile, ticker: c.ticker, side: c.side, horizon: c.horizon, setup: c.setup,
+    shares: parseDe($("#b-shares").value), price: parseDe($("#b-price").value), stop: parseDe($("#b-stop").value), tp1: c.tp1, tp2: c.tp2, k: c.k,
+    price_currency: usd ? "EUR" : c.currency, confirm, entry_max: c.entry_max, journal: journalRead("b") });
   $("#b-go").addEventListener("click", async () => {
     try {
-      const r = await api("/api/buy", { body: { profil: S.profile, ticker: c.ticker, side: c.side, horizon: c.horizon, setup: c.setup,
-        shares: parseDe($("#b-shares").value), price: parseDe($("#b-price").value), stop: parseDe($("#b-stop").value), tp1: c.tp1, tp2: c.tp2, k: c.k,
-        price_currency: usd ? "EUR" : c.currency, confirm, entry_max: c.entry_max, journal: journalRead("b") } });
+      const r = await api("/api/buy", { body: body() });
       if (r && r.needs_confirm) {
         if (!$("#b-warn")) return;
         $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Achtung, bitte prüfen:</b></p>`
@@ -590,6 +591,21 @@ function openSignal(c) {
       }
       closeSheet(); toast(`${c.ticker} eingetragen. Stop beim Broker setzen!`); S.positions = null; await refreshOverview();
     } catch (e) {
+      if (e.data?.check_failed && $("#b-warn")) {
+        // Prüfung ausgefallen: normale Buchung gesperrt, nur ein schon beim Broker ausgeführter Kauf darf nachgetragen werden
+        confirm = false; $("#b-go").textContent = "Kauf eintragen";
+        $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Nicht eingetragen, die Limits ließen sich nicht prüfen:</b></p>`
+          + e.data.errors.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")
+          + `<p class="reason" style="padding:0">Nur wenn der Kauf beim Broker schon ausgeführt ist:</p>`
+          + `<div class="btn-row"><button class="btn ghost" id="b-late">Bereits ausgeführten Kauf nachtragen</button></div>`;
+        $("#b-late").addEventListener("click", async () => {
+          try {
+            await api("/api/buy", { body: { ...body(), bereits_ausgefuehrt: true } });
+            closeSheet(); toast(`${c.ticker} nachgetragen, im Journal vermerkt. Stop beim Broker setzen!`); S.positions = null; await refreshOverview();
+          } catch (e2) { toast(e2.message); }
+        });
+        return;
+      }
       if (e.data?.blocked && $("#b-warn")) {
         confirm = false; $("#b-go").textContent = "Kauf eintragen";
         $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Nicht eingetragen, das reißt deine Limits:</b></p>`
@@ -1317,7 +1333,7 @@ function vergleichCards(vg) {
 
 async function toggleMarketLight(on) {
   await api("/api/marktampel", { body: { profil: S.profile, on } });
-  S.scan = null;
+  S.scan = null; S.hscan = null;
   S.overview = await api(`/api/overview?${q()}`);
   renderProfil();
 }

@@ -282,8 +282,9 @@ def fx_rate(conn: sqlite3.Connection, currency: str, on: pd.Timestamp | None = N
         raise RuntimeError(f"Devisenkurs {tk} fehlt in der Datenbank. Bitte 'find-stocks daten update' ausführen.")
     if on is not None:
         cut = fx[fx.index <= on]
-        if not cut.empty:
-            fx = cut
+        # Kein Kurs am Tag oder davor: den ältesten vorhandenen nehmen (liegt am nächsten am Tag),
+        # nicht den neuesten. Sonst rechnet eine alte Buchung mit dem Kurs von heute.
+        return 1.0 / float(cut.iloc[-1] if not cut.empty else fx.iloc[0])
     return 1.0 / float(fx.iloc[-1])
 
 
