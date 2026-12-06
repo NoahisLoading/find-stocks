@@ -119,9 +119,35 @@ function tvBlock(ticker, lv = {}) {
   const attrs = Object.entries(lv).filter(([, v]) => v != null).map(([k, v]) => `data-${k}="${v}"`).join(" ");
   return `<div class="tv-wrap" data-tv="${esc(ticker)}" ${attrs}>
     <div class="tv-tools">${TV_RANGES.map(([l, d]) => `<button data-days="${d}" class="${d === 255 ? "on" : ""}">${l}</button>`).join("")}
+      <button class="vp-btn ${vpOn() ? "on" : ""}" title="Volumenprofil: bei welchen Kursen im gezeigten Zeitraum wie viel gehandelt wurde">Volumenprofil</button>
       <a class="tv-open" href="${tvLink(ticker)}" target="_blank" rel="noopener">In TradingView öffnen ↗</a>
       <span class="tv-legend">MA50 <i style="background:#e4c26b"></i> MA200 <i style="background:#7fb8ff"></i></span></div>
-    <div class="tv-chart"></div><p class="tv-note" hidden></p></div>`;
+    <div class="tv-chart"></div><p class="tv-note vp-note" hidden></p><p class="tv-note" hidden></p></div>`;
+}
+function vpOn() {
+  if (S.vpOff == null) { try { S.vpOff = localStorage.getItem("fs.vp") === "0"; } catch (e) { S.vpOff = false; } }
+  return !S.vpOff;
+}
+// Volumenprofil: Tagesvolumen gleichmäßig auf die Preisstufen zwischen Tief und Hoch verteilt.
+// POC = Stufe mit dem meisten Volumen, Value Area = kleinste Spanne um den POC mit 70 % des Volumens.
+function volumeProfile(high, low, vol, bins = 32) {
+  const idx = high.map((h, i) => i).filter((i) => high[i] != null && low[i] != null && vol[i] > 0);
+  if (idx.length < 10) return null;
+  const lo = Math.min(...idx.map((i) => low[i])), hi = Math.max(...idx.map((i) => high[i]));
+  if (!(hi > lo)) return null;
+  const step = (hi - lo) / bins, v = new Array(bins).fill(0);
+  for (const i of idx) {
+    const a = Math.max(0, Math.floor((low[i] - lo) / step)), b = Math.min(bins - 1, Math.floor((high[i] - lo) / step));
+    for (let k = a; k <= b; k++) v[k] += vol[i] / (b - a + 1);
+  }
+  const total = v.reduce((x, y) => x + y, 0);
+  let poc = v.indexOf(Math.max(...v)), va0 = poc, va1 = poc, sum = v[poc];
+  while (sum < total * 0.7 && (va0 > 0 || va1 < bins - 1)) {
+    const up = va1 < bins - 1 ? v[va1 + 1] : -1, dn = va0 > 0 ? v[va0 - 1] : -1;
+    if (up >= dn) sum += v[++va1]; else sum += v[--va0];
+  }
+  return { lo, step, v, max: Math.max(...v), poc, pocPrice: lo + (poc + 0.5) * step,
+           vaLow: lo + va0 * step, vaHigh: lo + (va1 + 1) * step, va0, va1 };
 }
 function tvLink(t) {
   const sym = t.endsWith(".DE") ? "XETR:" + t.slice(0, -3) : t.replace("-", ".");
@@ -180,7 +206,7 @@ async function renderTV(wrap, days = 255) {
     lvl(t, "Ø-Ziel Backtest" + pctTo(t), "rgba(134,211,166,.6)", 3);
   }
   // Trailing-Stop mit aktuellem Wert an der Preisachse
-  const note = wrap.querySelector(".tv-note");
+  const note = wrap.querySelector(".tv-note:not(.vp-note)");
   if (d.trail && d.trail.some((v) => v != null)) {
     const info = !d.trail_strategy, col = info ? "rgba(255,255,255,.45)" : "#e48b45";
     line(d.trail, col, 0, { lineWidth: 1.5, lineStyle: info ? 1 : 0, lineType: LW.LineType.WithSteps,
@@ -206,18 +232,50 @@ async function renderTV(wrap, days = 255) {
   hist.setData(T.map((t, i) => (d.macd_hist[i] == null ? { time: t } : { time: t, value: d.macd_hist[i],
     color: d.macd_hist[i] >= 0 ? "rgba(134,211,166,.55)" : "rgba(229,84,79,.55)" })));
   line(d.macd, "rgba(255,255,255,.8)", 2); line(d.macd_signal, "#e48b45", 2);
+  // Volumenprofil als Balken rechts im Kurs-Bereich, folgt Zoom und Skala
+  const vp = volumeProfile(d.high, d.low, d.volume);
+  let pocLine = null;
+  const ov = document.createElement("div"); ov.className = "vp-layer"; box.appendChild(ov);
+  wrap._vpDraw = () => {
+    if (pocLine) { candles.removePriceLine(pocLine); pocLine = null; }
+    if (!vp || S.vpOff || !box.isConnected) { ov.innerHTML = ""; return; }
+    if (!pocLine) pocLine = candles.createPriceLine({ price: vp.pocPrice, color: "rgba(201,167,255,.75)", lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: "meistgehandelt" });
+    const right = chart.priceScale("right").width(), wmax = Math.max(60, (box.clientWidth - right) * 0.35);
+    let html = "";
+    vp.v.forEach((x, k) => {
+      const y0 = candles.priceToCoordinate(vp.lo + (k + 1) * vp.step), y1 = candles.priceToCoordinate(vp.lo + k * vp.step);
+      if (y0 == null || y1 == null) return;
+      const inVa = k >= vp.va0 && k <= vp.va1;
+      html += `<i style="top:${Math.min(y0, y1) + 0.5}px;height:${Math.max(1, Math.abs(y1 - y0) - 1)}px;width:${(x / vp.max * wmax).toFixed(1)}px;right:${right}px;background:${k === vp.poc ? "rgba(201,167,255,.55)" : inVa ? "rgba(201,167,255,.34)" : "rgba(255,255,255,.18)"}"></i>`;
+    });
+    ov.innerHTML = html;
+  };
+  const vpNote = wrap.querySelector(".vp-note");
+  if (vpNote) {
+    vpNote.hidden = !vp;
+    if (vp) vpNote.innerHTML = `<i style="background:rgba(201,167,255,.75)"></i>Volumenprofil im gezeigten Zeitraum: meistgehandelt bei <b>${nf(2).format(vp.pocPrice)}</b>, 70 % des Volumens zwischen ${nf(2).format(vp.vaLow)} und ${nf(2).format(vp.vaHigh)}. Solche Zonen wirken oft als Unterstützung oder Widerstand, sicher ist das nicht.`;
+  }
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(() => wrap._vpDraw?.()));
+  wrap._vpRO?.disconnect();
+  wrap._vpRO = new ResizeObserver(() => requestAnimationFrame(() => wrap._vpDraw?.())); wrap._vpRO.observe(box);
   const panes = chart.panes();
   const sf = [4.2, 1.1, 1.3];
   panes.forEach((p, i) => p.setStretchFactor?.(sf[i] ?? 1));
   chart.timeScale().fitContent();
+  setTimeout(() => wrap._vpDraw?.(), 60);
 }
 function hydrateTV(root) {
   root.querySelectorAll("[data-tv]").forEach((wrap) => {
     renderTV(wrap);
-    wrap.querySelectorAll(".tv-tools button").forEach((b) => b.addEventListener("click", () => {
-      wrap.querySelectorAll(".tv-tools button").forEach((x) => x.classList.toggle("on", x === b));
+    wrap.querySelectorAll(".tv-tools button[data-days]").forEach((b) => b.addEventListener("click", () => {
+      wrap.querySelectorAll(".tv-tools button[data-days]").forEach((x) => x.classList.toggle("on", x === b));
       renderTV(wrap, +b.dataset.days);
     }));
+    const vb = wrap.querySelector(".vp-btn");
+    vb?.addEventListener("click", () => {
+      S.vpOff = !S.vpOff; try { localStorage.setItem("fs.vp", S.vpOff ? "0" : "1"); } catch (e) {}
+      vb.classList.toggle("on", !S.vpOff); wrap._vpDraw?.();
+    });
   });
 }
 
