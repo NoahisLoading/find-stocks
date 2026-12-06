@@ -104,6 +104,8 @@ def isin_ok(isin: str) -> bool:
 # ------------------------------------------------------------------ Text -> Buchung
 
 _SKIP = [
+    (r"UMSATZÜBERSICHT|KONTOÜBERSICHT",
+     "Kontoauszug (Sammelübersicht): bitte die einzelnen Abrechnungen je Order oder Dividende einlesen"),
     (r"STORNO|Stornierung", "Storno einer Abrechnung: bitte die ursprüngliche Buchung in der App von Hand prüfen"),
     (r"KOSTENINFORMATION|Kosteninformation|Ex-ante", "Kosteninformation vor der Order, keine Buchung"),
     (r"ZINSABRECHNUNG|Zinsabrechnung|Zinsen\b", "Zinsabrechnung (Zinsen aufs Guthaben bucht die App nicht)"),
