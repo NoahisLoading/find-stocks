@@ -319,3 +319,55 @@ def test_web_vergleich_and_marktampel(home):
     finally:
         httpd.shutdown()
         conn.close()
+
+
+def test_buy_blocked_when_limit_check_fails(home, monkeypatch):
+    """Scheitert die Limitprüfung, bucht die App nicht. Nur der ausdrückliche Nachtrag bucht, mit Journalvermerk."""
+    from find_stocks.web import extras
+
+    def boom(*a, **k):
+        raise RuntimeError("Devisenkurs fehlt")
+    monkeypatch.setattr(extras, "buy_check", boom)
+    conn = db.connect()
+    portfolio.create_profile(conn, "F", 1000, "tr", "bestpreis")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector) "
+                 "VALUES ('AAA','AAA','de','EUR','Industrials')")
+    conn.commit()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        body = {"profil": "F", "ticker": "AAA", "shares": 1, "price": 100, "stop": 90}
+        code, r = _post_raw(port, "/api/buy", body)
+        assert code == 409 and r["blocked"] and r["check_failed"]
+        code, r = _post_raw(port, "/api/buy", body | {"confirm": True})
+        assert code == 409                                                       # auch mit Bestätigung nicht
+        assert portfolio.open_positions(conn, "F") == []
+        code, r = _post_raw(port, "/api/buy", body | {"bereits_ausgefuehrt": True})
+        assert code == 200
+        flags = conn.execute("SELECT * FROM trades WHERE profile='F'").fetchone()
+        assert "nicht geprüft" in json.dumps(dict(flags), ensure_ascii=False)
+    finally:
+        httpd.shutdown()
+        conn.close()
+
+
+def test_marktampel_clears_horizon_scans(home):
+    conn = db.connect()
+    portfolio.create_profile(conn, "M", 1000, "tr", "bestpreis")
+    conn.close()
+    with server.STATE.lock:
+        server.STATE.scans["M"] = {"cands": []}
+        server.STATE.hscans[("M", "swing")] = {"cands": []}
+        server.STATE.hscans[("X", "swing")] = {"cands": []}
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        _post(port, "/api/marktampel", {"profil": "M", "on": True})
+        assert "M" not in server.STATE.scans
+        assert ("M", "swing") not in server.STATE.hscans
+        assert ("X", "swing") in server.STATE.hscans                           # anderes Profil bleibt
+    finally:
+        server.STATE.hscans.pop(("X", "swing"), None)
+        httpd.shutdown()

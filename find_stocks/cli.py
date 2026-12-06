@@ -346,6 +346,12 @@ def _levels_for(conn, ticker: str, side: str, horizon: str) -> tuple[float, floa
     return lv.entry, lv.stop, lv.tp1, lv.tp2, k
 
 
+def _day(datum: str | None):
+    """--datum als Zeitpunkt für den Wechselkurs (ohne Datum: heute, also der neueste Kurs)."""
+    import pandas as pd
+    return pd.Timestamp(datum) if datum else None
+
+
 def cmd_kauf(args, conn) -> None:
     t = args.ticker.upper()
     sec = universe.ensure_security(conn, t)
@@ -355,12 +361,12 @@ def cmd_kauf(args, conn) -> None:
     _entry, stop, tp1, tp2, k = _levels_for(conn, t, side, args.horizont)
     if args.stop:
         stop = args.stop
-    fx = data.fx_rate(conn, sec["currency"])
+    fx = data.fx_rate(conn, sec["currency"], _day(args.datum))   # Wechselkurs vom Buchungstag
     from .web import extras   # gleiche Limit-Prüfung wie in der App
     try:
         chk = extras.buy_check(conn, args.profil, t, side, args.stueck, args.preis, stop, fx)
-    except Exception as exc:  # noqa: BLE001
-        chk = {"block": [], "warn": [f"Limits konnten nicht geprüft werden ({exc})."]}
+    except Exception as exc:  # noqa: BLE001  Prüfung ausgefallen: wie ein hartes Limit behandeln
+        chk = {"block": [f"Limits konnten nicht geprüft werden ({exc})."], "warn": []}
     for w in chk["warn"]:
         console.print(f"[yellow]Hinweis: {w}[/yellow]")
     if chk["block"]:
@@ -382,7 +388,7 @@ def cmd_kauf(args, conn) -> None:
 def cmd_verkauf(args, conn) -> None:
     t = args.ticker.upper()
     sec = universe.ensure_security(conn, t)
-    res = portfolio.sell(conn, args.profil, t, args.preis, data.fx_rate(conn, sec["currency"]), args.stueck,
+    res = portfolio.sell(conn, args.profil, t, args.preis, data.fx_rate(conn, sec["currency"], _day(args.datum)), args.stueck,
                          reason=args.grund, on=args.datum, journal=_journal_args(args))
     console.print(Panel(
         f"Verkauft {_num(res['shares'], 3)} × {t} zu {_num(args.preis)}\n"
@@ -910,7 +916,7 @@ def build_parser() -> argparse.ArgumentParser:
     k.add_argument("--short", action="store_true", help="Short über Knock-out (Kurs/Stück bezogen auf die Aktie)")
     k.add_argument("--setup")
     k.add_argument("--datum")
-    k.add_argument("--trotzdem", action="store_true",
+    k.add_argument("--trotzdem", "--bereits-ausgefuehrt", dest="trotzdem", action="store_true",
                    help="auch eintragen, wenn der Kauf eigene Limits reißt (nur für Käufe, die beim Broker schon ausgeführt sind)")
     k.add_argument("--grund", help="Kaufgrund fürs Journal, z. B. " + ", ".join(f"„{g}“" for g in tradejournal.KAUF_GRUENDE[:3]))
     k.add_argument("--gefuehl", help="Gefühl dabei, z. B. " + ", ".join(tradejournal.GEFUEHLE[:4]))

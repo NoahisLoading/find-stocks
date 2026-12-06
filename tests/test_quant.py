@@ -355,3 +355,17 @@ def test_depotplan_large_account_unchanged(home):
     c = limits.context(prof, 10_000, {"us": calm}, None, None, typ_stop_pct=11.5)
     assert c.max_positions == 8 and c.sector_base == 2 and not c.plan["small"]
     assert abs(c.open_risk_cap_pct - 6.0) < 1e-9
+
+
+def test_fx_rate_before_first_rate_uses_oldest_not_newest(home):
+    """Rückdatierte Buchung vor dem ersten gespeicherten Kurs: ältester Kurs statt Kurs von heute."""
+    import pandas as pd
+    from find_stocks import data, db
+    conn = db.connect()
+    idx = pd.bdate_range("2026-11-02", periods=5)
+    close = [1.00, 1.05, 1.10, 1.15, 1.20]
+    data.store_prices(conn, data.FX_TICKER, pd.DataFrame({"Open": close, "High": close, "Low": close, "Close": close,
+                                                          "Volume": 0}, index=idx))
+    assert abs(data.fx_rate(conn, "USD", pd.Timestamp("2026-10-15")) - 1 / 1.00) < 1e-9
+    assert abs(data.fx_rate(conn, "USD", idx[2]) - 1 / 1.10) < 1e-9
+    assert abs(data.fx_rate(conn, "USD") - 1 / 1.20) < 1e-9

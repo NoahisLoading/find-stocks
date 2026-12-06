@@ -447,6 +447,9 @@ def daily_job(news: bool = False) -> None:
             before |= {r["ticker"] for r in conn.execute(
                 "SELECT ticker FROM alerts WHERE kind='signal' AND profile=? AND created>=?", (name, since5))}
             res = run_scan(name, news=news)
+            with STATE.lock:   # neue Kurse: Scans der einzelnen Horizonte beim nächsten Aufruf neu rechnen
+                for key in [k for k in STATE.hscans if k[0] == name]:
+                    STATE.hscans.pop(key, None)
             for c in res["cands"]:
                 if c["sizing_ok"] and c["ticker"] not in before:
                     add_alert(conn, "signal", f"Neues Signal: {c['ticker']} {c['side']}",
@@ -809,8 +812,14 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     chk = extras.buy_check(conn, b["profil"], sec["ticker"], b.get("side", "long"), float(b["shares"]),
                                            float(b["price"]), float(b["stop"]) if b.get("stop") else None, fx)
-                except Exception as exc:  # noqa: BLE001  nie stillschweigend buchen, wenn die Prüfung scheitert
-                    chk = {"block": [], "warn": [f"Limits konnten nicht geprüft werden ({exc}). Bitte selbst prüfen."]}
+                except Exception as exc:  # noqa: BLE001  scheitert die Prüfung, gilt der Kauf als gesperrt
+                    msg = f"Limits konnten nicht geprüft werden ({exc})."
+                    if not b.get("bereits_ausgefuehrt"):
+                        return self._json({"blocked": True, "check_failed": True, "errors": [msg],
+                                           "error": "Kauf nicht eingetragen: " + msg}, 409)
+                    # Nur für Käufe, die beim Broker schon ausgeführt sind: buchen und im Journal vermerken
+                    chk = {"block": [], "warn": [msg + " Als bereits ausgeführter Kauf nachgetragen."]}
+                    b["confirm"] = True
                 if chk["block"]:
                     return self._json({"blocked": True, "errors": chk["block"],
                                        "error": "Kauf nicht eingetragen: " + " ".join(chk["block"])}, 409)
@@ -866,8 +875,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(clean(tax.set_state(conn, prof, date.today().year, **vals)))
             if u.path == "/api/marktampel":
                 p = portfolio.update_profile(conn, b["profil"], market_light=1 if b.get("on") else 0)
-                with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft
+                with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft (alle Horizonte)
                     STATE.scans.pop(b["profil"], None)
+                    for key in [k for k in STATE.hscans if k[0] == b["profil"]]:
+                        STATE.hscans.pop(key, None)
                 return self._json({"ok": True, "market_light": bool(p.get("market_light"))})
             if u.path == "/api/profile":
                 p = portfolio.create_profile(conn, b["name"], float(b["capital"]), b.get("broker", "tr"),
