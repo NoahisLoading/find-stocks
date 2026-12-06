@@ -712,6 +712,9 @@ class Handler(BaseHTTPRequestHandler):
                     scan = STATE.scans.get(prof)
                 fn = extras.watch_payload if u.path == "/api/watchlist" else extras.calendar_payload
                 return self._json(fn(conn, prof, scan))
+            if u.path == "/api/ampel":
+                from . import ampel
+                return self._json(ampel.payload(conn, q["ticker"]))
             if u.path == "/api/stock":
                 return self._json(stock.profile_payload(conn, q["ticker"]))
             if u.path == "/api/financials":
