@@ -23,7 +23,7 @@ def test_currency_and_market_by_suffix():
 
 
 def test_signal_markets_default(home):
-    assert markets.signal_keys() == ["us", "de"]
+    assert markets.signal_keys() == ["us", "de", "ca"]
     assert markets.benchmark("us") == "SPY"          # settings.yaml hat Vorrang
     assert markets.benchmark("jp") == "^N225"
 
@@ -65,9 +65,11 @@ def test_universe_load_signal_vs_screener(conn):
     _seed(conn, "SHEL.L", "uk", "ftse100")
     _seed(conn, "DECK", "us_mid", "sp400")
     conn.commit()
+    _seed(conn, "RY.TO", "ca", "tsx60")
+    conn.commit()
     sig = {r["ticker"] for r in universe.load(conn)}
-    assert sig == {"AAPL", "SAP.DE"}
-    assert {r["ticker"] for r in universe.load(conn, screener=True)} == {"AAPL", "SAP.DE", "CROX", "SHEL.L", "DECK"}
+    assert sig == {"AAPL", "SAP.DE", "RY.TO"}
+    assert {r["ticker"] for r in universe.load(conn, screener=True)} == {"AAPL", "SAP.DE", "CROX", "SHEL.L", "DECK", "RY.TO"}
     assert {r["ticker"] for r in universe.load_markets(conn, ["uk"])} == {"SHEL.L"}
 
 
@@ -130,3 +132,13 @@ def test_spread_extra_for_foreign_markets(home):
     base = fees.spread_pct(60_000_000, "de")
     assert fees.spread_pct(60_000_000, "jp") == base + 0.25
     assert fees.spread_pct(60_000_000, "us") == base + 0.05
+
+
+def test_tr_match_by_name():
+    from find_stocks import tr_universe as tu
+    tr = tu.read_tr_list("CA7800871021\tRoyal Bank of Canada\nCA82509L1076;Shopify Inc. Class A\n"
+                         "US7800871021\tRoyal Bank Holdings\nJP3633400001\tToyota Motor Corp.\nCA0000000001\tToyota Co")
+    assert tu.match_by_name("Royal Bank of Canada", tr, ("CA",)) == "CA7800871021"
+    assert tu.match_by_name("Shopify", tr, ("CA",)) == "CA82509L1076"
+    assert tu.match_by_name("Toyota Motor Corporation", tr, ("JP",)) == "JP3633400001"
+    assert tu.match_by_name("Unknown Mining", tr, ("CA",)) is None

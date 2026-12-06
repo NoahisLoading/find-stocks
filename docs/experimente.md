@@ -621,3 +621,63 @@ python -m find_stocks.runde7 laden       # Indexlisten, 20 Jahre Kurse, Indizes,
 python -m find_stocks.runde7 test        # Ergebnis-Tabellen und Urteil
 python -m find_stocks.runde7 laufzeit    # wie viel länger der Scan-Aufbau mit allen Märkten dauert
 ```
+
+**Lauf Runde 7, 6. 12. 2026, Kopie der echten Datenbank auf Noahs Mac.** 1.910 Kursreihen ab 12/2006 neu von
+Yahoo geladen (Aktien, Vergleichsindizes, Devisen). Abweichungen von der Karte: Kanada lief nur mit dem
+S&P/TSX 60 (59 Werte, die Composite-Liste war im Code nicht eingetragen), die SMIM-Liste hatte 26 statt 28 Werte,
+FTSE 100 90 statt 100. Die Japan-Liste war im ersten Lauf kaputt (Jahreszahlen statt Codes) und wurde mit der
+korrigierten Liste (225 Werte) einmal nachgerechnet; nur dieser zweite Lauf zählt.
+
+Je Trade gegen den eigenen Index, netto nach Kosten, Ø Alpha in Prozentpunkten (t in Klammern):
+
+| Markt | Trades ab 2012 | 2012–2026 | 2012–2018 | 2019–2026 |
+|---|---|---|---|---|
+| Kontrolle (us + de) | 4.105 | +0,99 (2,6) | +1,32 (3,1) | +0,73 (1,2) |
+| us_mid | 2.308 | +1,88 (3,7) | +1,68 (2,6) | +2,02 (2,8) |
+| us_small | 3.033 | +0,12 (0,2) | −0,00 (0,0) | +0,19 (0,3) |
+| eu | 884 | +1,68 (2,6) | +1,77 (2,1) | +1,62 (1,7) |
+| uk | 1.197 | +0,99 (1,5) | +3,27 (3,4) | −0,36 (−0,4) |
+| ch_nord | 791 | +2,67 (3,7) | +3,03 (3,0) | +2,40 (2,4) |
+| jp | 1.429 | +0,24 (0,4) | +1,92 (2,7) | −1,28 (−1,6) |
+| au | 783 | +3,32 (4,1) | +3,50 (3,0) | +3,23 (3,0) |
+| ca | 439 | +2,62 (3,2) | +2,34 (2,3) | +2,88 (2,2) |
+| asien | 526 | +5,98 (4,1) | +1,35 (1,3) | +9,27 (3,9) |
+
+Depot nach Kosten und Steuern, % pro Jahr, Median der 200 Läufe (in Klammern: Anteil der Läufe über dem Welt-ETF).
+„+ Kontrolle“ = Scan mit dem Markt zusammen (nur Information):
+
+| Markt | 2012–2026 (ETF ≈ 11,6) | 2012–2018 (ETF ≈ 10,5) | 2019–2026 (ETF ≈ 13,2) | größter Rückgang | mit Kontrolle 2012–2026 | Urteil |
+|---|---|---|---|---|---|---|
+| Kontrolle | 11,9 (54 %) | 6,7 (16 %) | 18,1 (90 %) | −39 % | – | |
+| us_mid | 8,9 (26 %) | 8,5 | 7,7 | −39 % | 12,3 | nein, Depot zu schwach |
+| us_small | 10,0 (30 %) | 13,9 | 7,4 | −46 % | 12,2 | nein, kein Alpha |
+| eu | 8,9 (6 %) | 0,3 | 20,0 | −34 % | 10,6 | nein |
+| uk | 3,5 (0 %) | 8,1 | −2,0 | −48 % | 8,5 | nein, schadet |
+| ch_nord | 10,0 (10 %) | 7,8 | 11,0 | −27 % | 12,3 | nein, 2019–26 zu schwach |
+| jp | 8,5 (11 %) | 14,6 | 7,8 | −43 % | 12,8 | nein, kein Alpha seit 2019 |
+| au | 7,5 (2 %) | 6,5 | 8,2 | −33 % | 11,7 | nein |
+| **ca** | **11,4 (42 %)** | **5,2** | **19,3** | **−22 %** | **12,4** | **bestanden** |
+| asien | 9,3 (7 %) | 2,9 | 14,9 | −34 % | 12,0 | nein |
+
+**Urteil:** Einer von 9 Märkten besteht das vorab festgelegte Kriterium: **Kanada (S&P/TSX 60)**. Alpha je Trade in
+beiden Hälften deutlich positiv (t 2,3 und 2,2), Depot nur 0,5 Punkte unter der Kontrolle, in den Hälften 1,5 Punkte
+darunter bzw. 1,2 darüber, kleinerer Rückgang (−22 % statt −39 %). Den Welt-ETF schlägt auch Kanada allein nicht
+(11,4 % gegen 11,6 %, in 42 % der Läufe), das war nicht verlangt. Bei 9 Versuchen ist ein Treffer auch per Zufall
+möglich, und mit 59 Aktien ist der Markt klein. Folge laut Karte: Kanada kommt in den Signal-Scan
+(`signal_markets: [us, de, ca]`), alle anderen Märkte bleiben in Screener, Suche und Heatmap. Der Vorwärtstest
+(`find-stocks vergleich`) deckt Kanada mit ab.
+
+Auffällig: Fast alle Märkte haben je Trade ein positives Alpha gegen ihren Index (Ausnahmen: US-Nebenwerte,
+Großbritannien und Japan seit 2019), im Depot mit 3 Plätzen kommt es aber nicht an. Gründe: höhere Spreads, und
+in vielen dieser Märkte lief der Index selbst schwächer als der Welt-ETF, so dass auch ein Alpha von 2 bis 3 Punkten
+je Trade den ETF nicht einholt. US-Mittelwerte, Schweiz/Skandinavien und Japan heben das Depot zusammen mit der
+Kontrolle leicht (12,3 bis 12,8 % statt 11,9 %), allein bestehen sie das Kriterium nicht. Das ist kein Grund, sie
+nachträglich aufzunehmen.
+
+Laufzeit: Aufbau des Scan-Kontexts heute 700 Aktien in 11 s, mit allen Märkten 2.741 Aktien in 40 s. Mit Kanada
+kommen 59 Aktien dazu, das ändert am Tageslauf praktisch nichts. Der Kursabruf für Screener und Suche wächst um rund
+1.000 Auslandswerte (etwa 1 bis 2 Minuten), die wöchentlichen Fundamentaldaten beim ersten Mal um 15 bis 20 Minuten.
+
+Handelbarkeit bei Trade Republic: Neue Werte der Signal-Märkte werden über den Firmennamen mit der TR-Liste
+(Instrument-Universe-PDF) abgeglichen (`python -m find_stocks.tr_universe abgleich --liste …`), weil Yahoo für
+Auslandsaktien oft keine oder falsche ISINs liefert. Werte ohne eindeutigen Treffer bleiben im TR-Profil ausgeblendet.

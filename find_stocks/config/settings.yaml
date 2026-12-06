@@ -89,7 +89,7 @@ benchmarks:
 
 # Märkte im täglichen Signal-Scan. Alle anderen Märkte aus markets.py erscheinen nur in Screener, Suche und Heatmap.
 # Aufnahme nur nach bestandenem Test (Runde 7, docs/experimente.md).
-signal_markets: [us, de]
+signal_markets: [us, de, ca]   # Kanada (S&P/TSX 60) seit Runde 7, 6. 12. 2026
 regime_ma: 200
 
 # Positionsgröße
