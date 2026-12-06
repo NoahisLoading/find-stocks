@@ -559,3 +559,50 @@ python -m find_stocks.gewinnwachstum sec           # SEC-Zahlen sofort neu laden
 Probelauf mit dem Export vom 4. 12. 2026 (Start testweise 1. 6. 2026, nur zur Prüfung der Technik, zählt nicht):
 513 US-Aktien, 509 mit SEC-Zahlen, rund 2 Minuten. 173 F3- und 183 Basis-Trades. Diese Monate lagen schon im
 Testzeitraum von Runde 6 und sind deshalb kein Vorwärtstest.
+
+# Runde 8: Trailing Take-Profit im Mittel-Horizont (festgelegt 6. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Bringt ein nachziehender Take-Profit mehr als die heutigen Ausstiege? Heute hat der Mittel-Horizont kein
+Kursziel: Er verkauft über das Halteband (Composite-Rang unter 60 %, monatlich geprüft), den weiten Notfall-Stop
+(4 × ATR22 unter dem Einstieg, wird nicht nachgezogen) oder nach 252 Handelstagen. Ein Chandelier-Stop ab dem
+ersten Tag war früher schlechter als der Notfall-Stop (Kommentar in settings.yaml). Neu ist die Idee, erst **nach
+einem Gewinnziel** nachzuziehen: Der Gewinn läuft weiter, wird aber ab dem Ziel gesichert.
+
+**Hypothese:** Nach einem großen Anstieg sind Rücksetzer häufiger der Anfang einer Umkehr. Ein Stop, der erst ab
+dem Ziel und dann enger nachzieht, gibt weniger Gewinn zurück als das monatlich geprüfte Halteband.
+**Gegenargument:** Momentum-Gewinner laufen oft weiter (die großen Gewinner machen den Großteil der Rendite), und
+jeder zusätzliche Verkauf kostet 1 € Gebühr, Spread und sofort fällige Steuer. Studien zu Trailing-Stops finden
+meist weniger Rückgang, aber nicht mehr Rendite.
+
+**Maß:** 1 R = Abstand Einstieg bis Notfall-Stop = 4 × ATR22. Bei Aktien über ihrer 200-Tage-Linie ab 2012 ist das
+im Median 8 % (10 % bis 90 %: 5 bis 14 %). +2 R ist also typisch +16 %, +3 R typisch +25 %. Nachziehen heißt
+Chandelier wie in Kurz/Swing: höchstes Hoch der letzten 22 Handelstage minus k × ATR22, nur nach oben.
+
+**Varianten** (Versuchszähler 5; Halteband, Notfall-Stop und Zeitstop laufen in allen Varianten weiter):
+
+| Variante | Regel | Begründung |
+|---|---|---|
+| T1_ziel_3r | festes Ziel +3 R, dort ganz verkaufen | klassischer Take-Profit als Vergleich |
+| T2_trail_ab_2r_k3 | ab +2 R Chandelier mit 3 × ATR22 | Trailing-TP, Abstand wie die frühere Chandelier-Variante |
+| T3_trail_ab_2r_k2 | ab +2 R Chandelier mit 2 × ATR22 | enger, sichert mehr, verkauft öfter |
+| T4_trail_ab_3r_k2 | ab +3 R Chandelier mit 2 × ATR22 | erst bei großem Gewinn eng |
+| T5_teil_2r_rest_k3 | bei +2 R halbe Position verkaufen, Rest ab dann mit 3 × ATR22 | Teilverkauf plus Trailing, wie Ziel 1 bei Kurz |
+
+**Ausführung im Backtest:** Ziele und Teilverkauf zum Zielkurs (bei Kurslücke darüber zum Eröffnungskurs), der
+nachgezogene Stop gilt ab dem Folgetag, bei Kurslücke darunter zum Eröffnungskurs. Der Teilverkauf kostet eine
+zusätzliche Order (1 €). Vereinfachung: Im Depot wird die verkaufte Hälfte erst mit dem Rest gutgeschrieben (Geld
+und Steuer etwas später als in echt).
+
+**Rahmen:** wie Runde 4 (US + Deutschland, heutige Indexlisten, momentum_trend long im Mittel-Horizont,
+3 Plätze, 1.600 € Start, Position 530 €, TR Bestpreis, ganze Stücke, Spread, Abgeltungsteuer mit Freibetrag und
+Verlusttopf, 200 Läufe). Test ab 2012, Hälften 2012–2018 und 2019–2026. Daten: Export vom 4. 12. 2026.
+
+**Erfolgskriterium** (alle Punkte, wie Runde 6): Depot-Median nach Steuern 2012–2026 über dem Welt-ETF **und** über
+der Basis, ETF in ≥ 60 % der Läufe geschlagen, Median in **beiden** Hälften über dem ETF, **und** je Trade gepaart
+besser als die Basis mit t > 2. Besteht eine Variante, folgt vor einer Änderung der Standardregeln ein Nachtest mit
+zeitpunktgenauer S&P-500-Liste auf dem Mac (der Cloud-Export hat keine Indexänderungen). Besteht keine, bleiben
+die Ausstiege, wie sie sind.
+
+```
+python -m find_stocks.runde8 --testjahre-ab 2012
+```
