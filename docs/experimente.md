@@ -682,3 +682,44 @@ Zusätzlich wird geprüft, warum die Basis 2012–2018 im Depot von Runde 4 abwe
 python -m find_stocks.runde8 --teil b-mittel --testjahre-ab 2012
 python -m find_stocks.runde8 --teil b-kurz-swing --testjahre-ab 2012
 ```
+
+**Abweichung der Basis zu Runde 4 geklärt:** Runde 4 lief über alle 1.832 Aktien des Exports, also auch über die Werte,
+die nur im Screener stehen (S&P 400/600, weitere Euro-Länderindizes). `research.load` lädt heute nur die 690
+gescannten Aktien. Mit allen 1.832 Aktien ergibt die Basis wieder genau die Werte von Runde 4 (5,43 % je Trade,
+Depot 11,7 / 11,2 / 14,0 % pro Jahr). Runde 8 und 8b rechnen mit den 690 Aktien, die die App tatsächlich scannt.
+
+**Lauf Runde 8b, Teil A (Mittel), 6. 12. 2026, gleiche Daten und gleicher Rahmen wie Runde 8.**
+
+| Variante | Trades | Ø netto je Trade | Ø Tage | Diff. je Trade 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 12,0) | 2012–2018 (10,6) | 2019–2026 (14,1) | Rückgang |
+|---|---|---|---|---|---|---|---|---|---|---|
+| basis | 4.103 | 5,97 % | 103 | – | – | – | 11,7 (46 %) | 6,7 | 18,3 | −39 % |
+| T6_trail_atr_k3 | 13.564 | 0,62 % | 20 | −4,63 (−7,8) | −4,84 (−5,9) | −4,45 (−5,2) | 2,3 (0 %) | 6,6 | 3,7 | −45 % |
+| T7_trail_ab_1r_k3 | 8.220 | 1,74 % | 40 | −3,53 (−6,6) | −3,82 (−5,3) | −3,28 (−4,2) | 12,2 (52 %) | 13,1 | 13,1 | −30 % |
+| T8_trail_ab_2r_k4 | 5.762 | 3,32 % | 67 | −2,03 (−4,5) | −2,37 (−4,2) | −1,73 (−2,5) | 15,1 (80 %) | 15,9 | 17,2 | −32 % |
+
+Ein reiner Trailing-ATR-Stop ab dem ersten Tag (T6) ist mit Abstand das Schlechteste: Fast jeder Trade endet nach
+im Schnitt 20 Tagen am nachgezogenen Stop, die Gebühren steigen auf das Fünffache (1.200 € statt 246 €). Je früher
+und enger nachgezogen wird, desto schlechter. **T8** (ab +2 R mit weitem Abstand 4 × ATR22) erfüllt als einzige
+Variante alle Depot-Punkte (15,1 % gegen ETF 12,0 %, beide Hälften über dem ETF, 80 % der Läufe), ist aber je Trade
+klar schlechter als die Basis (t −4,5) und 2019–2026 im Depot unter der Basis (17,2 gegen 18,3 %). Nach dem vorab
+festgelegten Kriterium besteht sie nicht. Der Depot-Vorsprung kommt aus 2012–2018, wo die Basis schwach war.
+
+**Lauf Runde 8b, Teil B (Kurz und Swing), 6. 12. 2026, 690 Aktien, gleicher Depot-Rahmen.**
+
+| Setup / Variante | Trades | Ø netto je Trade | Diff. je Trade (t) | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 12,0) | 2012–2018 | 2019–2026 |
+|---|---|---|---|---|---|---|---|---|
+| breakout/kurz basis (Ziel +2 R fest) | 3.978 | −0,05 % | – | – | – | −6,4 | −2,5 | −8,7 |
+| K1_kurz_trail_statt_ziel | 3.962 | −0,13 % | −0,07 (−2,9) | −0,07 (−2,2) | −0,07 (−1,9) | −6,4 | −1,7 | −11,8 |
+| pullback/swing basis | 20.799 | 0,14 % | – | – | – | 2,0 | 2,0 | 0,9 |
+| S1_swing_eng_ab_2r | 21.138 | 0,10 % | −0,06 (−2,5) | −0,04 (−1,9) | −0,07 (−1,8) | −2,9 | 0,8 | −4,4 |
+
+Beide Varianten sind etwas schlechter als heute. Wichtiger ist: Breakout im Kurz- und Pullback im Swing-Horizont
+verdienen nach Kosten schon in der Basis praktisch nichts (Depot −6,4 % bzw. +2,0 % pro Jahr gegen 12,0 % beim
+ETF). Darum schickt die App diese Setups über den besten Backtest-Horizont ohnehin in den Mittel-Horizont. An einem
+Kurz- oder Swing-Trade ändert ein anderer Ausstieg daran nichts.
+
+**Gesamturteil Runde 8 und 8b (10 Varianten):** Keine Variante besteht. Im Mittel-Horizont gilt: je früher und je
+enger der ATR-Stop nachzieht, desto schlechter je Trade; der reine Trailing-ATR-Stop ab dem ersten Tag ist das
+Schlechteste. Einziger Beobachtungs-Kandidat ist T8 (ab +2 R mit 4 × ATR22): im Depot über ETF und Basis in beiden
+Hälften, je Trade aber klar schlechter (t −4,5) und 2019–2026 unter der Basis. Keine Änderung an den
+Standardregeln, die App zieht im Mittel-Horizont weiter nicht nach.
