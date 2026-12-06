@@ -649,3 +649,35 @@ Rahmen; je Trade 5,97 statt 5,43 %). Die Ursache ist nicht geklärt (Datenbank n
 Für das Urteil zählt nur der Vergleich im selben Lauf auf denselben Daten, und je Trade ist der Abstand groß.
 Grenzen: heutige Indexlisten (Survivorship-Bias, betrifft alle Varianten gleich), nur momentum_trend im
 Mittel-Horizont, Kurz- und Swing-Horizont (die schon einen Trailing-Stop haben) nicht getestet.
+
+# Runde 8b: Trailing-ATR-Ausstieg vervollständigen (festgelegt 6. 12. 2026, nach Runde 8, vor dem ersten Lauf)
+
+**Anlass:** Noah möchte den Trailing-ATR-Take-Profit vollständig geprüft haben. Runde 8 hat drei Kombinationen aus
+Startpunkt und Abstand getestet (ab +2 R mit 3 oder 2 ATR, ab +3 R mit 2 ATR). Es fehlen der reine Trailing-ATR-Stop
+ab dem ersten Tag, ein früher Start und ein weiter Abstand, außerdem Kurz und Swing, wo die App heute schon in ATR
+nachzieht und Kurz ein festes Ziel bei +2 R hat. Alle Varianten zählen als weitere Versuche (Runde 8 + 8b: 10).
+
+**Teil A, Mittel-Horizont** (momentum_trend, Rahmen wie Runde 8, Basis unverändert):
+
+| Variante | Regel |
+|---|---|
+| T6_trail_atr_k3 | Chandelier 3 × ATR22 ab dem ersten Tag (reiner Trailing-ATR-Ausstieg) |
+| T7_trail_ab_1r_k3 | ab +1 R (typisch +8 %) Chandelier 3 × ATR22 |
+| T8_trail_ab_2r_k4 | ab +2 R Chandelier 4 × ATR22 (weit) |
+
+**Teil B, Kurz und Swing** (Long-Setups mit ihrem Standard-Horizont: breakout im Kurz-, pullback im
+Swing-Horizont; gleiche Signale und Einstiege wie `backtest.run`, Basis = heutige Einstellungen):
+
+| Variante | Basis heute | Regel |
+|---|---|---|
+| K1_kurz_trail_statt_ziel | Ziel +2 R fest, Chandelier 2 × ATR14 ab +1 R | kein festes Ziel; ab +2 R Chandelier 1,5 × ATR14 |
+| S1_swing_eng_ab_2r | Chandelier 2,5 × ATR14 ab Einstieg, Break-even ab +2 R | zusätzlich ab +2 R Chandelier 1,5 × ATR14 |
+
+**Erfolgskriterium:** wie Runde 8 (Depot-Median über ETF und Basis, ≥ 60 % der Läufe über dem ETF, beide Hälften
+über dem ETF, je Trade gepaart t > 2). In Teil B läuft das Depot nur mit den Trades des jeweiligen Setups.
+
+Zusätzlich wird geprüft, warum die Basis 2012–2018 im Depot von Runde 4 abweicht (6,7 statt 11,2 %).
+
+```
+python -m find_stocks.runde8 --teil b --testjahre-ab 2012
+```
