@@ -50,3 +50,42 @@ def test_wochenbericht_profile_against_etf(conn):
     wochenbericht.record(conn, rep)
     md = wochenbericht.markdown(rep)
     assert "| Haupt |" in md and "| TR |" in md and "erste Woche" in md
+
+
+def test_split_keeps_position_result(conn):
+    """2:1-Split: aus 10 zu 100 € werden 20 zu 50 €, der Bericht zeigt kein Minus (#33)."""
+    from find_stocks import corporate
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=20)
+    data.store_prices(conn, "VWCE.DE", _frame(idx, np.full(20, 100.0)))
+    data.store_prices(conn, "SPL.DE", _frame(idx, np.full(20, 50.0)))      # Kurse split-bereinigt
+    portfolio.create_profile(conn, "S", 2000, "tr", "bestpreis")
+    conn.execute("UPDATE profiles SET created=? WHERE name='S'", (str(idx[2].date()) + "T19:00:00",))
+    pos = portfolio.buy(conn, "S", "SPL.DE", 10, 100.0, on=str(idx[5].date()), fee=0)
+    corporate.apply_split(conn, pos, str(idx[10].date()), 2.0)
+    rep = wochenbericht.build(conn)
+    s = rep["profiles"][0]
+    assert s["best"]["ticker"] == "SPL.DE"
+    assert abs(s["best"]["pnl"]) < 1e-6 and abs(s["best"]["pct"]) < 1e-6
+
+
+def test_deposit_is_no_week_gain_and_enters_etf_later(conn):
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=30)
+    etf = np.linspace(100, 130, 30)
+    data.store_prices(conn, "VWCE.DE", _frame(idx, etf))
+    portfolio.create_profile(conn, "D", 1000, "tr", "bestpreis")
+    conn.execute("UPDATE profiles SET created=? WHERE name='D'", (str(idx[0].date()) + "T19:00:00",))
+    dep_day = idx[-3]
+    conn.execute("UPDATE profiles SET capital=capital+500, cash=cash+500 WHERE name='D'")
+    conn.execute("INSERT INTO deposits (profile, date, amount, source) VALUES ('D', ?, 500, 'Test')", (str(dep_day.date()),))
+    conn.executescript(wochenbericht.SCHEMA)
+    week_ago = (pd.Timestamp.today().normalize() - pd.Timedelta(days=7)).date().isoformat()
+    conn.execute("INSERT INTO weekly_history VALUES (?,?,?,?)", (week_ago, "D", 1000.0, 1100.0))
+    conn.commit()
+    d = wochenbericht.build(conn)["profiles"][0]
+    assert d["value"] == 1500 and d["pnl"] == 0
+    assert abs(d["week"]["pnl"]) < 1e-9 and abs(d["week"]["pct"]) < 1e-9        # früher +50 %
+    from find_stocks import vergleich
+    cfg = vergleich.settings()
+    s, f = 1 - cfg["spread_pct"] / 100, cfg["kauf_gebuehr"]
+    want = 1000 * etf[-1] / etf[0] * s - f + 500 * etf[-1] / etf[-3] * s - f
+    assert abs(d["etf_value"] - want) < 1e-6

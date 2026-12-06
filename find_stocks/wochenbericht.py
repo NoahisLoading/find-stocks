@@ -9,8 +9,9 @@ Für jedes Profil:
 - Woche: Veränderung gegenüber dem gespeicherten Stand von vor 7 Tagen (Tabelle weekly_history, jeder Tageslauf
   speichert einen Stand).
 
-Grenze: Einzahlungen und Entnahmen werden nicht erfasst. Wer nachträglich Geld einzahlt, sollte das Startkapital
-des Profils anpassen, sonst erscheint die Einzahlung als Gewinn.
+Einzahlungen (Tabelle deposits, z. B. vom PDF-Import) zählen nicht als Gewinn: im ETF-Vergleich werden sie erst
+ab ihrem Datum angelegt, in der Woche von der Veränderung abgezogen. Grenze: Entnahmen und von Hand angepasstes
+Startkapital ohne Eintrag in deposits werden nicht erkannt.
 """
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ def _position_result(conn: sqlite3.Connection, pos: dict, start: pd.Timestamp) -
     """Ergebnis einer Position im Zeitraum ab `start` in Euro (vor Steuer, nach Gebühren). None, wenn sie im
     Zeitraum gar nicht im Depot war."""
     trs = [dict(r) for r in conn.execute("SELECT * FROM trades WHERE position_id=? ORDER BY date, id", (pos["id"],))]
+    _split_adjust(conn, pos, trs)
     buys = [t for t in trs if t["action"] == "kauf"]
     sells = [t for t in trs if t["action"] == "verkauf"]
     if not buys:   # sehr alte Einträge ohne Kauf-Trade: aus der Position selbst
@@ -88,6 +90,29 @@ def _position_result(conn: sqlite3.Connection, pos: dict, start: pd.Timestamp) -
             "open": left > 1e-9, "pnl": pnl, "pct": pnl / base * 100 if base else None}
 
 
+def _split_adjust(conn: sqlite3.Connection, pos: dict, trs: list[dict]) -> None:
+    """Trades vor einem Split auf die Stückzahl danach umrechnen (die Position selbst ist schon umgestellt).
+    Sonst rechnet der Bericht mit alter Stückzahl und altem Preis gegen den Kurs nach dem Split."""
+    try:
+        splits = conn.execute("SELECT day, value FROM corp_actions WHERE position_id=? AND kind='split'",
+                              (pos["id"],)).fetchall()
+    except sqlite3.OperationalError:   # Tabelle gibt es erst nach dem ersten Tageslauf
+        return
+    for day, ratio in splits:
+        if not ratio or ratio <= 0:
+            continue
+        for t in trs:
+            if t["date"] < day and t["action"] in ("kauf", "verkauf"):
+                t["shares"] = t["shares"] * ratio
+                t["price"] = t["price"] / ratio
+
+
+def deposits(conn: sqlite3.Connection, profile: str) -> list[tuple[str, float]]:
+    """Einzahlungen nach Anlage des Profils: (Datum, Betrag in Euro)."""
+    return [(r["date"], float(r["amount"])) for r in
+            conn.execute("SELECT date, amount FROM deposits WHERE profile=? ORDER BY date", (profile,))]
+
+
 def _equity(conn: sqlite3.Connection, prof: dict) -> float:
     """Cash plus offene Positionen, gleiche Rechnung wie die Depot-Übersicht der App."""
     equity = float(prof["cash"])
@@ -110,10 +135,18 @@ def build(conn: sqlite3.Connection, today: pd.Timestamp | None = None) -> dict:
     rows = []
     for prof in portfolio.list_profiles(conn):
         start = pd.Timestamp(str(prof["created"])[:10])
-        capital = float(prof["capital"])
+        capital = float(prof["capital"])     # enthält spätere Einzahlungen
         value = _equity(conn, prof)
+        deps = [(d, a) for d, a in deposits(conn, prof["name"]) if pd.Timestamp(d) >= start]
         r = vergleich.ret_between(etf, start, etf_day) if etf_day is not None and etf_day >= start else None
-        etf_value = capital * (1 + r) * (1 - cfg["spread_pct"] / 100) - cfg["kauf_gebuehr"] if r is not None else None
+        etf_value = None
+        if r is not None:
+            # Startkapital ab Start im ETF, jede Einzahlung erst ab ihrem Tag (mit Spread und Ordergebühr)
+            flows = [(start, capital - sum(a for _, a in deps))] + [(pd.Timestamp(d), a) for d, a in deps]
+            etf_value = 0.0
+            for d, a in flows:
+                rr = vergleich.ret_between(etf, d, etf_day) if d <= etf_day else 0.0
+                etf_value += a * (1 + (rr or 0.0)) * (1 - cfg["spread_pct"] / 100) - cfg["kauf_gebuehr"]
         positions = []
         for pos in conn.execute("SELECT * FROM positions WHERE profile=? ORDER BY entry_date, id", (prof["name"],)):
             pos = dict(pos)
@@ -168,9 +201,14 @@ def _add_week(conn: sqlite3.Connection, rep: dict) -> None:
         if not old:
             r["week"] = None
             continue
-        w = {"since": old["date"], "pnl": r["value"] - old["value"], "pct": (r["value"] / old["value"] - 1) * 100}
+        # Einzahlungen seit dem alten Stand sind kein Gewinn: abziehen, als Basis mitzählen
+        dep = float(conn.execute("SELECT COALESCE(SUM(amount), 0) FROM deposits WHERE profile=? AND date>? AND date<=?",
+                                 (r["profile"], old["date"], rep["date"])).fetchone()[0])
+        pnl = r["value"] - old["value"] - dep
+        base = old["value"] + dep
+        w = {"since": old["date"], "pnl": pnl, "pct": pnl / base * 100 if base else None, "deposits": dep}
         if old["etf_value"] and r["etf_value"]:
-            w["etf_pct"] = (r["etf_value"] / old["etf_value"] - 1) * 100
+            w["etf_pct"] = ((r["etf_value"] - dep) / old["etf_value"] - 1) * 100
         r["week"] = w
 
 
@@ -223,7 +261,7 @@ def markdown(rep: dict) -> str:
                      f"{_pos(r['best'])} | {_pos(r['worst'])} |")
     lines += ["", _summary(rep), "",
               "Über wenige Wochen entscheidet vor allem der Zufall. Aussagekräftig wird der Vergleich nach 12 bis 18 "
-              "Monaten. Einzahlungen werden nicht erfasst."]
+              "Monaten. Einzahlungen aus dem PDF-Import zählen nicht als Gewinn, Entnahmen werden nicht erfasst."]
     if rep.get("gewinnwachstum"):
         from . import gewinnwachstum
         lines += ["", gewinnwachstum.markdown(rep["gewinnwachstum"])]

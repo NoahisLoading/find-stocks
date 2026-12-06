@@ -344,16 +344,19 @@ def _manual_twin(conn: sqlite3.Connection, profile: str, it: dict) -> dict | Non
     return None
 
 
-def _estimated_dividend(conn: sqlite3.Connection, profile: str, it: dict) -> dict | None:
-    """Von der App geschätzte Dividende (Yahoo, Gutschrift am Ex-Tag), die diese Abrechnung ersetzt."""
+def _estimated_dividends(conn: sqlite3.Connection, profile: str, it: dict) -> list[dict]:
+    """Von der App geschätzte Dividenden (Yahoo, Gutschrift am Ex-Tag), die diese Abrechnung ersetzt.
+    Der Tageslauf schreibt je Position gut: bei mehreren Käufen derselben Aktie gibt es mehrere Schätzungen
+    für eine einzige Abrechnung. Alle vom selben Ex-Tag werden ersetzt."""
     if not it.get("ticker"):
-        return None
+        return []
     ex = it.get("ex_date")
     lo, hi = (ex, ex) if ex else (None, it["date"])
     q = ("SELECT * FROM trades WHERE profile=? AND ticker=? AND action='dividende' AND reason='Dividende' AND "
-         + ("date BETWEEN date(?, '-5 days') AND date(?, '+5 days')" if ex else "date BETWEEN date(?, '-45 days') AND ?"))
-    r = conn.execute(q, (profile, it["ticker"], lo or hi, hi)).fetchone()
-    return dict(r) if r else None
+         + ("date BETWEEN date(?, '-5 days') AND date(?, '+5 days')" if ex else "date BETWEEN date(?, '-45 days') AND ?")
+         + " ORDER BY date DESC, id")
+    rows = [dict(r) for r in conn.execute(q, (profile, it["ticker"], lo or hi, hi)).fetchall()]
+    return [r for r in rows if r["date"] == rows[0]["date"]] if rows else []
 
 
 def _active_plan(conn: sqlite3.Connection, profile: str, ticker: str) -> bool:
@@ -454,11 +457,13 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None)
             else:
                 held[it["ticker"]] = have - it["shares"]
         elif it["kind"] == "dividende":
-            est = _estimated_dividend(conn, profile, it)
-            if est:
-                it["replaces"] = est["id"]
-                it["notes"].append(f"Ersetzt die geschätzte Gutschrift der App vom {est['date']} "
-                                   f"({tax._de(est['net_pnl'] or 0)} €)")
+            ests = _estimated_dividends(conn, profile, it)
+            if ests:
+                it["replaces"] = ests[0]["id"]
+                n = len(ests)
+                it["notes"].append(f"Ersetzt {'die geschätzte Gutschrift' if n == 1 else f'{n} geschätzte Gutschriften'} "
+                                   f"der App vom {ests[0]['date']} "
+                                   f"({tax._de(sum(e['net_pnl'] or 0 for e in ests))} €)")
     ok = [x for x in items if x.get("on")]
     return {"items": items, "count": len(items), "bookable": len(ok),
             "sum": {k: round(sum(x["net"] or 0 for x in ok if x["kind"] == k), 2) for k in KIND_LABEL},
@@ -545,6 +550,10 @@ def _book_buy(conn, profile, it, journal, sec, ccy) -> dict:
         # Geld kam von außen (Einzahlung): wie im Wochenbericht empfohlen das Startkapital mit anheben
         deposit = need
         conn.execute("UPDATE profiles SET capital=capital+?, cash=cash+? WHERE name=?", (deposit, deposit, profile))
+        # Datum merken: der Wochenbericht rechnet die Einzahlung nicht als Gewinn und legt sie im ETF-Vergleich
+        # erst ab diesem Tag an
+        conn.execute("INSERT INTO deposits (profile, date, amount, source) VALUES (?,?,?,?)",
+                     (profile, it["date"], deposit, "TR-Abrechnung"))
     pos = portfolio.buy(conn, profile, it["ticker"], it["shares"], price, instrument=instrument, horizon=horizon,
                         setup=setup, stop=stop, tp1=tp1, k=k, currency=ccy, fx=fx, on=it["date"], journal=j,
                         fee=it["fee"])
@@ -578,17 +587,23 @@ def _book_dividend(conn, profile, it, ccy) -> dict:
     instrument = pos["instrument"] if pos else ("etf" if rules.is_fund(it["ticker"], it.get("name")) else "aktie")
     gross, qst, de_tax, net = it["gross_eur"], it["withholding"], it["tax"], it["net"]
     year = int(it["date"][:4])
-    est = _estimated_dividend(conn, profile, it)
+    ests = _estimated_dividends(conn, profile, it)
+    est = ests[0] if ests else None
     st = tax._state(conn, profile, year, prof["allowance"])
     if est:
-        # Geschätzte Gutschrift ersetzen: Cash und gezahlte Steuer um die Differenz korrigieren
+        # Alle geschätzten Gutschriften ersetzen (eine je Position): Cash und gezahlte Steuer um die Differenz
+        # korrigieren, die Abrechnung bleibt als eine Buchung stehen, die übrigen Schätzungen entfallen
         w, _ = dividends.withholding(it["ticker"], instrument)
-        est_de = (est["tax"] or 0.0) - (est["gross_pnl"] or 0.0) * w
+        est_de = sum((e["tax"] or 0.0) - (e["gross_pnl"] or 0.0) * w for e in ests)
+        est_net = sum(e["net_pnl"] or 0.0 for e in ests)
         st["tax_paid"] += de_tax - est_de
         tax._save(conn, st)
-        conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net - (est["net_pnl"] or 0.0), profile))
-        conn.execute("UPDATE trades SET date=?, gross_pnl=?, tax=?, net_pnl=?, reason='Dividende (TR-Abrechnung)' WHERE id=?",
-                     (it["date"], gross, round(qst + de_tax, 2), net, est["id"]))
+        conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net - est_net, profile))
+        conn.execute("UPDATE trades SET date=?, gross_pnl=?, tax=?, net_pnl=?, shares=?, reason='Dividende (TR-Abrechnung)' "
+                     "WHERE id=?", (it["date"], gross, round(qst + de_tax, 2), net,
+                                    it.get("shares") or sum(e["shares"] or 0 for e in ests), est["id"]))
+        for e in ests[1:]:
+            conn.execute("DELETE FROM trades WHERE id=?", (e["id"],))
         trade_id = est["id"]
     else:
         # Freibetrag und Töpfe wie im Dividenden-Kalender fortschreiben, die gezahlte Steuer auf die Abrechnung setzen
@@ -612,6 +627,14 @@ def _book_dividend(conn, profile, it, ccy) -> dict:
                      (pos["id"], "dividende", ex, it.get("price"), net, round(qst + de_tax, 2), now))
         conn.execute("INSERT OR REPLACE INTO corp_actions VALUES (?,?,?,?,?,?,?)",
                      (pos["id"], "dividende_tr", it["date"], it.get("price"), net, round(qst + de_tax, 2), now))
+        # Weitere Käufe derselben Aktie vor dem Ex-Tag: die Abrechnung deckt sie mit ab, der Tageslauf
+        # soll für sie nichts mehr schätzen
+        for (pid,) in conn.execute("SELECT id FROM positions WHERE profile=? AND ticker=? AND open=1 AND entry_date<=? "
+                                   "AND id<>?", (profile, it["ticker"], ex, pos["id"])).fetchall():
+            conn.execute("INSERT OR IGNORE INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+                         (pid, "dividende", ex, it.get("price"), 0.0, 0.0, now))
+            conn.execute("INSERT OR IGNORE INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+                         (pid, "dividende_tr", it["date"], it.get("price"), 0.0, 0.0, now))
     return {"trade_ids": [trade_id], "amount": net, "replaced": bool(est), "position_id": pos["id"] if pos else None}
 
 

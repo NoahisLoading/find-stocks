@@ -75,6 +75,9 @@ CREATE TABLE IF NOT EXISTS index_changes (
     idx TEXT NOT NULL, date TEXT NOT NULL, added TEXT, removed TEXT, reason TEXT,
     UNIQUE (idx, date, added, removed)
 );
+CREATE TABLE IF NOT EXISTS deposits (
+    profile TEXT NOT NULL, date TEXT NOT NULL, amount REAL NOT NULL, source TEXT
+);
 CREATE TABLE IF NOT EXISTS signal_journal (
     id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, ticker TEXT NOT NULL,
     side TEXT NOT NULL, setup TEXT NOT NULL, horizon TEXT NOT NULL, entry REAL, stop REAL,
