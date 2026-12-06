@@ -47,17 +47,17 @@ INDEX_SOURCES = {
     "nikkei225": ("jp", "https://ja.wikipedia.org/wiki/%E6%97%A5%E7%B5%8C%E5%B9%B3%E5%9D%87%E6%A0%AA%E4%BE%A1"),
     "asx200": ("au", _W + "S%26P/ASX_200"),
     "tsx60": ("ca", _W + "S%26P/TSX_60"),
-    "tsxcomp": ("ca", _W + "S%26P/TSX_Composite_Index"),
     "hsi": ("asien", _W + "Hang_Seng_Index"),
     "sti": ("asien", _W + "Straits_Times_Index"),
 }
 # Börsen-Endung bei Yahoo je Liste (Tabellen führen das Kürzel ohne Endung). pad: Ziffern-Kürzel auffüllen (HK 0005)
 INDEX_SUFFIX = {"amx": ".AS", "psi": ".LS", "ftse100": ".L", "ftse250": ".L", "smi": ".SW", "smim": ".SW",
-                "omxs30": ".ST", "omxc25": ".CO", "obx": ".OL", "nikkei225": ".T", "asx200": ".AX", "tsx60": ".TO",
-                "tsxcomp": ".TO", "hsi": ".HK", "sti": ".SI"}
+                "omxs30": ".ST", "omxc25": ".CO", "obx": ".OL", "nikkei225": ".T", "asx200": ".AX", "tsx60": ".TO", "hsi": ".HK", "sti": ".SI"}
 INDEX_PAD = {"hsi": 4}
 # Listen ohne erkennbare Kürzel-Spalte: Spalte, deren Werte so aussehen (Tokio: 7203, 285A)
 INDEX_CODE_RE = {"nikkei225": r"\d{3}[0-9A-Z]"}
+# Listen, die auf viele Tabellen verteilt sind (ja.wikipedia: Nikkei 225 je Branche eine Tabelle): alle vereinen
+INDEX_UNION = {"nikkei225"}
 # Fonds in Aktienindizes (FTSE 250: Investment Trusts) sind keine Firmen: nicht ins Universum
 _EXCLUDE_SECTOR = re.compile(r"investment trust|closed end|equity investment instruments", re.I)
 FOREIGN_MARKETS = {"uk", "ch_nord", "jp", "au", "ca", "asien"}
@@ -75,7 +75,7 @@ ALT_SOURCES = {
 EXPECTED = {"sp500": 480, "nasdaq100": 90, "dax": 38, "mdax": 45, "sdax": 60, "tecdax": 28, "eurostoxx50": 45,
             "sp400": 380, "sp600": 570, "cac40": 38, "aex": 24, "amx": 24, "ftsemib": 38, "ibex35": 33,
             "omxh25": 24, "psi": 14, "ftse100": 95, "ftse250": 150, "smi": 19, "smim": 28, "omxs30": 29,
-            "omxc25": 24, "obx": 24, "nikkei225": 220, "asx200": 195, "tsx60": 58, "tsxcomp": 200, "hsi": 75,
+            "omxc25": 24, "obx": 24, "nikkei225": 220, "asx200": 195, "tsx60": 58, "hsi": 75,
             "sti": 29}
 
 # Indexlisten je Markt (Reihenfolge zählt: Werte in mehreren Listen gehören zum ersten Markt, z. B. Euro-Stoxx-
@@ -147,7 +147,8 @@ def _norm_ticker(raw: str, market: str, suffix: str | None = None, pad: int | No
 
 
 def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=None, resolve_name=None,
-                       suffix: str | None = None, pad: int | None = None, code_re: str | None = None) -> list[dict]:
+                       suffix: str | None = None, pad: int | None = None, code_re: str | None = None,
+                       union: bool = False) -> list[dict]:
     """Sucht in den Wikipedia-Tabellen die mit Ticker- (oder ISIN-) Spalte und liefert Einträge."""
     best: list[dict] = []
     for tbl in tables:
@@ -186,7 +187,10 @@ def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=Non
                     "name": str(r[ncol]) if ncol is not None else tk,
                     "sector": str(r[scol]) if scol is not None else "",
                 })
-        if len(rows) > len(best):
+        if union:
+            seen = {r["ticker"] for r in best}
+            best = best + [r for r in rows if r["ticker"] not in seen and not seen.add(r["ticker"])]
+        elif len(rows) > len(best):
             best = rows
     return best
 
@@ -299,7 +303,8 @@ def fetch_index(index: str, log=print) -> list[dict]:
                                         resolve_isin=None if foreign else (lambda i, _m: isin_to_ticker(i, look)),
                                         resolve_name=name_to_ticker if look == "de" and not foreign else None,
                                         suffix=INDEX_SUFFIX.get(index), pad=INDEX_PAD.get(index),
-                                        code_re=INDEX_CODE_RE.get(index))
+                                        code_re=None if index in INDEX_UNION else INDEX_CODE_RE.get(index),
+                                        union=index in INDEX_UNION)
         except Exception as exc:  # noqa: BLE001
             log(f"[yellow]{index}: {u} nicht lesbar ({exc})[/yellow]")
             continue
