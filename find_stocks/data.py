@@ -244,34 +244,52 @@ def _prices_stamp(conn: sqlite3.Connection) -> tuple:
     return conn.execute("PRAGMA database_list").fetchone()[2], conn.execute("SELECT MAX(rowid) FROM prices").fetchone()[0]
 
 
-def fx_series(conn: sqlite3.Connection) -> pd.Series:
-    """EUR/USD-Kurs (USD je EUR). Leer, wenn nicht geladen. Zwischengespeichert bis zum nächsten Kursupdate:
+def fx_series(conn: sqlite3.Connection, currency: str = "USD") -> pd.Series:
+    """Devisenkurs: Einheiten von `currency` je Euro (Standard EUR/USD, Dollar je Euro). Leer, wenn nicht geladen.
+    GBp (Pence, so notiert Yahoo London) = Pfund je Euro × 100. Zwischengespeichert bis zum nächsten Kursupdate:
     ein Scan fragt den Kurs mehrere hundert Mal ab (vorher rund 7 Sekunden je Scan)."""
-    key = _prices_stamp(conn)
+    from . import markets
+    base = "GBP" if currency == "GBp" else currency
+    key = (_prices_stamp(conn), currency)
     hit = _FX.get(key)
     if hit is not None:
         return hit
-    df = load_prices(conn, FX_TICKER)
+    ticker = markets.FX_TICKERS.get(base)
+    df = load_prices(conn, ticker) if ticker else pd.DataFrame()
     if df.empty:
         out = pd.Series(dtype=float)
     else:
         # Schutz gegen kaputte Zeilen (falsch zugeordnete Downloads, Ausreißer): EUR/USD lag seit 1999 zwischen 0,82 und 1,60
+        lo, hi = markets.FX_RANGE.get(base, (0.0, float("inf")))
         c = df["Close"]
-        out = c[(c > 0.7) & (c < 1.8)]
-    _FX.clear()
+        out = c[(c > lo) & (c < hi)]
+        if currency == "GBp":
+            out = out * 100.0
+    if len(_FX) > 40 or any(k[0] != key[0] for k in _FX):
+        _FX.clear()
     _FX[key] = out
     return out
 
 
 def fx_rate(conn: sqlite3.Connection, currency: str, on: pd.Timestamp | None = None) -> float:
     """Faktor, mit dem ein Kurs in `currency` multipliziert wird, um EUR zu erhalten."""
-    if currency == "EUR":
+    if currency in ("EUR", "", None):
         return 1.0
-    fx = fx_series(conn)
+    fx = fx_series(conn, currency)
     if fx.empty:
-        raise RuntimeError("Euro-Dollar-Kurs (EURUSD=X) fehlt in der Datenbank. Bitte 'find-stocks daten update' ausführen.")
+        from . import markets
+        tk = markets.FX_TICKERS.get("GBP" if currency == "GBp" else currency, f"EUR{currency}=X")
+        raise RuntimeError(f"Devisenkurs {tk} fehlt in der Datenbank. Bitte 'find-stocks daten update' ausführen.")
     if on is not None:
-        fx = fx[fx.index <= on]
-        if fx.empty:
-            fx = fx_series(conn)
+        cut = fx[fx.index <= on]
+        if not cut.empty:
+            fx = cut
     return 1.0 / float(fx.iloc[-1])
+
+
+def fx_book(conn: sqlite3.Connection, currencies=None) -> dict[str, pd.Series]:
+    """Alle geladenen Devisenkurse je Währung (für die Depot-Simulation mit Aktien in mehreren Währungen)."""
+    from . import markets
+    cur = list(currencies or list(markets.FX_TICKERS) + ["GBp"])
+    out = {c: fx_series(conn, c) for c in cur if c != "EUR"}
+    return {c: s for c, s in out.items() if not s.empty}

@@ -286,8 +286,6 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
 def _fx(conn: sqlite3.Connection, currency: str) -> float | None:
     if currency == "EUR":
         return 1.0
-    if currency != "USD":   # data.fx_rate kennt nur Euro-Dollar
-        return None
     try:
         return data.fx_rate(conn, currency)
     except RuntimeError:

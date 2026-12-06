@@ -64,13 +64,25 @@ def stats_from_table(table: pd.DataFrame) -> dict:
     return {(r["setup"], r["horizon"]): r for r in table.to_dict("records")} if table is not None and len(table) else {}
 
 
-def _fx_factor(fx: pd.Series, market: str, day) -> float:
-    """Euro je Einheit Handelswährung (US: 1 / EURUSD)."""
-    if market != "us" or fx is None or fx.empty:
+def _fx_factor(fx, market: str, day, ticker: str = "") -> float:
+    """Euro je Einheit Handelswährung (US: 1 / EURUSD).
+
+    fx: entweder die EUR/USD-Reihe (bisher, nur Dollar-Werte werden umgerechnet) oder ein dict Währung -> Reihe
+    (data.fx_book), dann gilt die Währung der Aktie nach ihrer Börsen-Endung (London in Pence, Tokio in Yen ...)."""
+    from . import markets
+    if not isinstance(fx, dict):   # bisheriger Aufruf: nur der Markt "us" ist in Dollar
+        cur = "USD" if market == "us" else "EUR"
+        s = fx
+    else:
+        cur = markets.currency_of(ticker) if ticker else ("USD" if market == "us" else "EUR")
+        s = fx.get(cur)
+    if cur in ("EUR", ""):
         return 1.0
-    v = fx.asof(pd.Timestamp(day))
+    if s is None or s.empty:
+        return 1.0 if not isinstance(fx, dict) else markets.approx_eur(cur)
+    v = s.asof(pd.Timestamp(day))
     if not np.isfinite(v):
-        v = fx.iloc[0]
+        v = s.iloc[0]
     return 1.0 / float(v)
 
 
@@ -110,7 +122,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
 
     def close_position(p: dict, day: pd.Timestamp, px_local: float) -> float:
         nonlocal cash
-        f = _fx_factor(fx, p["market"], day)
+        f = _fx_factor(fx, p["market"], day, p["ticker"])
         value = p["shares"] * px_local * f
         sp = value * p["spread"] / 200 if cfg.with_costs else 0.0
         fee = fm.order_fee(value) if cfg.with_costs else 0.0
@@ -137,7 +149,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
             px = s.asof(day) if s is not None and len(s) else np.nan
             if not np.isfinite(px):
                 px = p["entry_px"]
-            v += p["shares"] * px * _fx_factor(fx, p["market"], day)
+            v += p["shares"] * px * _fx_factor(fx, p["market"], day, p["ticker"])
         return v
 
     for d in days:
@@ -163,7 +175,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
             if alloc < min_pos or alloc <= 0:
                 skipped["zu_klein"] += 1
                 continue
-            f = _fx_factor(fx, r.market, d)
+            f = _fx_factor(fx, r.market, d, r.ticker)
             px_eur = r.entry_px * f
             sp_pct = r.spread_pct if np.isfinite(r.spread_pct) else 0.2
             unit = px_eur * (1 + (sp_pct / 200 if cfg.with_costs else 0.0))

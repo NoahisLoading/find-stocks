@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .. import data, portfolio, risk, sectors
+from .. import markets as markets_mod
 
 PERIODS = {"1T": "1 Tag", "1W": "1 Woche", "1M": "1 Monat", "3M": "3 Monate", "YTD": "seit Jahresanfang",
            "1J": "1 Jahr", "12-1": "12-1-Momentum"}
@@ -104,10 +105,11 @@ def _meta(conn: sqlite3.Connection, market: str | None) -> pd.DataFrame:
     fs = {r["ticker"]: r.get("sector") for r in sectors.load(conn).values()}
     m["sector"] = [sectors.normalize(fs.get(t) or s) or "Unbekannt" for t, s in zip(m["ticker"], m["sector"])]
     m["industry"] = m["industry"].fillna("").replace("", "Unbekannt")
-    m["country"] = [COUNTRY.get(c, c) if isinstance(c, str) and c else ("USA" if mk == "us" else "Deutschland")
+    m["country"] = [COUNTRY.get(c, c) if isinstance(c, str) and c else
+                    (markets_mod.MARKETS[mk].country if mk in markets_mod.MARKETS else "USA")
                     for c, mk in zip(m["country"], m["market"])]
     m = m[m["indices"].notna() & ~m["indices"].astype(str).isin(["", "ausgeschieden"])]   # Sparplan-ETFs u. Ä. nicht mitzählen
-    if market in ("us", "de"):
+    if market in markets_mod.MARKETS:
         m = m[m["market"] == market]
     return m.set_index("ticker")
 
@@ -116,6 +118,23 @@ def _base_name(n: str) -> str:
     n = re.sub(r"\(?\b(Class|Klasse|Series)\s+[A-Z]\b\)?|\b(Vz|Vorzug\w*|St|Stamm\w*|Pref\w*)\b\.?", "", n or "", flags=re.I)
     n = re.sub(r"\b(Inc|Corp|Corporation|AG|SE|plc|Ltd|Co|KGaA|N\.V)\b\.?|[,&]", " ", n, flags=re.I)
     return re.sub(r"\s+", " ", n).strip().lower()
+
+
+def _fx_map(conn: sqlite3.Connection, currencies) -> dict[str, float]:
+    """Euro je Einheit für alle Währungen der Liste (fehlt ein Devisenkurs, bleibt die Währung ohne Euro-Wert)."""
+    out = {"EUR": 1.0}
+    for c in currencies:
+        if c and c not in out:
+            try:
+                out[c] = data.fx_rate(conn, c)
+            except RuntimeError:
+                pass
+    return out
+
+
+def _cap_fx(currency: str, fx: float) -> float:
+    """Yahoo führt den Börsenwert Londoner Aktien in Pfund, den Kurs aber in Pence."""
+    return fx * 100.0 if currency == "GBp" else fx
 
 
 def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str = "1T", group: str = "sektor",
@@ -233,14 +252,12 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
     rk = _risk(conn)
     # Aktiengattungen (GOOG/GOOGL) nur einmal, außer die kleinere liegt im Depot, auf der Watchlist oder hat ein Signal
     m = _one_class(conn, m, keep=own | watch | set(sig))
-    try:
-        usd = _data.fx_rate(conn, "USD")
-    except RuntimeError:
-        usd = None
+    fxmap = _fx_map(conn, set(m["currency"].dropna()))
+    usd = fxmap.get("USD")
     rows = []
     for tk, x in m.iterrows():
         f = lambda k: None if k not in x or pd.isna(x[k]) else float(x[k])  # noqa: E731
-        fx = 1.0 if x["currency"] == "EUR" else usd
+        fx = fxmap.get(x["currency"])
         price = f("price")
         atr_pct = float(rk.at[tk, "atr_pct"]) if tk in rk.index and pd.notna(rk.at[tk, "atr_pct"]) else None
         if atr_pct is not None:
@@ -254,7 +271,7 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             "ticker": tk, "name": x["name"] or tk, "market": x["market"], "currency": x["currency"],
             "sector": x["sector"], "industry": x["industry"], "country": x["country"],
             "price": price, "price_eur": price * fx if price and fx else None,
-            "cap_eur": f("market_cap") * fx if f("market_cap") and fx else None,
+            "cap_eur": f("market_cap") * _cap_fx(x["currency"], fx) if f("market_cap") and fx else None,
             "near_high": (price / float(hi[tk]) * 100) if price and tk in hi.index and hi[tk] else None,
             **{k: f(k) for k in SCREEN_COLS},
             "r1d": f("1T"), "r1w": f("1W"), "r1m": f("1M"), "r3m": f("3M"), "ytd": f("YTD"), "r1y": f("1J"), "mom": f("12-1"),
@@ -277,14 +294,14 @@ def search_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | N
     start = (date.today() - timedelta(days=30)).isoformat()
     turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker",
                              conn, params=[start]).set_index("ticker")["t"]
-    fx_usd = (1 / d["eurusd"]) if d.get("eurusd") else None
+    fxmap = _fx_map(conn, {r["currency"] for r in d["rows"] if r.get("currency")})
     keys = ("ticker", "name", "market", "currency", "sector", "industry", "country", "price", "price_eur", "cap_eur",
             "r1d", "r1w", "r1m", "ytd", "r1y", "indices", "signal", "own", "watch", "atr_pct", "risk", "risk_idx")
     rows = []
     for r in d["rows"]:
         x = {k: r.get(k) for k in keys}
         t = turn.get(r["ticker"])
-        fx = 1.0 if r["currency"] == "EUR" else fx_usd
+        fx = fxmap.get(r["currency"])
         x["turnover_eur"] = float(t) * fx if t is not None and pd.notna(t) and fx else None
         x["isin"] = _stock.isin_lookup(r["ticker"])
         rows.append(x)

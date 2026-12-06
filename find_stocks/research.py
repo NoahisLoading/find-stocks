@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from . import config, factors, fees
+from . import markets as markets_mod
 from .backtest import TradeResult, deflated_sharpe, select_top, simulate
 from .indicators import features
 
@@ -276,7 +277,7 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
             close = f["close"].to_numpy()
             ma200 = f["ma200"].to_numpy()
             ok_cols = f[["ma50", "atr14"]].notna().all(axis=1).to_numpy()
-            turn = f["turnover20"].to_numpy() * (1.0 if mkt == "de" else 0.9)
+            turn = f["turnover20"].to_numpy() * markets_mod.approx_eur(markets_mod.currency_of(tk))
             plan = plan_days(idx) if v.plan_entry else None
             mf = p.market.get(mkt)
             mflag = (mf[v.market_filter].reindex(idx, method="ffill").fillna(True).to_numpy()
@@ -424,10 +425,13 @@ def evaluate(results: dict[str, list[TradeResult]], split: str, slots: int = 4) 
 
 # ---------------- Laden und Kommandozeile ----------------
 
-def load(conn, markets: list[str], max_n: int | None = None):
-    """Kurse, Märkte, Sektoren und Benchmarks wie im Backtest-Befehl."""
+def load(conn, markets: list[str] | None, max_n: int | None = None, scan_only: bool = True):
+    """Kurse, Märkte, Sektoren und Benchmarks wie im Backtest-Befehl.
+
+    scan_only=False: alle Werte der Märkte, auch solche, die der Signal-Scan (noch) nicht prüft (Runde 7)."""
     from . import data, sectors, universe
-    secs = universe.load(conn, markets)
+    markets = markets or markets_mod.signal_keys()
+    secs = universe.load(conn, markets) if scan_only else universe.load_markets(conn, markets)
     if max_n:
         secs = secs[:max_n]
     funda = sectors.load(conn)
@@ -439,7 +443,7 @@ def load(conn, markets: list[str], max_n: int | None = None):
             mk[sec["ticker"]] = sec["market"]
             sc[sec["ticker"]] = sectors.normalize((funda.get(sec["ticker"]) or {}).get("sector") or sec.get("sector"))
     s = config.settings()
-    bench = {m: data.load_prices(conn, s["benchmarks"][m]) for m in markets}
+    bench = {m: data.load_prices(conn, markets_mod.benchmark(m)) for m in markets}
     shares = {}
     for tk, df in dfs.items():
         mc = (funda.get(tk) or {}).get("market_cap")

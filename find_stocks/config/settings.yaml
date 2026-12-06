@@ -85,6 +85,11 @@ min_history_days: 260
 benchmarks:
   us: "SPY"
   de: "^GDAXI"
+  # weitere Märkte: Vergleichsindex aus find_stocks/markets.py (S&P 400/600, STOXX 600, FTSE 100, Nikkei ...)
+
+# Märkte im täglichen Signal-Scan. Alle anderen Märkte aus markets.py erscheinen nur in Screener, Suche und Heatmap.
+# Aufnahme nur nach bestandenem Test (Runde 7, docs/experimente.md).
+signal_markets: [us, de, ca]   # Kanada (S&P/TSX 60) seit Runde 7, 6. 12. 2026
 regime_ma: 200
 
 # Positionsgröße
