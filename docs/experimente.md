@@ -606,3 +606,46 @@ die Ausstiege, wie sie sind.
 ```
 python -m find_stocks.runde8 --testjahre-ab 2012
 ```
+
+**Lauf Runde 8, 6. 12. 2026, Kursdaten vom Mac (Export 4. 12.), 690 Aktien aus US- und deutschen Indexlisten,
+heutige Listen, Test ab 2012, ETF = iShares MSCI World (EUNL) in Euro nach Steuern.**
+
+Je Trade gepaart gegen die Basis (t in Klammern):
+
+| Variante | Trades | Ø netto je Trade | Alpha je Trade | Ø Haltetage | 2012–2026 | 2012–2018 | 2019–2026 |
+|---|---|---|---|---|---|---|---|
+| basis | 4.103 | 5,97 % | 0,96 | 103 | – | – | – |
+| T1_ziel_3r | 5.414 | 3,75 % | 0,20 | 73 | −1,81 (−4,6) | −1,93 (−3,5) | −1,70 (−3,0) |
+| T2_trail_ab_2r_k3 | 6.099 | 3,04 % | 0,06 | 62 | −2,36 (−5,4) | −2,69 (−4,6) | −2,07 (−3,2) |
+| T3_trail_ab_2r_k2 | 6.444 | 2,72 % | −0,03 | 58 | −2,62 (−5,8) | −2,84 (−4,7) | −2,42 (−3,6) |
+| T4_trail_ab_3r_k2 | 5.269 | 3,84 % | 0,18 | 76 | −1,82 (−4,7) | −1,86 (−3,7) | −1,78 (−3,1) |
+| T5_teil_2r_rest_k3 | 6.099 | 2,90 % | −0,07 | 62 | −2,49 (−5,5) | −2,82 (−4,7) | −2,21 (−3,3) |
+
+Ausstiege ab 2012: Basis 50 % Notfall-Stop, 35 % Halteband, 15 % Zeitstop. Mit Trailing-TP enden 26 bis 38 % der
+Trades am Ziel oder nachgezogenen Stop; T5 verkauft bei 38 % der Trades die Hälfte.
+
+Depot nach Kosten und Steuern, % pro Jahr, Median der 200 Läufe (Anteil der Läufe über dem ETF):
+
+| Variante | 2012–2026 (ETF 12,0) | 2012–2018 (ETF 10,6) | 2019–2026 (ETF 14,1) | größter Rückgang (Median) | Gebühren | Urteil |
+|---|---|---|---|---|---|---|
+| basis | 11,7 (46 %) | 6,7 (16 %) | 18,3 (83 %) | −39 % (ETF −19 %) | 246 € | |
+| T1_ziel_3r | 13,2 (66 %) | 15,3 (88 %) | 13,8 (48 %) | −29 % | 336 € | nein, je Trade t −4,6 |
+| T2_trail_ab_2r_k3 | 12,1 (51 %) | 12,2 (63 %) | 15,5 (65 %) | −32 % | 380 € | nein |
+| T3_trail_ab_2r_k2 | 12,1 (52 %) | 13,6 (78 %) | 13,1 (44 %) | −30 % | 410 € | nein |
+| T4_trail_ab_3r_k2 | 13,8 (70 %) | 17,5 (90 %) | 12,4 (40 %) | −30 % | 302 € | nein, je Trade t −4,7 |
+| T5_teil_2r_rest_k3 | 11,6 (46 %) | 11,6 (58 %) | 14,9 (58 %) | −32 % | 380 € | nein |
+
+**Urteil:** Keine Variante besteht. Je Trade ist **jede** Variante klar schlechter als die heutige Regel, in beiden
+Hälften (t −3,0 bis −5,8), auch beim Alpha gegen den Index, das die kürzere Haltedauer berücksichtigt (0,96 → −0,07
+bis 0,20). Ein Ziel bei +16 bis +25 % schneidet genau die großen Momentum-Gewinner ab, die den Großteil der Rendite
+bringen, und jeder zusätzliche Verkauf kostet Gebühr und Spread (Gebühren +23 bis +67 %). Im Depot liegen T1 und T4
+über den ganzen Zeitraum vorn, aber nur, weil die Basis 2012–2018 schwach war; 2019–2026 sind alle fünf Varianten
+schlechter als die Basis. Das ist dasselbe Zeitraum-Muster wie in Runde 4. Einziger klarer Vorteil: Der größte
+Rückgang im Depot sinkt von −39 % auf −29 bis −32 %. Keine Änderung an den Standardregeln: Der Mittel-Horizont
+bleibt ohne Kursziel und ohne Trailing-Stop.
+
+Hinweis: Die Basis liegt 2012–2018 im Depot deutlich unter dem Wert aus Runde 4 (6,7 statt 11,2 % bei gleichem
+Rahmen; je Trade 5,97 statt 5,43 %). Die Ursache ist nicht geklärt (Datenbank neu aus demselben Export aufgebaut).
+Für das Urteil zählt nur der Vergleich im selben Lauf auf denselben Daten, und je Trade ist der Abstand groß.
+Grenzen: heutige Indexlisten (Survivorship-Bias, betrifft alle Varianten gleich), nur momentum_trend im
+Mittel-Horizont, Kurz- und Swing-Horizont (die schon einen Trailing-Stop haben) nicht getestet.

@@ -92,6 +92,12 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
     band_s = hz.get("rank_exit_short") or band  # Short-Halteband (nicht mit E2 getestet, bleibt bei 80/20)
     check_days = hz.get("rank_check_days", 21)
     min_days = int(hz.get("rank_min_days") or 0)  # Halteband erst ab dieser Haltedauer prüfen (0 = sofort)
+    # Trailing Take-Profit (Runde 8, nur im Experiment gesetzt): ab +tp_trail_r R wird mit tp_trail_k × ATR
+    # nachgezogen, optional mit Verkauf der halben Position beim Erreichen (tp_trail_partial).
+    tt_r = hz.get("tp_trail_r")
+    tt_k = float(hz.get("tp_trail_k") or k)
+    tt_part = bool(hz.get("tp_trail_partial"))
+    armed = False
     extreme = entry
     part_ret = None  # Rendite der ersten Hälfte, wenn TP1 erreicht
     last_j = min(n - 1, i + hz["max_days"])
@@ -100,7 +106,7 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
         # Stop (Lücke: Ausführung zum Eröffnungskurs)
         if (side == "long" and l[j] <= stop) or (side == "short" and h[j] >= stop):
             fill = min(stop, o[j]) if side == "long" else max(stop, o[j])
-            return _finish(held, sign * (fill / entry - 1), part_ret, "Stop")
+            return _finish(held, sign * (fill / entry - 1), part_ret, "Trailing-Ziel" if armed else "Stop")
         if tp2 is not None and ((side == "long" and h[j] >= tp2) or (side == "short" and l[j] <= tp2)):
             fill = max(tp2, o[j]) if side == "long" else min(tp2, o[j])
             return _finish(held, sign * (fill / entry - 1), part_ret, "Ziel")
@@ -111,6 +117,16 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
         gain_r = sign * (extreme - entry) / r
         if be is not None and gain_r >= be:
             stop = max(stop, entry) if side == "long" else min(stop, entry)
+        if tt_r is not None and not armed and gain_r >= tt_r:
+            armed = True
+            if tt_part and part_ret is None:
+                lvl = entry + sign * tt_r * r
+                fill = max(lvl, o[j]) if side == "long" else min(lvl, o[j])
+                part_ret = sign * (fill / entry - 1)
+        if armed and np.isfinite(atr[j]):
+            lo_j = max(i, j - lb + 1)
+            ch = trail_level(h[lo_j:j + 1], l[lo_j:j + 1], atr[j], tt_k, side)
+            stop = max(stop, ch) if side == "long" else min(stop, ch)
         if hz.get("trailing") and np.isfinite(atr[j]) and gain_r >= trail_from:
             lo_j = max(i, j - lb + 1)
             ch = trail_level(h[lo_j:j + 1], l[lo_j:j + 1], atr[j], k, side)
