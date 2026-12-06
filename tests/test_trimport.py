@@ -104,6 +104,14 @@ def test_skip_cost_information():
     assert o["kind"] is None and "Kosteninformation" in o["skip"]
 
 
+def test_skip_account_statement():
+    # Der Kontoauszug listet Zinsen und Käufe gesammelt; er ist keine Einzelabrechnung
+    text = ("TRADE REPUBLIC BANK GMBH\nKONTOÜBERSICHT\nUMSATZÜBERSICHT\n"
+            "01 Okt. 2025 Zinszahlung Ihre Zinsen 1,23 EUR\n02 Okt. 2025 Handel Kauf am 02.10.2025 100,00 EUR\n")
+    o = trimport.parse_text(text)
+    assert o["kind"] is None and "Kontoauszug" in o["skip"]
+
+
 def test_mismatch_is_flagged():
     o = trimport.parse_text(txt("kauf_alt").replace("-755,20 EUR", "-765,20 EUR"))
     assert any("passen nicht" in n for n in o["notes"])
@@ -265,7 +273,7 @@ def test_unknown_ticker_needs_input(conn):
     it = trimport.preview(conn, "P", _files("kauf_alt"), lookup=lambda i, m: None)["items"][0]
     assert it["status"] == "pruefen" and it["ticker"] is None and it["on"] is False
     it["on"] = True
-    assert trimport.book(conn, "P", [it])["failed"]     # angekreuzt, aber ohne Kürzel
+    assert trimport.book(conn, "P", [it], lookup=lambda i, m: None)["failed"]   # angekreuzt, ohne Kürzel (offline)
     it["ticker"] = "sap.de"
     assert trimport.book(conn, "P", [it])["booked"][0]["ticker"] == "SAP.DE"
 
