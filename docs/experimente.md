@@ -679,5 +679,6 @@ Swing-Horizont; gleiche Signale und Einstiege wie `backtest.run`, Basis = heutig
 Zusätzlich wird geprüft, warum die Basis 2012–2018 im Depot von Runde 4 abweicht (6,7 statt 11,2 %).
 
 ```
-python -m find_stocks.runde8 --teil b --testjahre-ab 2012
+python -m find_stocks.runde8 --teil b-mittel --testjahre-ab 2012
+python -m find_stocks.runde8 --teil b-kurz-swing --testjahre-ab 2012
 ```

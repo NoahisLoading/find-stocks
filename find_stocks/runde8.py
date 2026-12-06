@@ -38,6 +38,26 @@ def variants() -> list[Variant]:
     ]
 
 
+def variants_b_mittel() -> list[Variant]:
+    """Runde 8b, Teil A (Mittel-Horizont)."""
+    return [
+        Variant("basis", "-", "aktuelle Regel (Halteband 60 %, Notfall-Stop 4 ATR, kein Ziel)"),
+        Variant("T6_trail_atr_k3", "T", "Chandelier 3 × ATR22 ab dem ersten Tag",
+                hz_override={"tp_trail_r": 0.0, "tp_trail_k": 3.0}),
+        Variant("T7_trail_ab_1r_k3", "T", "ab +1 R Chandelier 3 × ATR22",
+                hz_override={"tp_trail_r": 1.0, "tp_trail_k": 3.0}),
+        Variant("T8_trail_ab_2r_k4", "T", "ab +2 R Chandelier 4 × ATR22",
+                hz_override={"tp_trail_r": 2.0, "tp_trail_k": 4.0}),
+    ]
+
+
+# Runde 8b, Teil B: (Name, Setup, Horizont, Änderungen am Horizont)
+VARIANTS_B_KURZ_SWING = [
+    ("K1_kurz_trail_statt_ziel", "breakout", "kurz", {"tp2_r": None, "tp_trail_r": 2.0, "tp_trail_k": 1.5}),
+    ("S1_swing_eng_ab_2r", "pullback", "swing", {"tp_trail_r": 2.0, "tp_trail_k": 1.5}),
+]
+
+
 def charge_partial(res: list[TradeResult], fm: fees.FeeModel, position_eur: float) -> tuple[list, list]:
     """Teilverkauf = eine Order mehr. Gibt (je Trade mit Gebühr in cost/net, fürs Depot mit Gebühr im Brutto) zurück.
 
@@ -93,14 +113,14 @@ def exit_mix(res: list[TradeResult]) -> dict:
 
 
 def run_all(conn, markets, fm, position_eur=530.0, first_test_year=2012, split_year=2019, slots=3, capital=1600.0,
-            runs=200, max_n=None, log=print) -> dict:
+            runs=200, max_n=None, log=print, variant_list: list[Variant] | None = None) -> dict:
     dfs, mk, sc, bench, shares = research.load(conn, markets, max_n)
     log(f"Runde 8 über {len(dfs)} Aktien, Position {position_eur:.0f} €, {fm.name}, Test ab {first_test_year}.")
     prep = research.prepare(dfs, mk, sc, bench, shares)
     from . import config
     cut0 = pd.Timestamp(f"{first_test_year}-01-01")
     results, depot_in, info = {}, {}, {}
-    for v in variants():
+    for v in variant_list or variants():
         log(f"  rechne {v.name}: {v.note}")
         res = research.run_variant(prep, v, fm, position_eur)
         assert "tp_trail_r" not in config.horizon("mittel"), "Variante hat die Einstellungen verändert"
@@ -129,6 +149,67 @@ def run_all(conn, markets, fm, position_eur=530.0, first_test_year=2012, split_y
             "results": results}
 
 
+def evaluate(results: dict[str, list[TradeResult]], conn, dfs, fm, first_test_year, split_year, slots, capital, runs,
+             log=print) -> dict:
+    """Je Trade gepaart, Hälften, Depot und Urteil wie in run_all, für fertige Trade-Listen (Teil B)."""
+    cut0 = pd.Timestamp(f"{first_test_year}-01-01")
+    trade_table = runde4.per_trade(results, cut0)
+    halves = {}
+    for a, b in ((f"{first_test_year}-01-01", f"{split_year}-01-01"), (f"{split_year}-01-01", None)):
+        sub = {k: [r for r in v if pd.Timestamp(r.entry_date) >= pd.Timestamp(a)
+                   and (b is None or pd.Timestamp(r.entry_date) < pd.Timestamp(b))] for k, v in results.items()}
+        halves[f"{a[:4]}–{int(b[:4]) - 1 if b else 2026}"] = runde4.per_trade(sub, pd.Timestamp(a))
+    periods = [(f"{first_test_year}-01-01", None), (f"{first_test_year}-01-01", f"{split_year}-01-01"),
+               (f"{split_year}-01-01", None)]
+    dep = runde4.depot(conn, dfs, results, fm, periods, slots, capital, runs, log)
+    full = f"{first_test_year}–2026"
+    hl = [x for x in dep["zeitraum"].unique() if x != full]
+    urteil = runde4.judge(dep, full, hl).merge(
+        trade_table[["variante", "diff_vs_basis", "t_diff"]], on="variante", how="left")
+    urteil["je Trade t > 2"] = urteil["t_diff"].fillna(0) > 2
+    urteil["bestanden"] = urteil["bestanden"] & urteil["je Trade t > 2"]
+    info = {k: {"Ø Tage": round(float(np.mean([r.days for r in v if r.entry_date >= cut0])), 0),
+                "Ausstiege %": exit_mix([r for r in v if r.entry_date >= cut0])} for k, v in results.items()}
+    return {"trades": trade_table, "haelften": halves, "depot": dep, "urteil": urteil, "info": info}
+
+
+def run_kurz_swing(conn, markets, fm, position_eur=530.0, first_test_year=2012, split_year=2019, slots=3,
+                   capital=1600.0, runs=200, max_n=None, log=print) -> dict:
+    """Teil B: breakout (Kurz) und pullback (Swing) mit denselben Signalen wie backtest.run, je Variante ein Lauf."""
+    from . import backtest, config
+    dfs, mk, sc, bench, _shares = research.load(conn, markets, max_n)
+    s = config.settings()
+    out = {}
+    for name, setup, hz, override in VARIANTS_B_KURZ_SWING:
+        res = {}
+        for label, ov in (("basis", {}), (name, override)):
+            backup = copy.deepcopy(s["horizons"][hz])
+            s["horizons"][hz].update(ov)
+            try:
+                log(f"  rechne {setup}/{hz} {label}")
+                trades = backtest.run(dfs, mk, bench, fm, position_eur, horizons=[hz], sectors=sc)
+            finally:
+                s["horizons"][hz] = backup
+            res[label] = [r for r in trades if r.setup == setup and r.side == "long"]
+        out[f"{setup}/{hz}"] = evaluate(res, conn, dfs, fm, first_test_year, split_year, slots, capital, runs, log)
+    return out
+
+
+def _print(out: dict) -> None:
+    print("\nJe Trade ab Testbeginn (gepaart gegen basis):")
+    print(out["trades"].to_string(index=False))
+    for k, v in out["haelften"].items():
+        print(f"\nJe Trade {k}:")
+        print(v.to_string(index=False))
+    print("\nHaltedauer und Ausstiege ab Testbeginn:")
+    for k, v in out["info"].items():
+        print(f"  {k}: {v}")
+    print("\nDepot nach Kosten und Steuern, % pro Jahr:")
+    print(out["depot"].to_string(index=False))
+    print("\nUrteil (Vorab-Kriterium):")
+    print(out["urteil"].to_string(index=False))
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
     from pathlib import Path
@@ -146,24 +227,21 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--teilung", type=int, default=2019)
     ap.add_argument("--laeufe", type=int, default=200)
     ap.add_argument("--max-aktien", type=int)
+    ap.add_argument("--teil", choices=["a", "b-mittel", "b-kurz-swing"], default="a",
+                    help="a = Runde 8, b-mittel / b-kurz-swing = Runde 8b")
     a = ap.parse_args(argv)
     conn = db.connect(Path(a.db) if a.db else None)
     fm = fees.model(a.broker, a.tarif)
-    out = run_all(conn, a.markt, fm, a.positionsgroesse, a.testjahre_ab, a.teilung, a.plaetze, a.kapital, a.laeufe,
-                  a.max_aktien)
     with pd.option_context("display.width", 250, "display.max_columns", 30, "display.max_rows", 200):
-        print("\nJe Trade ab Testbeginn (gepaart gegen basis):")
-        print(out["trades"].to_string(index=False))
-        for k, v in out["haelften"].items():
-            print(f"\nJe Trade {k}:")
-            print(v.to_string(index=False))
-        print("\nHaltedauer und Ausstiege ab Testbeginn:")
-        for k, v in out["info"].items():
-            print(f"  {k}: {v}")
-        print("\nDepot nach Kosten und Steuern, % pro Jahr:")
-        print(out["depot"].to_string(index=False))
-        print("\nUrteil (Vorab-Kriterium):")
-        print(out["urteil"].to_string(index=False))
+        if a.teil == "b-kurz-swing":
+            for k, v in run_kurz_swing(conn, a.markt, fm, a.positionsgroesse, a.testjahre_ab, a.teilung, a.plaetze,
+                                       a.kapital, a.laeufe, a.max_aktien).items():
+                print(f"\n===== {k} =====")
+                _print(v)
+            return
+        out = run_all(conn, a.markt, fm, a.positionsgroesse, a.testjahre_ab, a.teilung, a.plaetze, a.kapital,
+                      a.laeufe, a.max_aktien, variant_list=variants_b_mittel() if a.teil == "b-mittel" else None)
+        _print(out)
 
 
 if __name__ == "__main__":
