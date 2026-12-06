@@ -681,3 +681,167 @@ kommen 59 Aktien dazu, das ändert am Tageslauf praktisch nichts. Der Kursabruf 
 Handelbarkeit bei Trade Republic: Neue Werte der Signal-Märkte werden über den Firmennamen mit der TR-Liste
 (Instrument-Universe-PDF) abgeglichen (`python -m find_stocks.tr_universe abgleich --liste …`), weil Yahoo für
 Auslandsaktien oft keine oder falsche ISINs liefert. Werte ohne eindeutigen Treffer bleiben im TR-Profil ausgeblendet.
+
+# Runde 8: Trailing Take-Profit im Mittel-Horizont (festgelegt 6. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Bringt ein nachziehender Take-Profit mehr als die heutigen Ausstiege? Heute hat der Mittel-Horizont kein
+Kursziel: Er verkauft über das Halteband (Composite-Rang unter 60 %, monatlich geprüft), den weiten Notfall-Stop
+(4 × ATR22 unter dem Einstieg, wird nicht nachgezogen) oder nach 252 Handelstagen. Ein Chandelier-Stop ab dem
+ersten Tag war früher schlechter als der Notfall-Stop (Kommentar in settings.yaml). Neu ist die Idee, erst **nach
+einem Gewinnziel** nachzuziehen: Der Gewinn läuft weiter, wird aber ab dem Ziel gesichert.
+
+**Hypothese:** Nach einem großen Anstieg sind Rücksetzer häufiger der Anfang einer Umkehr. Ein Stop, der erst ab
+dem Ziel und dann enger nachzieht, gibt weniger Gewinn zurück als das monatlich geprüfte Halteband.
+**Gegenargument:** Momentum-Gewinner laufen oft weiter (die großen Gewinner machen den Großteil der Rendite), und
+jeder zusätzliche Verkauf kostet 1 € Gebühr, Spread und sofort fällige Steuer. Studien zu Trailing-Stops finden
+meist weniger Rückgang, aber nicht mehr Rendite.
+
+**Maß:** 1 R = Abstand Einstieg bis Notfall-Stop = 4 × ATR22. Bei Aktien über ihrer 200-Tage-Linie ab 2012 ist das
+im Median 8 % (10 % bis 90 %: 5 bis 14 %). +2 R ist also typisch +16 %, +3 R typisch +25 %. Nachziehen heißt
+Chandelier wie in Kurz/Swing: höchstes Hoch der letzten 22 Handelstage minus k × ATR22, nur nach oben.
+
+**Varianten** (Versuchszähler 5; Halteband, Notfall-Stop und Zeitstop laufen in allen Varianten weiter):
+
+| Variante | Regel | Begründung |
+|---|---|---|
+| T1_ziel_3r | festes Ziel +3 R, dort ganz verkaufen | klassischer Take-Profit als Vergleich |
+| T2_trail_ab_2r_k3 | ab +2 R Chandelier mit 3 × ATR22 | Trailing-TP, Abstand wie die frühere Chandelier-Variante |
+| T3_trail_ab_2r_k2 | ab +2 R Chandelier mit 2 × ATR22 | enger, sichert mehr, verkauft öfter |
+| T4_trail_ab_3r_k2 | ab +3 R Chandelier mit 2 × ATR22 | erst bei großem Gewinn eng |
+| T5_teil_2r_rest_k3 | bei +2 R halbe Position verkaufen, Rest ab dann mit 3 × ATR22 | Teilverkauf plus Trailing, wie Ziel 1 bei Kurz |
+
+**Ausführung im Backtest:** Ziele und Teilverkauf zum Zielkurs (bei Kurslücke darüber zum Eröffnungskurs), der
+nachgezogene Stop gilt ab dem Folgetag, bei Kurslücke darunter zum Eröffnungskurs. Der Teilverkauf kostet eine
+zusätzliche Order (1 €). Vereinfachung: Im Depot wird die verkaufte Hälfte erst mit dem Rest gutgeschrieben (Geld
+und Steuer etwas später als in echt).
+
+**Rahmen:** wie Runde 4 (US + Deutschland, heutige Indexlisten, momentum_trend long im Mittel-Horizont,
+3 Plätze, 1.600 € Start, Position 530 €, TR Bestpreis, ganze Stücke, Spread, Abgeltungsteuer mit Freibetrag und
+Verlusttopf, 200 Läufe). Test ab 2012, Hälften 2012–2018 und 2019–2026. Daten: Export vom 4. 12. 2026.
+
+**Erfolgskriterium** (alle Punkte, wie Runde 6): Depot-Median nach Steuern 2012–2026 über dem Welt-ETF **und** über
+der Basis, ETF in ≥ 60 % der Läufe geschlagen, Median in **beiden** Hälften über dem ETF, **und** je Trade gepaart
+besser als die Basis mit t > 2. Besteht eine Variante, folgt vor einer Änderung der Standardregeln ein Nachtest mit
+zeitpunktgenauer S&P-500-Liste auf dem Mac (der Cloud-Export hat keine Indexänderungen). Besteht keine, bleiben
+die Ausstiege, wie sie sind.
+
+```
+python -m find_stocks.runde8 --testjahre-ab 2012
+```
+
+**Lauf Runde 8, 6. 12. 2026, Kursdaten vom Mac (Export 4. 12.), 690 Aktien aus US- und deutschen Indexlisten,
+heutige Listen, Test ab 2012, ETF = iShares MSCI World (EUNL) in Euro nach Steuern.**
+
+Je Trade gepaart gegen die Basis (t in Klammern):
+
+| Variante | Trades | Ø netto je Trade | Alpha je Trade | Ø Haltetage | 2012–2026 | 2012–2018 | 2019–2026 |
+|---|---|---|---|---|---|---|---|
+| basis | 4.103 | 5,97 % | 0,96 | 103 | – | – | – |
+| T1_ziel_3r | 5.414 | 3,75 % | 0,20 | 73 | −1,81 (−4,6) | −1,93 (−3,5) | −1,70 (−3,0) |
+| T2_trail_ab_2r_k3 | 6.099 | 3,04 % | 0,06 | 62 | −2,36 (−5,4) | −2,69 (−4,6) | −2,07 (−3,2) |
+| T3_trail_ab_2r_k2 | 6.444 | 2,72 % | −0,03 | 58 | −2,62 (−5,8) | −2,84 (−4,7) | −2,42 (−3,6) |
+| T4_trail_ab_3r_k2 | 5.269 | 3,84 % | 0,18 | 76 | −1,82 (−4,7) | −1,86 (−3,7) | −1,78 (−3,1) |
+| T5_teil_2r_rest_k3 | 6.099 | 2,90 % | −0,07 | 62 | −2,49 (−5,5) | −2,82 (−4,7) | −2,21 (−3,3) |
+
+Ausstiege ab 2012: Basis 50 % Notfall-Stop, 35 % Halteband, 15 % Zeitstop. Mit Trailing-TP enden 26 bis 38 % der
+Trades am Ziel oder nachgezogenen Stop; T5 verkauft bei 38 % der Trades die Hälfte.
+
+Depot nach Kosten und Steuern, % pro Jahr, Median der 200 Läufe (Anteil der Läufe über dem ETF):
+
+| Variante | 2012–2026 (ETF 12,0) | 2012–2018 (ETF 10,6) | 2019–2026 (ETF 14,1) | größter Rückgang (Median) | Gebühren | Urteil |
+|---|---|---|---|---|---|---|
+| basis | 11,7 (46 %) | 6,7 (16 %) | 18,3 (83 %) | −39 % (ETF −19 %) | 246 € | |
+| T1_ziel_3r | 13,2 (66 %) | 15,3 (88 %) | 13,8 (48 %) | −29 % | 336 € | nein, je Trade t −4,6 |
+| T2_trail_ab_2r_k3 | 12,1 (51 %) | 12,2 (63 %) | 15,5 (65 %) | −32 % | 380 € | nein |
+| T3_trail_ab_2r_k2 | 12,1 (52 %) | 13,6 (78 %) | 13,1 (44 %) | −30 % | 410 € | nein |
+| T4_trail_ab_3r_k2 | 13,8 (70 %) | 17,5 (90 %) | 12,4 (40 %) | −30 % | 302 € | nein, je Trade t −4,7 |
+| T5_teil_2r_rest_k3 | 11,6 (46 %) | 11,6 (58 %) | 14,9 (58 %) | −32 % | 380 € | nein |
+
+**Urteil:** Keine Variante besteht. Je Trade ist **jede** Variante klar schlechter als die heutige Regel, in beiden
+Hälften (t −3,0 bis −5,8), auch beim Alpha gegen den Index, das die kürzere Haltedauer berücksichtigt (0,96 → −0,07
+bis 0,20). Ein Ziel bei +16 bis +25 % schneidet genau die großen Momentum-Gewinner ab, die den Großteil der Rendite
+bringen, und jeder zusätzliche Verkauf kostet Gebühr und Spread (Gebühren +23 bis +67 %). Im Depot liegen T1 und T4
+über den ganzen Zeitraum vorn, aber nur, weil die Basis 2012–2018 schwach war; 2019–2026 sind alle fünf Varianten
+schlechter als die Basis. Das ist dasselbe Zeitraum-Muster wie in Runde 4. Einziger klarer Vorteil: Der größte
+Rückgang im Depot sinkt von −39 % auf −29 bis −32 %. Keine Änderung an den Standardregeln: Der Mittel-Horizont
+bleibt ohne Kursziel und ohne Trailing-Stop.
+
+Hinweis: Die Basis liegt 2012–2018 im Depot deutlich unter dem Wert aus Runde 4 (6,7 statt 11,2 % bei gleichem
+Rahmen; je Trade 5,97 statt 5,43 %). Die Ursache ist nicht geklärt (Datenbank neu aus demselben Export aufgebaut).
+Für das Urteil zählt nur der Vergleich im selben Lauf auf denselben Daten, und je Trade ist der Abstand groß.
+Grenzen: heutige Indexlisten (Survivorship-Bias, betrifft alle Varianten gleich), nur momentum_trend im
+Mittel-Horizont, Kurz- und Swing-Horizont (die schon einen Trailing-Stop haben) nicht getestet.
+
+# Runde 8b: Trailing-ATR-Ausstieg vervollständigen (festgelegt 6. 12. 2026, nach Runde 8, vor dem ersten Lauf)
+
+**Anlass:** Noah möchte den Trailing-ATR-Take-Profit vollständig geprüft haben. Runde 8 hat drei Kombinationen aus
+Startpunkt und Abstand getestet (ab +2 R mit 3 oder 2 ATR, ab +3 R mit 2 ATR). Es fehlen der reine Trailing-ATR-Stop
+ab dem ersten Tag, ein früher Start und ein weiter Abstand, außerdem Kurz und Swing, wo die App heute schon in ATR
+nachzieht und Kurz ein festes Ziel bei +2 R hat. Alle Varianten zählen als weitere Versuche (Runde 8 + 8b: 10).
+
+**Teil A, Mittel-Horizont** (momentum_trend, Rahmen wie Runde 8, Basis unverändert):
+
+| Variante | Regel |
+|---|---|
+| T6_trail_atr_k3 | Chandelier 3 × ATR22 ab dem ersten Tag (reiner Trailing-ATR-Ausstieg) |
+| T7_trail_ab_1r_k3 | ab +1 R (typisch +8 %) Chandelier 3 × ATR22 |
+| T8_trail_ab_2r_k4 | ab +2 R Chandelier 4 × ATR22 (weit) |
+
+**Teil B, Kurz und Swing** (Long-Setups mit ihrem Standard-Horizont: breakout im Kurz-, pullback im
+Swing-Horizont; gleiche Signale und Einstiege wie `backtest.run`, Basis = heutige Einstellungen):
+
+| Variante | Basis heute | Regel |
+|---|---|---|
+| K1_kurz_trail_statt_ziel | Ziel +2 R fest, Chandelier 2 × ATR14 ab +1 R | kein festes Ziel; ab +2 R Chandelier 1,5 × ATR14 |
+| S1_swing_eng_ab_2r | Chandelier 2,5 × ATR14 ab Einstieg, Break-even ab +2 R | zusätzlich ab +2 R Chandelier 1,5 × ATR14 |
+
+**Erfolgskriterium:** wie Runde 8 (Depot-Median über ETF und Basis, ≥ 60 % der Läufe über dem ETF, beide Hälften
+über dem ETF, je Trade gepaart t > 2). In Teil B läuft das Depot nur mit den Trades des jeweiligen Setups.
+
+Zusätzlich wird geprüft, warum die Basis 2012–2018 im Depot von Runde 4 abweicht (6,7 statt 11,2 %).
+
+```
+python -m find_stocks.runde8 --teil b-mittel --testjahre-ab 2012
+python -m find_stocks.runde8 --teil b-kurz-swing --testjahre-ab 2012
+```
+
+**Abweichung der Basis zu Runde 4 geklärt:** Runde 4 lief über alle 1.832 Aktien des Exports, also auch über die Werte,
+die nur im Screener stehen (S&P 400/600, weitere Euro-Länderindizes). `research.load` lädt heute nur die 690
+gescannten Aktien. Mit allen 1.832 Aktien ergibt die Basis wieder genau die Werte von Runde 4 (5,43 % je Trade,
+Depot 11,7 / 11,2 / 14,0 % pro Jahr). Runde 8 und 8b rechnen mit den 690 Aktien, die die App tatsächlich scannt.
+
+**Lauf Runde 8b, Teil A (Mittel), 6. 12. 2026, gleiche Daten und gleicher Rahmen wie Runde 8.**
+
+| Variante | Trades | Ø netto je Trade | Ø Tage | Diff. je Trade 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 12,0) | 2012–2018 (10,6) | 2019–2026 (14,1) | Rückgang |
+|---|---|---|---|---|---|---|---|---|---|---|
+| basis | 4.103 | 5,97 % | 103 | – | – | – | 11,7 (46 %) | 6,7 | 18,3 | −39 % |
+| T6_trail_atr_k3 | 13.564 | 0,62 % | 20 | −4,63 (−7,8) | −4,84 (−5,9) | −4,45 (−5,2) | 2,3 (0 %) | 6,6 | 3,7 | −45 % |
+| T7_trail_ab_1r_k3 | 8.220 | 1,74 % | 40 | −3,53 (−6,6) | −3,82 (−5,3) | −3,28 (−4,2) | 12,2 (52 %) | 13,1 | 13,1 | −30 % |
+| T8_trail_ab_2r_k4 | 5.762 | 3,32 % | 67 | −2,03 (−4,5) | −2,37 (−4,2) | −1,73 (−2,5) | 15,1 (80 %) | 15,9 | 17,2 | −32 % |
+
+Ein reiner Trailing-ATR-Stop ab dem ersten Tag (T6) ist mit Abstand das Schlechteste: Fast jeder Trade endet nach
+im Schnitt 20 Tagen am nachgezogenen Stop, die Gebühren steigen auf das Fünffache (1.200 € statt 246 €). Je früher
+und enger nachgezogen wird, desto schlechter. **T8** (ab +2 R mit weitem Abstand 4 × ATR22) erfüllt als einzige
+Variante alle Depot-Punkte (15,1 % gegen ETF 12,0 %, beide Hälften über dem ETF, 80 % der Läufe), ist aber je Trade
+klar schlechter als die Basis (t −4,5) und 2019–2026 im Depot unter der Basis (17,2 gegen 18,3 %). Nach dem vorab
+festgelegten Kriterium besteht sie nicht. Der Depot-Vorsprung kommt aus 2012–2018, wo die Basis schwach war.
+
+**Lauf Runde 8b, Teil B (Kurz und Swing), 6. 12. 2026, 690 Aktien, gleicher Depot-Rahmen.**
+
+| Setup / Variante | Trades | Ø netto je Trade | Diff. je Trade (t) | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 12,0) | 2012–2018 | 2019–2026 |
+|---|---|---|---|---|---|---|---|---|
+| breakout/kurz basis (Ziel +2 R fest) | 3.978 | −0,05 % | – | – | – | −6,4 | −2,5 | −8,7 |
+| K1_kurz_trail_statt_ziel | 3.962 | −0,13 % | −0,07 (−2,9) | −0,07 (−2,2) | −0,07 (−1,9) | −6,4 | −1,7 | −11,8 |
+| pullback/swing basis | 20.799 | 0,14 % | – | – | – | 2,0 | 2,0 | 0,9 |
+| S1_swing_eng_ab_2r | 21.138 | 0,10 % | −0,06 (−2,5) | −0,04 (−1,9) | −0,07 (−1,8) | −2,9 | 0,8 | −4,4 |
+
+Beide Varianten sind etwas schlechter als heute. Wichtiger ist: Breakout im Kurz- und Pullback im Swing-Horizont
+verdienen nach Kosten schon in der Basis praktisch nichts (Depot −6,4 % bzw. +2,0 % pro Jahr gegen 12,0 % beim
+ETF). Darum schickt die App diese Setups über den besten Backtest-Horizont ohnehin in den Mittel-Horizont. An einem
+Kurz- oder Swing-Trade ändert ein anderer Ausstieg daran nichts.
+
+**Gesamturteil Runde 8 und 8b (10 Varianten):** Keine Variante besteht. Im Mittel-Horizont gilt: je früher und je
+enger der ATR-Stop nachzieht, desto schlechter je Trade; der reine Trailing-ATR-Stop ab dem ersten Tag ist das
+Schlechteste. Einziger Beobachtungs-Kandidat ist T8 (ab +2 R mit 4 × ATR22): im Depot über ETF und Basis in beiden
+Hälften, je Trade aber klar schlechter (t −4,5) und 2019–2026 unter der Basis. Keine Änderung an den
+Standardregeln, die App zieht im Mittel-Horizont weiter nicht nach.
