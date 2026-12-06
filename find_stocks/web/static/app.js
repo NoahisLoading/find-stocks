@@ -119,9 +119,35 @@ function tvBlock(ticker, lv = {}) {
   const attrs = Object.entries(lv).filter(([, v]) => v != null).map(([k, v]) => `data-${k}="${v}"`).join(" ");
   return `<div class="tv-wrap" data-tv="${esc(ticker)}" ${attrs}>
     <div class="tv-tools">${TV_RANGES.map(([l, d]) => `<button data-days="${d}" class="${d === 255 ? "on" : ""}">${l}</button>`).join("")}
+      <button class="vp-btn ${vpOn() ? "on" : ""}" title="Volumenprofil: bei welchen Kursen im gezeigten Zeitraum wie viel gehandelt wurde">Volumenprofil</button>
       <a class="tv-open" href="${tvLink(ticker)}" target="_blank" rel="noopener">In TradingView öffnen ↗</a>
       <span class="tv-legend">MA50 <i style="background:#e4c26b"></i> MA200 <i style="background:#7fb8ff"></i></span></div>
-    <div class="tv-chart"></div><p class="tv-note" hidden></p></div>`;
+    <div class="tv-chart"></div><p class="tv-note vp-note" hidden></p><p class="tv-note" hidden></p></div>`;
+}
+function vpOn() {
+  if (S.vpOff == null) { try { S.vpOff = localStorage.getItem("fs.vp") === "0"; } catch (e) { S.vpOff = false; } }
+  return !S.vpOff;
+}
+// Volumenprofil: Tagesvolumen gleichmäßig auf die Preisstufen zwischen Tief und Hoch verteilt.
+// POC = Stufe mit dem meisten Volumen, Value Area = kleinste Spanne um den POC mit 70 % des Volumens.
+function volumeProfile(high, low, vol, bins = 32) {
+  const idx = high.map((h, i) => i).filter((i) => high[i] != null && low[i] != null && vol[i] > 0);
+  if (idx.length < 10) return null;
+  const lo = Math.min(...idx.map((i) => low[i])), hi = Math.max(...idx.map((i) => high[i]));
+  if (!(hi > lo)) return null;
+  const step = (hi - lo) / bins, v = new Array(bins).fill(0);
+  for (const i of idx) {
+    const a = Math.max(0, Math.floor((low[i] - lo) / step)), b = Math.min(bins - 1, Math.floor((high[i] - lo) / step));
+    for (let k = a; k <= b; k++) v[k] += vol[i] / (b - a + 1);
+  }
+  const total = v.reduce((x, y) => x + y, 0);
+  let poc = v.indexOf(Math.max(...v)), va0 = poc, va1 = poc, sum = v[poc];
+  while (sum < total * 0.7 && (va0 > 0 || va1 < bins - 1)) {
+    const up = va1 < bins - 1 ? v[va1 + 1] : -1, dn = va0 > 0 ? v[va0 - 1] : -1;
+    if (up >= dn) sum += v[++va1]; else sum += v[--va0];
+  }
+  return { lo, step, v, max: Math.max(...v), poc, pocPrice: lo + (poc + 0.5) * step,
+           vaLow: lo + va0 * step, vaHigh: lo + (va1 + 1) * step, va0, va1 };
 }
 function tvLink(t) {
   const sym = t.endsWith(".DE") ? "XETR:" + t.slice(0, -3) : t.replace("-", ".");
@@ -180,7 +206,7 @@ async function renderTV(wrap, days = 255) {
     lvl(t, "Ø-Ziel Backtest" + pctTo(t), "rgba(134,211,166,.6)", 3);
   }
   // Trailing-Stop mit aktuellem Wert an der Preisachse
-  const note = wrap.querySelector(".tv-note");
+  const note = wrap.querySelector(".tv-note:not(.vp-note)");
   if (d.trail && d.trail.some((v) => v != null)) {
     const info = !d.trail_strategy, col = info ? "rgba(255,255,255,.45)" : "#e48b45";
     line(d.trail, col, 0, { lineWidth: 1.5, lineStyle: info ? 1 : 0, lineType: LW.LineType.WithSteps,
@@ -206,18 +232,50 @@ async function renderTV(wrap, days = 255) {
   hist.setData(T.map((t, i) => (d.macd_hist[i] == null ? { time: t } : { time: t, value: d.macd_hist[i],
     color: d.macd_hist[i] >= 0 ? "rgba(134,211,166,.55)" : "rgba(229,84,79,.55)" })));
   line(d.macd, "rgba(255,255,255,.8)", 2); line(d.macd_signal, "#e48b45", 2);
+  // Volumenprofil als Balken rechts im Kurs-Bereich, folgt Zoom und Skala
+  const vp = volumeProfile(d.high, d.low, d.volume);
+  let pocLine = null;
+  const ov = document.createElement("div"); ov.className = "vp-layer"; box.appendChild(ov);
+  wrap._vpDraw = () => {
+    if (pocLine) { candles.removePriceLine(pocLine); pocLine = null; }
+    if (!vp || S.vpOff || !box.isConnected) { ov.innerHTML = ""; return; }
+    if (!pocLine) pocLine = candles.createPriceLine({ price: vp.pocPrice, color: "rgba(201,167,255,.75)", lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: "meistgehandelt" });
+    const right = chart.priceScale("right").width(), wmax = Math.max(60, (box.clientWidth - right) * 0.35);
+    let html = "";
+    vp.v.forEach((x, k) => {
+      const y0 = candles.priceToCoordinate(vp.lo + (k + 1) * vp.step), y1 = candles.priceToCoordinate(vp.lo + k * vp.step);
+      if (y0 == null || y1 == null) return;
+      const inVa = k >= vp.va0 && k <= vp.va1;
+      html += `<i style="top:${Math.min(y0, y1) + 0.5}px;height:${Math.max(1, Math.abs(y1 - y0) - 1)}px;width:${(x / vp.max * wmax).toFixed(1)}px;right:${right}px;background:${k === vp.poc ? "rgba(201,167,255,.55)" : inVa ? "rgba(201,167,255,.34)" : "rgba(255,255,255,.18)"}"></i>`;
+    });
+    ov.innerHTML = html;
+  };
+  const vpNote = wrap.querySelector(".vp-note");
+  if (vpNote) {
+    vpNote.hidden = !vp;
+    if (vp) vpNote.innerHTML = `<i style="background:rgba(201,167,255,.75)"></i>Volumenprofil im gezeigten Zeitraum: meistgehandelt bei <b>${nf(2).format(vp.pocPrice)}</b>, 70 % des Volumens zwischen ${nf(2).format(vp.vaLow)} und ${nf(2).format(vp.vaHigh)}. Solche Zonen wirken oft als Unterstützung oder Widerstand, sicher ist das nicht.`;
+  }
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(() => wrap._vpDraw?.()));
+  wrap._vpRO?.disconnect();
+  wrap._vpRO = new ResizeObserver(() => requestAnimationFrame(() => wrap._vpDraw?.())); wrap._vpRO.observe(box);
   const panes = chart.panes();
   const sf = [4.2, 1.1, 1.3];
   panes.forEach((p, i) => p.setStretchFactor?.(sf[i] ?? 1));
   chart.timeScale().fitContent();
+  setTimeout(() => wrap._vpDraw?.(), 60);
 }
 function hydrateTV(root) {
   root.querySelectorAll("[data-tv]").forEach((wrap) => {
     renderTV(wrap);
-    wrap.querySelectorAll(".tv-tools button").forEach((b) => b.addEventListener("click", () => {
-      wrap.querySelectorAll(".tv-tools button").forEach((x) => x.classList.toggle("on", x === b));
+    wrap.querySelectorAll(".tv-tools button[data-days]").forEach((b) => b.addEventListener("click", () => {
+      wrap.querySelectorAll(".tv-tools button[data-days]").forEach((x) => x.classList.toggle("on", x === b));
       renderTV(wrap, +b.dataset.days);
     }));
+    const vb = wrap.querySelector(".vp-btn");
+    vb?.addEventListener("click", () => {
+      S.vpOff = !S.vpOff; try { localStorage.setItem("fs.vp", S.vpOff ? "0" : "1"); } catch (e) {}
+      vb.classList.toggle("on", !S.vpOff); wrap._vpDraw?.();
+    });
   });
 }
 
@@ -1380,7 +1438,21 @@ const big = (v, c = "") => {
 const REC = { strong_buy: "Starker Kauf", buy: "Kaufen", hold: "Halten", underperform: "Untergewichten", sell: "Verkaufen" };
 
 function stockBlock(ticker) {
-  return `<div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+  return `<div class="sub" data-ampel="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+}
+
+/* Technik-Ampel: Kurszustand in sieben Lampen, aus echten Tageskursen (kein Kaufsignal) */
+async function renderAmpel(box) {
+  let d;
+  try { d = await api(`/api/ampel?ticker=${encodeURIComponent(box.dataset.ampel)}`); } catch (e) { box.remove(); return; }
+  if (!box.isConnected) return;
+  if (!d.lights || !d.lights.length) { box.remove(); return; }
+  const word = { green: "grün", orange: "gelb", red: "rot" };
+  const n = d.count || {};
+  box.innerHTML = `<div class="sub-title">Technik-Ampel ${ICON.arrow}</div>
+    <div class="ampel-sum">${status(`${n.green || 0} grün · ${n.orange || 0} gelb · ${n.red || 0} rot`, d.overall)}</div>
+    <div class="rows ampel-rows">${d.lights.map((l) => `<div class="row"><span class="k"><i class="amp ${l.color}" aria-label="${word[l.color]}"></i>${esc(l.label)}<br><small class="mut">${esc(l.text)}</small></span><span class="v">${esc(l.value)}</span></div>`).join("")}</div>
+    <p class="foot-note" style="margin:8px 0 0">Beschreibt nur den Kurszustand am ${esc((d.date || "").split("-").reverse().join("."))}, keine Kaufempfehlung. Gesamtmarkt und Stärke gegen ${esc(d.benchmark === "^GDAXI" ? "DAX" : d.benchmark === "SPY" ? "S&P 500" : d.benchmark || "Index")}.</p>`;
 }
 
 async function renderStock(wrap) {
@@ -1861,7 +1933,14 @@ async function renderScreener(box) {
   const d = S.scrData;
   const opt = (v, l, cur_) => `<option value="${esc(v)}" ${String(cur_) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
   const inp = (k, label, ph) => `<div class="field"><label>${label}</label><input data-f="${k}" inputmode="decimal" placeholder="${ph}" value="${f[k] === "" || f[k] == null ? "" : String(f[k]).replace(".", ",")}"></div>`;
+  if (S.kiStatus == null) { try { S.kiStatus = await api("/api/ki/status"); } catch (e) { S.kiStatus = { available: false }; } }
   box.innerHTML = `
+    <article class="card ki-card"><div class="card-head"><div><h3 class="card-title">Frag den Screener</h3>
+      <div class="card-sub">${S.kiStatus.available ? "Claude übersetzt deine Frage in Filter, gefiltert wird mit den echten Kennzahlen" : "braucht einen eigenen Claude-API-Schlüssel"}</div></div></div>
+      ${S.kiStatus.available ? `<div class="ki-row"><input id="ki-q" placeholder="z. B. Günstige US-Techwerte mit über 20 % Umsatzwachstum nahe am Hoch" value="${esc(S.ki?.question || "")}" enterkeyhint="search"><button class="btn" id="ki-go">Suchen</button></div>
+      <div id="ki-info"></div>`
+      : `<p class="foot-note" style="margin:10px 0 0">Schlüssel bei console.anthropic.com anlegen und als eine Zeile in die Datei <b>${esc(S.kiStatus.key_file || "anthropic_api_key")}</b> legen (auf dem Mac: ~/.find_stocks/anthropic_api_key). Danach die App neu laden. Jede Frage kostet ein paar Cent.</p>`}
+    </article>
     <div class="nfilter">${SCR_PRESETS.map(([l], i) => `<button class="fchip" data-preset="${i}">${l}</button>`).join("")}</div>
     <article class="card"><div class="form scr-form">
       <div class="field"><label>Markt</label><select data-f="market">${opt("alle", "Alle", f.market)}${opt("us", "USA", f.market)}${opt("de", "Europa (Euro)", f.market)}</select></div>
@@ -1884,7 +1963,19 @@ async function renderScreener(box) {
   box.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
     S.scr = { ...SCR_DEFAULT, market: f.market, ...SCR_PRESETS[+b.dataset.preset][1] }; scrSave(); renderScreener(box);
   }));
-  $("#scr-reset").addEventListener("click", () => { S.scr = { ...SCR_DEFAULT }; scrSave(); renderScreener(box); });
+  $("#scr-reset").addEventListener("click", () => { S.scr = { ...SCR_DEFAULT }; S.ki = null; scrSave(); renderScreener(box); });
+  const go = async () => {
+    const frage = ($("#ki-q")?.value || "").trim(); if (!frage) return;
+    const b = $("#ki-go"); b.disabled = true; b.textContent = "Denkt …";
+    $("#ki-info").innerHTML = '<div class="skeleton" style="height:40px;margin-top:10px"></div>';
+    try { S.ki = await api("/api/ki/screener", { body: { profil: S.profile, frage } }); }
+    catch (e) { S.ki = null; if ($("#ki-info")) $("#ki-info").innerHTML = `<div class="warn-line">${esc(e.message)}</div>`; }
+    finally { if ($("#ki-go")) { $("#ki-go").disabled = false; $("#ki-go").textContent = "Suchen"; } }
+    if (S.ki) { kiInfo(); drawScreener(); }
+  };
+  $("#ki-go")?.addEventListener("click", go);
+  $("#ki-q")?.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  kiInfo();
   drawScreener();
 }
 
@@ -1903,9 +1994,20 @@ function scrFilter(rows, f) {
     riskOk(r, f.risk_max) && (!f.signal || r.signal));
 }
 
+function kiInfo() {
+  const box = $("#ki-info"); if (!box) return;
+  const k = S.ki;
+  box.innerHTML = !k ? "" : `<p class="reason" style="padding:10px 0 0">${esc(k.explanation || "")}</p>
+    ${k.not_possible ? `<div class="warn-line">${esc(k.not_possible)}</div>` : ""}
+    <div class="nfilter" style="margin-top:8px">${(k.filters || []).map((x) => `<span class="fchip on">${esc(x)}</span>`).join("")}${k.sort ? `<span class="fchip">sortiert: ${esc(k.sort)} ${k.sort_desc ? "↓" : "↑"}</span>` : ""}</div>
+    <div class="btn-row"><button class="btn ghost" id="ki-clear">KI-Filter aufheben</button></div>`;
+  $("#ki-clear")?.addEventListener("click", () => { S.ki = null; kiInfo(); drawScreener(); });
+}
+
 function drawScreener() {
   const box = $("#scr-res"); if (!box || !S.scrData) return;
   const f = S.scr, d = S.scrData;
+  if (S.ki) return drawKi(box);
   const rows = scrFilter(d.rows, f).sort((a, b) => {
     const x = a[f.sort], y = b[f.sort];
     if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
@@ -1938,6 +2040,39 @@ function drawScreener() {
   box.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.sort; if (f.sort === k) f.dir = -f.dir; else { f.sort = k; f.dir = k === "name" ? 1 : -1; } scrSave(); drawScreener();
   }));
+  box.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => openStock(tr.dataset.t)));
+}
+
+// Ergebnis des KI-Screeners: dieselbe Tabelle, Spalten der gewählten Filter zuerst
+function drawKi(box) {
+  const k = S.ki, d = S.scrData;
+  const p0 = (v) => (v == null ? "–" : nf(1).format(v * 100) + " %");
+  const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
+  const pc = (v) => `<span class="${cl(v)}">${pct(v, 0)}</span>`;
+  const COLS = {
+    name: ["Firma", (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`],
+    price_eur: ["Kurs €", (r) => num(r.price_eur)], cap_eur: ["Marktwert €", (r) => big(r.cap_eur, "€")],
+    trailing_pe: ["KGV", (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–")], forward_pe: ["KGV erw.", (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–")],
+    revenue_growth: ["Umsatz +", (r) => `<span class="${cl(r.revenue_growth)}">${p0(r.revenue_growth)}</span>`],
+    earnings_growth: ["Gewinn +", (r) => `<span class="${cl(r.earnings_growth)}">${p0(r.earnings_growth)}</span>`],
+    gross_margin: ["Bruttomarge", (r) => p0(r.gross_margin)], profit_margin: ["Nettomarge", (r) => p0(r.profit_margin)],
+    operating_margin: ["Op. Marge", (r) => p0(r.operating_margin)], roe: ["EK-Rendite", (r) => p0(r.roe)],
+    dividend_yield: ["Div.-Rendite", (r) => (r.dividend_yield == null ? "–" : nf(2).format(r.dividend_yield * 100) + " %")],
+    payout_ratio: ["Ausschüttung", (r) => p0(r.payout_ratio)], debt_to_equity: ["Schulden/EK", (r) => num(r.debt_to_equity, 0)],
+    ev_to_ebitda: ["EV/EBITDA", (r) => num(r.ev_to_ebitda, 1)], price_to_book: ["KBV", (r) => num(r.price_to_book, 1)], beta: ["Beta", (r) => num(r.beta, 2)],
+    r1d: ["1 T", (r) => pc(r.r1d)], r1w: ["1 W", (r) => pc(r.r1w)], r1m: ["1 M", (r) => pc(r.r1m)], r3m: ["3 M", (r) => pc(r.r3m)],
+    ytd: ["seit 1.1.", (r) => pc(r.ytd)], r1y: ["1 J", (r) => pc(r.r1y)], mom: ["Mom. 12-1", (r) => pc(r.mom)],
+    near_high: ["vom 52W-Hoch", (r) => (r.near_high == null ? "–" : num(r.near_high, 0) + " %")],
+    atr_pct: ["Schwankung/Tag", (r) => (r.atr_pct == null ? "–" : num(r.atr_pct, 1) + " %")], risk_idx: ["Risiko", (r) => riskBadge(r.risk)],
+    sector: ["Sektor", (r) => esc(r.sector || "–")], industry: ["Branche", (r) => esc(r.industry || "–")],
+  };
+  const used = [...new Set([...(k.filters_raw || []).map((x) => x.field), k.sort_key].filter((x) => COLS[x] && x !== "name"))];
+  const cols = ["name", ...used, ...["price_eur", "cap_eur", "trailing_pe", "r1y", "risk_idx"].filter((x) => !used.includes(x))];
+  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${k.rows.length} gezeigt von ${k.total} Treffern unter ${d.rows.length} Aktien</p>
+    <article class="card"><div class="scroll-x"><table class="t scr-t"><thead><tr>${cols.map((c) => `<th class="${used.includes(c) ? "act" : ""}">${COLS[c][0]}</th>`).join("")}</tr></thead>
+    <tbody>${k.rows.map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${cols.map((c) => `<td>${COLS[c][1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    ${!k.rows.length ? '<p class="empty">Keine Aktie passt zu allen Filtern. Frage lockerer stellen.</p>' : ""}</article>
+    <p class="foot-note">Die Filter kommen von Claude, alle Zahlen aus deiner Datenbank (Kennzahlen von Yahoo Finance, Stand ${esc(k.fund_date || "–")}). Aktien ohne Wert für einen Filter fallen heraus. Keine Anlageberatung.</p>`;
   box.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => openStock(tr.dataset.t)));
 }
 
@@ -2131,6 +2266,7 @@ function openSheet(html) {
   hydrateTV($("#sheet-body"));
   $("#sheet-body").querySelectorAll("[data-cmp]").forEach(renderCompare);
   $("#sheet-body").querySelectorAll("[data-stock]").forEach(renderStock);
+  $("#sheet-body").querySelectorAll("[data-ampel]").forEach(renderAmpel);
   $("#sheet-body").querySelectorAll("[data-watch]").forEach((b) => b.addEventListener("click", async () => {
     try { await api("/api/watch/add", { body: { profil: S.profile, ticker: b.dataset.watch } }); toast("Zur Watchlist hinzugefügt"); b.disabled = true; S.search = null; }
     catch (e) { toast(e.message); }
