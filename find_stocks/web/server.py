@@ -776,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/tax":
                 return self._json(tax_payload(conn, prof))
             if u.path == "/api/sellpreview":   # Netto-Vorschau im Verkaufsformular, bucht nichts
-                pos = portfolio.find_position(conn, prof, q["ticker"])
+                pos = portfolio.find_position(conn, prof, q["ticker"], int(q["id"]) if q.get("id") else None)
                 fx = data.fx_rate(conn, pos["currency"])
                 price = float(q["price"]) / (fx if q.get("eur") == "1" and pos["currency"] != "EUR" else 1)
                 sh = float(q["shares"]) if q.get("shares") else None
@@ -865,7 +865,8 @@ class Handler(BaseHTTPRequestHandler):
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"] = float(b["price"]) / fx
                 res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"),
-                                     journal=b.get("journal"), empfehlung=b.get("empfehlung"))
+                                     journal=b.get("journal"), empfehlung=b.get("empfehlung"),
+                                     position_id=int(b["id"]) if b.get("id") else None)
                 return self._json(res)
             if u.path == "/api/trimport/preview":   # TR-Abrechnungen (PDF) lesen und prüfen, bucht nichts
                 from .. import trimport

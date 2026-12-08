@@ -121,12 +121,28 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
     return {**dict(conn.execute("SELECT * FROM positions WHERE id=?", (cur.lastrowid,)).fetchone()), "trade_id": tr.lastrowid}
 
 
-def find_position(conn: sqlite3.Connection, profile: str, ticker: str) -> dict:
-    row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1 ORDER BY id LIMIT 1",
-                       (profile, ticker)).fetchone()
+def find_position(conn: sqlite3.Connection, profile: str, ticker: str, position_id: int | None = None) -> dict:
+    """Offene Position eines Tickers: mit `position_id` genau dieses Kauflos, sonst das älteste (FIFO)."""
+    if position_id is not None:
+        row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1 AND id=?",
+                           (profile, ticker, int(position_id))).fetchone()
+    else:
+        row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1 ORDER BY id LIMIT 1",
+                           (profile, ticker)).fetchone()
     if not row:
         raise ProfileError(f"Keine offene Position {ticker} im Profil {profile}")
     return dict(row)
+
+
+def _check_shares(shares: float | None, available: float) -> None:
+    """Stückzahl für einen Verkauf prüfen: größer 0 und nicht mehr als offen (statt still zu kürzen)."""
+    if shares is None:
+        return
+    if not shares > 0:
+        raise ProfileError("Stückzahl muss größer als 0 sein")
+    if shares > available + 1e-9:
+        de = f"{available:,.3f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",").replace(" ", ".")
+        raise ProfileError(f"Nur {de} Stück offen, mehr kann nicht verkauft werden")
 
 
 def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 1.0,
@@ -134,6 +150,7 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
     """Ergebnis eines Verkaufs berechnen, ohne zu buchen. `fee`: tatsächliche Gebühr statt Tarif."""
     p = get_profile(conn, pos["profile"])
     fm = fees.model(p["broker"], p["tariff"])
+    _check_shares(shares, pos["shares"])
     shares = pos["shares"] if shares is None else min(shares, pos["shares"])
     frac = shares / pos["shares"]
     entry_eur = pos["entry_price"] * pos["fx_entry"]
@@ -160,13 +177,52 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
 def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: float = 1.0,
          shares: float | None = None, reason: str = "manuell", on: str | None = None,
          journal: dict | None = None, empfehlung: str | None = None, fee: float | None = None,
-         actual_tax: float | None = None) -> dict:
+         actual_tax: float | None = None, position_id: int | None = None) -> dict:
     """Verkauf buchen. `empfehlung`: was die App in dem Moment riet (halten, stop, verkaufen, teilverkauf).
 
     `fee` und `actual_tax`: tatsächliche Gebühr und einbehaltene Steuer laut Broker-Abrechnung (negativ = Erstattung).
     Verlusttöpfe und Freibetrag rechnet die App weiter selbst; die gezahlte Steuer im Jahresstand wird auf den
-    Betrag der Abrechnung korrigiert."""
-    pos = find_position(conn, profile, ticker)
+    Betrag der Abrechnung korrigiert.
+
+    `position_id`: genau dieses Kauflos verkaufen (Verkaufsdialog im Depot). Ohne sie gilt FIFO: Ist die Stückzahl
+    größer als das älteste Kauflos, wird über die folgenden Kauflose desselben Tickers weiterverkauft, mit einer
+    Ordergebühr für den ganzen Verkauf. Mehr Stück als offen werden abgewiesen statt still gekürzt."""
+    if position_id is not None:
+        return _sell_lot(conn, profile, find_position(conn, profile, ticker, position_id), price, fx, shares,
+                         reason, on, journal, empfehlung, fee, actual_tax)
+    lots = [dict(r) for r in conn.execute(
+        "SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1 ORDER BY id", (profile, ticker))]
+    if not lots:
+        raise ProfileError(f"Keine offene Position {ticker} im Profil {profile}")
+    _check_shares(shares, sum(p["shares"] for p in lots))
+    if shares is None or shares <= lots[0]["shares"] + 1e-9:
+        return _sell_lot(conn, profile, lots[0], price, fx, shares, reason, on, journal, empfehlung, fee, actual_tax)
+    if fee is None:   # eine Order beim Broker, also eine Gebühr, anteilig auf die Kauflose verteilt
+        p = get_profile(conn, profile)
+        fee = fees.model(p["broker"], p["tariff"]).order_fee(shares * price * fx)
+    parts, left = [], shares
+    for pos in lots:
+        if left <= 1e-9:
+            break
+        part = min(left, pos["shares"])
+        share = part / shares
+        parts.append(_sell_lot(conn, profile, pos, price, fx, part, reason, on, journal, empfehlung, fee * share,
+                               None if actual_tax is None else actual_tax * share))
+        left -= part
+    out = {k: round(sum(r[k] for r in parts), 2)
+           for k in ("fee", "gross", "net_before_tax", "tax", "value", "cost", "net", "cash_back")}
+    cost_ex_fee = sum(r["shares"] * pos["entry_price"] * pos["fx_entry"] for r, pos in zip(parts, lots))
+    return {**out, "shares": sum(r["shares"] for r in parts), "is_stock": parts[0]["is_stock"],
+            "tax_note": "; ".join(dict.fromkeys(r["tax_note"] for r in parts if r["tax_note"])),
+            "pct": round(out["net_before_tax"] / cost_ex_fee * 100, 2) if cost_ex_fee else None,
+            "trade_id": parts[-1]["trade_id"], "trade_ids": [r["trade_id"] for r in parts], "lots": len(parts)}
+
+
+def _sell_lot(conn: sqlite3.Connection, profile: str, pos: dict, price: float, fx: float, shares: float | None,
+              reason: str, on: str | None, journal: dict | None, empfehlung: str | None, fee: float | None,
+              actual_tax: float | None) -> dict:
+    """Ein einzelnes Kauflos (ganz oder teilweise) verkaufen und buchen."""
+    ticker = pos["ticker"]
     pv = preview_sell(conn, pos, price, fx, shares, fee=fee)
     p = get_profile(conn, profile)
     on = on or date.today().isoformat()

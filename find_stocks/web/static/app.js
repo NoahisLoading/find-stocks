@@ -1185,7 +1185,7 @@ function openPosition(p) {
     const price = parseDe($("#v-price").value), sh = $("#v-shares").value.trim();
     if (!(price > 0)) { box.innerHTML = ""; return; }
     try {
-      const r = await api(`/api/sellpreview?${q()}&ticker=${encodeURIComponent(p.ticker)}&price=${price}${sh ? `&shares=${parseDe(sh)}` : ""}${p.currency !== "EUR" ? "&eur=1" : ""}`);
+      const r = await api(`/api/sellpreview?${q()}&ticker=${encodeURIComponent(p.ticker)}&id=${p.id}&price=${price}${sh ? `&shares=${parseDe(sh)}` : ""}${p.currency !== "EUR" ? "&eur=1" : ""}`);
       if (n !== prevN || !$("#v-prev")) return;
       box.innerHTML = `<div class="row"><span class="k">Verkaufswert (${num(r.shares, 3)} Stk)</span><span class="v">${eur(r.value)}</span></div>
         <div class="row"><span class="k">Einstand inkl. Kaufgebühr</span><span class="v">${eur(r.cost)}</span></div>
@@ -1204,7 +1204,7 @@ function openPosition(p) {
   $("#v-go").addEventListener("click", async () => {
     try {
       const sh = $("#v-shares").value.trim();
-      const r = await api("/api/sell", { body: { profil: S.profile, ticker: p.ticker, price: parseDe($("#v-price").value), shares: sh ? parseDe(sh) : null,
+      const r = await api("/api/sell", { body: { profil: S.profile, ticker: p.ticker, id: p.id, price: parseDe($("#v-price").value), shares: sh ? parseDe(sh) : null,
         price_currency: p.currency !== "EUR" ? "EUR" : p.currency, journal: journalRead("v"), empfehlung: p.action } });
       closeSheet(); toast(`Verkauft: netto ${eur(r.net)}`); S.positions = null; await refreshOverview(); renderDepot();
     } catch (e) { toast(e.message); }

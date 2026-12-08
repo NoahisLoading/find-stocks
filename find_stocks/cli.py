@@ -388,10 +388,14 @@ def cmd_kauf(args, conn) -> None:
 def cmd_verkauf(args, conn) -> None:
     t = args.ticker.upper()
     sec = universe.ensure_security(conn, t)
-    res = portfolio.sell(conn, args.profil, t, args.preis, data.fx_rate(conn, sec["currency"], _day(args.datum)), args.stueck,
+    stueck = args.stueck
+    if stueck is None:   # ohne --stueck: alle offenen Kauflose des Tickers (FIFO), nicht nur das älteste
+        stueck = sum(p["shares"] for p in portfolio.open_positions(conn, args.profil) if p["ticker"] == t) or None
+    res = portfolio.sell(conn, args.profil, t, args.preis, data.fx_rate(conn, sec["currency"], _day(args.datum)), stueck,
                          reason=args.grund, on=args.datum, journal=_journal_args(args))
     console.print(Panel(
-        f"Verkauft {_num(res['shares'], 3)} × {t} zu {_num(args.preis)}\n"
+        f"Verkauft {_num(res['shares'], 3)} × {t} zu {_num(args.preis)}"
+        + (f" (über {res['lots']} Kauflose, FIFO)" if res.get("lots", 1) > 1 else "") + "\n"
         f"Brutto: {_eur(res['gross'])}   Gebühren: {_eur(res['fee'])}   vor Steuer: {_eur(res['net_before_tax'])}\n"
         f"Steuer: {_eur(res['tax'])} ({res['tax_note']})\n[bold]Netto: {_eur(res['net'])}[/bold]",
         title="Verkauf"))
