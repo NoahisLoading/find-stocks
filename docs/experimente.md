@@ -1344,3 +1344,59 @@ Zusätzlich berichtet: Alpha je Trade gegen den eigenen Markt, größter Rückga
 **Folge für die App (vorab):** Ein Kaufkriterium wird S nur, wenn eine B-Variante besteht. Bausteine, die in Teil A
 tragen, darf die App als Erklärung zeigen („spricht dafür / dagegen“), mit Etikett „belegt“; die übrigen nur mit
 „nicht belegt“ oder gar nicht. Die feste Punkteliste wird durch nichts ersetzt, was hier durchfällt.
+
+**Lauf Runde 15, 8. 12. 2026.** SEC-Daten neu geladen mit den Zusatzposten (548 Firmen, 1,78 Mio. Zahlen, ab April
+2009), Kurse vom Mac bis 8. 12. 2026. 513 US-Aktien der heutigen Indexlisten; zweiter Lauf zeitpunktgenau mit
+S&P-500-Mitgliedszeiten (520 Werte, aber nur 21 von 346 ausgeschiedenen Firmen mit Kursen, die Verzerrung bleibt
+also größtenteils). Börsenwert für 25 Aktien verworfen (SEC-Aktienzahl passt nicht zu Yahoo, meist mehrere
+Aktiengattungen). Stichprobe plausibel: Apple Mitte 2014 Börsenwert 564 Mrd. $, KGV 14,9; Microsoft Mitte 2019
+1.025 Mrd. $, KGV 29. Abdeckung 2012: Bewertung 65 %, Qualität 70 %, 2019: 79/87 %.
+
+Teil A, IC mit der Rendite des Folgemonats (t), heutige Listen / zeitpunktgenau:
+
+| Baustein | IC 2012–2026 (t) | 1. Hälfte | 2. Hälfte | bestes Fünftel % p. a. | zeitpunktgenau IC (t) | trägt |
+|---|---|---|---|---|---|---|
+| V Bewertung | 0,000 (0,0) | −0,008 | +0,008 | +1,4 | +0,008 (0,8) | nein |
+| Q Qualität | −0,008 (−1,1) | −0,011 | −0,006 | −0,4 | −0,009 (−1,1) | nein |
+| I Investitionen | −0,007 (−1,1) | −0,010 | −0,004 | −0,2 | −0,003 (−0,4) | nein |
+| R Kapitalrückfluss | +0,001 (0,1) | −0,003 | +0,005 | +1,2 | +0,008 (1,2) | nein |
+| E Gewinnüberraschung | +0,002 (0,3) | +0,004 | −0,001 | +1,6 | −0,004 (−0,6) | nein |
+| M Momentum | +0,001 (0,1) | +0,004 | −0,001 | +2,3 | −0,004 (−0,5) | nein |
+| L ruhiger Kurs | −0,026 (−2,0) | −0,025 | −0,027 | −4,7 | −0,016 (−1,2) | nein (schadet eher) |
+| D Dividende | −0,009 (−1,1) | −0,014 | −0,005 | −1,2 | +0,004 (0,4) | nein |
+| G Gewinnwachstum | −0,004 (−0,6) | −0,004 | −0,003 | +1,6 | −0,008 (−1,3) | nein |
+| S Analysten-Score | −0,013 (−1,5) | −0,015 | −0,011 | −2,2 | −0,007 (−0,9) | nein |
+
+Die Themen messen tatsächlich Verschiedenes (mittlere Korrelation meist unter 0,3; am engsten Bewertung,
+Kapitalrückfluss und Dividende mit 0,22–0,27). Kontrolle der Rechnung: 12-1-Momentum und 1-Monats-Umkehr allein
+haben in diesen großen US-Werten 2012–2026 ebenfalls IC um 0.
+
+Teil B, je Trade (Alpha gegen S&P 500, t über Einstiegsmonate) und Depot nach Steuern, Median % p. a. (Anteil der
+Läufe über dem ETF), heutige Listen:
+
+| Variante | Trades | gepaart vs Basis (t) | Alpha je Trade (t) | 2012–2026 (ETF 12,0) | 2012–2018 (10,5) | 2019–2026 (14,1) | Rückgang | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| basis | 3.268 | – | +0,77 (2,1) | 12,7 (56 %) | 11,0 | 17,4 | −29 % | |
+| B1_score_gewicht | 3.016 | +0,87 (1,4) | +0,71 (2,8) | 13,8 (72 %) | 14,0 | 17,7 | −31 % | nein, je Trade t 1,4 |
+| B2_score_veto | 2.909 | +0,21 (0,4) | +0,61 (1,9) | 13,8 (77 %) | 14,2 | 17,4 | −29 % | nein, je Trade t 0,4 |
+| B3_score_depot | 1.722 | – | +0,41 (0,7) | 13,2 (69 %) | 16,0 | 11,7 (40 %) | −30 % | nein |
+
+Zeitpunktgenau (ETF 12,0): basis 10,0 (22 %), B1 9,3 (10 %, gepaart t 2,0), B2 11,0 (36 %), B3 11,7 (50 %), Alpha
+je Trade B3 −1,08 (t −1,5). Keine Variante über dem ETF.
+
+**Urteil:** Kein Baustein trägt, der Analysten-Score auch nicht, keine Depot-Variante besteht. Mit den heutigen
+Listen sehen B1 und B2 im Depot gut aus (über ETF und Basis in beiden Hälften), je Trade ist der Vorteil aber
+nicht gesichert (t 1,4 und 0,4), und zeitpunktgenau liegen alle Varianten unter dem ETF. Das passt zur Literatur:
+In großen US-Werten waren Value, Qualität und niedrige Volatilität 2012–2026 schwach (Growth- und Tech-Rallye),
+die Faktor-Prämien sind seit ihrer Veröffentlichung kleiner geworden, und unser Universum (≈ 500 Großwerte, heutige
+Listen) ist genau der Teil des Markts, in dem sie am kleinsten sind. Der Test sagt nicht, dass die Faktoren
+nirgends wirken, sondern dass sie dem Screener in diesem Universum nichts Messbares hinzufügen.
+
+Folge (vorab festgelegt): S wird kein Kaufkriterium, Standardregeln und Composite bleiben unverändert. Kein Baustein
+darf in der App als „belegt“ erscheinen. Eine reine Einordnung je Aktie („im Sektorvergleich teuer / verwässert die
+Aktionäre / Bilanz wächst stark“) wäre nur als Erklärung mit dem Etikett „nicht belegt, kein Kaufsignal“ zulässig.
+
+```
+python -m find_stocks.edgar laden --db KOPIE.db --csv sec_facts_r15.csv.gz      # auf dem Mac (SEC)
+python -m find_stocks.runde15 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
+```
