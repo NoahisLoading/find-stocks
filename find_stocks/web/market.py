@@ -33,7 +33,7 @@ COUNTRY = {"United States": "USA", "Germany": "Deutschland", "Ireland": "Irland"
            "Chile": "Chile", "Argentina": "Argentinien", "Peru": "Peru", "Colombia": "Kolumbien", "Uruguay": "Uruguay",
            "Gibraltar": "Gibraltar", "Cyprus": "Zypern", "Monaco": "Monaco", "United Arab Emirates": "VAE",
            "Panama": "Panama", "Puerto Rico": "Puerto Rico", "Bahamas": "Bahamas", "Kazakhstan": "Kasachstan",
-           "Hungary": "Ungarn", "Turkey": "Türkei", "Russia": "Russland", "Malta": "Malta", "Iceland": "Island"}
+           "Hungary": "Ungarn", "Bulgaria": "Bulgarien", "Turkey": "Türkei", "Russia": "Russland", "Malta": "Malta", "Iceland": "Island"}
 INDEX = {"sp500": "S&P 500", "nasdaq100": "Nasdaq 100", "dax": "DAX", "mdax": "MDAX", "sdax": "SDAX",
          "tecdax": "TecDAX", "eurostoxx50": "Euro Stoxx 50", "fallback": "Sonstige", "sp400": "S&P 400",
          "sp600": "S&P 600", "cac40": "CAC 40", "aex": "AEX", "amx": "AMX", "ftsemib": "FTSE MIB", "ibex35": "IBEX 35",

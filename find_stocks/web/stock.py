@@ -87,12 +87,15 @@ def isin_lookup(ticker: str) -> str | None:
     try:
         mt = f.stat().st_mtime
     except OSError:
-        return None
-    if _ISIN_FILE["mtime"] != mt:
+        mt = None
+    if mt is not None and _ISIN_FILE["mtime"] != mt:
         raw = json.loads(f.read_text())
         raw = raw.get("tickers", raw)
         _ISIN_FILE.update(mtime=mt, map={k: (v.get("isin") if isinstance(v, dict) else v) for k, v in raw.items()})
     v = _ISIN_FILE["map"].get(ticker)
+    if not _valid_isin(v):   # Auslandswerte: ISIN aus dem Trade-Republic-Abgleich (tr_stocks.json)
+        from .. import tr_universe
+        v = (((tr_universe._load() or {}).get("tickers") or {}).get(ticker) or {}).get("isin")
     return v if _valid_isin(v) else None
 
 
