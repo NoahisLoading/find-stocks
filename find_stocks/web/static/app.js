@@ -2517,8 +2517,8 @@ function refreshVisiblePrices(tab) {
   });
 }
 
-// Kleine Depots und Watchlists (bis 5 Werte, siehe LIVE_VIEW_LIMIT im Server): letzter Kurs alle 5 Sekunden,
-// solange die Ansicht offen und sichtbar ist. Größere Listen behalten den bisherigen Rhythmus.
+// Depot und Watchlist: letzter Kurs alle 5 Sekunden bis 25 Werte, darüber jede Minute (Takt kommt vom Server),
+// solange die Ansicht offen und sichtbar ist.
 let livePoll = null;
 function startLivePrices(tab) {
   clearTimeout(livePoll); livePoll = null;
@@ -2533,7 +2533,7 @@ function startLivePrices(tab) {
         const r = await api("/api/run/live-prices", { body: { profil: profile, scope: tab } });
         if (!r.enabled) wait = 60;   // zu viele oder keine Werte: später erneut prüfen
         else {
-          wait = r.interval || 5;
+          wait = r.interval || 5; S.liveInterval = wait;
           if (S.tab === tab && S.profile === profile) applyLiveQuotes(tab, r.quotes || {});
         }
       } catch { wait = 30; }
@@ -2571,7 +2571,7 @@ function applyLiveQuotes(tab, quotes) {
   }
   const label = $("#view-price-status");
   const last = new Date(times[times.length - 1]);
-  if (label && !isNaN(last)) label.textContent = `Live-Kurse alle 5 s · letzter Kurs ${last.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr (Yahoo, je nach Börse bis 15 Min. verzögert)`;
+  if (label && !isNaN(last)) label.textContent = `Live-Kurse alle ${S.liveInterval || 5} s · letzter Kurs ${last.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr (Yahoo, je nach Börse bis 15 Min. verzögert)`;
 }
 
 function go(tab) {

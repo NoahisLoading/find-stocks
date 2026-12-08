@@ -86,8 +86,11 @@ def clean(o):
 
 
 # ------------------------------------------------------------------ Zustand
-LIVE_VIEW_LIMIT = 5
+# Bis 25 Werte (eine Yahoo-Anfrage, ca. 1-2 s) alle 5 s, größere Ansichten bis 300 Werte jede Minute.
+LIVE_VIEW_LIMIT = 25
 LIVE_POLL_SECONDS = 5
+LIVE_LARGE_LIMIT = 300
+LIVE_LARGE_SECONDS = 60
 
 class State:
     def __init__(self):
@@ -138,12 +141,13 @@ class State:
             self._begin_job("view-prices", "Letzte Intraday-Kurse abrufen")
             return due
 
-    def finish_live_prices(self, tickers: list[str], quotes: dict[str, dict], started: float) -> None:
+    def finish_live_prices(self, tickers: list[str], quotes: dict[str, dict], started: float,
+                           interval: float = LIVE_POLL_SECONDS) -> None:
         now = time.monotonic()
         with self.lock:
             for tk in tickers:
                 # Fünf Sekunden zwischen Starts, bei Ausfall zwei Minuten Pause je Wert.
-                self.live_price_due[tk] = started + LIVE_POLL_SECONDS if tk in quotes else now + 120
+                self.live_price_due[tk] = started + interval if tk in quotes else now + 120
             self.live_quotes.update(quotes)
             self.job.update(running=False, finished=datetime.now().isoformat(timespec="seconds"))
 
@@ -477,8 +481,9 @@ def profile_price_tickers(conn, profile: str, scope: str = "all", *, dependencie
 
 def live_price_payload(conn, profile: str, scope: str) -> dict:
     tickers = profile_price_tickers(conn, profile, scope, dependencies=False)
-    if not 0 < len(tickers) <= LIVE_VIEW_LIMIT:
+    if not 0 < len(tickers) <= LIVE_LARGE_LIMIT:
         return {"enabled": False, "quotes": {}}
+    interval = LIVE_POLL_SECONDS if len(tickers) <= LIVE_VIEW_LIMIT else LIVE_LARGE_SECONDS
     started = time.monotonic()
     due = STATE.start_live_prices(tickers, started)
     if due:
@@ -488,7 +493,7 @@ def live_price_payload(conn, profile: str, scope: str) -> dict:
         except Exception:  # noqa: BLE001  vorübergehender Providerfehler, bisherige Kurse bleiben sichtbar
             pass
         finally:
-            STATE.finish_live_prices(due, quotes, started)
+            STATE.finish_live_prices(due, quotes, started, interval)
     with STATE.lock:
         snapshot = {tk: STATE.live_quotes[tk] for tk in tickers if tk in STATE.live_quotes}
     result = {}
@@ -496,7 +501,7 @@ def live_price_payload(conn, profile: str, scope: str) -> dict:
         sec = conn.execute("SELECT currency FROM securities WHERE ticker=?", (tk,)).fetchone()
         result[tk] = {"price": quote["last"], "time": quote["time"],
                       "currency": sec["currency"] if sec else markets_mod.currency_of(tk)}
-    return {"enabled": True, "interval": LIVE_POLL_SECONDS, "quotes": result}
+    return {"enabled": True, "interval": interval, "quotes": result}
 
 
 def refresh_profile_prices(tickers: list[str], *, automatic: bool = False) -> dict:

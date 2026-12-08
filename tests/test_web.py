@@ -534,14 +534,14 @@ def test_marktampel_clears_horizon_scans(home):
         httpd.shutdown()
 
 
-def test_live_prices_only_for_small_views_and_at_most_every_five_seconds(home, monkeypatch):
+def test_live_prices_every_five_seconds_up_to_25_values_then_every_minute(home, monkeypatch):
     from find_stocks import push
 
     conn = server._conn()
     monkeypatch.setattr(server, "STATE", server.State())
     portfolio.create_profile(conn, "P", 5000, "tr", "bestpreis")
     portfolio.buy(conn, "P", "OWN.DE", 1, 100)
-    for i in range(6):
+    for i in range(26):
         conn.execute("INSERT INTO watchlist (profile,ticker,added) VALUES ('P',?,'2026-01-01')", (f"W{i}.DE",))
     conn.commit()
     calls = []
@@ -566,9 +566,16 @@ def test_live_prices_only_for_small_views_and_at_most_every_five_seconds(home, m
             clock[0] += 4
             _post(port, "/api/run/live-prices", depot)
             assert calls == [["OWN.DE"], ["OWN.DE"]]
-            # 6 Werte auf der Watchlist: zu viele für den 5-Sekunden-Takt
-            assert _post(port, "/api/run/live-prices", {"profil": "P", "scope": "watch"}) == {"enabled": False, "quotes": {}}
-            assert len(calls) == 2
+            # 26 Werte auf der Watchlist: zu viele für 5 s, dann jede Minute
+            watch = {"profil": "P", "scope": "watch"}
+            r = _post(port, "/api/run/live-prices", watch)
+            assert r["enabled"] and r["interval"] == 60 and len(r["quotes"]) == 26
+            clock[0] += 30
+            _post(port, "/api/run/live-prices", watch)
+            assert len(calls) == 3
+            clock[0] += 31
+            _post(port, "/api/run/live-prices", watch)
+            assert len(calls) == 4
         finally:
             httpd.shutdown()
             conn.close()
