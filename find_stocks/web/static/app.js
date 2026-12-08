@@ -2594,13 +2594,33 @@ function startLivePrices(tab) {
   livePoll = setTimeout(tick, 1500);
 }
 
+// Live-Werte ohne Neuzeichnen: nur Text setzen, der sich wirklich geändert hat
+function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; return el; }
+function patchHtml(box, html) {
+  if (!box) return;
+  const tpl = document.createElement("template"); tpl.innerHTML = html.trim();
+  const walk = (a, b) => {
+    if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName || a.childNodes.length !== b.childNodes.length) return false;
+    if (a.nodeType === Node.TEXT_NODE) { if (a.data !== b.data) a.data = b.data; return true; }
+    if (a.nodeType === Node.ELEMENT_NODE) {
+      const st = b.getAttribute("style");
+      if (st !== a.getAttribute("style")) { if (st == null) a.removeAttribute("style"); else a.setAttribute("style", st); }
+    }
+    return [...a.childNodes].every((c, i) => walk(c, b.childNodes[i]));
+  };
+  const fresh = tpl.content;
+  if (box.childNodes.length !== fresh.childNodes.length || ![...box.childNodes].every((c, i) => walk(c, fresh.childNodes[i]))) {
+    box.innerHTML = html;   // Aufbau hat sich geändert (selten): dann doch komplett
+  }
+}
+
 function applyLiveQuotes(tab, quotes) {
   const times = Object.values(quotes).map((q) => q.time).filter(Boolean).sort();
   if (!times.length) return;
   if (tab === "watch") {
     document.querySelectorAll("[data-live-price]").forEach((td) => {
       const q = quotes[td.dataset.livePrice];
-      if (q && q.price != null) td.textContent = `${num(q.price)} ${cur(q.currency)}`;
+      if (q && q.price != null) setText(td, `${num(q.price)} ${cur(q.currency)}`);
     });
   } else {
     (S.positions || []).forEach((p, i) => {
@@ -2612,17 +2632,17 @@ function applyLiveQuotes(tab, quotes) {
       p.pnl_pct = (p.price_eur / (p.entry * (p.fx_entry || 1)) - 1) * 100;
       p.value_eur = p.shares * p.price_eur;
       const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1), color = `var(${p.pnl_pct < 0 ? "--red" : "--green"})`;
-      const set = (sel, text) => { const el = card.querySelector(sel); if (el) el.textContent = text; return el; };
+      const set = (sel, text) => setText(card.querySelector(sel), text);
       set("[data-live-pnl]", pct(p.pnl_pct));
       set("[data-live-value]", eur(p.value_eur));
       const gain = set("[data-live-gain]", `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`);
-      if (gain) gain.style.color = color;
+      if (gain && gain.style.color !== color) gain.style.color = color;
     });
-    ($("#psum") || {}).innerHTML = depotSummary(S.positions);
+    patchHtml($("#psum"), depotSummary(S.positions));
   }
   const label = $("#view-price-status");
   const last = new Date(times[times.length - 1]);
-  if (label && !isNaN(last)) label.textContent = `Live-Kurse alle ${S.liveInterval || 5} s · letzter Kurs ${last.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr (Yahoo, je nach Börse bis 15 Min. verzögert)`;
+  if (label && !isNaN(last)) setText(label, `Live-Kurse alle ${S.liveInterval || 5} s · letzter Kurs ${last.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr (Yahoo, je nach Börse bis 15 Min. verzögert)`);
 }
 
 function go(tab) {
