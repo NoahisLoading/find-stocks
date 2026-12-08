@@ -1282,6 +1282,116 @@ python -m find_stocks.runde9 --db KOPIE.db --markt cn asien in kr tw --regel sta
 python -m find_stocks.tr_universe abgleich --liste tr_liste.txt --markt cn in kr tw
 ```
 
+# Runde 14: Maschinelles Lernen statt fester Regel (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Frage (Noah):** Liefert ein ML-Modell (Gradient Boosting auf Kurs-, Makro- und Bilanz-Merkmalen) bessere
+Kaufsignale als die heutige Regel (Composite-Rang ≥ 90 %, Kurs über MA200, Halteband 60 %)?
+
+**Erwartung vorab:** eher kein Bestehen. Gründe: Überanpassung trotz Walk-forward, und die in der Literatur
+berichteten ML-Gewinne (Gu/Kelly/Xiu 2020 u. a.) stammen zum großen Teil aus kleinen, teuren Werten und gelten
+vor Kosten. Die Merkmale überschneiden sich stark mit dem Composite (Momentum, Volatilität, Nähe zum Hoch).
+
+**Gegenpartei:** wer sollte uns die Rendite überlassen? Wenn das Modell etwas findet, dann eher
+Verhaltensmuster (Unterreaktion), die die Regel schon grob ausnutzt; ein Mehrwert müsste aus Wechselwirkungen
+kommen (z. B. Momentum wirkt nur bei ruhigem Markt).
+
+**Daten:** DB-Kopie aus Runde 12/13 (11 Märkte, ~3.200 Werte inkl. Screener-only, Kurse ab 12/2006), SEC-Bilanzen
+zeitpunktgenau (`edgar.pit_metrics`, gültig ab Tag nach Veröffentlichung, nur US), Makro nur aus Reihen in der DB
+(VIX, 10J-Zins ^TNX, 3M-Zins ^IRX, je Markt der eigene Index). FRED/Arbeitslosigkeit ist aus der Cloud nicht
+erreichbar und fehlt deshalb; das ist vorab so festgelegt, nicht nachträglich.
+
+**Merkmale (alle mit Daten bis einschließlich Schlusskurs Tag t, Kauf zur Eröffnung t+1):**
+- Kurs (je Markt und Tag in Ränge 0–1 umgerechnet): Momentum 12-1, 6-1, 3 M, 1 M; Nähe zu 52W-Hoch/-Tief; RSI 14
+  und 3; MACD-Histogramm/Kurs; ATR %; Volatilität 1 J und 60 T; Volumen-Verhältnis; Umsatz (log, EUR);
+  Abstand zu MA50/MA200, MA50/MA200; Composite- und Momentum-Rang der heutigen Regel; Momentum 12-1 minus Index.
+- Makro (roh, je Markt): Index über/unter MA200 (Abstand), Index-Momentum 12 M, Index-Volatilität 20 T,
+  VIX, VIX/1-J-Median, ^TNX, ^TNX − ^IRX, Änderung ^TNX über 3 M.
+- Bilanz (US, sonst leer; Rang je Markt und Tag): ROA, Bruttomarge, Bruttogewinn/Bilanzsumme, Gewinnwachstum,
+  Umsatzwachstum, Verschuldung, Accruals.
+
+**Ziel:** Rang der Überrendite gegenüber dem eigenen Index von Eröffnung t+1 bis Schluss t+64 (63 Handelstage),
+je Markt und Tag 0–1. Trainingsstichprobe jeder 5. Handelstag.
+
+**Training, strikt zeitpunktgenau:** Walk-forward, jährlich neu, wachsendes Fenster ab 2008. Modell für Testjahr J
+sieht nur Stichproben, deren Ziel-Zeitraum mehr als 21 Handelstage (Embargo) vor dem 1. 1. J endet (purged).
+Ein einziges, vorab festes Modell ohne Tuning: `HistGradientBoostingRegressor(learning_rate=0.05, max_iter=300,
+max_leaf_nodes=31, min_samples_leaf=500, l2_regularization=1.0, random_state=0)`. Testjahre 2012–2026.
+
+**Varianten (4 Versuche):**
+- `M1_kurs`: ML-Rang aus Kurs-Merkmalen ersetzt den Composite-Rang: Kauf bei ML-Rang ≥ 90 % (je Markt und Tag)
+  plus alle Grundfilter der Regel (Kurs > MA200, Mindestpreis, Mindestumsatz, Limit-Regel); Halteband ebenfalls
+  über den ML-Rang (60 %, monatlich), Notfall-Stop und 252 Tage wie Mittel.
+- `M2_kurs_makro`: wie M1, Merkmale Kurs + Makro.
+- `M3_alles`: wie M1, Merkmale Kurs + Makro + Bilanz.
+- `F1_ml_filter`: heutige Regel unverändert, aber nur Signale mit M3-Rang ≥ 50 %.
+
+**Kosten und Steuern:** wie immer TR 1 € je Order, Spread nach Umsatz/Markt, Depot-Simulation 1.600 €, 3 Plätze,
+200 Läufe mit zufälliger Auswahl, Abgeltungsteuer mit Pauschbetrag, Vergleich Welt-ETF nach Steuern.
+
+**Bestehen (je Variante):** Skala aus Runde 9 „belastbar“ (≥ 100 Trades; Alpha je Trade gegen den eigenen Index
+in beiden Hälften > 0 und t ≥ 2 gesamt; Depot nach Steuern über dem Welt-ETF gesamt und in beiden Hälften 2012–2018
+und 2019–2026, in ≥ 60 % der Läufe; größter Rückgang höchstens 5 Punkte schlechter als der ETF) **und** Depot-Median
+gesamt über der heutigen Regel. Ausgewiesen wird dreifach: gegen ETF nach Steuern, Alpha je Trade gegen den eigenen
+Markt und größter Rückgang, jeweils gesamt und je Zeithälfte. Nur bei Bestehen wird Noah gefragt, ob etwas in die
+App kommt.
+
+**Nur zur Einordnung (kein Kriterium):** Rang-Korrelation (IC) zwischen Vorhersage und echtem Ziel je Testjahr,
+und getrennt nach Umsatz-Drittel (klein/mittel/groß), um zu sehen, ob das Modell vor Kosten überhaupt etwas
+findet und wo.
+
+```
+python -m find_stocks.runde14 --db KOPIE.db --sec sec_facts.csv.gz
+```
+
+**Lauf Runde 14, 8. 12. 2026.** DB-Kopie aus Runde 12/13 (11 Märkte, 3.155 Aktien mit Kursen, heutige
+Indexlisten), SEC-Bilanzen für 1.540 US-Firmen. 15 Testjahre × 3 Merkmalssätze = 45 Modelle, zuletzt 1,4 Mio.
+Trainingszeilen. Depot 1.600 €, 3 Plätze, 200 Läufe, nach Kosten und Steuern. Welt-ETF nach Steuern 11,7 % p. a.,
+größter Rückgang −19 %.
+
+| Variante | Trades | Alpha je Trade (t) | 2012–2018 | 2019–2026 | Depot % p. a. (über ETF) | 2012–2018 | 2019–2026 | Rückgang | Stufe |
+|---|---|---|---|---|---|---|---|---|---|
+| basis | 15.517 | +1,31 (6,6) | +1,54 | +1,15 | 9,8 (28 %) | 12,6 | 11,1 | −40 % | – |
+| M1_kurs | 20.548 | +2,81 (14,2) | +1,76 | +3,84 | 16,5 (84 %) | 14,5 | 22,8 | −38 % | schwach |
+| M2_kurs_makro | 24.789 | +2,35 (13,7) | +1,94 | +2,71 | 14,5 (76 %) | 12,4 | 16,3 | −39 % | schwach |
+| M3_alles | 21.805 | +2,49 (13,4) | +2,33 | +2,61 | 17,3 (86 %) | 11,1 | 24,5 | −42 % | schwach |
+| F1_ml_filter | 11.437 | +1,94 (8,4) | +2,04 | +1,86 | 15,3 (82 %) | 13,3 | 19,2 | −33 % | schwach |
+
+Alle vier schaffen ≥ 100 Trades, Alpha in beiden Hälften und Depot über ETF und Regel, scheitern aber am Rückgang
+(erlaubt höchstens −24 %). Nach der Vorab-Regel: **nicht bestanden**. Je Markt uneinheitlich: In den USA
+M1 +3,0 % Alpha je Trade, in Deutschland +0,3 % (t 0,5) und 2019–2026 negativ; M2 in Deutschland im Depot 0,2 % p. a.
+Rang-Korrelation (IC) vor Kosten nur 0,01–0,06, im Mittel kaum Unterschied zwischen kleinen und großen Werten
+(die Vorab-Vermutung „Effekt vor allem bei kleinen Werten“ trifft hier nicht zu).
+
+**Nachtest S&P 500 zeitpunktgenau (nach dem Hauptlauf ergänzt, nicht vorab festgelegt, wie Runde 3).** Verdacht:
+Ein Modell, das auf heutigen Indexlisten lernt, lernt die Überlebens-Verzerrung mit (wer heute im Index ist, hat
+überlebt). Daher nur USA, Universum = S&P-500-Mitglieder am jeweiligen Tag plus 84 ausgeschiedene Firmen mit Kursen
+(195 ohne Kurse bei Yahoo, Verzerrung also kleiner, nicht weg); Training, Ziel-Rang und Einstieg nur an
+Mitgliedstagen. Gleiche Modelle und Regeln.
+
+| Variante | Trades | Alpha je Trade (t) | 2012–2018 | 2019–2026 | Depot % p. a. (über ETF) | 2012–2018 | 2019–2026 | Rückgang |
+|---|---|---|---|---|---|---|---|---|
+| basis | 2.973 | −0,97 (−3,0) | −0,19 | −1,54 | 10,3 (32 %) | 15,7 | 6,7 | −30 % |
+| M1_kurs | 6.623 | −0,39 (−2,5) | −0,25 | −0,48 | 15,1 (80 %) | 17,0 | 15,1 | −31 % |
+| M2_kurs_makro | 5.746 | −0,32 (−1,8) | −0,19 | −0,43 | 10,5 (36 %) | 6,5 | 15,0 | −37 % |
+| M3_alles | 3.692 | −0,50 (−2,0) | −0,24 | −0,71 | 11,7 (50 %) | 6,2 | 17,2 | −35 % |
+| F1_ml_filter | 2.172 | −0,82 (−2,2) | −0,40 | −1,14 | 9,5 (18 %) | 8,9 | 9,5 | −39 % |
+
+IC je Jahr im Mittel 0,012–0,020, in 6–7 von 15 Jahren negativ. Ohne den Großteil der Überlebens-Verzerrung
+verdient keine Variante je Trade mehr als der S&P 500 im selben Zeitraum. Dass M1 im Depot trotzdem über dem
+Welt-ETF liegt, ist US-Marktrendite in einem konzentrierten 3-Plätze-Depot (2012–2026 lief der S&P 500 dem
+Welt-ETF weit voraus), kein Können: Alpha negativ, Rückgang −31 % statt −19 %.
+
+**Urteil:** Kein ML-Modell besteht, weder im Hauptlauf (Rückgang) noch im zeitpunktgenauen Nachtest (Alpha
+negativ). Der glänzende Hauptlauf (+2,5 bis +2,8 % je Trade, t > 13) ist zum größten Teil gelernte
+Überlebens-Verzerrung: Ein flexibles Modell nutzt die Verzerrung der heutigen Indexlisten stärker aus als die
+feste Regel. Nichts kommt in die App. Lehre für künftige Runden: ML-Ideen nur noch mit zeitpunktgenauem Universum
+bewerten.
+
+```
+python -m find_stocks.runde14 --db KOPIE.db --sec sec_facts.csv.gz
+python -m find_stocks.runde14 --db KOPIE.db --zeitpunktgenau
+```
+
 # Runde 15: Analysten-Scoring aus belegten Faktoren (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
 **Frage:** Bringt ein Multi-Faktor-Score, wie ihn quantitative Analysten bauen (Bewertung, Qualität, Investitionen,
