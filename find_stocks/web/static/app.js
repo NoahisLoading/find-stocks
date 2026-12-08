@@ -1639,7 +1639,7 @@ const big = (v, c = "") => {
 const REC = { strong_buy: "Starker Kauf", buy: "Kaufen", hold: "Halten", underperform: "Untergewichten", sell: "Verkaufen" };
 
 function stockBlock(ticker) {
-  return `<div class="sub" data-ampel="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+  return `<div class="sub" data-ampel="${esc(ticker)}"></div><div class="sub" data-einordnung="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
 }
 
 /* Technik-Ampel: Kurszustand in sieben Lampen, aus echten Tageskursen (kein Kaufsignal) */
@@ -1654,6 +1654,23 @@ async function renderAmpel(box) {
     <div class="ampel-sum">${status(`${n.green || 0} grün · ${n.orange || 0} gelb · ${n.red || 0} rot`, d.overall)}</div>
     <div class="rows ampel-rows">${d.lights.map((l) => `<div class="row"><span class="k"><i class="amp ${l.color}" aria-label="${word[l.color]}"></i>${esc(l.label)}<br><small class="mut">${esc(l.text)}</small></span><span class="v">${esc(l.value)}</span></div>`).join("")}</div>
     <p class="foot-note" style="margin:8px 0 0">Beschreibt nur den Kurszustand am ${esc((d.date || "").split("-").reverse().join("."))}, keine Kaufempfehlung. Gesamtmarkt und Stärke gegen ${esc(d.benchmark === "^GDAXI" ? "DAX" : d.benchmark === "SPY" ? "S&P 500" : d.benchmark || "Index")}.</p>`;
+}
+
+/* Analysten-Einordnung: Rang im eigenen Sektor je Thema (Runde 15: nicht belegt, nur Erklärung, kein Kaufsignal) */
+async function renderEinordnung(box) {
+  let d;
+  try { d = await api(`/api/einordnung?ticker=${encodeURIComponent(box.dataset.einordnung)}`); } catch (e) { box.remove(); return; }
+  if (!box.isConnected) return;
+  if (d.leer || !d.themen || !d.themen.length) { box.remove(); return; }
+  const col = { "dafür": "green", "neutral": "grey", "dagegen": "red" };
+  const list = (a) => (a && a.length ? a.map(esc).join(", ") : "–");
+  const rows = d.themen.map((t) => `<details class="row einordnung-row"><summary><span class="k"><i class="amp ${col[t.urteil]}" aria-label="${esc(t.urteil)}"></i>${esc(t.name)}<br><small class="mut">${esc(t.was)}</small></span><span class="v">${t.urteil === "neutral" ? "neutral" : "spricht " + esc(t.urteil)}<br><small class="mut">Rang ${t.rang} von 100</small></span></summary>
+      <div class="einordnung-detail">${t.kennzahlen.map((k) => `<div><span>${esc(k.label)}</span><span>${esc(k.wert)} <small class="mut">· ${esc(d.vergleich)} ${esc(k.sektor)} · Rang ${k.rang}</small></span></div>`).join("")}</div></details>`).join("");
+  box.innerHTML = `<div class="sub-title">Analysten-Einordnung ${ICON.arrow}</div>
+    <div class="ampel-sum">${status("nicht belegt · kein Kaufsignal", "grey")}</div>
+    <div class="rows"><div class="row"><span class="k">Spricht dafür</span><span class="v">${list(d.dafuer)}</span></div><div class="row"><span class="k">Spricht dagegen</span><span class="v">${list(d.dagegen)}</span></div></div>
+    <div class="rows ampel-rows">${rows}</div>
+    <p class="foot-note" style="margin:8px 0 0">Rang 100 = beste Aktie im ${d.vergleich === "Sektor" ? "Sektor " + esc(d.sektor) : "Markt"} (${esc(d.markt.toUpperCase())}), ab 70 spricht das Thema dafür, bis 30 dagegen. ${esc(d.hinweis)} Stand ${esc((d.date || "").split("-").reverse().join("."))}.</p>`;
 }
 
 async function renderStock(wrap) {
@@ -2519,6 +2536,7 @@ function openSheet(html) {
   $("#sheet-body").querySelectorAll("[data-cmp]").forEach(renderCompare);
   $("#sheet-body").querySelectorAll("[data-stock]").forEach(renderStock);
   $("#sheet-body").querySelectorAll("[data-ampel]").forEach(renderAmpel);
+  $("#sheet-body").querySelectorAll("[data-einordnung]").forEach(renderEinordnung);
   $("#sheet-body").querySelectorAll("[data-watch]").forEach((b) => b.addEventListener("click", async () => {
     try { await api("/api/watch/add", { body: { profil: S.profile, ticker: b.dataset.watch } }); toast("Zur Watchlist hinzugefügt"); b.disabled = true; S.search = null; }
     catch (e) { toast(e.message); }
