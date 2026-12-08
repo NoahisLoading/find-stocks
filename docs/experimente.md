@@ -1281,3 +1281,66 @@ python -m find_stocks.runde7 laden --markt cn asien in kr tw --db KOPIE.db
 python -m find_stocks.runde9 --db KOPIE.db --markt cn asien in kr tw --regel standard
 python -m find_stocks.tr_universe abgleich --liste tr_liste.txt --markt cn in kr tw
 ```
+
+# Runde 15: Analysten-Scoring aus belegten Faktoren (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Bringt ein Multi-Faktor-Score, wie ihn quantitative Analysten bauen (Bewertung, Qualität, Investitionen,
+Kapitalrückfluss, Gewinnüberraschung, Momentum, ruhiger Kurs), dem Screener etwas, wenn jede Zahl erst ab ihrer
+Veröffentlichung bekannt ist? Anlass: ein Punkte-Score mit festen geschätzten Punkten (200-Tage-Abstand 20,
+6 Monate 20, 12 Monate 15, Rücksetzer 10, Dividende 15, ruhiger Kurs 10, neue Branche 10), bei dem 55 von 100 Punkten
+dasselbe messen (Momentum).
+
+**Grundlage (Literatur, kurz):** Belegt und nach Veröffentlichung noch vorhanden, aber schwächer (McLean/Pontiff
+2016; Jensen/Kelly/Pedersen 2023, 153 Faktoren in 13 Themen): Value, Profitabilität/Qualität, Investitionen (wenig
+Bilanzwachstum), Momentum, niedriges Risiko, Gewinn-Momentum/-Überraschung (PEAD, seit 2006 deutlich schwächer),
+Aktienrückkauf statt Kapitalerhöhung. Dividendenrendite ist kein eigener Faktor neben Value. Profis rechnen je
+Kennzahl z-Werte je Sektor (Value-Vergleich Bank gegen Softwarefirma ist sinnlos), kappen Ausreißer, mitteln je Thema
+und gewichten die Themen gleich oder nach Risiko (MSCI Diversified Multi-Factor, S&P DJI Factor Scores), nicht nach
+geschätzten Punkten. Analystenziele und Schätzungsrevisionen wären ein eigenes Thema, aber dafür gibt es keine
+kostenlose zeitpunktgenaue Historie; sie werden hier **nicht** getestet (Ersatz: Reaktion des Kurses auf die
+Quartalszahlen).
+
+**Daten:** SEC EDGAR wie Runde 6, zusätzlich Aktienzahl (dei), verwässerte Aktien, Dividenden, Rückkäufe,
+Kapitalerhöhungen, Investitionen (`edgar.EXTRA`). Gilt ab dem Kalendertag nach der Veröffentlichung, höchstens
+15 Monate nach dem Stichtag. Börsenwert = Kurs × Aktienzahl; Aktiensplits werden aus runden Sprüngen der Aktienzahl
+erkannt, die Dividendenbereinigung der Kurse wird mit der eigenen Dividendenrendite zurückgerechnet. Nur US-Aktien.
+
+**Bausteine** (je Kennzahl z-Wert je Sektor, gekappt bei ±3, Thema = Mittel der vorhandenen Kennzahlen):
+
+| Kürzel | Thema | Kennzahlen |
+|---|---|---|
+| V | Bewertung | Gewinn/Börsenwert, Buchwert/Börsenwert, Umsatz/Börsenwert, op. Cashflow/Börsenwert |
+| Q | Qualität | Bruttogewinn/Bilanzsumme, ROA, Cashflow-Qualität, niedrige Verschuldung |
+| I | Investitionen | − Wachstum der Bilanzsumme über 12 Monate |
+| R | Kapitalrückfluss | − Veränderung der Aktienzahl über 12 Monate, (Dividenden + Rückkäufe − Kapitalerhöhungen)/Börsenwert |
+| E | Gewinnüberraschung | SUE (Veränderung des 12-Monats-Gewinns zum Vorquartal / Streuung der letzten 8), Kursreaktion 3 Tage um die Meldung gegen den Markt (gilt bis 100 Tage) |
+| M | Momentum | wie im Scan (Residual-Momentum) |
+| L | ruhiger Kurs | wie im Scan (− Volatilität) |
+| D | Dividende | Dividenden/Börsenwert (nur zur Information, nicht im Score) |
+| G | Gewinnwachstum | wie F3 aus Runde 6 (nur zur Information, nicht im Score) |
+
+**Analysten-Score S** = Mittel der Themen V, Q, I, R, E, M, L mit **gleichem Gewicht** (vorab fest, nicht
+optimiert), mindestens 4 Themen vorhanden.
+
+**Teil A, Faktor-Labor (Querschnitt):** an jedem Monatsende alle US-Aktien mit Kurs ≥ 2 $, Rang-Korrelation (IC)
+des Bausteins mit der Rendite des Folgemonats, und Rendite des besten Fünftels minus Mittel aller (gleich gewichtet,
+vor Kosten). Ein Baustein **trägt**, wenn der IC über 2012–2026 im Mittel mit t > 2 positiv ist **und** in beiden
+Hälften (2012–2018, 2019–2026) positiv. Versuchszähler 10 (9 Bausteine + S).
+
+**Teil B, Depot** (Rahmen wie Runde 6: 3 Plätze, 1.600 € Start, Position 530 €, TR, Spread, Steuern, 200 Läufe,
+Test ab 2012):
+
+| Variante | Regel |
+|---|---|
+| basis | aktuelle Regel |
+| B1_score_gewicht | aktuelle Regel, S mit Gewicht 0,35 im Composite |
+| B2_score_veto | aktuelle Regel, Kauf nur wenn S > 0 (über dem Sektor-Schnitt) |
+| B3_score_depot | eigene Regel: am Monatsende die Aktien mit S im obersten Zehntel kaufen (Auswahl nach S), verkaufen am Monatsende, wenn S unter das oberste Fünftel fällt |
+
+**Erfolgskriterium** wie Runde 6 (Median nach Steuern über ETF und Basis, ≥ 60 % der Läufe über dem ETF, beide
+Hälften über dem ETF) und je Trade: B1/B2 gepaart gegen die Basis t > 2, B3 Alpha gegen den S&P 500 je Trade t > 2.
+Zusätzlich berichtet: Alpha je Trade gegen den eigenen Markt, größter Rückgang, je Hälfte.
+
+**Folge für die App (vorab):** Ein Kaufkriterium wird S nur, wenn eine B-Variante besteht. Bausteine, die in Teil A
+tragen, darf die App als Erklärung zeigen („spricht dafür / dagegen“), mit Etikett „belegt“; die übrigen nur mit
+„nicht belegt“ oder gar nicht. Die feste Punkteliste wird durch nichts ersetzt, was hier durchfällt.
