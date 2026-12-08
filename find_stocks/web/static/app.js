@@ -1005,13 +1005,23 @@ async function loadRisk() {
   try {
     const r = await api(`/api/risk?${q()}`);
     const col = (i) => ["var(--green)", "#7fb8ff", "#e4c26b", "#c9a7ff", "var(--orange)", "#9ad0c8"][i % 6];
-    const parts = r.positions.map((p, i) => ({ label: `${p.name} · ${p.market.toUpperCase()}, ${p.sector}`, pct: p.weight_pct, c: col(i) }))
-      .concat([{ label: "Cash", pct: r.cash_pct, c: "rgba(255,255,255,.35)" }]);
+    const cash = { label: "Cash", pct: r.cash_pct, c: "rgba(255,255,255,.35)" };
+    const groups = {
+      pos: r.positions.map((p) => ({ label: `${p.name} · ${p.market.toUpperCase()}, ${p.sector}`, pct: p.weight_pct })),
+      klasse: r.asset_classes || [],
+      sektor: r.sectors.map((x) => ({ label: x.sector, pct: x.pct })),
+      land: r.countries || [],
+    };
+    const bars = (k) => groups[k].map((x, i) => ({ ...x, c: col(i) })).concat(r.positions.length || k === "pos" ? [cash] : [])
+      .map((x) => `<div><div class="row"><span class="k">${esc(x.label)}</span><span class="v">${num(x.pct, 0)} %</span></div>
+        <div class="wbar"><i style="width:${Math.max(1, x.pct).toFixed(1)}%;background:${x.c}"></i></div></div>`).join("");
+    const SEG = [["pos", "Positionen"], ["klasse", "Anlageklasse"], ["sektor", "Branche"], ["land", "Land"]];
+    const cur0 = SEG.some(([k]) => k === S.allocBy) ? S.allocBy : "pos";
     box.innerHTML = `<div class="grid">
     <article class="card"><div class="card-head"><div><h3 class="card-title">Verteilung</h3><div class="card-sub">${eur(r.equity)} Depotwert${r.usd_pct ? ` · ${num(r.usd_pct, 0)} % in Dollar` : ""}${r.fx_pct > (r.usd_pct || 0) + 0.5 ? ` · ${num(r.fx_pct, 0)} % in Fremdwährung` : ""}</div></div>${ICON.arrow}</div>
-      <div class="rows">${parts.map((x) => `<div><div class="row"><span class="k">${esc(x.label)}</span><span class="v">${num(x.pct, 0)} %</span></div>
-        <div class="wbar"><i style="width:${Math.max(1, x.pct).toFixed(1)}%;background:${x.c}"></i></div></div>`).join("")}</div>
-      ${r.sectors.length > 1 ? `<p class="reason" style="padding:0">Sektoren: ${r.sectors.map((x) => `${esc(x.sector)} ${num(x.pct, 0)} %`).join(" · ")}</p>` : ""}
+      ${r.positions.length ? `<div class="toolbar" style="margin:0 0 10px"><div class="segmented" id="alloc-seg">${SEG.map(([k, l]) => `<button data-a="${k}" class="${k === cur0 ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}
+      <div class="rows" id="alloc-rows">${bars(cur0)}</div>
+      <p class="reason" id="alloc-note" style="padding:0" ${cur0 === "land" ? "" : "hidden"}>Land des Firmensitzes. ETFs streuen über viele Länder und stehen deshalb gesammelt.</p>
     </article>
     <article class="card"><div class="card-head"><div><h3 class="card-title">Was wäre wenn</h3><div class="card-sub">Stresstest über das Beta jeder Position</div></div>${ICON.arrow}</div>
       <div class="rows">${r.stress.map((x) => `<div class="row"><span class="k">${esc(x.label)}</span><span class="v ${x.eur < 0 ? "dn" : ""}">${x.eur < 0 ? "−" : ""}${eur(Math.abs(x.eur))} <span class="mut">(${num(Math.abs(x.pct), 1)} %)</span></span></div>`).join("")}</div>
@@ -1021,6 +1031,13 @@ async function loadRisk() {
       <div class="rows">${r.lights.map((l) => `<div class="row"><span class="k">${esc(l.label)}${l.hint ? `<br><small class="mut">${esc(l.hint)}</small>` : ""}</span><span class="v">${status(l.value, l.color)}</span></div>`).join("")}</div>
       ${r.plan?.tradeoff ? `<div class="warn-line">${esc(r.plan.tradeoff)}</div>` : ""}
     </article></div>`;
+    $("#alloc-seg")?.addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-a]"); if (!b) return;
+      S.allocBy = b.dataset.a;
+      $("#alloc-seg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+      $("#alloc-rows").innerHTML = bars(S.allocBy);
+      $("#alloc-note").hidden = S.allocBy !== "land";
+    });
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -1107,13 +1124,34 @@ async function loadCalendar(box) {
       <button class="pill-btn" id="cal-r" title="Termine neu laden">${ICON.refresh}</button></div>
       <div class="cal-list">${ev.length ? ev.map((e) => `<div class="ev"><span class="d">${dayFmt(e.date)}</span>${line(e)}</div>`).join("")
         : '<div class="empty">Keine Termine gespeichert. Der Tageslauf lädt sie, oder tippe oben auf Aktualisieren.</div>'}</div></article>
-      ${dv ? dividendCard(dv) : ""}`;
+      ${dv ? dividendCard(dv) : ""}${dv?.received ? receivedCard(dv.received) : ""}`;
     $("#cal-r").addEventListener("click", async () => {
       $("#cal-r").disabled = true; toast("Termine und Dividenden werden geladen …");
       try { await api("/api/earnings/refresh", { body: { profil: S.profile } }); } catch (e) { toast(e.message); }
       loadCalendar(box);
     });
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+function receivedCard(d) {
+  const SHOW = 8;
+  const years = d.years.map((y) => `<tr><td><b>${y.year}</b>${y.months < 12 ? ` <span class="mut">bis jetzt</span>` : ""}</td>
+    <td class="opt">${eur(y.gross)}</td><td class="opt dn">${y.tax ? "−" + eur(y.tax) : "–"}</td><td><b>${eur(y.net)}</b></td>
+    <td>${eur(y.per_month)}</td><td class="opt">${y.count}${y.estimated ? ` <span class="mut">(${y.estimated} von der App)</span>` : ""}</td></tr>`).join("");
+  const items = d.items.map((r, i) => `<tr${i >= SHOW ? " data-more hidden" : ""}><td>${esc(r.name).slice(0, 26)} <span class="mut">${esc(r.ticker)}</span></td>
+    <td>${dayFmt(r.date, false)}.${r.date.slice(2, 4)}</td>
+    <td class="opt">${eur(r.gross)}</td><td class="opt dn">${r.tax ? "−" + eur(r.tax) : "–"}</td><td><b>${eur(r.net)}</b></td>
+    <td class="opt">${r.source === "Abrechnung" ? status("Abrechnung", "green") : status("von der App", "grey")}</td></tr>`).join("");
+  const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" onclick="this.closest('article').querySelectorAll('[data-more]').forEach((x) => x.hidden = false); this.remove()">alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Erhaltene Dividenden</h3>
+    <div class="card-sub">gebuchte Zahlungen je Jahr · netto nach Quellensteuer und Steuer</div></div></div>
+    ${d.count ? `<div class="tscroll"><table class="t div-t"><thead><tr><th>Jahr</th><th class="opt">Brutto</th><th class="opt">Steuer</th><th>Netto</th><th>Ø Monat</th><th class="opt">Zahlungen</th></tr></thead>
+      <tbody>${years}</tbody></table></div>
+      <h4 class="sub-title" style="margin-top:14px">Letzte Zahlungen</h4>
+      <div class="tscroll"><table class="t div-t"><thead><tr><th>Aktie</th><th>Datum</th><th class="opt">Brutto</th><th class="opt">Steuer</th><th>Netto</th><th class="opt">Quelle</th></tr></thead>
+      <tbody>${items}</tbody></table></div>${more}
+      <p class="mut small">„Abrechnung“: aus der eingelesenen Trade-Republic-Abrechnung. „von der App“: am Ex-Tag mit dem Yahoo-Betrag gebucht, bis die Abrechnung sie ersetzt. Ø Monat im laufenden Jahr: bisherige Summe durch die vergangenen Monate.</p>`
+      : '<div class="empty">Noch keine Dividenden gebucht. Sie kommen mit dem Tageslauf oder beim Einlesen der Abrechnungen.</div>'}</article>`;
 }
 
 function dividendCard(d) {

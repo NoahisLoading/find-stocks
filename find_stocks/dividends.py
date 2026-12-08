@@ -299,7 +299,38 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
             "next_30": total([r for r in rows if r["pay_date"] <= (today + timedelta(days=30)).isoformat()]),
             "this_year": total([r for r in rows if r["pay_date"][:4] == str(today.year)]),
             "allowance_left": round(max(0.0, prof["allowance"] - st_now["allowance_used"]), 2),
-            "general_loss_pot": round(st_now["general_loss_pot"], 2), "missing": missing, "hints": hints}
+            "general_loss_pot": round(st_now["general_loss_pot"], 2), "missing": missing, "hints": hints,
+            "received": received(conn, profile, today)}
+
+
+def received(conn: sqlite3.Connection, profile: str, today: date | None = None, last: int = 40) -> dict:
+    """Erhaltene Dividenden (gebuchte Zeilen in `trades`) je Jahr und die letzten Zahlungen.
+
+    Quelle je Zahlung: eingelesene Broker-Abrechnung oder von der App am Ex-Tag gebuchte Schätzung
+    (Yahoo-Betrag, Steuer wie im Kalender). Steuer = Quellensteuer + deutsche Steuer."""
+    today = today or date.today()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT t.date, t.ticker, t.gross_pnl, t.tax, t.net_pnl, t.reason, s.name FROM trades t "
+        "LEFT JOIN securities s ON s.ticker = t.ticker WHERE t.profile=? AND t.action='dividende' "
+        "ORDER BY t.date DESC, t.id DESC", (profile,))]
+    years: dict[int, dict] = {}
+    for r in rows:
+        y = years.setdefault(int(r["date"][:4]), {"gross": 0.0, "tax": 0.0, "net": 0.0, "count": 0, "estimated": 0})
+        y["gross"] += r["gross_pnl"] or 0.0
+        y["tax"] += r["tax"] or 0.0
+        y["net"] += r["net_pnl"] or 0.0
+        y["count"] += 1
+        y["estimated"] += "Abrechnung" not in (r["reason"] or "")
+    out = []
+    for y, v in sorted(years.items(), reverse=True):
+        months = today.month if y == today.year else 12
+        out.append({"year": y, **{k: round(v[k], 2) for k in ("gross", "tax", "net")}, "count": v["count"],
+                    "estimated": v["estimated"], "per_month": round(v["net"] / months, 2), "months": months})
+    items = [{"date": r["date"][:10], "ticker": r["ticker"], "name": r["name"] or r["ticker"],
+              "gross": round(r["gross_pnl"] or 0.0, 2), "tax": round(r["tax"] or 0.0, 2),
+              "net": round(r["net_pnl"] or 0.0, 2),
+              "source": "Abrechnung" if "Abrechnung" in (r["reason"] or "") else "App"} for r in rows[:last]]
+    return {"years": out, "items": items, "count": len(rows)}
 
 
 def _fx(conn: sqlite3.Connection, currency: str) -> float | None:
