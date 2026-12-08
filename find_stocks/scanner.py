@@ -169,6 +169,17 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
         hit = _CTX_CACHE.get(key)
         if hit and time.time() - hit[0] < _CTX_TTL:
             return hit[1]
+    with _CTX_LOCK:
+        # Kontexte und Kursreihen auf älterem Kursstand loslassen, bevor der neue gebaut wird: Mit 15 Märkten
+        # (rund 3.200 Aktien) belegt ein Kontext gut 2 GB; alte Stände im Speicher ließen den Container im
+        # Tageslauf am Speicherlimit abstürzen (8. 12. 2026)
+        cur = (key[1][0], key[1][1], key[1][4])
+        for k in [k for k in _CTX_CACHE if (k[1][0], k[1][1], k[1][4]) != cur]:
+            _CTX_CACHE.pop(k, None)
+        for t in [t for t, v in _LOAD_CACHE.items() if v[0] != cur]:
+            _LOAD_CACHE.pop(t, None)
+    import gc
+    gc.collect()
     ctx = _build_context(conn, markets, secs, key[1])
     with _CTX_LOCK:
         _CTX_CACHE[key] = (time.time(), ctx)
