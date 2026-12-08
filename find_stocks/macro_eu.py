@@ -22,6 +22,11 @@ FRED = {
     "BAMLH0A0HYM2": "Hochzins-Spread USA",
     "CP0000EZ19M086NEST": "Verbraucherpreise Euroraum (Index)",
     "CPIAUCSL": "Verbraucherpreise USA (Index)",
+    # Makro-Ampel (Runde 11, makro_ampel.py): Arbeitslosenquote; der Rest nur zur Anzeige
+    "UNRATE": "Arbeitslosenquote USA",
+    "SAHMREALTIME": "Sahm-Regel USA (Echtzeit)",
+    "BAA10Y": "Kreditaufschlag Baa − 10 Jahre USA",
+    "T10Y3M": "Zinskurve USA 10 Jahre − 3 Monate",
 }
 ECB = {
     "EU10Y": "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y",
@@ -127,7 +132,8 @@ def update(conn: sqlite3.Connection, years: int = 20, log=print) -> dict[str, in
     for sid in FRED:
         if not fred_down:
             try:
-                r = requests.get(FRED_URL.format(id=sid, start=start), headers=UA, timeout=20)
+                # ohne eigenen User-Agent: FRED bricht Anfragen mit "find-stocks/…" ab (8. 12. 2026 geprüft)
+                r = requests.get(FRED_URL.format(id=sid, start=start), timeout=20)
                 r.raise_for_status()
                 out[f"FRED:{sid}"] = _store(conn, f"FRED:{sid}", parse_fred_csv(r.text))
                 continue

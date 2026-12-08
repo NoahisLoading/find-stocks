@@ -126,6 +126,8 @@ def context(prof: dict, equity: float, states: dict, macro_state=None, sector_ta
     notes = []
     if caution:
         notes.extend(macro_state.notes[:2])
+        notes.append("Diese Zins-/Kredit-Vorsicht ist nicht getestet; in Runde 11 schützten Zinskurve und "
+                     "Kreditaufschlag allein nicht vor Rückgängen.")
     # Depotplan: alle Limits aus Depotgröße, Gebühren und Risiko ableiten, damit sie sich nicht widersprechen
     fm = fm or _fee_model(prof)
     eq = max(float(equity or 0.0), 0.0) or float(prof.get("capital") or 0.0)

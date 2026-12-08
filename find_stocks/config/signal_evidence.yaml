@@ -1,4 +1,4 @@
-# Erzeugt von python -m find_stocks.runde9 --etiketten. Nicht von Hand ändern.
+# Erzeugt von python -m find_stocks.runde9 --etiketten (momentum_down aus Runde 11 bleibt dabei erhalten).
 stand: '2026-12-08'
 quelle: Runde 9, docs/experimente.md
 trend_variante: null
@@ -16,3 +16,16 @@ momentum_trend:
   ca: schwach
   asien: schwach
 trend_hoch: {}
+# Runde 11 (docs/experimente.md): Short momentum_down über alle Märkte −8 % je Trade nach Kosten, beide Hälften
+momentum_down:
+  us: nicht belegt
+  de: nicht belegt
+  us_mid: nicht belegt
+  us_small: nicht belegt
+  eu: nicht belegt
+  uk: nicht belegt
+  ch_nord: nicht belegt
+  jp: nicht belegt
+  au: nicht belegt
+  ca: nicht belegt
+  asien: nicht belegt

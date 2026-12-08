@@ -155,7 +155,8 @@ EVIDENCE_TEXT = {
     "schwach": "Schwach belegt: die Signale verdienen im Rückblick mehr als der eigene Index, schlagen aber im Depot "
                "nach Kosten und Steuern den Welt-ETF nicht verlässlich (Runde 9).",
     "nicht belegt": "Nicht belegt: in diesem Markt verdienten die Signale im Rückblick nicht verlässlich mehr als der "
-                    "eigene Index (Runde 9). Kein Vorteil gegenüber einem Index-ETF zu erwarten.",
+                    "eigene Index (Runde 9; Shorts Runde 11: Verlust je Trade). Kein Vorteil gegenüber einem "
+                    "Index-ETF zu erwarten.",
     "ungetestet": "Ungetestet: für diese Regel in diesem Markt gibt es keinen eigenen Rückblick-Test.",
 }
 

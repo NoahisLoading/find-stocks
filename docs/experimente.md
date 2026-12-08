@@ -1013,3 +1013,204 @@ zweiten Auswertung Kaufsignal.
 python -m find_stocks.trendfolge lauf        # nachspielen und auswerten (läuft sonst im Tageslauf)
 python -m find_stocks.trendfolge             # nur Auswertung anzeigen
 ```
+
+# Runde 11: Bullen-/Bärenfilter je Sektor und Land, Makrodaten als Risiko-Ampel (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Seit dem 2. 12. sind Noahs drei Käufe mit dem US-Markt gefallen. Noah fragt, ob man sich gegen
+marktweite Rückgänge schützen kann: Long nur, wenn Sektor oder Land im Aufwärtstrend sind, Short nur im Abwärtstrend,
+und ob echte Wirtschaftsdaten (Zinskurve, Kreditaufschläge, Arbeitsmarkt, Inflation) helfen. **Hauptziel ist ein
+kleinerer größter Rückgang ohne deutlich schlechtere Rendite**, nicht mehr Rendite.
+
+**Was es schon gibt:** Runde 4: Marktampel (Index über MA200), Marktbreite und absolutes Index-Momentum als
+Kaufsperre fielen für us+de durch (zu spät, Fehlsignale nach schnellen Erholungen). Runde 5: Sektor-/Länder-Rotation
+mit ETFs, nur Top-3-US-Sektoren teilweise. Shorts erzeugt die App heute schon nur, wenn der Index des Markts unter
+seiner 200-Tage-Linie liegt.
+
+**Gegenargumente vorab:** Trendfilter auf Monatsbasis kosten in Märkten mit schnellen Erholungen (2020, 2023) mehr
+als sie bei langen Bärenmärkten sparen; seit 2012 gab es nur zwei kurze Bärenmärkte. Die Zinskurve kündigt
+Rezessionen 6 bis 24 Monate vorher an, oft viel zu früh für den Aktienmarkt (2019 invertiert, Absturz erst durch
+Corona; 2022 invertiert, danach Hausse). Makrodaten werden spät veröffentlicht und teils nachträglich revidiert.
+
+## Teil A: Makro-Ampel auf den Gesamtmarkt (lange Historie mit drei großen Bärenmärkten)
+
+**Daten:** S&P 500 Total Return (^SP500TR) und S&P 500 Kursindex (^GSPC) von Yahoo, in USD. FRED: Zinskurve
+10 Jahre − 3 Monate (T10Y3M, täglich), Kreditaufschlag Moody's Baa − 10 Jahre (BAA10Y, täglich; die
+Hochzins-Aufschläge von ICE gibt es bei FRED nur noch für 3 Jahre), Sahm-Regel in Echtzeit (SAHMREALTIME, aus den
+damals bekannten Daten berechnet), Arbeitslosenquote (UNRATE), Verbraucherpreise (CPIAUCSL), 3-Monats-T-Bill
+(TB3MS) als Zins für Bargeld. Einkaufsmanagerindex (ISM) gibt es nicht frei mit Historie, er fehlt deshalb.
+
+**Zeitpunktgenau:** Tagesreihen mit dem Wert des Vortags. Arbeitsmarktzahlen eines Monats erst ab dem 10. Tag des
+Folgemonats, Inflation ab dem 20. Tag des Folgemonats. UNRATE und CPI sind der heutige Datenstand (Revisionen sind
+bei beiden klein); die Sahm-Reihe ist echt zeitpunktgenau.
+
+**Regeln** („Risiko aus“ heißt: ganz in Bargeld, sonst ganz im Index):
+
+| Regel | Risiko aus, wenn |
+|---|---|
+| T0_trend | S&P 500 unter seiner 200-Tage-Linie (Vergleich: reine Kursregel ohne Makro) |
+| M1_zinskurve | Zinskurve 10J − 3M unter 0 (invertiert) |
+| M2_kredit | Baa-Aufschlag mehr als 0,5 Prozentpunkte über seinem Schnitt der letzten 252 Handelstage |
+| M3_arbeitsmarkt | Sahm-Regel in Echtzeit ≥ 0,5 |
+| M4_inflation | Inflation zum Vorjahr ≥ 4 % und höher als 6 Monate zuvor |
+| M5_wachstum_trend | Arbeitslosenquote über ihrem 12-Monats-Schnitt **und** S&P 500 unter der 200-Tage-Linie |
+| M6_ampel | mindestens 2 von 4: M1, M2, M3, T0 |
+
+**Rahmen:** Entscheidung einmal im Monat, Wechsel zum Schlusskurs des nächsten Handelstags. 20 Läufe, die sich nur
+im Entscheidungstag unterscheiden (1. bis 20. Handelstag des Monats), Median. Kosten 0,2 % je Wechsel (Gebühr und
+Spread). Bargeld verzinst mit dem T-Bill-Satz. Steuer: 26,375 % × 70 % (Teilfreistellung) auf realisierte Gewinne bei
+jedem Verkauf mit Verlusttopf, Zinsen 26,375 %; Kaufen und Halten zahlt erst beim Verkauf am Ende (Steuerstundung).
+Zeitraum 1990–11/2026, Hälften 1990–2007 und 2008–2026. Maßstab: Kaufen und Halten desselben Index.
+
+**Erfolgskriterium** (alle Punkte, Median der 20 Läufe):
+1. größter Rückgang 1990–2026 mindestens 10 Prozentpunkte kleiner als bei Kaufen und Halten,
+2. Rendite nach Kosten und Steuern 1990–2026 höchstens 1,0 Prozentpunkte pro Jahr unter Kaufen und Halten,
+3. in **beiden** Hälften kleinerer größter Rückgang als Kaufen und Halten und Rendite höchstens 2 Prozentpunkte darunter.
+
+## Teil B: Bullenfilter für die Kaufsignale (Einzelaktien)
+
+**Regeln** (Standardregel momentum_trend long, Mittel-Horizont, unverändert; Kaufsperre heißt: keine neuen Käufe):
+
+| Variante | Regel |
+|---|---|
+| B1_sektor_bulle | Kauf nur, wenn der Sektor der Aktie im eigenen Markt über seiner 200-Tage-Linie liegt. Sektorindex = gleichgewichteter Index aller Aktien des Markts aus diesem Sektor (Tagesrenditen auf ±50 % begrenzt, mindestens 5 Aktien, sonst keine Sperre). |
+| B2_land_bulle | Kauf nur, wenn der Index des eigenen Markts über seiner 200-Tage-Linie liegt (R1 aus Runde 4, jetzt für alle 11 Märkte) |
+| B3_makro | Kauf nur bei „Risiko an“ nach der besten in Teil A bestandenen Makro-Regel, sonst nach M6_ampel (US-Makrodaten für alle Märkte), täglich mit denselben Veröffentlichungsfristen |
+| B4_sektor_und_land | B1 und B2 zusammen |
+| B5_sektor_ausstieg | B1, und zusätzlich wird eine offene Position verkauft, sobald ihr Sektorindex unter seiner 200-Tage-Linie schließt (Schlusskurs des nächsten Handelstags) |
+
+**Rahmen:** wie Runde 9 (11 Märkte, heutige Indexlisten, Kurse ab 12/2006, TR Bestpreis, Spread nach Umsatz in Euro,
+Depot 1.600 € Start, 3 Plätze, ganze Stücke, Euro, Abgeltungsteuer mit Freibetrag und Verlusttopf, 200 Läufe).
+Test ab 2012, Hälften 2012–2018 und 2019–2026. Bewertet wird das Depot „alle Märkte zusammen“, so wie die App die
+Signale zeigt; us und de werden zusätzlich gezeigt.
+
+**Erfolgskriterium** (alle Punkte, Depot „alle Märkte“, Median der Läufe):
+1. größter Rückgang 2012–2026 mindestens 5 Prozentpunkte kleiner als ohne Filter (basis),
+2. Rendite nach Steuern 2012–2026 höchstens 1 Prozentpunkt pro Jahr unter basis und höchstens 1 Prozentpunkt unter
+   dem Welt-ETF,
+3. in **beiden** Hälften kleinerer Rückgang als basis und Rendite höchstens 2 Prozentpunkte unter basis.
+
+## Teil C: Bärenfilter für die Short-Signale
+
+Short-Setup momentum_down (Composite-Rang ≤ 10 %, Kurs unter MA200, Mittel-Horizont), mit Gebühren, Spread und
+den geschätzten Finanzierungskosten eines Turbo-Puts wie im Backtest (`fees.knockout_cost_pct`). Der Schutz vor
+Momentum-Crash (`rebound`) bleibt außen vor.
+
+| Variante | Short nur, wenn |
+|---|---|
+| C0_markt_baer | der Index des Markts unter seiner 200-Tage-Linie liegt (heutige App-Regel) |
+| C1_sektor_baer | der Sektorindex (wie B1) unter seiner 200-Tage-Linie liegt, egal wo der Markt steht |
+| C2_markt_und_sektor | beides |
+
+**Erfolgskriterium je Variante**, Trades ab 2012 über alle Märkte: Ø netto je Trade > 0 in **beiden** Hälften und
+2012–2026 mit t ≥ 2. C1 oder C2 ersetzen C0 nur, wenn sie das erfüllen **und** je Trade besser sind als C0
+(Welch-t ≥ 2).
+
+**Folge (vorab):** Was besteht, kommt in die Signale (Kaufsperre, Verkaufshinweis oder Short-Filter) und wird hier
+mit Datum eingetragen. Was nicht besteht, kommt höchstens als Anzeige ohne Wirkung in die App, klar als „nicht
+bestanden“ gekennzeichnet.
+
+**Versuchszähler:** 7 (Teil A) + 5 (Teil B) + 3 (Teil C) = 15 Prüfungen. Bei 15 Prüfungen ist ein knappes Bestehen
+auch per Zufall möglich; das wird im Urteil berücksichtigt.
+
+**Bekannte Grenzen:** Teil A nur USA (die langen Makroreihen gibt es frei nur für die USA). Teil B und C mit heutigen
+Indexlisten (Überlebens-Verzerrung, gilt für Filter und basis gleich; bei Shorts ungünstig, weil Pleitewerte fehlen).
+
+```
+python -m find_stocks.runde11 makro                 # Teil A
+python -m find_stocks.runde11 aktien --db KOPIE.db  # Teil B und C
+```
+
+**Nachtrag vor der Echtzeit-Prüfung (8. 12. 2026, nach dem Lauf von Teil A, vor der Prüfung):** Eine Regel, die in
+Teil A besteht und die Arbeitslosenquote nutzt, gilt nur dann als bestanden, wenn sie das Kriterium auch mit den
+damals veröffentlichten Werten besteht (ALFRED-Stand vom 10. jedes Monats statt heutigem Datenstand). Das ist eine
+Prüfung der Datenqualität, keine neue Variante.
+
+**Lauf Runde 11, 8. 12. 2026.** Teil A: FRED-Reihen und Yahoo-Indizes vom 8. 12. 2026, ALFRED-Stände der
+Arbeitslosenquote vom 10. jedes Monats 1989–2026 (455 Abrufe). Teil B und C: Kopie der Datenbank aus Runde 9
+(2.937 Kursreihen ab 12/2006), 11 Märkte, 200 Depot-Läufe; die Basis trifft Runde 9 genau (11,2 % pro Jahr,
+Rückgang −39 %).
+
+**Teil A**, S&P 500 Total Return in USD nach Kosten und Steuern, Median der 20 Entscheidungstage:
+
+| Regel | 1990–2026 | Rückgang | 1990–2007 | Rückgang | 2008–2026 | Rückgang | Risiko aus | Wechsel/Jahr | Urteil |
+|---|---|---|---|---|---|---|---|---|---|
+| Kaufen und Halten | 10,1 % | −55 % | 9,4 % | −47 % | 9,9 % | −52 % | | | |
+| T0_trend | 7,2 % | −31 % | 6,9 % | −24 % | 7,5 % | −31 % | 24 % | 1,5 | nein (Rendite) |
+| M1_zinskurve | 8,1 % | −57 % | 9,0 % | −48 % | 7,3 % | −52 % | 12 % | 0,4 | nein |
+| M2_kredit | 7,8 % | −59 % | 6,5 % | −59 % | 9,1 % | −34 % | 7 % | 0,6 | nein |
+| M3_arbeitsmarkt (Sahm) | 8,6 % | −37 % | 9,1 % | −37 % | 8,2 % | −34 % | 19 % | 0,3 | nein (Rendite −1,5) |
+| M4_inflation | 9,8 % | −47 % | 7,5 % | −47 % | 12,3 % | −34 % | 10 % | 0,6 | nein (Rückgang) |
+| **M5_wachstum_trend** | **9,1 %** | **−35 %** | **8,8 %** | **−27 %** | **9,9 %** | **−35 %** | 14 % | 0,8 | **bestanden** |
+| M6_ampel | 8,4 % | −34 % | 8,7 % | −30 % | 8,3 % | −34 % | 14 % | 0,9 | nein (Rendite −1,6) |
+
+Echtzeit-Prüfung M5 (ALFRED, damals veröffentlichte Arbeitslosenquote): 9,4 % / −35 %, 1990–2007 9,6 % / −27 %,
+2008–2026 9,5 % / −35 %, **besteht ebenfalls**.
+
+Nachgerechnet, nicht Teil des Kriteriums (wo kommt der Vorteil her?):
+
+| M5 gegen Kaufen und Halten | Rendite K&H | Rendite M5 | Rückgang K&H | Rückgang M5 |
+|---|---|---|---|---|
+| S&P 500, 2016–2026 (nach Veröffentlichung der Regel) | 12,7 % | 8,9 % | −34 % | −34 % |
+| S&P 500, Jahr 2020 | 13,9 % | 5,1 % | −34 % | −34 % |
+| Welt-ETF in Euro, 2008–2026 | 8,3 % | 8,3 % | −44 % | −33 % |
+| Welt-ETF in Euro, 2016–2026 | 10,1 % | 7,5 % | −33 % | −33 % |
+
+**Urteil Teil A:** Eine von 7 Regeln besteht, „Wachstum + Trend“ (M5): Risiko aus nur, wenn die Arbeitslosigkeit
+steigt **und** der Index unter seiner 200-Tage-Linie liegt. Sie halbiert fast den größten Rückgang (−35 % statt
+−55 %) und kostet 0,6 bis 0,9 Prozentpunkte pro Jahr, mit echten Echtzeitdaten. Die doppelte Bedingung ist der
+Grund: Die reine Kursregel (T0) springt bei jedem Rücksetzer raus und kostet 3 Punkte pro Jahr; der Arbeitsmarkt
+allein (M3) kommt zu spät zurück. Aber: Der ganze Schutz stammt aus zwei langen Rezessions-Bärenmärkten
+(2000–2002, 2008). In schnellen Crashs ohne vorherigen Arbeitsmarkt-Einbruch (2020, 2022) schützt sie nicht, 2020
+ging sie erst im April nach dem Tief raus und kostete Rendite; seit 2016 lag sie 3 bis 4 Punkte pro Jahr hinter Kaufen und
+Halten. Zinskurve und Kreditaufschlag allein schützen gar nicht (Rückgang gleich oder größer). Bei 7 Versuchen ist
+ein Treffer auch per Zufall möglich, die Regel ist aber seit 2016 veröffentlicht und nicht hier gefunden.
+
+**Teil B**, Depot „alle Märkte“ nach Kosten und Steuern (Median, in Klammern Anteil der Läufe über dem ETF),
+Welt-ETF 11,5 / 10,6 / 13,3 %, Rückgang −19 %:
+
+| Variante | 2012–2026 | Rückgang | 2012–2018 | Rückgang | 2019–2026 | Rückgang | Urteil |
+|---|---|---|---|---|---|---|---|
+| basis | 11,2 (48 %) | −39 % | 12,2 | −23 % | 14,7 | −34 % | |
+| B1_sektor_bulle | 10,2 (37 %) | −33 % | 11,5 | −24 % | 12,0 | −27 % | nein (Rendite, 1. Hälfte) |
+| B2_land_bulle | 10,3 (38 %) | −35 % | 9,9 | −23 % | 13,3 | −31 % | nein |
+| B3_makro (M5, Echtzeit) | 10,6 (42 %) | −38 % | 13,5 | −23 % | 11,4 | −36 % | nein |
+| B4_sektor_und_land | 7,4 (12 %) | −39 % | 8,7 | −23 % | 8,7 | −32 % | nein |
+| B5_sektor_ausstieg | 10,0 (31 %) | −30 % | 9,2 | −23 % | 10,8 | −29 % | nein (Rendite −1,2, 1. Hälfte) |
+
+Je Trade ändert kein Kauffilter das Alpha (B1, B2, B4 je +1,4 % gegen +1,3 % basis, t 7); B5 macht es negativ
+(−0,4 %, t −2,6), weil der Sektor-Ausstieg Gewinner vor der Erholung verkauft. Sperre ab 2012: Sektor 17–28 % der
+Aktien-Tage, Markt 14–44 % der Handelstage. Japan und Asien haben in der Datenbank keine Sektoren, dort sperrt B1 nie.
+
+**Urteil Teil B:** Keine Variante besteht. B1 (Sektor) und B5 (Sektor-Ausstieg) verkleinern den Rückgang über den
+ganzen Zeitraum um 6 bis 9 Punkte, kosten aber 1,0 bis 1,2 Punkte pro Jahr und in der ersten Hälfte keinen
+kleineren Rückgang. Der Länderfilter (= R1 aus Runde 4) scheitert jetzt auch über 11 Märkte. Die Makro-Ampel hilft
+den Einzelaktien nicht: Seit 2012 stand sie nur in einzelnen Monaten auf „aus“ (1/2019, 4/2020, 12/2022, 10/2023, 3–4/2025, 3/2026), jeweils erst nach dem Rückgang.
+
+**Teil C**, Shorts momentum_down über alle Märkte, je Trade nach Kosten inkl. Turbo-Finanzierung:
+
+| Variante | Trades ab 2012 | netto je Trade | t | Alpha | Treffer | 2012–2018 | 2019–2026 | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| C0_markt_baer (heutige Regel) | 7.150 | −8,3 % | −35 | −4,0 % | 24 % | −8,0 % | −8,5 % | nein |
+| C1_sektor_baer | 5.669 | −8,6 % | −29 | −4,2 % | 24 % | −7,8 % | −9,0 % | nein (Welch-t −0,8) |
+| C2_markt_und_sektor | 4.393 | −9,8 % | −31 | −4,9 % | 23 % | −8,6 % | −10,4 % | nein (Welch-t −3,8) |
+
+**Urteil Teil C:** Kein Bärenfilter macht die Shorts profitabel, der Sektorfilter macht sie eher schlechter. Wichtiger
+Befund nebenbei: Schon die heutige Short-Regel verliert in diesem Test je Trade deutlich, in beiden Hälften (die
+Aktien steigen nach dem Signal im Schnitt weiter mit dem Markt, drei von vier Trades enden im Minus). Die heutigen
+Indexlisten benachteiligen Shorts (Pleitewerte fehlen), das erklärt aber kaum −8 % je Trade. Die Short-Signale
+sollten als „nicht belegt“ gelten, bis ein eigener Test mit zeitpunktgenauer Liste etwas anderes zeigt.
+
+**Folge (laut Vorab-Karte):** In die Kauf- und Short-Signale kommt **nichts**. Die bestandene Makro-Regel M5 kommt
+als **Makro-Ampel** auf die Startseite (Hinweis für den ETF-Kern, kein automatischer Verkauf, mit der Einschränkung
+oben) und meldet einen Wechsel als Hinweis (`find_stocks/makro_ampel.py`). Nebenbei gefunden: FRED bricht Anfragen
+mit dem eigenen User-Agent der App ab, deshalb fehlten in der echten Datenbank seit Langem die Hochzins-Spreads;
+die App fragt FRED jetzt ohne eigenen User-Agent.
+
+```
+python -m find_stocks.runde11 makro [--echtzeit] --cache ORDNER
+python -m find_stocks.runde11 aktien --db KOPIE.db --nur B1_sektor_bulle … [--echtzeit --makro-regel M5_wachstum_trend]
+```
+
+**Nachtrag 8. 12. 2026 (mit Noah abgestimmt):** Das Short-Setup momentum_down heißt in der App jetzt „nicht belegt“
+(rot, in allen 11 Märkten, `config/signal_evidence.yaml`), statt „belegt“. Die Zins-/Kredit-Vorsicht in den
+Positionslimits (`limits.py`) bleibt, trägt aber den Hinweis, dass sie nicht getestet ist.
