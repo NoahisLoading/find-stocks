@@ -919,3 +919,74 @@ Teil des Alphas der Standardregel); in den Märkten außer us/de/ca beginnen vie
 ```
 python -m find_stocks.runde9 --db KOPIE.db            # beide Fragen, Tabellen nach runde9-ergebnis/
 ```
+
+**Lauf Runde 9, 8. 12. 2026, Kopie der echten Datenbank auf Noahs Mac.** 2.017 Kursreihen ab 12/2006 neu von Yahoo
+geladen (`runde7 laden`), 2.783 Aktien in 11 Märkten mit Kursen, 200 Depot-Läufe je Zeitraum. Abweichung zu Runde 7:
+Der Spread richtet sich jetzt nach dem Umsatz in Euro (vorher in Handelswährung, was Yen- und Pence-Werte in die
+günstigste Spread-Stufe schob); die Standardregel ist deshalb in Japan, Großbritannien und Asien etwas schlechter als
+in Runde 7. Lauf in drei Teilen parallel (`--regel standard`, `--regel TF10`, `--regel TF6`); jede Regel rechnet
+ohnehin für sich (eigener Zufallsstart je Depot-Rechnung).
+
+Je Trade gegen den eigenen Index (Alpha netto, % je Trade, t in Klammern), Trades ab 2012:
+
+| Markt | Standard: Trades | 2012–2026 | 2012–2018 | 2019–2026 | TF10: Trades | Ø Tage | 2012–2026 | 2012–2018 | 2019–2026 | TF6: 2012–2026 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| us | 3.254 | +0,94 (2,1) | +1,23 (2,7) | +0,70 (0,9) | 3.686 | 248 | +4,98 (5,6) | +7,59 (7,5) | +3,10 (2,3) | +1,33 (4,3) |
+| de | 859 | +1,69 (2,2) | +1,98 (1,8) | +1,48 (1,4) | 958 | 224 | +6,35 (4,5) | +8,75 (5,2) | +4,75 (2,3) | +2,33 (4,0) |
+| us_mid | 2.331 | +1,83 (3,6) | +1,75 (2,7) | +1,88 (2,6) | 2.566 | 239 | +6,93 (6,6) | +7,66 (5,5) | +6,45 (4,4) | +2,10 (4,4) |
+| us_small | 3.033 | +0,14 (0,3) | −0,20 (−0,3) | +0,35 (0,5) | 3.336 | 220 | +3,07 (3,7) | +5,46 (3,9) | +1,68 (1,6) | +0,60 (1,7) |
+| eu | 884 | +1,72 (2,6) | +1,77 (2,1) | +1,68 (1,8) | 969 | 234 | +10,64 (7,5) | +12,16 (6,3) | +9,68 (4,9) | +3,02 (6,1) |
+| uk | 1.202 | +0,60 (0,9) | +2,50 (2,7) | −0,62 (−0,7) | 1.208 | 238 | +4,08 (3,6) | +9,97 (5,8) | +0,60 (0,4) | +1,90 (3,4) |
+| ch_nord | 807 | +3,17 (4,4) | +4,02 (3,9) | +2,57 (2,6) | 838 | 233 | +11,22 (7,5) | +18,80 (5,9) | +6,47 (4,7) | +3,45 (6,9) |
+| jp | 1.429 | +0,09 (0,2) | +1,77 (2,5) | −1,44 (−1,7) | 1.767 | 200 | +4,96 (4,5) | +4,98 (3,8) | +4,95 (2,8) | +1,96 (4,0) |
+| au | 767 | +3,42 (3,9) | +3,38 (2,8) | +3,44 (3,0) | 829 | 233 | +7,41 (4,8) | +14,81 (3,8) | +4,10 (3,0) | +1,92 (3,2) |
+| ca | 439 | +2,58 (3,1) | +2,31 (2,3) | +2,84 (2,2) | 374 | 285 | +14,37 (4,8) | +17,99 (3,6) | +12,05 (3,3) | +3,61 (3,8) |
+| asien | 538 | +5,21 (4,4) | +1,32 (1,2) | +8,22 (4,3) | 566 | 228 | +15,33 (6,8) | +11,64 (3,3) | +17,91 (6,2) | +6,80 (5,8) |
+| alle | 15.543 | +1,33 (6,8) | +1,54 (6,3) | +1,18 (4,1) | 17.097 | 232 | +6,20 (16,4) | +8,55 (15,8) | +4,67 (9,1) | +1,93 (12,6) |
+
+Depot nach Kosten und Steuern, % pro Jahr, Median der 200 Läufe (in Klammern: Anteil der Läufe über dem Welt-ETF), größter Rückgang 2012–2026 (Median). Welt-ETF: 11,5 / 10,5 / 13,3 % pro Jahr, Rückgang −19 %:
+
+| Markt | Standard 2012–2026 | 2012–2018 | 2019–2026 | Rückgang | TF10 2012–2026 | 2012–2018 | 2019–2026 | Rückgang | TF6 2012–2026 | Etikett Standard | TF10 | TF6 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| us | 14,1 (78 %) | 13,8 | 18,3 | −28 % | 13,8 (92 %) | 19,7 | 8,9 | −26 % | 13,8 (81 %) | schwach | schwach | schwach |
+| de | 12,9 (81 %) | 7,8 | 13,7 | −23 % | 12,2 (78 %) | 6,2 | 19,2 | −35 % | 13,4 (94 %) | schwach | schwach | schwach |
+| us_mid | 7,7 (12 %) | 1,7 | 10,2 | −46 % | 10,9 (34 %) | 13,7 | 11,9 | −31 % | 7,3 (5 %) | schwach | schwach | schwach |
+| us_small | 11,7 (53 %) | 21,4 | 3,8 | −46 % | 7,7 (20 %) | 17,0 | 6,6 | −63 % | 5,1 (2 %) | nicht belegt | schwach | nicht belegt |
+| eu | 8,8 (8 %) | 0,3 | 20,0 | −34 % | 10,8 (0 %) | 11,9 | 8,8 | −27 % | 11,2 (43 %) | schwach | schwach | schwach |
+| uk | 1,7 (0 %) | 4,0 | −2,3 | −52 % | 7,6 (0 %) | 8,3 | 2,1 | −53 % | 3,6 (0 %) | nicht belegt | schwach | schwach |
+| ch_nord | 13,3 (88 %) | 11,8 | 14,3 | −29 % | 14,5 (100 %) | 25,1 | 4,7 | −48 % | 8,0 (0 %) | schwach | schwach | schwach |
+| jp | 8,2 (9 %) | 14,3 | 7,4 | −43 % | 5,8 (0 %) | 1,0 | 6,9 | −42 % | 14,2 (96 %) | nicht belegt | schwach | schwach |
+| au | 10,0 (16 %) | 4,6 | 14,1 | −37 % | −0,8 (0 %) | −4,5 | 6,8 | −41 % | −0,1 (0 %) | schwach | schwach | schwach |
+| ca | 11,3 (40 %) | 5,1 | 19,0 | −22 % | 12,4 (100 %) | 13,7 | 13,7 | −27 % | 10,3 (0 %) | schwach | schwach | schwach |
+| asien | 6,6 (1 %) | −0,2 | 14,8 | −33 % | 13,9 (100 %) | 19,8 | 14,1 | −48 % | 10,0 (8 %) | schwach | schwach | schwach |
+| alle | 11,2 (48 %) | 12,2 | 14,7 | −39 % | 11,0 (43 %) | 15,2 | 7,2 | −33 % | 8,2 (20 %) | schwach | schwach | schwach |
+
+**Urteil Frage A (neue Regel):** **Keine Variante ist in irgendeinem Markt belastbar.** TF10 ist trotzdem das
+auffälligste Ergebnis aller Runden: Als einzige Regel verdient sie je Trade in **allen 11 Märkten** mehr als der
+eigene Index, auch in den drei Märkten, in denen die Standardregel nichts taugt (US-Nebenwerte, Großbritannien,
+Japan), über alle Märkte +6,2 % je Trade (t 16,4) bei rund 230 Tagen Haltedauer. Im Depot mit 3 Plätzen kommt das
+nicht verlässlich an: Über alle Märkte 11,0 % pro Jahr gegen 11,5 % beim ETF, 2019–2026 nur 7,2 % gegen 13,3 %.
+Am nächsten dran sind Kanada (12,4 %, beide Hälften über dem ETF, 100 % der Läufe, aber Rückgang −27 % statt
+höchstens −24 %) und Asien (13,9 %, beide Hälften über dem ETF, Rückgang −48 %). Beides sind Fehlschläge nach dem
+vorab festgelegten Kriterium, kein „knapp bestanden“. Gründe: Mit 3 Plätzen und ohne Ranking entscheidet der
+Zufall, welche der vielen gleichzeitigen Hoch-Signale gekauft werden; der weite Stop gibt bei Gewinnern
+im Schnitt 20 % vom Hoch zurück, und die großen Ausreißer, die das Alpha je Trade tragen, landen nur selten in den
+3 Plätzen. Dazu kommt die Überlebens-Verzerrung (heutige Indexlisten), die eine Kaufen-am-Hoch-Regel besonders
+begünstigt, weil sie die Aufsteiger enthält. TF6 (enger Stop) ist je Trade klar schwächer als TF10, wie in Runde 8.
+Folge laut Karte: Die Trendfolge kommt **nicht** als Kaufsignal in die App.
+
+**Urteil Frage B (Etiketten der Standardregel):** Kein Markt ist belastbar. „Schwach“ (verdient mehr als der eigene
+Index, schlägt den ETF nach Steuern nicht verlässlich): USA, Deutschland, US-Mittelwerte, Euro-Länder,
+Schweiz/Skandinavien, Australien, Kanada, Asien. „Nicht belegt“ (in einer Hälfte kein Alpha oder t < 2): US-Nebenwerte,
+Großbritannien, Japan. Die USA allein liegen im Depot über dem ETF (14,1 %, 78 % der Läufe), scheitern aber am
+Rückgang (−28 % statt höchstens −24 %). Kanada, in Runde 7 nach dem milderen Kriterium „nicht schlechter als die
+Kontrolle“ aufgenommen, ist auf dieser Skala ebenfalls nur schwach (11,3 % gegen 11,5 %).
+
+Folge: Der Signal-Scan läuft seit 8. 12. 2026 über alle 11 Märkte (`signal_markets`), jedes Signal zeigt in der App
+„Markt: schwach“ oder „Markt: nicht belegt“ (rot, mit Warnung). Etiketten in `find_stocks/config/signal_evidence.yaml`
+(`python -m find_stocks.runde9 --urteile …/urteil.csv` bzw. `--etiketten`). Andere Setups (Pullback, Breakout,
+Insider, Shorts) wurden in Runde 9 nicht je Markt geprüft und tragen „ungetestet“.
+
+**Offen:** TF10 als Vorwärtstest mitschreiben (ohne Kaufsignal), weil das Alpha je Trade über alle Märkte und
+beide Hälften trägt; vorher wäre ein Nachtest mit zeitpunktgenauer S&P-500-Liste nötig (Runde 3), um die
+Überlebens-Verzerrung abzuschätzen.

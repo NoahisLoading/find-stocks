@@ -131,14 +131,14 @@ def label(name: str, pt: pd.DataFrame, dep: pd.DataFrame, full: str, halves: lis
 
 def run_all(conn, fm: fees.FeeModel, keys: list[str] | None = None, position_eur: float = 530.0,
             first_test_year: int = 2012, split_year: int = 2019, slots: int = 3, capital: float = 1600.0,
-            runs: int = 200, log=print) -> dict:
+            runs: int = 200, log=print, rules: list[str] | None = None) -> dict:
     keys = keys or markets.all_keys()
     periods = [(f"{first_test_year}-01-01", None), (f"{first_test_year}-01-01", f"{split_year}-01-01"),
                (f"{split_year}-01-01", None)]
     full = runde7._label(*periods[0])
     halves = [runde7._label(*p) for p in periods[1:]]
     fx = data.fx_book(conn)
-    rules = ["standard"] + list(VARIANTS)
+    rules = rules or ["standard"] + list(VARIANTS)
     results: dict[str, dict[str, list[TradeResult]]] = {r: {} for r in rules}
     closes_all: dict[str, pd.Series] = {}
     for k in keys:
@@ -149,9 +149,12 @@ def run_all(conn, fm: fees.FeeModel, keys: list[str] | None = None, position_eur
         if len(dfs) < 20:
             continue
         prep = research.prepare(dfs, mk, sc, bench, shares)
-        results["standard"][k] = research.run_variant(prep, Variant("basis", "-", "Standardregel"), fm, position_eur)
+        if "standard" in rules:
+            results["standard"][k] = research.run_variant(prep, Variant("basis", "-", "Standardregel"), fm,
+                                                          position_eur)
         for v, kk in VARIANTS.items():
-            results[v][k] = trend_trades(dfs, mk, bench, fm, position_eur, kk, prep.feats)
+            if v in rules:
+                results[v][k] = trend_trades(dfs, mk, bench, fm, position_eur, kk, prep.feats)
         log("  Trades: " + ", ".join(f"{r} {len(results[r][k])}" for r in rules))
     pt_rows, dep_frames, verdicts = [], [], []
     dfs_proxy = {tk: pd.DataFrame({"Close": s}) for tk, s in closes_all.items()}
@@ -213,9 +216,15 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--laeufe", type=int, default=200)
     ap.add_argument("--aus", default="runde9-ergebnis")
     ap.add_argument("--etiketten", action="store_true", help="Etiketten nach config/signal_evidence.yaml schreiben")
+    ap.add_argument("--regel", nargs="+", choices=["standard"] + list(VARIANTS), help="nur diese Regeln (parallel)")
+    ap.add_argument("--urteile", nargs="+", help="nur Etiketten aus vorhandenen urteil.csv schreiben (Teilläufe)")
     a = ap.parse_args(argv)
+    if a.urteile:
+        verdict = pd.concat([pd.read_csv(f) for f in a.urteile], ignore_index=True)
+        print(write_labels(verdict, Path(__file__).parent / "config" / "signal_evidence.yaml", date.today().isoformat()))
+        return
     conn = db.connect(Path(a.db) if a.db else None)
-    out = run_all(conn, fees.model("tr", "bestpreis"), a.markt, runs=a.laeufe)
+    out = run_all(conn, fees.model("tr", "bestpreis"), a.markt, runs=a.laeufe, rules=a.regel)
     Path(a.aus).mkdir(parents=True, exist_ok=True)
     for k in ("trades", "depot", "urteil"):
         out[k].to_csv(Path(a.aus) / f"{k}.csv", index=False)

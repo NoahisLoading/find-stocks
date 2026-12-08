@@ -1,0 +1,18 @@
+# Erzeugt von python -m find_stocks.runde9 --etiketten. Nicht von Hand ändern.
+stand: '2026-12-08'
+quelle: Runde 9, docs/experimente.md
+trend_variante: null
+trend_k: null
+momentum_trend:
+  us: schwach
+  de: schwach
+  us_mid: schwach
+  us_small: nicht belegt
+  eu: schwach
+  uk: nicht belegt
+  ch_nord: schwach
+  jp: nicht belegt
+  au: schwach
+  ca: schwach
+  asien: schwach
+trend_hoch: {}
