@@ -46,10 +46,25 @@ def test_web_endpoints(home):
         sc = _get(port, "/api/scan?profil=P")
         assert "cands" in sc and sc["info"]["limits"]
         c = sc["cands"][0]
-        _post(port, "/api/buy", {"profil": "P", "ticker": c["ticker"], "shares": 1, "price": c["price"],
-                                 "stop": c["stop"], "horizon": c["horizon"]})
+        purchase = {"profil": "P", "ticker": c["ticker"], "shares": 1, "price": c["price"],
+                    "stop": c["stop"], "horizon": c["horizon"]}
+        code, error = _post_raw(port, "/api/buy", {**purchase, "shares": -1, "bereits_ausgefuehrt": True})
+        assert code == 400 and "Stückzahl" in error["error"]
+        _post(port, "/api/buy", purchase)
         ps = _get(port, "/api/positions?profil=P")
         assert ps and ps[0]["ticker"] == c["ticker"]
+        day = _get(port, "/api/depot-tag?profil=P")
+        assert day["rows"][0]["ticker"] == c["ticker"]
+        assert day["rows"][0]["change_pct"] is not None
+        assert _get(port, "/api/gewinnwachstum")["version"] == "F3-6b"
+        assert _get(port, "/api/trendfolge")["version"] == "TF10-9b"
+        plan = _get(port, "/api/kernplan?profil=P")
+        assert [p["ticker"] for p in plan["deposit_positions"]] == [c["ticker"]]
+        preview = _post(port, "/api/kernplan/einzahlung", {"profil": "P", "amount": "500,00",
+                                                          "targets": {c["ticker"]: "100"}})
+        assert preview["rows"][0]["buy_shares"] > 0
+        assert preview["invested"] + preview["fees"] + preview["remaining"] == 500
+        assert _get(port, "/api/positions?profil=P") == ps
         ch = _get(port, f"/api/chart?ticker={c['ticker']}")
         assert len(ch["close"]) > 50
         p0 = ps[0]
@@ -85,6 +100,97 @@ def test_scheduler_due_ignores_afternoon_manual_run():
     assert server.due("2026-11-30T22:45:30", now, 22, 45)       # gestern gelaufen
 
 
+def test_quick_price_update_is_profile_scoped_and_leaves_daily_schedule_alone(home, monkeypatch):
+    import time
+    from find_stocks import data, markets
+
+    conn = server._conn()
+    monkeypatch.setattr(server, "STATE", server.State())
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    portfolio.create_profile(conn, "Anderes Profil", 1000, "tr", "bestpreis")
+    portfolio.buy(conn, "P", "OWN", 1, 100, currency="USD", fx=0.9)
+    portfolio.buy(conn, "Anderes Profil", "OTHER", 1, 100)
+    conn.execute("INSERT INTO watchlist (profile,ticker,added) VALUES ('P','WATCH.DE','2026-01-01')")
+    conn.execute("INSERT INTO savings_plans (profile,name,ticker,amount,rhythm,start,created) "
+                 "VALUES ('P','Sparplan','PLAN.DE',50,'monatlich','2026-01-01','2026-01-01')")
+    server._kv_set(conn, "last_auto", "2026-12-07T22:46:00")
+    started, release = threading.Event(), threading.Event()
+    requested = []
+
+    def fake_update(c, tickers, **kwargs):
+        requested.extend(tickers)
+        started.set()
+        assert release.wait(5)
+        return {tk: 1 for tk in tickers if tk != "WATCH.DE"}
+
+    monkeypatch.setattr(data, "update", fake_update)
+    with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            port = httpd.server_address[1]
+            assert _post(port, "/api/run/prices", {"profil": "P"})["ok"]
+            assert started.wait(5)
+            assert _post_raw(port, "/api/run/prices", {"profil": "P"})[0] == 409
+            release.set()
+            until = time.monotonic() + 5
+            job = _get(port, "/api/job")
+            while job["running"] and time.monotonic() < until:
+                job = _get(port, "/api/job")
+            assert not job["running"] and job["mode"] == "prices"
+            assert not job["error"] and "WATCH.DE" in job["warning"]
+            assert set(requested) == {"OWN", "WATCH.DE", "PLAN.DE", markets.benchmark("de"),
+                                      markets.benchmark("us"), markets.FX_TICKERS["USD"]}
+            assert server._kv_get(conn, "last_auto") == "2026-12-07T22:46:00"
+        finally:
+            release.set()
+            httpd.shutdown()
+            conn.close()
+
+
+def test_opening_a_view_fetches_only_its_prices_and_reuses_recent_downloads(home, monkeypatch):
+    from find_stocks import data, markets, scanner
+    from tests.conftest import make_prices
+
+    conn = server._conn()
+    monkeypatch.setattr(server, "STATE", server.State())
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    portfolio.buy(conn, "P", "OWN.DE", 1, 100)
+    conn.execute("INSERT INTO watchlist (profile,ticker,added) VALUES ('P','WATCH.DE','2026-01-01')")
+    conn.commit()
+    requests = []
+    ranking_attempts = []
+    prices = make_prices(8, start=100)
+
+    def download(tickers, start, log):
+        requests.append(tickers)
+        return {tk: prices for tk in tickers}
+
+    def fail_ranking(*args, **kwargs):
+        ranking_attempts.append(True)
+        raise AssertionError("Die Watchlist soll das Universum nicht neu ranken")
+
+    monkeypatch.setattr(data, "download", download)
+    monkeypatch.setattr(scanner, "build_context", fail_ranking)
+    with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            port = httpd.server_address[1]
+            assert _get(port, "/api/watchlist?profil=P&leicht=1")[0]["price"] is None
+            depot = {"profil": "P", "scope": "depot"}
+            watch = {"profil": "P", "scope": "watch"}
+            assert _post(port, "/api/run/view-prices", depot)["changed"]
+            assert _post(port, "/api/run/view-prices", depot)["updated"] == 0
+            assert _post(port, "/api/run/view-prices", watch)["changed"]
+            assert _post(port, "/api/run/view-prices", watch)["updated"] == 0
+            assert requests == [["OWN.DE", markets.benchmark("de")], ["WATCH.DE"]]
+            assert _get(port, "/api/watchlist?profil=P&leicht=1")[0]["price"] == round(float(prices.Close.iloc[-1]), 6)
+            assert ranking_attempts == []
+            assert server._kv_get(conn, "last_auto") is None
+        finally:
+            httpd.shutdown()
+            conn.close()
+
+
 def test_web_profile_tab_endpoints(home):
     conn = db.connect()
     seed_universe(conn)
@@ -98,6 +204,34 @@ def test_web_profile_tab_endpoints(home):
             t["broker"] == "tr" and t["tariff"] == "bestpreis" for t in tars)
         assert all(t["name"] for t in tars)
         assert isinstance(_get(port, "/api/trades?profil=P"), list)
+    finally:
+        httpd.shutdown()
+        conn.close()
+
+
+def test_web_csv_import_uses_preview_and_rejects_repeated_booking(home):
+    import base64
+    from find_stocks import trimport
+    from tests.test_trimport import _csv, _CSV_BUY
+
+    conn = db.connect()
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    trimport.remember_ticker(conn, "DE0007164600", "SAP.DE")
+    conn.commit()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        port = httpd.server_address[1]
+        name, csv = _csv(_CSV_BUY)
+        preview = _post(port, "/api/trimport/preview",
+                        {"profil": "P", "files": [{"name": name, "data": base64.b64encode(csv).decode()}]})
+        assert preview["bookable"] == 1
+        assert portfolio.get_profile(conn, "P")["cash"] == 1000
+        body = {"profil": "P", "items": preview["items"]}
+        assert len(_post(port, "/api/trimport/book", body)["booked"]) == 1
+        repeated = _post(port, "/api/trimport/book", body)
+        assert not repeated["booked"] and "Schon eingelesen" in repeated["failed"][0]["error"]
+        assert repeated["cash"] == 244.8
     finally:
         httpd.shutdown()
         conn.close()
@@ -217,6 +351,33 @@ def test_live_news_loop_alerts_new_depot_news(home, monkeypatch):
     assert calls[1] == (("BBB",), False, 30)
     rows = [dict(r) for r in db.connect().execute("SELECT * FROM alerts WHERE kind='news'")]
     assert len(rows) == 1 and "Prognose" in rows[0]["title"] and rows[0]["level"] == "warn"
+
+
+def test_depot_day_uses_local_headlines_and_indicates_estimated_dividends(conn, monkeypatch):
+    from datetime import date, datetime, timedelta, timezone
+    from find_stocks import dividends
+    from find_stocks.web import newsfeed
+
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    portfolio.buy(conn, "P", "SAP.DE", 1, 100)
+    portfolio.buy(conn, "P", "SAP.DE", 1, 100)
+    newsfeed.ensure_schema(conn)
+    today = date.today()
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute("INSERT INTO news_items VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                 ("n", "SAP.DE", "g", "Quelle", "SAP Meldung", "https://example.org", now, None, 0, 0, now))
+    dividends.store(conn, "SAP.DE", {"hist": [((today - timedelta(days=80)).isoformat(), 3)],
+                                      "ex_date": (today + timedelta(days=10)).isoformat(),
+                                      "pay_date": (today + timedelta(days=15)).isoformat()})
+
+    def fail_refresh(*args, **kwargs):
+        raise AssertionError("Die Depotübersicht darf keinen News-Abruf starten")
+
+    monkeypatch.setattr(newsfeed, "refresh", fail_refresh)
+    row, = server.depot_day_payload(conn, "P")["rows"]
+    assert row["change_pct"] is None
+    assert row["news"]["title"] == "SAP Meldung"
+    assert row["dividend"] == {"pay_date": (today + timedelta(days=15)).isoformat(), "status": "angekündigt"}
 
 
 def test_snapshot_write(home):
@@ -371,3 +532,43 @@ def test_marktampel_clears_horizon_scans(home):
     finally:
         server.STATE.hscans.pop(("X", "swing"), None)
         httpd.shutdown()
+
+
+def test_live_prices_only_for_small_views_and_at_most_every_five_seconds(home, monkeypatch):
+    from find_stocks import push
+
+    conn = server._conn()
+    monkeypatch.setattr(server, "STATE", server.State())
+    portfolio.create_profile(conn, "P", 5000, "tr", "bestpreis")
+    portfolio.buy(conn, "P", "OWN.DE", 1, 100)
+    for i in range(6):
+        conn.execute("INSERT INTO watchlist (profile,ticker,added) VALUES ('P',?,'2026-01-01')", (f"W{i}.DE",))
+    conn.commit()
+    calls = []
+
+    def intraday(tickers):
+        calls.append(list(tickers))
+        return {tk: {"last": 101.5, "low": 99, "high": 102, "time": "2026-12-08T16:55:00+01:00"} for tk in tickers}
+
+    clock = [1000.0]
+    monkeypatch.setattr(push, "intraday", intraday)
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+    with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            port = httpd.server_address[1]
+            depot = {"profil": "P", "scope": "depot"}
+            r = _post(port, "/api/run/live-prices", depot)
+            assert r["enabled"] and r["interval"] == 5 and r["quotes"]["OWN.DE"]["price"] == 101.5
+            assert not server.STATE.job["running"]
+            clock[0] += 2   # innerhalb von 5 s: kein neuer Abruf, gespeicherter Kurs kommt zurück
+            assert _post(port, "/api/run/live-prices", depot)["quotes"]["OWN.DE"]["price"] == 101.5
+            clock[0] += 4
+            _post(port, "/api/run/live-prices", depot)
+            assert calls == [["OWN.DE"], ["OWN.DE"]]
+            # 6 Werte auf der Watchlist: zu viele für den 5-Sekunden-Takt
+            assert _post(port, "/api/run/live-prices", {"profil": "P", "scope": "watch"}) == {"enabled": False, "quotes": {}}
+            assert len(calls) == 2
+        finally:
+            httpd.shutdown()
+            conn.close()

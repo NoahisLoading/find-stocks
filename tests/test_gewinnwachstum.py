@@ -67,6 +67,8 @@ def test_urteil_erst_nach_pruefdatum_und_genug_trades():
     assert gw.urteil(rep(50, 20, 10, 5, 1, 1), date(2027, 3, 1))["stufe"] == "zu früh"
     assert gw.urteil(rep(10, 20, 10, 5, 1, 1), date(2027, 7, 1))["stufe"] == "zu früh"
     assert gw.urteil(rep(50, 20, 10, 5, 1, 0.5), date(2027, 7, 1))["stufe"] == "hält"
+    assert gw.urteil(rep(50, 1, 0, 0, 1, 0.5), date(2027, 7, 1))["stufe"] == "hält"
+    assert gw.urteil(rep(50, 1, 0, None, 1, 0.5), date(2027, 7, 1))["stufe"] == "hält nicht"
     u = gw.urteil(rep(50, 20, 25, 5, 1, 0.5), date(2027, 7, 1))
     assert u["stufe"] == "hält nicht" and "Basis" in u["text"]
 

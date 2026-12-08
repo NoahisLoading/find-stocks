@@ -61,6 +61,42 @@ def test_data_age_warning():
     assert scanner.data_age_warning({"de": old}, today=pd.Timestamp("2026-11-03").date()) is None
 
 
+def test_price_update_batches_adjusted_series_and_keeps_incomplete_history(conn, monkeypatch):
+    source = make_prices(22, start=100, seed=3)
+    for ticker in ("A.DE", "B.DE"):
+        data.store_prices(conn, ticker, source.iloc[:-1])
+    revised = source.copy()
+    revised[["Open", "High", "Low", "Close"]] *= 0.5
+    downloads = []
+    pauses = []
+
+    def download(tickers, start, log):
+        downloads.append(tickers)
+        if len(downloads) == 1:
+            return {ticker: revised.iloc[-4:] for ticker in tickers}
+        return {"A.DE": revised, "B.DE": revised.drop(revised.index[3])}
+
+    monkeypatch.setattr(data, "download", download)
+    monkeypatch.setattr(data.time, "sleep", pauses.append)
+    progress = []
+    updated = data.update(conn, ["A.DE", "B.DE", "A.DE"], log=lambda *_: None, progress=progress.append)
+    assert downloads == [["A.DE", "B.DE"], ["A.DE", "B.DE"]]
+    assert pauses == [1.0] and progress == [2]
+    assert updated == {"A.DE": 22}
+    pd.testing.assert_frame_equal(data.load_prices(conn, "A.DE", clean=False), revised, check_names=False, check_freq=False)
+    pd.testing.assert_frame_equal(data.load_prices(conn, "B.DE", clean=False), source.iloc[:-1],
+                                  check_names=False, check_freq=False)
+
+
+def test_view_price_update_does_not_replace_identical_cached_rows(conn, monkeypatch):
+    source = make_prices(8)
+    data.store_prices(conn, "A.DE", source)
+    stamp = data._prices_stamp(conn)
+    monkeypatch.setattr(data, "download", lambda *args, **kwargs: {"A.DE": source.copy()})
+    assert data.update(conn, ["A.DE"], changed_only=True) == {"A.DE": len(source)}
+    assert data._prices_stamp(conn) == stamp
+
+
 # ---------------- Vorwärtstest ----------------
 
 def _row(**kw):

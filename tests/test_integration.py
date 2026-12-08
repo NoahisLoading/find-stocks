@@ -40,6 +40,34 @@ def test_partial_sell_and_cash_check(conn):
     assert pos["shares"] == 0.5 and pos["tp1_done"] == 1
 
 
+@pytest.mark.parametrize("shares,price,fx,fee", [
+    (-1, 100, 1, None), (0, 100, 1, None), (float("nan"), 100, 1, None),
+    (1, -100, 1, None), (1, float("inf"), 1, None), (1, 100, 0, None),
+    (1, 100, -1, None), (1, 100, 1, -200), (1, 100, 1, float("inf")),
+])
+def test_invalid_purchase_leaves_ledger_intact(conn, shares, price, fx, fee):
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    with pytest.raises(portfolio.ProfileError):
+        portfolio.buy(conn, "P", "SAP.DE", shares, price, fx=fx, fee=fee)
+    assert portfolio.get_profile(conn, "P")["cash"] == 1000
+    assert portfolio.open_positions(conn, "P") == []
+    assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 0
+
+
+def test_purchase_rolls_back_if_journal_write_fails(conn, monkeypatch):
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("Schreibfehler")
+
+    monkeypatch.setattr(portfolio.tradejournal, "save", fail)
+    with pytest.raises(RuntimeError, match="Schreibfehler"):
+        portfolio.buy(conn, "P", "SAP.DE", 1, 100)
+    assert portfolio.get_profile(conn, "P")["cash"] == 1000
+    assert portfolio.open_positions(conn, "P") == []
+    assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 0
+
+
 def test_profile_validation(conn):
     with pytest.raises(ValueError):
         portfolio.create_profile(conn, "x", 1000, "tr", "falsch")

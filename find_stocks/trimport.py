@@ -1,4 +1,4 @@
-"""Abrechnungen von Trade Republic (PDF) einlesen: Käufe, Verkäufe, Sparpläne und Dividenden ins Depot der App.
+"""PDF-Abrechnungen und CSV-Transaktionsexporte von Trade Republic ins Depot einlesen.
 
 Ablauf: `preview` liest die PDFs, erkennt Art, ISIN, Stückzahl, Kurs, Gebühr, Steuer und Datum und prüft, ob die
 Abrechnung schon eingelesen wurde. Erst `book` bucht, in der Reihenfolge der Ausführung (Käufe vor Verkäufen am
@@ -17,8 +17,10 @@ Verkauf schon von Hand eingetragen aussieht; eine geschätzte Dividende der App 
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
 import io
+import math
 import re
 import sqlite3
 from datetime import date, datetime
@@ -38,6 +40,9 @@ CREATE TABLE IF NOT EXISTS tr_isin (isin TEXT PRIMARY KEY, ticker TEXT NOT NULL,
 
 KIND_LABEL = {"kauf": "Kauf", "verkauf": "Verkauf", "sparplan": "Sparplan", "dividende": "Dividende"}
 MAX_FILE_BYTES = 5_000_000
+MAX_CSV_ROWS = 5_000
+CSV_KINDS = {"BUY": "kauf", "SELL": "verkauf", "SAVINGS_PLAN": "sparplan",
+             "SAVINGS_PLAN_EXECUTED": "sparplan", "DIVIDEND": "dividende", "DISTRIBUTION": "dividende"}
 
 
 class ImportError_(ValueError):
@@ -45,7 +50,8 @@ class ImportError_(ValueError):
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.executescript(SCHEMA)
+    for sql in SCHEMA.strip().rstrip(";").split(";"):
+        conn.execute(sql)
 
 
 # ------------------------------------------------------------------ PDF -> Text
@@ -276,11 +282,120 @@ def _plausible(o: dict) -> None:
 
 
 def doc_key(o: dict) -> str:
+    if o.get("transaction_id"):
+        return "csv:" + o["transaction_id"]
     if o.get("doc_id"):
         return f"{o['kind']}:{o['doc_id']}"
     raw = f"{o['kind']}|{o['isin']}|{o['date']}|{o['ex_date']}|{o['shares']:.6f}|{o['net']}" if o.get("shares") is not None \
         else f"{o['kind']}|{o['isin']}|{o['date']}|{o['net']}"
     return o["kind"] + ":" + hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def parse_csv(raw: bytes | str, file: str) -> list[dict]:
+    """Offiziellen TR-Transaktionsexport lesen. Der Betrag ist brutto, Gebühren und Steuern sind vorzeichenbehaftet."""
+    text = raw.decode("utf-8-sig") if isinstance(raw, (bytes, bytearray)) else raw.removeprefix("\ufeff")
+    header = text.split("\n", 1)[0]
+    reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=";" if ";" in header else ",", strict=True)
+    if reader.fieldnames is None:
+        raise ImportError_("Leere CSV-Datei")
+    reader.fieldnames = [field.strip().lower() for field in reader.fieldnames]
+    required = {"date", "type", "symbol", "shares", "amount", "fee", "tax", "currency",
+                "asset_class", "account_type", "transaction_id"}
+    missing = required - set(reader.fieldnames)
+    if missing or len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise ImportError_("Ungültige CSV-Spalten" + (": " + ", ".join(sorted(missing)) + " fehlen" if missing else ""))
+    items = []
+    corrections = set()
+    skipped = {}
+    for number, row in enumerate(reader, 2):
+        if number > MAX_CSV_ROWS + 1:
+            raise ImportError_(f"Mehr als {MAX_CSV_ROWS} CSV-Zeilen. Bitte in kürzeren Zeiträumen exportieren.")
+        name = f"{file} · Zeile {number}"
+        if None in row or any(value is None for value in row.values()):
+            items.append({"file": name, "errors": ["CSV-Zeile hat eine falsche Anzahl Spalten"]})
+            continue
+        r = {key: value.strip() for key, value in row.items()}
+        kind = CSV_KINDS.get(r["type"].upper())
+        account, asset, currency = (r[key].upper() for key in ("account_type", "asset_class", "currency"))
+        isin = r["symbol"].upper()
+        if any(tag in r["type"].upper() for tag in ("CORRECT", "CANCEL", "REVERS")) and account == "DEFAULT":
+            corrections.add(isin)
+        reason = None
+        if account != "DEFAULT":
+            reason = "Anderes Konto"
+        elif not kind:
+            reason = r["type"] or "Unbekannte Buchungsart"
+        elif asset not in ("STOCK", "FUND"):
+            reason = "Andere Wertpapierart"
+        elif currency != "EUR":
+            reason = "Abrechnung in Fremdwährung"
+        if reason:
+            skipped[reason] = skipped.get(reason, 0) + 1
+            continue
+        errors = []
+        item = {"file": name, "transaction_id": r["transaction_id"], "kind": kind, "isin": isin,
+                "date": r["date"], "name": r.get("name") or isin, "price_ccy": "EUR",
+                "ex_date": None, "withholding": 0.0, "errors": errors, "notes": [],
+                "asset_class": asset, "time": r.get("datetime") or ""}
+        try:
+            amount, fee, tax_amount = (float(r[key].replace(",", ".") or ("nan" if key == "amount" else "0"))
+                                       for key in ("amount", "fee", "tax"))
+            shares = abs(float(r["shares"].replace(",", "."))) if r["shares"] else None
+            gross = round(-amount if kind in ("kauf", "sparplan") else amount, 2)
+            if fee > 0 or (kind in ("kauf", "sparplan") and tax_amount != 0) or (kind == "dividende" and fee != 0):
+                raise ValueError
+            item.update(shares=shares, gross_eur=gross, fee=-fee, tax=-tax_amount,
+                        net=round(amount + fee + tax_amount, 2))
+            if kind == "dividende" and (not isin.startswith("DE") or r.get("original_currency", "").upper() not in ("", "EUR")):
+                # Der Export trennt deutsche Steuer und Quellensteuer nicht verlässlich.
+                item["pdf_required"] = "Bitte die PDF-Abrechnung für diese Dividende einlesen"
+            if r.get("price") and kind != "dividende":
+                stated_price = float(r["price"].replace(",", "."))
+                if not math.isfinite(stated_price) or shares is None or stated_price <= 0 or \
+                        abs(stated_price * shares - gross) > max(0.05, gross * 0.001):
+                    errors.append("Stückzahl, Kurs und Bruttobetrag passen nicht zusammen")
+        except ValueError:
+            errors.append("Betrag, Gebühr, Steuer oder Stückzahl ungültig")
+        items.append(item)
+    for item in items:
+        if item.get("isin") in corrections:
+            item["pdf_required"] = "CSV enthält eine Korrektur für dieses Wertpapier. Bitte die PDF-Abrechnung prüfen"
+    items.extend({"file": file, "skip": f"{count} CSV-Zeilen übersprungen ({reason})"}
+                 for reason, count in sorted(skipped.items()))
+    return items
+
+
+def _validate_item(it: dict) -> None:
+    """Auch beim Buchen die normalisierten Felder prüfen, unabhängig vom Dateiformat."""
+    try:
+        if it["kind"] not in KIND_LABEL or not isin_ok(it["isin"] or "") or date.fromisoformat(it["date"]).isoformat() != it["date"]:
+            raise ValueError
+        for field in ("gross_eur", "fee", "tax", "withholding", "net"):
+            if not math.isfinite(it[field]):
+                raise ValueError
+        if it["gross_eur"] <= 0 or it["fee"] < 0 or it["withholding"] < 0:
+            raise ValueError
+        shares = it.get("shares")
+        if (shares is None and it["kind"] != "dividende") or (shares is not None and (not math.isfinite(shares) or shares <= 0)):
+            raise ValueError
+        if it.get("transaction_id") is not None:
+            if not re.fullmatch(r"[a-zA-Z0-9-]{1,100}", it["transaction_id"]) or it.get("asset_class") not in ("STOCK", "FUND"):
+                raise ValueError
+            sign = -1 if it["kind"] in ("kauf", "sparplan") else 1
+            expected = sign * it["gross_eur"] - it["fee"] - it["tax"] - it["withholding"]
+            if abs(expected - it["net"]) > 0.005:
+                it["errors"].append("Bruttobetrag, Abzüge und Nettobetrag stimmen nicht überein")
+        if it.get("price") is not None and (not math.isfinite(it["price"]) or it["price"] < 0):
+            raise ValueError
+    except (ValueError, TypeError, KeyError):
+        it["errors"].append("Datum, ISIN, Transaktions-ID oder Buchungswerte ungültig")
+
+
+def _fingerprint(it: dict, amount: str) -> tuple:
+    """Gemeinsame Merkmale für CSV und PDF. PDF-Ausführungsnummer und CSV-ID können sich unterscheiden."""
+    kind = "kauf" if it["kind"] == "sparplan" else it["kind"]
+    shares = None if kind == "dividende" else round(it["shares"] or 0, 6)
+    return kind, it["isin"], it["date"], shares, round(abs(it[amount] or 0) * 100)
 
 
 # ------------------------------------------------------------------ ISIN -> Ticker
@@ -331,13 +446,11 @@ def _signal(conn: sqlite3.Connection, ticker: str, on: str) -> dict | None:
     return dict(r) if r else None
 
 
-def _manual_twin(conn: sqlite3.Connection, profile: str, it: dict) -> dict | None:
+def _manual_twin(conn: sqlite3.Connection, profile: str, it: dict, linked: set[int]) -> dict | None:
     """Ein von Hand eingetragener Trade, der genauso aussieht (gleiche Aktie, Art, Stückzahl, ±3 Tage)."""
     action = "verkauf" if it["kind"] == "verkauf" else "kauf"
     rows = conn.execute("SELECT t.* FROM trades t WHERE profile=? AND ticker=? AND action=? AND date BETWEEN date(?, '-3 days') "
                         "AND date(?, '+3 days')", (profile, it["ticker"], action, it["date"], it["date"])).fetchall()
-    linked = {int(x) for r in conn.execute("SELECT trade_ids FROM tr_imports WHERE profile=?", (profile,))
-              for x in (r["trade_ids"] or "").split(",") if x}
     for r in rows:
         if r["id"] not in linked and abs(r["shares"] - it["shares"]) < 1e-4:
             return dict(r)
@@ -368,15 +481,21 @@ def _active_plan(conn: sqlite3.Connection, profile: str, ticker: str) -> bool:
 
 
 def preview(conn: sqlite3.Connection, profile: str, files: list[tuple[str, bytes | str]], lookup=None) -> dict:
-    """Abrechnungen lesen und prüfen, ohne zu buchen. files: (Dateiname, PDF-Bytes oder bereits gelesener Text)."""
+    """PDF-Abrechnungen oder CSV-Transaktionsexporte lesen und prüfen, ohne zu buchen."""
     ensure_schema(conn)
     prof = portfolio.get_profile(conn, profile)
     items = []
     for name, raw in files:
+        if len(raw) > MAX_FILE_BYTES:
+            items.append({"file": name, "status": "fehler", "errors": ["Datei größer als 5 MB"], "notes": []})
+            continue
+        if name.lower().endswith(".csv"):
+            try:
+                items.extend(parse_csv(raw, name))
+            except (UnicodeDecodeError, csv.Error, ImportError_) as exc:
+                items.append({"file": name, "status": "fehler", "errors": [f"CSV nicht lesbar ({exc})"], "notes": []})
+            continue
         if isinstance(raw, (bytes, bytearray)):
-            if len(raw) > MAX_FILE_BYTES:
-                items.append({"file": name, "status": "fehler", "errors": ["Datei größer als 5 MB"], "notes": []})
-                continue
             try:
                 text = extract_text(bytes(raw))
             except Exception as exc:  # noqa: BLE001
@@ -385,18 +504,27 @@ def preview(conn: sqlite3.Connection, profile: str, files: list[tuple[str, bytes
         else:
             text = raw
         items.append(parse_text(text, name))
+    if len(items) > MAX_CSV_ROWS + 60:
+        raise ImportError_("Bitte weniger Einträge auf einmal lesen")
     items.sort(key=lambda x: (x.get("kind") is None, _order(x)))   # wie ausgeführt; Unlesbares ans Ende
     return _check(conn, prof, items, lookup)
 
 
-def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None) -> dict:
+def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None, *, resolve: bool = True) -> dict:
     profile = prof["name"]
     known = {r["doc_key"]: dict(r) for r in conn.execute("SELECT * FROM tr_imports WHERE profile=?", (profile,))}
+    linked = {int(x) for row in known.values() for x in (row["trade_ids"] or "").split(",") if x}
+    tickers_by_isin = {}
+    seen_by_format = {True: set(), False: set()}
+    for key, row in known.items():
+        seen_by_format[key.startswith("csv:")].add(_fingerprint(row, "amount"))
     held: dict[str, float] = {}
     for p in portfolio.open_positions(conn, profile):
-        held[p["ticker"]] = held.get(p["ticker"], 0.0) + p["shares"]
+        if p["side"] == "long" and p["instrument"] in ("aktie", "etf"):
+            held[p["ticker"]] = held.get(p["ticker"], 0.0) + p["shares"]
     seen: set[str] = set()
-    for it in items:
+    # Bei gleichem Vorgang in derselben Auswahl hat die detailliertere PDF-Abrechnung Vorrang.
+    for it in sorted(items, key=lambda x: bool(x.get("transaction_id"))):
         it.setdefault("notes", [])
         it.setdefault("errors", [])
         if it.get("status") == "fehler":
@@ -404,13 +532,13 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None)
         if it.get("skip"):
             it.update(status="übersprungen", on=False)
             continue
+        if not it["errors"]:
+            _validate_item(it)
         if it["errors"]:
             it.update(status="fehler", on=False)
             continue
         it["key"] = doc_key(it)
         it["label"] = KIND_LABEL[it["kind"]]
-        if not it.get("ticker"):
-            it["ticker"], it["ticker_source"] = resolve_ticker(conn, it["isin"], lookup)
         it["on"] = True
         it["status"] = "neu"
         if it["key"] in known:
@@ -423,7 +551,23 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None)
             it["notes"].insert(0, "Dieselbe Abrechnung ist in dieser Auswahl zweimal enthalten")
             continue
         seen.add(it["key"])
-        if not it["ticker"]:
+        is_csv = bool(it.get("transaction_id"))
+        fingerprint = _fingerprint(it, "net")
+        if fingerprint in seen_by_format[not is_csv]:
+            it.update(status="doppelt", on=False)
+            it["notes"].insert(0, "PDF und CSV enthalten einen Vorgang mit denselben Buchungsdaten")
+            continue
+        if it.get("pdf_required"):
+            it.update(status="fehler", on=False)
+            it["errors"].append(it["pdf_required"])
+            continue
+        seen_by_format[is_csv].add(fingerprint)
+        if not it.get("ticker") and resolve:
+            isin = it["isin"]
+            if isin not in tickers_by_isin:
+                tickers_by_isin[isin] = resolve_ticker(conn, isin, lookup)
+            it["ticker"], it["ticker_source"] = tickers_by_isin[isin]
+        if not it.get("ticker"):
             it.update(status="pruefen", on=False)
             it["notes"].append("Kürzel unbekannt: bitte eintragen (z. B. SAP.DE, AAPL), dann ist der Eintrag ausgewählt")
     # Bestände der Reihe nach fortschreiben: Verkäufe brauchen eine offene Position
@@ -435,7 +579,7 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None)
             it["notes"].append("Läuft in der App schon als Sparplan und würde doppelt zählen. Nur ankreuzen, wenn du "
                                "den Sparplan dort löschst.")
         if it["kind"] in ("kauf", "sparplan", "verkauf"):
-            twin = _manual_twin(conn, profile, it)
+            twin = _manual_twin(conn, profile, it, linked)
             if twin:
                 it["on"] = False
                 it["status"] = "pruefen"
@@ -471,18 +615,23 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None)
 
 
 def _order(it: dict) -> tuple:
-    return (it.get("date") or "", {"kauf": 0, "sparplan": 0, "dividende": 1, "verkauf": 2}.get(it.get("kind"), 3))
+    day = it.get("date") or ""
+    rank = {"kauf": 0, "sparplan": 0, "dividende": 1, "verkauf": 2}.get(it.get("kind"), 3)
+    # Originalzeitpunkte nutzen. PDFs ohne Uhrzeit behalten die bisherige Reihenfolge.
+    fallback = day + ("T00:00:00" if rank == 0 else "T23:59:59")
+    return day, it.get("time") or fallback, rank
 
 
 # ------------------------------------------------------------------ Buchen
 
 def book(conn: sqlite3.Connection, profile: str, items: list[dict], lookup=None) -> dict:
-    """Ausgewählte Einträge der Vorschau buchen. Je Eintrag zählen `on`, `ticker` und `journal` aus dem Formular;
-    alle Beträge werden neu aus `text`/den geprüften Feldern übernommen und nochmals auf Doppelte geprüft."""
+    """Ausgewählte Vorschläge erneut auf Plausibilität und Dubletten prüfen und atomar ins Depot buchen."""
     ensure_schema(conn)
-    prof = portfolio.get_profile(conn, profile)
+    if len(items) > MAX_CSV_ROWS + 60:
+        raise ImportError_("Bitte weniger Einträge auf einmal buchen")
     fields = ("file", "kind", "order_type", "isin", "name", "date", "ex_date", "pay_date", "shares", "price", "price_ccy",
-              "gross_eur", "fee", "tax", "withholding", "fx_rate", "net", "doc_id", "errors", "skip")
+              "gross_eur", "fee", "tax", "withholding", "fx_rate", "net", "doc_id", "errors", "skip",
+              "transaction_id", "asset_class", "time", "pdf_required")
     chosen = []
     for raw in items:
         if not raw.get("on"):
@@ -490,37 +639,45 @@ def book(conn: sqlite3.Connection, profile: str, items: list[dict], lookup=None)
         it = {k: raw.get(k) for k in fields}
         it["errors"] = list(it["errors"] or [])
         it["notes"] = []
-        tk = (raw.get("ticker") or "").strip().upper()
-        if tk:
-            it["ticker"] = tk
-        chosen.append((it, raw.get("journal") or {}, bool(raw.get("twin")), raw.get("replaces")))
-    checked = _check(conn, prof, [c[0] for c in chosen], lookup)["items"]
+        it["ticker"] = (raw.get("ticker") or "").strip().upper() or None
+        if not it["errors"] and not it["skip"] and it["ticker"] is None and isin_ok(it["isin"] or ""):
+            it["ticker"], it["ticker_source"] = resolve_ticker(conn, it["isin"], lookup)
+        chosen.append((it, raw.get("journal") or {}, bool(raw.get("twin"))))
     done, failed = [], []
-    for (it, journal, twin_ok, _), chk in sorted(zip(chosen, checked), key=lambda x: _order(x[1])):
-        if chk["status"] == "pruefen" and chk.get("twin") and twin_ok and chk["ticker"]:
-            chk["status"] = "neu"   # bewusst als weiterer Trade angekreuzt
-        if chk["status"] not in ("neu",) or not chk.get("ticker"):
-            failed.append({"file": chk.get("file"), "error": "; ".join(chk.get("errors") or chk.get("notes") or [chk["status"]])})
-            continue
-        try:
-            res = _book_one(conn, prof["name"], chk, journal)
-        except (ValueError, RuntimeError, portfolio.ProfileError) as exc:
-            conn.rollback()
-            failed.append({"file": chk.get("file"), "error": str(exc)})
-            continue
-        if chk.get("isin"):
-            remember_ticker(conn, chk["isin"], chk["ticker"], chk.get("name"))
-        conn.execute("INSERT INTO tr_imports VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                     (prof["name"], chk["key"], chk["kind"], chk.get("isin"), chk["ticker"], chk["date"], chk.get("shares"),
-                      chk.get("net"), ",".join(str(x) for x in res["trade_ids"]), chk.get("file"),
-                      datetime.now().isoformat(timespec="seconds")))
-        conn.commit()
-        done.append({"file": chk.get("file"), "kind": chk["kind"], "ticker": chk["ticker"], "date": chk["date"], **res})
+    # Wer gleichzeitig dieselben Unterlagen importiert, muss den Dublettenabgleich nach der ersten Buchung ausführen.
+    with conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        else:
+            conn.execute("UPDATE profiles SET name=name WHERE name=?", (profile,))
+        prof = portfolio.get_profile(conn, profile)
+        checked = _check(conn, prof, [c[0] for c in chosen], resolve=False)["items"]
+        for (_, journal, twin_ok), chk in sorted(zip(chosen, checked), key=lambda x: _order(x[1])):
+            if chk["status"] == "pruefen" and chk.get("twin") and twin_ok and chk["ticker"]:
+                chk["status"] = "neu"   # bewusst als weiterer Trade angekreuzt
+            if chk["status"] != "neu" or not chk.get("ticker") or (not chk["on"] and not twin_ok):
+                failed.append({"file": chk.get("file"), "error": "; ".join(chk.get("errors") or chk.get("notes") or [chk["status"]])})
+                continue
+            conn.execute("SAVEPOINT import_row")
+            try:
+                res = _book_one(conn, profile, chk, journal)
+                remember_ticker(conn, chk["isin"], chk["ticker"], chk.get("name"))
+                conn.execute("INSERT INTO tr_imports VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                             (profile, chk["key"], chk["kind"], chk["isin"], chk["ticker"], chk["date"], chk.get("shares"),
+                              chk["net"], ",".join(str(x) for x in res["trade_ids"]), chk.get("file"),
+                              datetime.now().isoformat(timespec="seconds")))
+            except (ValueError, RuntimeError, sqlite3.IntegrityError) as exc:
+                conn.execute("ROLLBACK TO import_row")
+                failed.append({"file": chk.get("file"), "error": str(exc)})
+            else:
+                done.append({"file": chk.get("file"), "kind": chk["kind"], "ticker": chk["ticker"], "date": chk["date"], **res})
+            finally:
+                conn.execute("RELEASE import_row")
     return {"booked": done, "failed": failed, "cash": portfolio.get_profile(conn, profile)["cash"]}
 
 
 def _book_one(conn: sqlite3.Connection, profile: str, it: dict, journal: dict) -> dict:
-    sec = universe.ensure_security(conn, it["ticker"])
+    sec = universe.ensure_security(conn, it["ticker"], commit=False)
     ccy = sec["currency"]
     if it["kind"] in ("kauf", "sparplan"):
         return _book_buy(conn, profile, it, journal, sec, ccy)
@@ -532,7 +689,7 @@ def _book_one(conn: sqlite3.Connection, profile: str, it: dict, journal: dict) -
 def _book_buy(conn, profile, it, journal, sec, ccy) -> dict:
     fx = 1.0 if ccy == "EUR" else _fx_at(conn, ccy, it["date"])
     price = it["gross_eur"] / it["shares"] / fx          # Kurs in Handelswährung des Tickers
-    instrument = "etf" if rules.is_fund(it["ticker"], it.get("name") or sec.get("name")) else "aktie"
+    instrument = "etf" if it.get("asset_class") == "FUND" or rules.is_fund(it["ticker"], it.get("name") or sec.get("name")) else "aktie"
     sig = _signal(conn, it["ticker"], it["date"]) if instrument == "aktie" else None
     if it["kind"] == "sparplan" or instrument == "etf":
         horizon, setup, stop, tp1, k = "kern", "manuell", None, None, None
@@ -556,7 +713,7 @@ def _book_buy(conn, profile, it, journal, sec, ccy) -> dict:
                      (profile, it["date"], deposit, "TR-Abrechnung"))
     pos = portfolio.buy(conn, profile, it["ticker"], it["shares"], price, instrument=instrument, horizon=horizon,
                         setup=setup, stop=stop, tp1=tp1, k=k, currency=ccy, fx=fx, on=it["date"], journal=j,
-                        fee=it["fee"])
+                        fee=it["fee"], commit=False)
     conn.execute("UPDATE trades SET reason=? WHERE id=?", (setup if sig else "TR-Abrechnung", pos["trade_id"]))
     return {"trade_ids": [pos["trade_id"]], "position_id": pos["id"], "deposit": deposit,
             "signal": sig["setup"] if sig else None, "amount": -round(it["gross_eur"] + it["fee"], 2)}
@@ -566,16 +723,27 @@ def _book_sell(conn, profile, it, journal, ccy) -> dict:
     fx = 1.0 if ccy == "EUR" else _fx_at(conn, ccy, it["date"])
     price = it["gross_eur"] / it["shares"] / fx
     left, ids, net = it["shares"], [], 0.0
+    charged_fee, charged_tax, credited_cash = 0.0, 0.0, 0.0
     while left > 1e-9:
-        pos = portfolio.find_position(conn, profile, it["ticker"])   # älteste offene Position zuerst (FIFO wie beim Finanzamt)
+        pos = portfolio.find_position(conn, profile, it["ticker"], securities_only=True)
         part = min(left, pos["shares"])
-        share = part / it["shares"]
+        fraction_sold = (it["shares"] - left + part) / it["shares"]
+        total_fee = round(it["fee"] * fraction_sold, 2)
+        total_tax = round(it["tax"] * fraction_sold, 2)
         r = portfolio.sell(conn, profile, it["ticker"], price, fx, part, reason="TR-Abrechnung", on=it["date"],
-                           journal=journal, fee=it["fee"] * share, actual_tax=it["tax"] * share)
+                           journal=journal, fee=round(total_fee - charged_fee, 2),
+                           actual_tax=round(total_tax - charged_tax, 2), commit=False,
+                           securities_only=True)
+        charged_fee, charged_tax = total_fee, total_tax
+        credited_cash += r["cash_back"] - r["tax"]
         ids.append(r["trade_id"])
         net += r["net"]
         left -= part
-    return {"trade_ids": ids, "amount": round(it["gross_eur"] - it["fee"] - it["tax"], 2), "net_pnl": round(net, 2)}
+    amount = round(it["gross_eur"] - it["fee"] - it["tax"], 2)
+    adjustment = round(amount - credited_cash, 2)
+    if adjustment:
+        conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (adjustment, profile))
+    return {"trade_ids": ids, "amount": amount, "net_pnl": round(net, 2)}
 
 
 def _book_dividend(conn, profile, it, ccy) -> dict:

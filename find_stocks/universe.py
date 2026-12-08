@@ -414,7 +414,7 @@ def load_markets(conn: sqlite3.Connection, markets: list[str]) -> list[dict]:
     return load(conn, markets, screener=True)
 
 
-def ensure_security(conn: sqlite3.Connection, ticker: str) -> dict:
+def ensure_security(conn: sqlite3.Connection, ticker: str, *, commit: bool = True) -> dict:
     """Legt eine einzelne Aktie an (für 'pruefe' mit Aktien außerhalb des Universums)."""
     row = conn.execute("SELECT * FROM securities WHERE ticker=?", (ticker,)).fetchone()
     if row:
@@ -428,5 +428,6 @@ def ensure_security(conn: sqlite3.Connection, ticker: str) -> dict:
         "INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) VALUES (?,?,?,?,?,?,?)",
         (ticker, ticker, market, currency, "", "manuell", date.today().isoformat()),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return dict(conn.execute("SELECT * FROM securities WHERE ticker=?", (ticker,)).fetchone())

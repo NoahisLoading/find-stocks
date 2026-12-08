@@ -26,6 +26,7 @@ import pandas as pd
 from . import config, data, fees, markets, runde9, universe
 from .backtest import TradeResult
 
+VERSION = "TF10-9b"
 START = "2026-12-08"          # erster Signaltag der Beobachtung
 CHECK = "2027-12-07"          # erste Auswertung (vorab festgelegt; Trades laufen im Schnitt rund 230 Handelstage)
 CHECK_2 = "2028-12-05"        # zweite Auswertung
@@ -240,8 +241,9 @@ def urteil(rep: dict, today: date) -> dict:
         return {"stufe": "zu früh", "text": "Noch zu früh für ein Urteil (" + ", ".join(bis) + "). Zwischenstände über "
                 "wenige Wochen sind vor allem Zufall."}
     dep = rep.get("depot") or {}
+    rendite, etf_rendite = dep.get("rendite_pct"), dep.get("etf_rendite_pct")
     checks = {
-        "Depot nach Steuern über dem ETF": (dep.get("rendite_pct") or -1e9) > (dep.get("etf_rendite_pct") or 1e9),
+        "Depot nach Steuern über dem ETF": rendite is not None and etf_rendite is not None and rendite > etf_rendite,
         "je Trade im Schnitt vor dem ETF": (tr.get("avg_vorsprung_pct") or -1) > 0,
         "Vorsprung je Trade mit t ≥ 2": (tr.get("t_vorsprung") or 0) >= 2,
     }
@@ -268,7 +270,7 @@ def auswertung(conn: sqlite3.Connection, today: date | None = None) -> dict:
     stand = _state_get(conn, "letzter_lauf") or {}
     rows = _rows(conn)
     summ, trades, per_m = _per_trade(rows, etf, data.fx_book(conn), ref)
-    rep: dict = {"start": stand.get("start") or START, "pruefung": CHECK, "pruefung_2": CHECK_2, "regel": REGEL,
+    rep: dict = {"version": VERSION, "start": stand.get("start") or START, "pruefung": CHECK, "pruefung_2": CHECK_2, "regel": REGEL,
                  "etf": vergleich.label(segs), "stand": stand or None, "je_trade": summ, "je_markt": per_m,
                  "depot": _depot(conn, [_to_result(r) for r in rows], etf), "trades": trades[-40:],
                  "treffer": treffer(conn)}

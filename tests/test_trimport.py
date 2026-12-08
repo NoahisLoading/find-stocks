@@ -129,6 +129,99 @@ def _files(*names):
     return [(f"{n}.pdf", make_pdf(txt(n))) for n in names]
 
 
+def _csv(*rows):
+    head = "date,type,account_type,asset_class,name,symbol,shares,price,amount,fee,tax,currency,transaction_id"
+    return ("export.csv", ("\ufeff" + "\n".join((head, *rows))).encode())
+
+
+_CSV_BUY = "2025-06-03,BUY,DEFAULT,STOCK,SAP,DE0007164600,3,251.40,-754.20,-1,,EUR,csv-sap-buy"
+_CSV_SELL = "2025-06-12,SELL,DEFAULT,STOCK,SAP,DE0007164600,3,281.40,844.20,-1,-23.19,EUR,csv-sap-sell"
+_CSV_DIV = "2025-06-14,DIVIDEND,DEFAULT,STOCK,SAP,DE0007164600,,,10,,,EUR,csv-sap-div"
+
+
+@pytest.mark.parametrize("first_csv", [True, False])
+def test_csv_pdf_and_reimport_count_once(conn, first_csv):
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    pdf, csv = _files("kauf_alt"), [_csv(_CSV_BUY)]
+    first, second = (csv, pdf) if first_csv else (pdf, csv)
+    lookup = lambda *_: "SAP.DE"
+    initial = trimport.preview(conn, "P", first, lookup=lookup)
+    assert portfolio.get_profile(conn, "P")["cash"] == 1000
+    assert len(trimport.book(conn, "P", initial["items"])["booked"]) == 1
+    again = trimport.preview(conn, "P", second + first, lookup=lookup)
+    assert [i["status"] for i in again["items"]] == ["doppelt", "doppelt"]
+    assert portfolio.get_profile(conn, "P")["cash"] == pytest.approx(244.80)
+    assert portfolio.open_positions(conn, "P")[0]["shares"] == 3
+
+
+def test_csv_cash_and_holdings_match_the_fixture_statement(conn):
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    skip = "2025-06-12,CARD_TRANSACTION,DEFAULT,,,,,,,-6,,EUR,card123"
+    pv = trimport.preview(conn, "P", [_csv(_CSV_SELL, skip, _CSV_DIV, _CSV_BUY)], lookup=lambda *_: "SAP.DE")
+    assert pv["bookable"] == 3
+    assert any(i["status"] == "übersprungen" for i in pv["items"])
+    result = trimport.book(conn, "P", pv["items"])
+    assert not result["failed"]
+    assert result["cash"] == pytest.approx(1000 - 755.20 + 820.01 + 10)
+    assert portfolio.open_positions(conn, "P") == []
+
+
+def test_csv_distinct_ids_with_identical_amounts_are_not_collapsed(conn):
+    portfolio.create_profile(conn, "P", 2000, "tr", "bestpreis")
+    other = _CSV_BUY.replace("csv-sap-buy", "csv-sap-buy-2")
+    pv = trimport.preview(conn, "P", [_csv(_CSV_BUY, other, _CSV_BUY)], lookup=lambda *_: "SAP.DE")
+    assert pv["bookable"] == 2
+    result = trimport.book(conn, "P", pv["items"])
+    assert len(result["booked"]) == 2
+    assert result["cash"] == pytest.approx(489.60)
+
+
+def test_mixed_preview_prefers_the_pdf_and_foreign_dividend_requires_pdf(conn):
+    portfolio.create_profile(conn, "P", 2000, "tr", "bestpreis")
+    foreign = _CSV_DIV.replace("DE0007164600", "US0378331005")
+    pv = trimport.preview(conn, "P", [_csv(_CSV_BUY, foreign), *_files("kauf_alt")], lookup=lambda *_: "SAP.DE")
+    assert pv["bookable"] == 1
+    assert next(i for i in pv["items"] if i.get("doc_id"))["on"]
+    div = next(i for i in pv["items"] if i.get("kind") == "dividende")
+    assert not div["on"] and "PDF-Abrechnung" in div["errors"][0]
+
+
+def test_csv_failed_receipt_rolls_back_trade_and_funding(conn):
+    portfolio.create_profile(conn, "P", 100, "tr", "bestpreis")
+    pv = trimport.preview(conn, "P", [_csv(_CSV_BUY)], lookup=lambda *_: "SAP.DE")
+    conn.execute("CREATE TRIGGER reject_receipt BEFORE INSERT ON tr_imports "
+                 "BEGIN SELECT RAISE(ABORT, 'Importhistorie nicht schreibbar'); END")
+    result = trimport.book(conn, "P", pv["items"])
+    assert not result["booked"] and len(result["failed"]) == 1
+    assert result["cash"] == 100
+    assert portfolio.open_positions(conn, "P") == []
+    assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM deposits").fetchone()[0] == 0
+
+
+def test_two_concurrent_uploads_book_the_same_csv_once(conn):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    from threading import Barrier
+    from find_stocks import db
+
+    portfolio.create_profile(conn, "P", 2000, "tr", "bestpreis")
+    pv = trimport.preview(conn, "P", [_csv(_CSV_BUY)], lookup=lambda *_: "SAP.DE")
+    path = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    start = Barrier(2, timeout=5)
+
+    def book(_):
+        with closing(db.connect(path)) as worker:
+            start.wait()
+            return trimport.book(worker, "P", pv["items"])
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(book, range(2)))
+    assert sorted(len(result["booked"]) for result in results) == [0, 1]
+    assert portfolio.get_profile(conn, "P")["cash"] == pytest.approx(1244.80)
+    assert len(portfolio.open_positions(conn, "P")) == 1
+
+
 def test_preview_book_and_duplicates(conn):
     portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
     pv = trimport.preview(conn, "P", _files("verkauf_alt", "kauf_alt", "kosteninfo"), lookup=no_lookup)
