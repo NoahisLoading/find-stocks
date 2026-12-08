@@ -1390,6 +1390,7 @@ bewerten.
 ```
 python -m find_stocks.runde14 --db KOPIE.db --sec sec_facts.csv.gz
 python -m find_stocks.runde14 --db KOPIE.db --zeitpunktgenau
+```
 
 # Runde 15: Analysten-Scoring aus belegten Faktoren (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
