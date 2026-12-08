@@ -18,7 +18,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from .. import data, portfolio, universe
+from .. import data, fees, markets, portfolio, universe
 from . import stock
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS kern_plan (profile TEXT PRIMARY KEY, body TEXT NOT NULL, updated TEXT NOT NULL);"
@@ -122,7 +122,7 @@ def _core_history(conn: sqlite3.Connection, profile: str, points: list[pd.Timest
     """Wert und Einzahlungen der Sparpläne je Stichtag (Ausführung zum Schlusskurs, wie in plans_payload)."""
     today = date.today()
     val = np.zeros(len(points))
-    paid = np.zeros(len(points))
+    flows = []
     for r in conn.execute("SELECT * FROM savings_plans WHERE profile=? AND active=1", (profile,)):
         close = _close_eur(conn, r["ticker"])
         if close.empty:
@@ -132,26 +132,30 @@ def _core_history(conn: sqlite3.Connection, profile: str, points: list[pd.Timest
             px = close.asof(pd.Timestamp(d))
             if px == px and px > 0:
                 buys.append((pd.Timestamp(d), r["amount"] / px, r["amount"]))
+                flows.append((pd.Timestamp(d), r["amount"]))
         for i, t in enumerate(points):
             sh = sum(s for d, s, _ in buys if d <= t)
-            paid[i] += sum(a for d, _, a in buys if d <= t)
             px = close.asof(t)
             val[i] += sh * px if px == px else 0.0
-    return val.tolist(), paid.tolist()
+    return val.tolist(), flows
 
 
-def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Timestamp]) -> tuple[list, list]:
+def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Timestamp],
+                     funding: list[tuple[pd.Timestamp, float]]) -> tuple[list, list]:
     """Profil Monat für Monat aus den Trades: (Screener-Teil, ETF-Käufe im Profil). Short vereinfacht zum Einstand."""
     trs = [dict(r) for r in conn.execute("SELECT * FROM trades WHERE profile=? ORDER BY date, id", (prof["name"],))]
     pos = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM positions WHERE profile=?", (prof["name"],))}
     closes: dict[str, pd.Series] = {}
     scr, etf = [], []
     for t in points:
-        cash = float(prof["capital"])
+        cash = sum(amount for day, amount in funding if day <= t)
         held: dict[int, float] = {}
         for tr in trs:
             if pd.Timestamp(tr["date"]) > t:
                 break
+            if tr["action"] == "dividende":
+                cash += tr["net_pnl"] or 0
+                continue
             p = pos.get(tr["position_id"]) or {"fx_entry": 1.0, "currency": "EUR", "entry_price": tr["price"]}
             fx_in = float(p.get("fx_entry") or 1.0)
             if tr["action"] == "kauf":
@@ -174,7 +178,9 @@ def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Times
                 continue
             p = pos[pid]
             if p["side"] == "long":
-                c = closes.setdefault(p["ticker"], _close_eur(conn, p["ticker"]))
+                if p["ticker"] not in closes:
+                    closes[p["ticker"]] = _close_eur(conn, p["ticker"])
+                c = closes[p["ticker"]]
                 px = c.asof(t) if len(c) else np.nan
                 v = sh * (px if px == px else p["entry_price"] * p["fx_entry"])
             else:
@@ -209,11 +215,151 @@ def current_state(conn: sqlite3.Connection, prof: dict, plans: dict) -> dict:
             "screener_pct": screener / total * 100 if total > 0 else None}
 
 
+def deposit_positions(conn: sqlite3.Connection, profile: str) -> list[dict]:
+    """Gebuchte Long-Aktien und ETFs je Ticker, bewertet mit gespeicherten Kursen in EUR."""
+    grouped, calendars = {}, {}
+    today = date.today()
+    for pos in portfolio.open_positions(conn, profile):
+        if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf"):
+            continue
+        ticker = pos["ticker"]
+        row = grouped.get(ticker)
+        if row is None:
+            df = data.load_prices(conn, ticker)
+            sec = conn.execute("SELECT market FROM securities WHERE ticker=?", (ticker,)).fetchone()
+            market = sec["market"] if sec and sec["market"] in markets.MARKETS else markets.market_of_suffix(ticker)
+            if market not in calendars:
+                benchmark = data.load_prices(conn, markets.benchmark(market)).index
+                calendars[market] = benchmark if len(benchmark) and not data.quote_is_stale(benchmark[-1].date(), today) else None
+            calendar = calendars[market]
+            day = df.index[-1].date() if not df.empty else None
+            issue = data.quality_issue(df, calendar)
+            if not issue and (calendar is None or day < calendar[0].date()):
+                if data.quote_is_stale(day, today):
+                    issue = f"Kurs veraltet ({day:%d.%m.%Y})"
+            price = None
+            if not issue:
+                try:
+                    close = float(df["Close"].iloc[-1])
+                    fx = data.fx_rate(conn, pos["currency"])
+                    price_eur = portfolio.purchase_value(1, close, fx)
+                    if pos["currency"] not in ("EUR", "", None):
+                        fx_day = data.fx_series(conn, pos["currency"]).index[-1].date()
+                        if data.quote_is_stale(fx_day, today):
+                            issue = f"Wechselkurs veraltet ({fx_day:%d.%m.%Y})"
+                    if not issue:
+                        price = price_eur
+                except RuntimeError:
+                    issue = f"Wechselkurs {pos['currency']}→EUR fehlt"
+                except (ValueError, ZeroDivisionError):
+                    issue = "Kurs oder Wechselkurs ungültig"
+            row = grouped[ticker] = {"ticker": ticker, "price": price, "date": day.isoformat() if day else None,
+                                     "value": 0.0, "currency": pos["currency"], "issue": issue}
+        shares = pos["shares"]
+        if (row["price"] is None or row["value"] is None or row["currency"] != pos["currency"]
+                or not math.isfinite(shares) or shares <= 0):
+            row["value"] = None
+            row["issue"] = row["issue"] or "Bestand oder Handelswährung ungültig"
+        else:
+            row["value"] += shares * row["price"]
+    return [grouped[ticker] for ticker in sorted(grouped)]
+
+
+def _plan_number(raw, label: str, minimum: float, maximum: float) -> float:
+    try:
+        value = float(str(raw).strip().replace(",", "."))
+    except ValueError:
+        raise portfolio.ProfileError(f"{label}: Bitte eine Zahl eingeben") from None
+    if not minimum <= value <= maximum:
+        raise portfolio.ProfileError(f"{label}: Bitte einen Wert von {minimum:g} bis {maximum:g} eingeben")
+    return value
+
+
+def deposit_preview(conn: sqlite3.Connection, profile: str, body: dict) -> dict:
+    """Verteilt eine einmalige Einzahlung als Vorschau auf ganze Stücke, inklusive Ordergebühr."""
+    prof = portfolio.get_profile(conn, profile)
+    budget = round(_plan_number(body.get("amount"), "Einzahlung", 0.01, 1_000_000) * 100)
+    positions = deposit_positions(conn, profile)
+    targets = body.get("targets")
+    if not positions:
+        raise portfolio.ProfileError("Keine gebuchten Aktien oder ETFs für die Einzahlungsplanung")
+    if not isinstance(targets, dict) or set(targets) != {p["ticker"] for p in positions}:
+        raise portfolio.ProfileError("Bitte die Ansicht neu laden und die Zielgewichte je Position eingeben")
+    for p in positions:
+        raw = targets[p["ticker"]]
+        p["target"] = _plan_number(0 if raw == "" else raw, p["ticker"], 0, 100)
+    if not math.isclose(sum(p["target"] for p in positions), 100, rel_tol=0, abs_tol=0.000001):
+        raise portfolio.ProfileError("Die Zielgewichte müssen zusammen 100 % ergeben")
+    unavailable = [f"{p['ticker']} ({p['issue'] or 'Bestand ungültig'})" for p in positions
+                   if p["value"] is None or not math.isfinite(p["value"])]
+    if unavailable:
+        raise portfolio.ProfileError("Vorschau derzeit nicht möglich. " + ", ".join(unavailable))
+
+    tariff = fees.model(prof["broker"], prof["tariff"])
+    current = sum(p["value"] for p in positions)
+    for p in positions:
+        p["gap"] = max(0, (current + budget / 100) * p["target"] / 100 - p["value"])
+    gaps = sum(p["gap"] for p in positions)
+    scale = min(1.0, budget / (gaps * 100)) if gaps else 0
+
+    def order(shares: int, price: float) -> tuple[int, int]:
+        if not shares:
+            return 0, 0
+        value = shares * price
+        return math.ceil(value * 100 - 1e-8), math.ceil(tariff.order_fee(value) * 100 - 1e-8)
+
+    def affordable(price: float, cents: int) -> int:
+        # Jede Gebührenstufe direkt prüfen, auch wenn eine größere Order günstiger ist.
+        quantities = [0]
+        for rule in tariff.rules:
+            available = cents - math.ceil(float(rule["fee"]) * 100 - 1e-8)
+            shares = math.floor(max(0, available) / (price * 100))
+            if shares and shares * price >= rule["min_order"] and sum(order(shares, price)) <= cents:
+                quantities.append(shares)
+        return max(quantities)
+
+    left = budget
+    for p in positions:
+        allocation = min(left, math.floor(p["gap"] * scale * 100 + 1e-8))
+        p["buy_shares"] = affordable(p["price"], allocation)
+        p["gross"], p["fee"] = order(p["buy_shares"], p["price"])
+        left -= p["gross"] + p["fee"]
+
+    # Rundungsreste nur einsetzen, wenn ein weiteres Stück den Abstand zum Ziel verkleinert.
+    for p in sorted(positions, key=lambda p: p["gap"] - p["gross"] / 100, reverse=True):
+        gross, fee = order(p["buy_shares"] + 1, p["price"])
+        extra = gross + fee - p["gross"] - p["fee"]
+        before = abs(p["gap"] - p["gross"] / 100)
+        after = abs(p["gap"] - gross / 100)
+        if extra <= left and after < before:
+            p["buy_shares"] += 1
+            p["gross"], p["fee"] = gross, fee
+            left -= extra
+
+    invested = sum(p["gross"] for p in positions)
+    total_after = current + invested / 100
+    for p in positions:
+        p["actual_pct"] = p["value"] / current * 100
+        p["after_pct"] = (p["value"] + p["gross"] / 100) / total_after * 100
+        p["cost"] = (p["gross"] + p["fee"]) / 100
+        p["fee"] /= 100
+    return {"rows": positions, "invested": invested / 100, "fees": sum(p["fee"] for p in positions),
+            "remaining": left / 100}
+
+
 def history(conn: sqlite3.Connection, prof: dict) -> dict | None:
-    starts = [pd.Timestamp(str(prof["created"])[:10])]
+    from .. import vergleich, wochenbericht
+
+    profile_start = pd.Timestamp(str(prof["created"])[:10])
     first = conn.execute("SELECT MIN(date) AS d FROM trades WHERE profile=?", (prof["name"],)).fetchone()["d"]
     if first:
-        starts.append(pd.Timestamp(first))
+        profile_start = min(profile_start, pd.Timestamp(first))
+    deposits = [(pd.Timestamp(day), amount) for day, amount in wochenbericht.deposits(conn, prof["name"])]
+    if deposits:
+        profile_start = min(profile_start, min(day for day, _ in deposits))
+    initial = float(prof["capital"]) - sum(amount for _, amount in deposits)
+    funding = [(profile_start, initial), *deposits]
+    starts = [profile_start]
     for r in conn.execute("SELECT start FROM savings_plans WHERE profile=? AND active=1", (prof["name"],)):
         starts.append(pd.Timestamp(r["start"]))
     today = pd.Timestamp(date.today())
@@ -221,26 +367,28 @@ def history(conn: sqlite3.Connection, prof: dict) -> dict | None:
     if start >= today:
         return None
     pts = _month_ends(start, today)
-    core, paid = _core_history(conn, prof["name"], pts)
-    scr, etf_in_profile = _profile_history(conn, prof, pts)
+    core, savings = _core_history(conn, prof["name"], pts)
+    scr, etf_in_profile = _profile_history(conn, prof, pts, funding)
     core = [a + b for a, b in zip(core, etf_in_profile)]
-    # Vergleich: dieselben Einzahlungen (Startkapital Screener + Sparraten) komplett in den Welt-ETF
-    from .. import vergleich
+    flows = funding + savings
+    paid = [sum(amount for day, amount in flows if day <= t) for t in pts]
     ref, _ = vergleich.etf_series(conn)
+    ref = ref[(ref > 0) & np.isfinite(ref)]
     all_etf = None
     if not ref.empty and ref.index[-1] >= start:
-        units, last_paid, all_etf = 0.0, 0.0, []
-        cap0 = float(prof["capital"])
-        px0 = ref.asof(max(start, ref.index[0]))
-        units = cap0 / px0 if px0 == px0 and px0 > 0 else 0.0
-        for t, pd_ in zip(pts, paid):
+        buys = []
+        for day, amount in sorted(flows):
+            i = ref.index.searchsorted(day)
+            if i < len(ref):
+                buys.append((ref.index[i], amount, amount / float(ref.iloc[i])))
+        all_etf = []
+        for t, contributed in zip(pts, paid):
+            settled = [(amount, units) for execution, amount, units in buys if execution <= t]
             px = ref.asof(t)
-            if px == px and px > 0 and pd_ > last_paid:
-                units += (pd_ - last_paid) / px
-                last_paid = pd_
-            all_etf.append(units * px if px == px else None)
+            cash = contributed - sum(amount for amount, _ in settled)
+            all_etf.append(cash + sum(units for _, units in settled) * px if settled else cash)
     return {"dates": [t.date().isoformat() for t in pts], "core": core, "screener": scr,
-            "paid": [float(prof["capital"]) + p for p in paid], "all_etf": all_etf}
+            "paid": paid, "all_etf": all_etf}
 
 
 # ------------------------------------------------------------------ Hochrechnung
@@ -319,4 +467,5 @@ def payload(conn: sqlite3.Connection, profile: str) -> dict:
     return {"settings": cfg, "assumptions": {**a, "mu_core": mu_core, "mu_screener": mu_scr,
                                              "sigma_core": SIGMA_CORE * 100, "sigma_screener": SIGMA_SCREENER * 100},
             "now": now, "monthly": {"total": total_m, "core": core_m, "screener": scr_m, "plans": plans["monthly"]},
-            "history": history(conn, prof), "projection": proj, "hints": hints}
+            "history": history(conn, prof), "projection": proj, "hints": hints,
+            "deposit_positions": deposit_positions(conn, profile)}

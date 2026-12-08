@@ -1,5 +1,6 @@
 """Welche Aktien das Universum hat: US (S&P 500, Nasdaq-100, S&P 400, S&P 600), Euro-Raum (DAX-Familie, Euro Stoxx
-50, Länderindizes), Großbritannien, Schweiz, Skandinavien, Japan, Australien, Kanada, Hongkong und Singapur.
+50, Länderindizes), Großbritannien, Schweiz, Skandinavien, Japan, Australien, Kanada, Hongkong und Singapur, China
+(Hongkong-Listings), Indien, Südkorea und Taiwan.
 
 Quelle sind die Indexlisten auf Wikipedia, lokal gespeichert. Ohne Internet wird eine kleine eingebaute Liste
 genutzt. Zu welchem Markt eine Liste gehört und ob der Signal-Scan den Markt prüft, steht in markets.py.
@@ -49,18 +50,30 @@ INDEX_SOURCES = {
     "tsx60": ("ca", _W + "S%26P/TSX_60"),
     "hsi": ("asien", _W + "Hang_Seng_Index"),
     "sti": ("asien", _W + "Straits_Times_Index"),
+    "hscei": ("cn", _W + "Hang_Seng_China_Enterprises_Index"),
+    "nifty50": ("in", _W + "NIFTY_50"),
+    "niftynext50": ("in", _W + "NIFTY_Next_50"),
+    "kospi200": ("kr", _W + "KOSPI_200"),
+    # en.wikipedia hat keine Mitgliederliste; zh.wikipedia führt den Taiwan 50 in zwei Spaltenblöcken nebeneinander
+    "tw50": ("tw", "https://zh.wikipedia.org/wiki/%E8%87%BA%E7%81%A350%E6%8C%87%E6%95%B8"),
 }
 # Börsen-Endung bei Yahoo je Liste (Tabellen führen das Kürzel ohne Endung). pad: Ziffern-Kürzel auffüllen (HK 0005)
 INDEX_SUFFIX = {"amx": ".AS", "psi": ".LS", "ftse100": ".L", "ftse250": ".L", "smi": ".SW", "smim": ".SW",
-                "omxs30": ".ST", "omxc25": ".CO", "obx": ".OL", "nikkei225": ".T", "asx200": ".AX", "tsx60": ".TO", "hsi": ".HK", "sti": ".SI"}
-INDEX_PAD = {"hsi": 4}
+                "omxs30": ".ST", "omxc25": ".CO", "obx": ".OL", "nikkei225": ".T", "asx200": ".AX", "tsx60": ".TO", "hsi": ".HK", "sti": ".SI",
+                "hscei": ".HK", "nifty50": ".NS", "niftynext50": ".NS", "kospi200": ".KS", "tw50": ".TW"}
+INDEX_PAD = {"hsi": 4, "hscei": 4, "kospi200": 6}
 # Listen ohne erkennbare Kürzel-Spalte: Spalte, deren Werte so aussehen (Tokio: 7203, 285A)
 INDEX_CODE_RE = {"nikkei225": r"\d{3}[0-9A-Z]"}
+# Listen, deren Tabelle mehrere gleich gebaute Spaltenblöcke nebeneinander hat (Kürzel, Name, Kürzel.1, Name.1)
+INDEX_STACK = {"tw50"}
+# Listen mit Firmennamen nur in Landesschrift (zh.wikipedia): englischen Namen bei Yahoo holen (für Anzeige und den
+# Namensabgleich mit Trade Republic)
+INDEX_EN_NAMES = {"tw50"}
 # Listen, die auf viele Tabellen verteilt sind (ja.wikipedia: Nikkei 225 je Branche eine Tabelle): alle vereinen
 INDEX_UNION = {"nikkei225"}
 # Fonds in Aktienindizes (FTSE 250: Investment Trusts) sind keine Firmen: nicht ins Universum
 _EXCLUDE_SECTOR = re.compile(r"investment trust|closed end|equity investment instruments", re.I)
-FOREIGN_MARKETS = {"uk", "ch_nord", "jp", "au", "ca", "asien"}
+FOREIGN_MARKETS = {"uk", "ch_nord", "jp", "au", "ca", "asien", "cn", "in", "kr", "tw"}
 # Zweitquellen, falls die erste Seite keine verwertbare Tabelle hat (englische SDAX/TecDAX-Seiten haben
 # z. B. keine Ticker-Spalte). Deutsche Wikipedia-Tabellen führen meist die ISIN; die wird über Yahoo
 # in den Börsenkürzel übersetzt (einmalig, danach gespeichert).
@@ -76,7 +89,7 @@ EXPECTED = {"sp500": 480, "nasdaq100": 90, "dax": 38, "mdax": 45, "sdax": 60, "t
             "sp400": 380, "sp600": 570, "cac40": 38, "aex": 24, "amx": 24, "ftsemib": 38, "ibex35": 33,
             "omxh25": 24, "psi": 14, "ftse100": 95, "ftse250": 150, "smi": 19, "smim": 28, "omxs30": 29,
             "omxc25": 24, "obx": 24, "nikkei225": 220, "asx200": 195, "tsx60": 58, "hsi": 75,
-            "sti": 29}
+            "sti": 29, "hscei": 48, "nifty50": 48, "niftynext50": 48, "kospi200": 190, "tw50": 48}
 
 # Indexlisten je Markt (Reihenfolge zählt: Werte in mehreren Listen gehören zum ersten Markt, z. B. Euro-Stoxx-
 # Werte aus dem CAC 40 bleiben im Markt "de")
@@ -99,8 +112,9 @@ EUR_SUFFIXES = mk.EUR_SUFFIXES
 
 
 _TICKER_COLS = ("ticker", "symbol", "ticker symbol", "kürzel", "börsenkürzel", "handelssymbol", "tickersymbol",
-                "stock symbol", "code", "コード", "証券コード", "銘柄コード")
-_NAME_COLS = ("security", "company", "name", "company name", "unternehmen", "firma", "銘柄名", "社名", "銘柄")
+                "stock symbol", "code", "コード", "証券コード", "銘柄コード", "股票代號", "股票代号")
+_NAME_COLS = ("security", "company", "name", "company name", "unternehmen", "firma", "銘柄名", "社名", "銘柄",
+              "名稱", "名称")
 _SECTOR_COLS = ("gics sector", "sector", "industry", "prime standard sector", "icb industry", "branche", "sektor",
                 "ftse industry classification benchmark sector", "icb sector", "icb subsector", "sub-index",
                 "業種")
@@ -110,7 +124,7 @@ _ISIN_COLS = ("isin",)
 def _norm_foreign(raw: str, suffix: str, pad: int | None = None) -> str | None:
     """Kürzel einer Auslandsbörse in Yahoo-Form: 'OSE: EQNR' -> EQNR.OL, 'NOVO B' -> NOVO-B.CO, 'SEHK: 5' -> 0005.HK,
     'BT.A' -> BT-A.L, 'BP.' -> BP.L. Steht die Endung schon dran (ABB.ST), bleibt das Kürzel."""
-    t = re.sub(r"\[.*?\]", "", raw).strip().upper()
+    t = re.sub(r"\[.*?\]", "", raw).replace("：", ":").strip().upper()
     if t.endswith(suffix.upper()):
         return t
     t = t.split(":")[-1].strip().rstrip(".")
@@ -146,12 +160,25 @@ def _norm_ticker(raw: str, market: str, suffix: str | None = None, pad: int | No
     return f"{t}.DE"
 
 
+def _unstack(tbl: pd.DataFrame) -> pd.DataFrame:
+    """Spaltenblöcke 'A, B, A.1, B.1' untereinander stellen (zh.wikipedia: Taiwan 50 in zwei Hälften)."""
+    base = [c for c in tbl.columns if not re.search(r"\.\d+$", str(c))]
+    parts = [tbl[base]]
+    for k in range(1, 6):
+        cols = [f"{c}.{k}" for c in base]
+        if all(c in tbl.columns for c in cols):
+            parts.append(tbl[cols].set_axis(base, axis=1))
+    return pd.concat(parts, ignore_index=True).dropna(how="all")
+
+
 def parse_index_tables(tables: list[pd.DataFrame], market: str, resolve_isin=None, resolve_name=None,
                        suffix: str | None = None, pad: int | None = None, code_re: str | None = None,
-                       union: bool = False) -> list[dict]:
+                       union: bool = False, stack: bool = False) -> list[dict]:
     """Sucht in den Wikipedia-Tabellen die mit Ticker- (oder ISIN-) Spalte und liefert Einträge."""
     best: list[dict] = []
     for tbl in tables:
+        if stack:
+            tbl = _unstack(tbl)
         if isinstance(tbl.columns, pd.MultiIndex):
             tbl = tbl.copy()
             tbl.columns = [" ".join(str(x) for x in c if "Unnamed" not in str(x)).strip() for c in tbl.columns]
@@ -304,7 +331,7 @@ def fetch_index(index: str, log=print) -> list[dict]:
                                         resolve_name=name_to_ticker if look == "de" and not foreign else None,
                                         suffix=INDEX_SUFFIX.get(index), pad=INDEX_PAD.get(index),
                                         code_re=None if index in INDEX_UNION else INDEX_CODE_RE.get(index),
-                                        union=index in INDEX_UNION)
+                                        union=index in INDEX_UNION, stack=index in INDEX_STACK)
         except Exception as exc:  # noqa: BLE001
             log(f"[yellow]{index}: {u} nicht lesbar ({exc})[/yellow]")
             continue
@@ -321,7 +348,21 @@ def fetch_index(index: str, log=print) -> list[dict]:
             log(f"[yellow]nasdaq100: {NASDAQ_API} nicht lesbar ({exc})[/yellow]")
     if len(best) < want:
         log(f"[yellow]{index}: nur {len(best)} Werte gefunden (erwartet ca. {want}).[/yellow]")
+    if index in INDEX_EN_NAMES:
+        for row in best:
+            row["name"] = english_name(row["ticker"]) or row["name"]
     return best
+
+
+def english_name(ticker: str) -> str | None:
+    """Firmenname bei Yahoo (shortName/longName); None, wenn Yahoo nichts liefert."""
+    try:
+        import yfinance as yf
+        info = yf.Ticker(ticker).info or {}
+        n = info.get("longName") or info.get("shortName")
+        return re.sub(r"\s+", " ", n).strip() if n else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def refresh(conn: sqlite3.Connection, markets: list[str] | None = None, log=print, screener: bool = True) -> int:
@@ -414,7 +455,7 @@ def load_markets(conn: sqlite3.Connection, markets: list[str]) -> list[dict]:
     return load(conn, markets, screener=True)
 
 
-def ensure_security(conn: sqlite3.Connection, ticker: str) -> dict:
+def ensure_security(conn: sqlite3.Connection, ticker: str, *, commit: bool = True) -> dict:
     """Legt eine einzelne Aktie an (für 'pruefe' mit Aktien außerhalb des Universums)."""
     row = conn.execute("SELECT * FROM securities WHERE ticker=?", (ticker,)).fetchone()
     if row:
@@ -428,5 +469,6 @@ def ensure_security(conn: sqlite3.Connection, ticker: str) -> dict:
         "INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) VALUES (?,?,?,?,?,?,?)",
         (ticker, ticker, market, currency, "", "manuell", date.today().isoformat()),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return dict(conn.execute("SELECT * FROM securities WHERE ticker=?", (ticker,)).fetchone())

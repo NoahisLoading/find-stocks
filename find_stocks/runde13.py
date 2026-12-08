@@ -1,11 +1,11 @@
-"""Runde 12: VIX-Positionsgröße und ICT-Muster aus dem alten Scanner v82 (Vorab-Karte in docs/experimente.md).
+"""Runde 13: VIX-Positionsgröße und ICT-Muster aus dem alten Scanner v82 (Vorab-Karte in docs/experimente.md).
 
 Teil A: VIX-Kaufsperre (V1) und VIX-Positionsgröße (V2) auf die Standardregel.
 Teil B: ICT-Muster (Fair Value Gap, Order Block, Liquidity Sweep, ICT-Score) als eigene Kaufregel, Ausstieg wie
         Mittel-Horizont.
 Teil C: ICT-Score > 0 als Filter der Standardregel.
 
-    python -m find_stocks.runde12 --db KOPIE.db [--nur V1_vix_sperre I1_fvg …] [--laeufe 200]
+    python -m find_stocks.runde13 --db KOPIE.db [--nur V1_vix_sperre I1_fvg …] [--laeufe 200]
 """
 from __future__ import annotations
 
@@ -266,9 +266,9 @@ def main(argv: list[str] | None = None) -> None:
     import argparse
 
     from . import db
-    ap = argparse.ArgumentParser(prog="python -m find_stocks.runde12")
+    ap = argparse.ArgumentParser(prog="python -m find_stocks.runde13")
     ap.add_argument("--db")
-    ap.add_argument("--aus", default="runde12-ergebnis")
+    ap.add_argument("--aus", default="runde13-ergebnis")
     ap.add_argument("--markt", nargs="+", choices=markets.all_keys())
     ap.add_argument("--nur", nargs="+", choices=ALL)
     ap.add_argument("--laeufe", type=int, default=200)

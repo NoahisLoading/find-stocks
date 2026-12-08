@@ -86,6 +86,11 @@ def clean(o):
 
 
 # ------------------------------------------------------------------ Zustand
+# Bis 25 Werte (eine Yahoo-Anfrage, ca. 1-2 s) alle 5 s, größere Ansichten bis 300 Werte jede Minute.
+LIVE_VIEW_LIMIT = 25
+LIVE_POLL_SECONDS = 5
+LIVE_LARGE_LIMIT = 300
+LIVE_LARGE_SECONDS = 60
 
 class State:
     def __init__(self):
@@ -93,10 +98,58 @@ class State:
         self.scans: dict[str, dict] = {}      # Profil -> {"time", "cands", "info"}
         self.hscans: dict[tuple[str, str], dict] = {}   # (Profil, Horizont) -> Scan aus dem Horizont-Wähler
         self.job: dict = {"running": False, "step": "", "started": None, "finished": None, "error": None}
+        self.price_refresh_due: dict[str, float] = {}
+        self.live_quotes: dict[str, dict] = {}
+        self.live_price_due: dict[str, float] = {}
 
     def set_job(self, **kw):
         with self.lock:
             self.job.update(kw)
+
+    def start_job(self, mode: str, step: str) -> bool:
+        with self.lock:
+            if self.job["running"]:
+                return False
+            self._begin_job(mode, step)
+            return True
+
+    def _begin_job(self, mode: str, step: str) -> None:
+        self.job.update(running=True, mode=mode, step=step, started=datetime.now().isoformat(timespec="seconds"),
+                        finished=None, error=None, warning=None)
+
+    def start_view_prices(self, tickers: list[str]) -> list[str]:
+        now = time.monotonic()
+        with self.lock:
+            due = [tk for tk in tickers if self.price_refresh_due.get(tk, 0) <= now]
+            if not due or self.job["running"]:
+                return []
+            self._begin_job("view-prices", "Kurse für geöffnete Ansicht laden")
+            return due
+
+    def record_price_refresh(self, tickers: list[str], updated: dict[str, int]) -> None:
+        now = time.monotonic()
+        with self.lock:
+            for tk in tickers:
+                # Auch ein gerade fehlgeschlagener Abruf soll beim Tabwechsel nicht sofort wiederholt werden.
+                self.price_refresh_due[tk] = now + (900 if tk in updated else 120)
+
+    def start_live_prices(self, tickers: list[str], started: float) -> list[str]:
+        with self.lock:
+            due = [tk for tk in tickers if self.live_price_due.get(tk, 0) <= started]
+            if not due or self.job["running"]:
+                return []
+            self._begin_job("view-prices", "Letzte Intraday-Kurse abrufen")
+            return due
+
+    def finish_live_prices(self, tickers: list[str], quotes: dict[str, dict], started: float,
+                           interval: float = LIVE_POLL_SECONDS) -> None:
+        now = time.monotonic()
+        with self.lock:
+            for tk in tickers:
+                # Fünf Sekunden zwischen Starts, bei Ausfall zwei Minuten Pause je Wert.
+                self.live_price_due[tk] = started + interval if tk in quotes else now + 120
+            self.live_quotes.update(quotes)
+            self.job.update(running=False, finished=datetime.now().isoformat(timespec="seconds"))
 
 
 STATE = State()
@@ -216,6 +269,35 @@ def _sectors(tbl, betas) -> list[dict]:
     for (m, sec), r in tbl.iterrows():
         out.append(clean({"market": m, "sector": sec, **r.to_dict(), "rate_beta": betas.get(f"{m}|{sec}")}))
     return sorted(out, key=lambda x: -(x.get("rank") or 0))
+
+
+def depot_day_payload(conn, profile: str) -> dict:
+    """Zeigt letzte Tagesbewegung, jüngste Meldung und nächsten Dividendentermin aus dem lokalen Bestand."""
+    today = date.today()
+    tickers = sorted({p["ticker"] for p in portfolio.open_positions(conn, profile) if p["side"] == "long"})
+    if not tickers:
+        return {"rows": []}
+    headlines = {}
+    for item in newsfeed.news_payload(conn, profile, None, flt="depot", refresh_now=False)["items"]:
+        if item["published"][:10] >= (today - timedelta(days=3)).isoformat():
+            headlines.setdefault(item["ticker"], item)
+    upcoming = {}
+    for item in dividends.payload(conn, profile, 90)["items"]:
+        upcoming.setdefault(item["ticker"], item)
+    rows = []
+    for ticker in tickers:
+        prices = data.load_prices(conn, ticker, (today - timedelta(days=14)).isoformat())["Close"].dropna()
+        last_day, change = None, None
+        if len(prices):
+            last_day = prices.index[-1].date()
+            if len(prices) >= 2 and prices.iloc[-2] > 0 and not data.quote_is_stale(last_day, today):
+                change = float((prices.iloc[-1] / prices.iloc[-2] - 1) * 100)
+        headline = headlines.get(ticker)
+        event = upcoming.get(ticker)
+        rows.append({"ticker": ticker, "date": last_day, "change_pct": change,
+                     "news": {k: headline[k] for k in ("title", "source", "link")} if headline else None,
+                     "dividend": {k: event[k] for k in ("pay_date", "status")} if event else None})
+    return {"rows": rows}
 
 
 def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dict]:
@@ -373,15 +455,96 @@ def backtest_payload(conn, profile: str) -> list[dict]:
 
 # ------------------------------------------------------------------ Tageslauf
 
-def daily_job(news: bool = False) -> None:
-    """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
-    if STATE.job.get("running"):
-        return
-    STATE.set_job(running=True, step="Kurse laden", started=datetime.now().isoformat(timespec="seconds"),
-                  finished=None, error=None)
-    conn = _conn()
-    push.begin_batch()   # Meldungen sammeln, am Ende gebündelt aufs Handy
+def profile_price_tickers(conn, profile: str, scope: str = "all", *, dependencies: bool = True) -> list[str]:
+    currencies = {}
+    tickers = []
+    if scope in ("all", "depot"):
+        currencies = {p["ticker"]: p["currency"] for p in portfolio.open_positions(conn, profile)}
+        tickers.extend(currencies)
+        tickers.extend(r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM savings_plans WHERE profile=? AND active=1", (profile,)))
+    if scope in ("all", "watch"):
+        tickers.extend(r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (profile,)))
+    if not dependencies:
+        return list(dict.fromkeys(tickers))
+    related = []
+    for ticker in dict.fromkeys(tickers):
+        sec = conn.execute("SELECT market, currency FROM securities WHERE ticker=?", (ticker,)).fetchone()
+        market_key = sec["market"] if sec and sec["market"] in markets_mod.MARKETS else markets_mod.market_of_suffix(ticker)
+        related.append(markets_mod.benchmark(market_key))
+        currency = currencies.get(ticker) or (sec["currency"] if sec else markets_mod.currency_of(ticker))
+        fx = markets_mod.FX_TICKERS.get("GBP" if currency == "GBp" else currency)
+        if fx:
+            related.append(fx)
+    return list(dict.fromkeys([*tickers, *related]))
+
+
+def live_price_payload(conn, profile: str, scope: str) -> dict:
+    tickers = profile_price_tickers(conn, profile, scope, dependencies=False)
+    if not 0 < len(tickers) <= LIVE_LARGE_LIMIT:
+        return {"enabled": False, "quotes": {}}
+    interval = LIVE_POLL_SECONDS if len(tickers) <= LIVE_VIEW_LIMIT else LIVE_LARGE_SECONDS
+    started = time.monotonic()
+    due = STATE.start_live_prices(tickers, started)
+    if due:
+        quotes = {}
+        try:
+            quotes = push.intraday(due)
+        except Exception:  # noqa: BLE001  vorübergehender Providerfehler, bisherige Kurse bleiben sichtbar
+            pass
+        finally:
+            STATE.finish_live_prices(due, quotes, started, interval)
+    with STATE.lock:
+        snapshot = {tk: STATE.live_quotes[tk] for tk in tickers if tk in STATE.live_quotes}
+    result = {}
+    for tk, quote in snapshot.items():
+        sec = conn.execute("SELECT currency FROM securities WHERE ticker=?", (tk,)).fetchone()
+        result[tk] = {"price": quote["last"], "time": quote["time"],
+                      "currency": sec["currency"] if sec else markets_mod.currency_of(tk)}
+    return {"enabled": True, "interval": interval, "quotes": result}
+
+
+def refresh_profile_prices(tickers: list[str], *, automatic: bool = False) -> dict:
+    conn = None
+    updated = {}
     try:
+        conn = _conn()
+        previous = conn.total_changes
+        updated = data.update(conn, tickers, log=lambda *_: None, changed_only=automatic)
+        changed = conn.total_changes != previous
+        if not updated:
+            raise RuntimeError("Der Kursanbieter hat keine Kurse geliefert. Gespeicherte Kurse bleiben erhalten.")
+        if changed:
+            memo_clear()
+            if not automatic:
+                extras.invalidate()
+                with STATE.lock:
+                    STATE.scans.clear()
+                    STATE.hscans.clear()
+        missing = [ticker for ticker in tickers if ticker not in updated]
+        warning = f"Keine Kurse für {', '.join(missing[:5])}" if missing else None
+        if len(missing) > 5:
+            warning += f" und {len(missing) - 5} weitere"
+        STATE.set_job(step=f"{len(updated)} Kursreihen abgerufen", warning=warning)
+        return {"updated": len(updated), "changed": changed, "warning": warning}
+    except Exception as exc:  # noqa: BLE001  im Jobstatus anzeigen
+        STATE.set_job(step="Kursabruf fehlgeschlagen", error=str(exc))
+        return {"updated": 0, "warning": str(exc)}
+    finally:
+        if conn is not None:
+            conn.close()
+        STATE.record_price_refresh(tickers, updated)
+        STATE.set_job(running=False, finished=datetime.now().isoformat(timespec="seconds"))
+
+
+def daily_job(news: bool = False, *, reserved: bool = False) -> None:
+    """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
+    if not reserved and not STATE.start_job("daily", "Kurse laden"):
+        return
+    conn = None
+    try:
+        conn = _conn()
+        push.begin_batch()   # Meldungen sammeln, am Ende gebündelt aufs Handy
         s = config.settings()
         last_uni = _kv_get(conn, "universe_refreshed")
         if not last_uni or last_uni < (date.today() - timedelta(days=7)).isoformat():
@@ -410,7 +573,12 @@ def daily_job(news: bool = False) -> None:
         last_info = _kv_get(conn, "fundamentals_refreshed")
         sectors.ensure_table(conn)
         old_rows = conn.execute("SELECT COUNT(*) FROM fundamentals WHERE IFNULL(v,0)<2").fetchone()[0]
-        if not last_info or old_rows or last_info < (date.today() - timedelta(days=7)).isoformat():
+        # neue Werte (z. B. neue Märkte) und leere Zeilen (gedrosselte Yahoo-Antworten) nicht eine Woche warten lassen
+        gaps = conn.execute(
+            "SELECT COUNT(*) FROM securities s LEFT JOIN fundamentals f USING(ticker) "
+            "WHERE IFNULL(s.indices,'') NOT IN ('', 'ausgeschieden') AND (f.ticker IS NULL OR "
+            "(IFNULL(f.sector,'')='' AND IFNULL(f.country,'')='' AND f.market_cap IS NULL))").fetchone()[0]
+        if not last_info or old_rows or gaps or last_info < (date.today() - timedelta(days=7)).isoformat():
             STATE.set_job(step="Fundamentaldaten (wöchentlich)")
             sectors.update(conn, [x["ticker"] for x in universe.load(conn, screener=True)],
                            max_age_days=7, log=lambda *_: None)
@@ -525,16 +693,20 @@ def daily_job(news: bool = False) -> None:
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
         _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))
-        STATE.set_job(running=False, step="fertig", finished=datetime.now().isoformat(timespec="seconds"))
+        STATE.set_job(step="fertig")
         threading.Thread(target=warm_up, daemon=True).start()   # neue Kurse: Ansichten gleich vorrechnen
     except Exception as exc:  # noqa: BLE001
-        STATE.set_job(running=False, step="Fehler", error=f"{exc}", finished=datetime.now().isoformat(timespec="seconds"))
+        STATE.set_job(step="Fehler", error=str(exc))
         traceback.print_exc()
     finally:
         try:
-            push.flush(conn)
+            if conn is not None:
+                try:
+                    push.flush(conn)
+                finally:
+                    conn.close()
         finally:
-            conn.close()
+            STATE.set_job(running=False, finished=datetime.now().isoformat(timespec="seconds"))
 
 
 def scheduler(stop: threading.Event) -> None:
@@ -713,13 +885,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(overview(conn, prof))
             if u.path == "/api/gewinnwachstum":   # Beobachtung Gewinnwachstum (Kandidat aus Runde 6)
                 from .. import gewinnwachstum
-                return self._json(gewinnwachstum.gespeichert(conn) or {
+                report = gewinnwachstum.gespeichert(conn) or {
                     "leer": True, "start": gewinnwachstum.START, "pruefung": gewinnwachstum.CHECK,
-                    "regel": gewinnwachstum.REGEL})
+                    "regel": gewinnwachstum.REGEL}
+                return self._json({"version": gewinnwachstum.VERSION, **report})
             if u.path == "/api/trendfolge":   # Beobachtung Trendfolge (Kandidat aus Runde 9)
                 from .. import trendfolge
-                return self._json(trendfolge.gespeichert(conn) or {
-                    "leer": True, "start": trendfolge.START, "pruefung": trendfolge.CHECK, "regel": trendfolge.REGEL})
+                report = trendfolge.gespeichert(conn) or {
+                    "leer": True, "start": trendfolge.START, "pruefung": trendfolge.CHECK, "regel": trendfolge.REGEL}
+                return self._json({"version": trendfolge.VERSION, **report})
             if u.path == "/api/scan":
                 hz = q.get("horizont") if q.get("horizont") in HORIZON_CHOICES else None
                 with STATE.lock:
@@ -739,8 +913,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ("/api/watchlist", "/api/calendar"):
                 with STATE.lock:
                     scan = STATE.scans.get(prof)
-                fn = extras.watch_payload if u.path == "/api/watchlist" else extras.calendar_payload
-                return self._json(fn(conn, prof, scan))
+                if u.path == "/api/watchlist":
+                    return self._json(extras.watch_payload(conn, prof, scan, cached_ranks=q.get("leicht") == "1"))
+                return self._json(extras.calendar_payload(conn, prof, scan))
             if u.path == "/api/ki/status":
                 from . import kiscreener
                 return self._json(kiscreener.status())
@@ -773,10 +948,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
             if u.path == "/api/dividends":
                 return self._json(clean(dividends.payload(conn, prof, int(q.get("days", 365)))))
+            if u.path == "/api/depot-tag":
+                return self._json(depot_day_payload(conn, prof))
             if u.path == "/api/tax":
                 return self._json(tax_payload(conn, prof))
             if u.path == "/api/sellpreview":   # Netto-Vorschau im Verkaufsformular, bucht nichts
-                pos = portfolio.find_position(conn, prof, q["ticker"])
+                pos = portfolio.find_position(conn, prof, q["ticker"], int(q["id"]) if q.get("id") else None)
                 fx = data.fx_rate(conn, pos["currency"])
                 price = float(q["price"]) / (fx if q.get("eur") == "1" and pos["currency"] != "EUR" else 1)
                 sh = float(q["shares"]) if q.get("shares") else None
@@ -833,10 +1010,12 @@ class Handler(BaseHTTPRequestHandler):
                     b["price"], b["stop"] = float(b["price"]) / fx, float(b["stop"]) / fx   # Broker-Kurs in Euro
                 if not 0.3 < fx < 3:
                     raise ValueError(f"Wechselkurs {sec['currency']}→EUR unplausibel ({fx:.4f}). Bitte 'find-stocks daten update' laufen lassen.")
+                shares, price = float(b["shares"]), float(b["price"])
+                portfolio.purchase_value(shares, price, fx)
                 # Harte Limits blockieren immer (auch mit confirm). Nur weiche Hinweise brauchen eine Bestätigung.
                 try:
-                    chk = extras.buy_check(conn, b["profil"], sec["ticker"], b.get("side", "long"), float(b["shares"]),
-                                           float(b["price"]), float(b["stop"]) if b.get("stop") else None, fx)
+                    chk = extras.buy_check(conn, b["profil"], sec["ticker"], b.get("side", "long"), shares,
+                                           price, float(b["stop"]) if b.get("stop") else None, fx)
                 except Exception as exc:  # noqa: BLE001  scheitert die Prüfung, gilt der Kauf als gesperrt
                     msg = f"Limits konnten nicht geprüft werden ({exc})."
                     if not b.get("bereits_ausgefuehrt"):
@@ -850,7 +1029,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "error": "Kauf nicht eingetragen: " + " ".join(chk["block"])}, 409)
                 if chk["warn"] and not b.get("confirm"):
                     return self._json({"needs_confirm": True, "warnings": chk["warn"]})
-                pos = portfolio.buy(conn, b["profil"], b["ticker"], float(b["shares"]), float(b["price"]),
+                pos = portfolio.buy(conn, b["profil"], b["ticker"], shares, price,
                                     side=b.get("side", "long"),
                                     instrument="knockout" if b.get("side") == "short" else "aktie",
                                     horizon=b.get("horizon", "mittel"), setup=b.get("setup") or "manuell",
@@ -865,13 +1044,14 @@ class Handler(BaseHTTPRequestHandler):
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"] = float(b["price"]) / fx
                 res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"),
-                                     journal=b.get("journal"), empfehlung=b.get("empfehlung"))
+                                     journal=b.get("journal"), empfehlung=b.get("empfehlung"),
+                                     position_id=int(b["id"]) if b.get("id") else None)
                 return self._json(res)
-            if u.path == "/api/trimport/preview":   # TR-Abrechnungen (PDF) lesen und prüfen, bucht nichts
+            if u.path == "/api/trimport/preview":
                 from .. import trimport
                 files = b.get("files") or []
                 if not files or len(files) > 60:
-                    raise ValueError("1 bis 60 PDF-Dateien auswählen")
+                    raise ValueError("1 bis 60 PDF- oder CSV-Dateien auswählen")
                 return self._json(clean(trimport.preview(conn, b["profil"], [trimport.decode_upload(f) for f in files])))
             if u.path == "/api/trimport/book":   # ausgewählte Abrechnungen buchen
                 from .. import trimport
@@ -919,8 +1099,30 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "Nicht gesendet: " + (st["last_error"] or "kein Thema eingerichtet")}, 502)
                 return self._json({"ok": True, **st})
             if u.path == "/api/run":
-                threading.Thread(target=daily_job, kwargs={"news": bool(b.get("news"))}, daemon=True).start()
+                if not STATE.start_job("daily", "Kurse laden"):
+                    return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
+                threading.Thread(target=daily_job, kwargs={"news": bool(b.get("news")), "reserved": True}, daemon=True).start()
                 return self._json({"ok": True})
+            if u.path == "/api/run/prices":
+                profile = portfolio.get_profile(conn, b["profil"])["name"]
+                tickers = profile_price_tickers(conn, profile)
+                if not tickers:
+                    return self._json({"error": "Das Profil hat noch kein Depot, keine Sparpläne und keine Watchlist."}, 400)
+                if not STATE.start_job("prices", f"Depot- und Watchlist-Kurse laden ({len(tickers)} Reihen)"):
+                    return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
+                threading.Thread(target=refresh_profile_prices, args=(tickers,), daemon=True).start()
+                return self._json({"ok": True})
+            if u.path in ("/api/run/view-prices", "/api/run/live-prices"):
+                profile = portfolio.get_profile(conn, b["profil"])["name"]
+                scope = b.get("scope")
+                if scope not in ("depot", "watch"):
+                    return self._json({"error": "Unbekannte Ansicht"}, 400)
+                if u.path == "/api/run/live-prices":
+                    return self._json(live_price_payload(conn, profile, scope))
+                tickers = STATE.start_view_prices(profile_price_tickers(conn, profile, scope))
+                if not tickers:
+                    return self._json({"updated": 0})
+                return self._json(refresh_profile_prices(tickers, automatic=True))
             if u.path == "/api/watch/add":
                 return self._json(extras.watch_add(conn, b["profil"], b["ticker"], b.get("above"), b.get("below"), b.get("note")))
             if u.path == "/api/plan/add":
@@ -928,6 +1130,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/kernplan/save":
                 from . import kernplan
                 return self._json(kernplan.save_settings(conn, b["profil"], b))
+            if u.path == "/api/kernplan/einzahlung":
+                from . import kernplan
+                return self._json(clean(kernplan.deposit_preview(conn, b["profil"], b)))
             if u.path == "/api/plan/remove":
                 return self._json(stock.plan_remove(conn, b["profil"], int(b["id"])))
             if u.path == "/api/watch/remove":

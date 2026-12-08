@@ -70,6 +70,12 @@ Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Posit
 
 Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = verkaufen, orange = Stop nachziehen oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
 
+**Depotkurse aktualisieren** auf Start oder im Depot ruft die Kurse des ausgewählten Profils ab, einschließlich
+Sparplänen, Watchlist, Vergleichsindizes und benötigten Wechselkursen. Der vollständige Tageslauf ist separat
+startbar und lädt zusätzlich das Marktuniversum, Fundamentaldaten, Makrodaten und Signale.
+Beim Öffnen von Depot oder Watchlist erscheinen zuerst die gespeicherten Kurse. Danach prüft die App im Hintergrund
+die Reihen der jeweiligen Ansicht. Erfolgreich geprüfte Reihen werden 15 Minuten lang wiederverwendet.
+
 ## Push-Alarme aufs iPhone (ntfy, kostenlos)
 
 Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntfy.sh), ohne Konto und ohne Kosten.
@@ -87,10 +93,15 @@ Standardmäßig kommen: **neue Signale** (nach dem Tageslauf in einer Nachricht 
 
 ## Abrechnungen von Trade Republic einlesen
 
-Depot › „Abrechnungen von Trade Republic einlesen“: PDFs auswählen (mehrere gehen), Vorschau prüfen, „Ausgewählte buchen“.
+Depot › „Abrechnungen von Trade Republic einlesen“: PDFs oder den CSV-Transaktionsexport auswählen, Vorschau prüfen, „Ausgewählte buchen“.
 Im Terminal: `find-stocks import ~/Downloads/TR --profil Haupt` (Vorschau), mit `--buchen` buchen.
 
 - Erkannt werden Käufe, Verkäufe, Sparplan-/Saveback-Ausführungen und Dividenden, im alten Layout und im Layout seit 2026.
+- CSV erfasst EUR-Wertpapierbuchungen für Aktien und ETFs im Hauptkonto. Die Transaktions-ID erkennt Wiederholungen.
+  PDF und CSV werden zusätzlich über Buchungsart, ISIN, Datum, Stückzahl und Betrag abgeglichen. In derselben Auswahl hat
+  das passend zugeordnete PDF Vorrang. Dividenden mit unklarer Trennung von Quellensteuer und deutscher Steuer sowie
+  Wertpapierbuchungen mit Korrekturen brauchen die PDF-Abrechnung.
+- Das CSV-Ergebnis ist eine Wertpapierhistorie. Kartenumsätze, Zinsen und Kontotransfers werden übersprungen.
 - Gebucht werden die echten Beträge: Gebühr, einbehaltene Steuer und Quellensteuer laut Abrechnung. Verlusttöpfe und
   Freibetrag rechnet die App weiter selbst, die gezahlte Steuer im Jahresstand stimmt danach mit TR überein.
 - Doppelte: jede Abrechnung wird über ihre Ausführungsnummer wiedererkannt. Sieht ein Trade aus wie ein schon von Hand

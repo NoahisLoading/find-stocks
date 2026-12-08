@@ -42,7 +42,7 @@ class DepotConfig:
     with_costs: bool = True
     whole_shares: bool = True
     max_fee_pct: float = 1.0      # wie im Scan: Position nur, wenn Kauf + Verkauf höchstens 1 % kosten
-    size_fn: object = None        # Experiment (Runde 12): Faktor auf die Platzgröße je Kauftag, None = 1
+    size_fn: object = None        # Experiment (Runde 13): Faktor auf die Platzgröße je Kauftag, None = 1
 
 
 def pick_trades(results: list[TradeResult], stats_map: dict | None = None) -> list[TradeResult]:

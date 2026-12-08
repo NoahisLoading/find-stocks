@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS corp_actions (
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.executescript(SCHEMA)
+    conn.execute(SCHEMA)
 
 
 def _yf_actions(ticker: str) -> tuple[pd.Series, pd.Series]:

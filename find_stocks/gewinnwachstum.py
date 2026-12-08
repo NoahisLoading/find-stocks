@@ -32,6 +32,7 @@ from . import config, edgar, factors, fees, research
 from .backtest import TradeResult
 from .research import Variant
 
+VERSION = "F3-6b"
 START = "2026-12-07"          # erster Signaltag der Beobachtung
 CHECK = "2027-06-07"          # erste Auswertung (vorab festgelegt)
 CHECK_2 = "2027-12-06"        # zweite Auswertung nach 12 Monaten
@@ -367,9 +368,10 @@ def urteil(rep: dict, today: date) -> dict:
                 "wenige Wochen sind vor allem Zufall."}
     df3, db = f3.get("depot") or {}, b.get("depot") or {}
     tr = f3.get("je_trade") or {}
+    f3_rendite, etf_rendite, basis_rendite = df3.get("rendite_pct"), df3.get("etf_rendite_pct"), db.get("rendite_pct")
     checks = {
-        "Depot F3 nach Steuern über dem ETF": (df3.get("rendite_pct") or -1e9) > (df3.get("etf_rendite_pct") or 1e9),
-        "Depot F3 über der Basis": (df3.get("rendite_pct") or -1e9) > (db.get("rendite_pct") or 1e9),
+        "Depot F3 nach Steuern über dem ETF": f3_rendite is not None and etf_rendite is not None and f3_rendite > etf_rendite,
+        "Depot F3 über der Basis": f3_rendite is not None and basis_rendite is not None and f3_rendite > basis_rendite,
         "je Trade im Schnitt vor dem ETF": (tr.get("avg_vorsprung_pct") or -1) > 0,
         "gepaart je Monat vor der Basis": (rep.get("gepaart") or {}).get("diff_pct") is not None
         and rep["gepaart"]["diff_pct"] > 0,
@@ -397,7 +399,7 @@ def auswertung(conn: sqlite3.Connection, today: date | None = None) -> dict:
     last_px = data.last_price_date(conn)
     ref = pd.Timestamp(last_px) if last_px else pd.Timestamp(today)
     stand = _state_get(conn, "letzter_lauf") or {}
-    rep: dict = {"start": stand.get("start") or START, "pruefung": CHECK, "pruefung_2": CHECK_2, "regel": REGEL, "etf": vergleich.label(segs),
+    rep: dict = {"version": VERSION, "start": stand.get("start") or START, "pruefung": CHECK, "pruefung_2": CHECK_2, "regel": REGEL, "etf": vergleich.label(segs),
                  "varianten": {}, "stand": stand or None,
                  "sec_hinweis": _state_get(conn, "sec_hinweis")}
     results, alle = {}, {}

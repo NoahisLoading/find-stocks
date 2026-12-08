@@ -1,5 +1,17 @@
 # Vorab-Karten der Experimente (Mittel-Horizont, momentum_trend long)
 
+## Vorwärtstest für neue Signalregeln
+
+- Vor dem ersten beobachteten Handelstag die Karte mit eindeutiger Regelversion, Datum, Einstieg, Ausstieg,
+  Anlageuniversum, Datenquellen und handelsüblichen Ausführungskosten ins Repo aufnehmen.
+- Vergleichsregel und Benchmark, Mindestzahl abgeschlossener Trades, frühesten Auswertungstermin und zulässigen
+  Rückgang vorher festlegen. Rendite nach Kosten, Depotentwicklung und Rückgang über dieselbe Zeitspanne messen.
+- Historische Nachrechnungen gesondert kennzeichnen. Für den eigentlichen Vorwärtstest zählen nur zeitnah
+  gespeicherte Beobachtungen. Die Auswertung weist offene, nicht ausgeführte und abgeschlossene Signale getrennt aus.
+- Ändern sich Regel, Datenfilter oder Erfolgskriterien, eine neue Version als getrennten Versuch protokollieren.
+  Eine Regel bleibt bis zur dokumentierten Entscheidung im Vorwärtstest. Ein positives Zwischenresultat allein
+  schaltet die Regel nicht als Kaufsignal frei.
+
 Festgelegt am 2. Dezember 2026, bevor ein Ergebnis gerechnet wurde. Grundlage: Recherche „Neue Techniken finden“.
 Änderungen an Varianten oder Kriterien nach dem ersten Lauf zählen als neue Versuche und werden hier mit Datum ergänzt.
 
@@ -1215,7 +1227,61 @@ python -m find_stocks.runde11 aktien --db KOPIE.db --nur B1_sektor_bulle … [--
 (rot, in allen 11 Märkten, `config/signal_evidence.yaml`), statt „belegt“. Die Zins-/Kredit-Vorsicht in den
 Positionslimits (`limits.py`) bleibt, trägt aber den Hinweis, dass sie nicht getestet ist.
 
-# Runde 12: VIX-Positionsgröße und ICT-Muster aus dem alten Scanner v82 (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+# Runde 12: China, Indien, Südkorea, Taiwan (8. 12. 2026)
+
+**Frage:** Wie belastbar ist die Standardregel (momentum_trend long, Mittel-Horizont, unverändert) in den vier neuen
+Märkten? Skala, Rahmen, Kosten, Welt-ETF und 200 Depot-Läufe **unverändert wie Runde 9** (vorab festgelegt, nichts
+angepasst). Versuchszähler: 5 weitere Einstufungen (cn, in, kr, tw, dazu asien neu, weil die H-Aktien aus dem Hang
+Seng jetzt zu China zählen).
+
+**Märkte (markets.py):**
+- `cn` China: Hang Seng China Enterprises (50 Werte, Hongkong-Listings: H-Aktien, Red Chips, Kaiman-Firmen wie
+  Tencent und Alibaba), Vergleich ^HSCE. Steht vor `asien`, damit die 40 HSCEI-Werte im Hang Seng zu China zählen;
+  `asien` hat danach 75 Werte (übriges Hongkong plus Singapur). Chinesische ADRs in den USA sind nicht eigens
+  aufgenommen: die großen sind fast alle zusätzlich in Hongkong gelistet (PDD steht im Nasdaq-100).
+- `in` Indien: Nifty 50 + Nifty Next 50 (100 Werte, NSE, INR), Vergleich ^NSEI.
+- `kr` Südkorea: KOSPI 200 (200 Werte, KRW), Vergleich ^KS11 (KOSPI; ^KS200 hat bei Yahoo keine Historie).
+- `tw` Taiwan: Taiwan 50 (50 Werte, Liste von zh.wikipedia, englische Namen von Yahoo), Vergleich ^TWII.
+
+**Datenqualität (Kopie der Datenbank, 20 Jahre Yahoo):** alle 400 neuen Werte haben Kurse, ab 2011 rund drei
+Viertel. Nach der üblichen Bereinigung (`data.clean_prices`) bleiben 26 Tagessprünge über 50 %, fast alle vor 2011
+oder echte Ereignisse (Abspaltungen bei HD Hyundai 2017, Vedanta-Aufspaltung 04/2026, Börsengang Midea HK 10/2024).
+Auffällig sind nur koreanische Reihen 2006–2008 (LG Uplus, Taihan Cable: mehrfach hin und her springende Kurse);
+sie betreffen den Testzeitraum ab 2012 nicht. Singapurer REITs haben viele unveränderte Tage (geringe Tick-Größe),
+das ist kein Fehler.
+
+**Trade Republic (TR-Liste 12/2026, 14.812 ISINs):** keine einzige indische (INE), koreanische (KR) oder taiwanische
+(TW) ISIN. Diese 350 Werte stehen jetzt als „nicht handelbar“ in tr_stocks.json (statt „ungeprüft“) und fehlen im
+TR-Profil. China: 45 von 50 handelbar (Namensabgleich plus 4 von Hand geprüfte Namen). Nicht bei TR: China Mobile,
+CNOOC, SMIC (US-Sanktionsliste), CG Services, China Feihe.
+
+**Ergebnis (Alpha je Trade gegen den eigenen Index, netto; Depot nach Steuern, Median, Anteil der Läufe über dem
+Welt-ETF 11,4–11,5 %):**
+
+| Markt | Trades | Alpha 2012–2026 (t) | 2012–2018 | 2019–2026 | Depot % p. a. | 2012–2018 | 2019–2026 | Rückgang | Etikett |
+|---|---|---|---|---|---|---|---|---|---|
+| cn | 304 | +7,38 (4,3) | +8,01 | +6,92 | 17,0 (100 %) | 16,8 | 17,9 | −35 % | schwach |
+| asien (neu) | 369 | +4,81 (3,6) | +0,45 | +7,97 | 9,2 (8 %) | 6,2 | 18,9 | −32 % | schwach |
+| in | 606 | +4,28 (2,3) | +0,42 | +6,64 | 10,1 (26 %) | 3,5 | 17,0 | −40 % | schwach |
+| kr | 936 | −0,64 (−0,4) | +1,14 | −1,81 | 10,1 (26 %) | −0,9 | 19,0 | −46 % | nicht belegt |
+| tw | 306 | +4,30 (2,6) | +5,32 | +3,46 | 14,7 (100 %) | 11,1 | 20,3 | −20 % | belastbar |
+
+**Urteil:** Taiwan besteht als erster Markt überhaupt alle vier Punkte der Skala und bekommt nach der Regel das
+Etikett **belastbar**. Ehrlich gelesen ist das schwächer, als es klingt: (1) Die Liste sind die heutigen 50 größten
+Werte Taiwans; bei so wenigen Werten wirkt die Überlebens-Verzerrung besonders stark (Runde 3: in den USA verschwand
+damit der Großteil des Alphas). (2) 2019–2026 ist das Alpha je Trade nicht mehr signifikant (t 1,2). (3) Bei Trade
+Republic ist keine taiwanische Aktie handelbar. Die App schreibt das an jedes Taiwan-Signal. China verdient je Trade
+klar mehr als der eigene Index und liegt im Depot in allen Läufen über dem ETF, scheitert aber am Rückgang (−35 %
+statt höchstens −24 %): schwach. Indien und das neue Asien: Alpha nur in der zweiten Hälfte nennenswert, Depot
+unter dem ETF: schwach. Südkorea: kein Alpha, nicht belegt. Shorts gibt es in den neuen Märkten nicht (long_only,
+Etikett momentum_down „nicht belegt“ wie überall).
+
+```
+python -m find_stocks.runde7 laden --markt cn asien in kr tw --db KOPIE.db
+python -m find_stocks.runde9 --db KOPIE.db --markt cn asien in kr tw --regel standard
+python -m find_stocks.tr_universe abgleich --liste tr_liste.txt --markt cn in kr tw
+
+# Runde 13: VIX-Positionsgröße und ICT-Muster aus dem alten Scanner v82 (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah hat den alten Scanner v82 (Repo stock-scanner, Branch v82-archiv) geprüft haben wollen. Fast alles
 dort gibt es in find-stocks schon. Ungetestet sind zwei Ideen: die Positionsgröße nach dem VIX und die
@@ -1293,10 +1359,10 @@ C1 als Filter). Was nicht besteht, kommt nicht in die App.
 **Versuchszähler:** 2 (A, je zwei Wege) + 4 (B) + 1 (C) = 7 Varianten.
 
 ```
-python -m find_stocks.runde12 --db KOPIE.db [--nur V1_vix_sperre …] [--laeufe 200]
+python -m find_stocks.runde13 --db KOPIE.db [--nur V1_vix_sperre …] [--laeufe 200]
 ```
 
-**Lauf Runde 12, 8. 12. 2026.** Datenbank-Kopie aus Runde 7 (`.find_stocks_demo/runde7/home/find_stocks.db`, Kurse
+**Lauf Runde 13, 8. 12. 2026.** Datenbank-Kopie aus Runde 7 (`.find_stocks_demo/runde7/home/find_stocks.db`, Kurse
 bis 4. 12. 2026; die Kopie aus Runde 9 liegt nicht mehr auf dem Mac), 2.800 Aktien in 11 Märkten, 200 Depot-Läufe,
 Lauf in der Cloud in vier Teilen (`--nur …`), jeder Teil mit derselben basis. Vorab geprüft: Die ICT-Muster
 liefern Tag für Tag denselben Score wie `score_ict` aus v82 (400 Testtage, keine Abweichung).
@@ -1338,5 +1404,5 @@ nicht aus besseren Trades, sondern aus dem Zufall, welche Trades die 3 Plätze b
 **Folge (laut Vorab-Karte):** Nichts davon kommt in die App. v82 bleibt Archiv.
 
 ```
-python -m find_stocks.runde12 --db KOPIE.db --nur V1_vix_sperre V2_vix_skala   # usw., Ergebnisse nach runde12-ergebnis/
+python -m find_stocks.runde13 --db KOPIE.db --nur V1_vix_sperre V2_vix_skala   # usw., Ergebnisse nach runde13-ergebnis/
 ```

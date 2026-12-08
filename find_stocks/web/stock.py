@@ -87,12 +87,15 @@ def isin_lookup(ticker: str) -> str | None:
     try:
         mt = f.stat().st_mtime
     except OSError:
-        return None
-    if _ISIN_FILE["mtime"] != mt:
+        mt = None
+    if mt is not None and _ISIN_FILE["mtime"] != mt:
         raw = json.loads(f.read_text())
         raw = raw.get("tickers", raw)
         _ISIN_FILE.update(mtime=mt, map={k: (v.get("isin") if isinstance(v, dict) else v) for k, v in raw.items()})
     v = _ISIN_FILE["map"].get(ticker)
+    if not _valid_isin(v):   # Auslandswerte: ISIN aus dem Trade-Republic-Abgleich (tr_stocks.json)
+        from .. import tr_universe
+        v = (((tr_universe._load() or {}).get("tickers") or {}).get(ticker) or {}).get("isin")
     return v if _valid_isin(v) else None
 
 
@@ -206,13 +209,17 @@ def _yf_financials(ticker: str, period: str) -> dict:
                                   "actual": _num(r.get("Reported EPS")), "surprise_pct": _num(r.get("Surprise(%)"))})
     except Exception:  # noqa: BLE001
         pass
-    return {"rows": rows, "surprises": surprises}
+    try:   # Berichtswährung weicht oft von der Handelswährung ab (Hongkong-Listings berichten in Renminbi)
+        fin_ccy = (t.info or {}).get("financialCurrency")
+    except Exception:  # noqa: BLE001
+        fin_ccy = None
+    return {"rows": rows, "surprises": surprises, "currency": fin_ccy}
 
 
 def financials_payload(conn: sqlite3.Connection, ticker: str, period: str = "year") -> dict:
     ensure_schema(conn)
     period = "quarter" if period == "quarter" else "year"
-    raw = cached(conn, f"fin:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
+    raw = cached(conn, f"fin2:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
     dates = sorted({d for r in raw["rows"].values() for d in r}, reverse=True)[: (5 if period == "quarter" else 4)]
     dates = sorted(dates)
     labels = {k: lbl for k, lbl, _ in _ROWS + _CF + _BS}
@@ -231,7 +238,7 @@ def financials_payload(conn: sqlite3.Connection, ticker: str, period: str = "yea
             table.append({"key": "margin", "label": "Nettomarge", "pct": True,
                           "values": [(n / r * 100 if n is not None and r else None) for n, r in zip(net, rev)]})
     sec = universe.ensure_security(conn, ticker)
-    return {"ticker": ticker, "period": period, "dates": dates, "rows": table, "currency": sec["currency"],
+    return {"ticker": ticker, "period": period, "dates": dates, "rows": table, "currency": raw.get("currency") or ("GBP" if sec["currency"] == "GBp" else sec["currency"]),
             "surprises": raw.get("surprises", [])}
 
 
