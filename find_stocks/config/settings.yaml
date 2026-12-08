@@ -87,9 +87,10 @@ benchmarks:
   de: "^GDAXI"
   # weitere Märkte: Vergleichsindex aus find_stocks/markets.py (S&P 400/600, STOXX 600, FTSE 100, Nikkei ...)
 
-# Märkte im täglichen Signal-Scan. Alle anderen Märkte aus markets.py erscheinen nur in Screener, Suche und Heatmap.
-# Aufnahme nur nach bestandenem Test (Runde 7, docs/experimente.md).
-signal_markets: [us, de, ca]   # Kanada (S&P/TSX 60) seit Runde 7, 6. 12. 2026
+# Märkte im täglichen Signal-Scan. Seit 8. 12. 2026 alle Märkte (Runde 9): Signale gibt es für jede Aktie der App,
+# jedes Signal trägt das Etikett seines Markts (config/signal_evidence.yaml: belastbar / schwach / nicht belegt).
+# Bis Runde 7 nur geprüfte Märkte (us, de, ca).
+signal_markets: [us, de, us_mid, us_small, eu, uk, ch_nord, jp, au, ca, asien]
 regime_ma: 200
 
 # Positionsgröße

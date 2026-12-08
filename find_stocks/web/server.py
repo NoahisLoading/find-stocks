@@ -389,6 +389,13 @@ def daily_job(news: bool = False) -> None:
             sectors.normalize_universe(conn)
             _kv_set(conn, "universe_refreshed", date.today().isoformat())
         secs = universe.load(conn)   # Märkte des Signal-Scans (settings.yaml: signal_markets)
+        sig_keys = ",".join(sorted(markets_mod.signal_keys()))
+        if _kv_get(conn, "signal_history_markets") != sig_keys:
+            # Neue Signal-Märkte hatten als Screener-Werte nur zwei Jahre Kurse; der Scan braucht rund 4,5 Jahre
+            # (Residual-Momentum). Einmalig nachladen, danach reicht das normale Update.
+            STATE.set_job(step=f"Kurshistorie für neue Signal-Märkte nachladen ({len(secs)} Werte prüfen)")
+            data.backfill_many(conn, [x["ticker"] for x in secs], years=6, log=lambda *_: None)
+            _kv_set(conn, "signal_history_markets", sig_keys)
         tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + markets_mod.fx_tickers()
                    + macro.all_tickers())
         tickers += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]

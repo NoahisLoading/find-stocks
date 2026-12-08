@@ -471,6 +471,14 @@ function sigRR(c, short = false) {
   return e ? `Kein festes Ziel (${how}). Erwartetes Chance-Risiko laut Backtest <b>${rrText(e)}</b> (Ø Gewinn ${pct(st.avg_win_pct)} zu Ø Verlust ${pct(-Math.abs(st.avg_loss_pct))})` : `Kein festes Ziel (${how})`;
 }
 
+// Belastbarkeit der Regel im Markt der Aktie (Runde 9, docs/experimente.md)
+const MARKET_EV = {
+  belastbar: { col: "green", tip: "Schlägt im Rückblick den eigenen Index und den Welt-ETF nach Steuern, in beiden Hälften" },
+  schwach: { col: "orange", tip: "Verdient im Rückblick mehr als der eigene Index, schlägt den Welt-ETF nach Steuern aber nicht verlässlich" },
+  "nicht belegt": { col: "red", tip: "Im Rückblick kein verlässlicher Vorteil gegenüber dem eigenen Index" },
+  ungetestet: { col: "grey", tip: "Für diese Regel in diesem Markt gibt es keinen eigenen Test" },
+};
+
 function signalCard(c, i) {
   const long = c.side === "long";
   const target = c.tp1 ?? c.tp2;
@@ -478,6 +486,7 @@ function signalCard(c, i) {
   const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
   const btCol = st ? (c.robust ? "green" : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
   const ev = c.evidence === "belegt" ? "green" : c.evidence === "Heuristik" ? "orange" : "grey";
+  const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
   const idx = S.scan.cands.indexOf(c);
   return `<article class="card tap ${c.sizing_ok ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
     <div class="card-head"><div><h3 class="card-title">${esc(c.ticker)}</h3><div class="card-sub">${esc(c.name).slice(0, 28)}</div></div>${ICON.arrow}</div>
@@ -488,6 +497,7 @@ function signalCard(c, i) {
         <div class="chips" style="margin:0;justify-content:flex-end">
           <span class="chip ${ev}">${ICON.shield}${esc(c.evidence)}</span>
           <span class="chip ${btCol}">${ICON.layers}${bt}</span>
+          <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
         </div>
       </div>
     </div>
@@ -546,6 +556,7 @@ function openSignal(c) {
       <ul class="reason">${(c.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
       ${c.sector_note ? `<p class="reason" style="padding:0">Sektor: ${esc(c.sector_note)}</p>` : ""}
       ${c.expected_note ? `<p class="reason" style="padding:0">${esc(c.expected_note)}</p>` : ""}
+      <p class="reason" style="padding:0">Belastbarkeit in diesem Markt: <b>${esc(c.market_evidence || "ungetestet")}</b>. ${esc((MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet).tip)}.</p>
       ${st ? `<p class="reason" style="padding:0">Backtest: ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}</p>` : ""}
       ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
       ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}

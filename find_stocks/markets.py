@@ -5,7 +5,8 @@ gemeinsamen Vergleichsindex hat. Die beiden ursprünglichen Märkte "us" (S&P 50
 Euro Stoxx 50) bleiben unverändert. Alle anderen Märkte sind eigene Gruppen: Kämen etwa die S&P-400-Werte in den Markt
 "us", würden sie mit den S&P-500-Werten zusammen gerankt und die bisherigen Signale verschieben.
 
-Welche Märkte der tägliche Signal-Scan prüft, steht in settings.yaml unter `signal_markets`. Alle anderen erscheinen
+Welche Märkte der tägliche Signal-Scan prüft, steht in settings.yaml unter `signal_markets` (seit Runde 9 alle). Wie belastbar
+ein Signal in seinem Markt ist, steht in config/signal_evidence.yaml (evidence()). Bis Runde 7 erschienen alle anderen
 nur in Screener, Suche und Heatmap. Grundlage ist der Test in Runde 7 (docs/experimente.md).
 """
 from __future__ import annotations
@@ -144,3 +145,37 @@ def spread_extra(key: str) -> float:
     if key in MARKETS:
         return MARKETS[key].spread_extra_pct
     return float(config.brokers().get("us_spread_extra_pct", 0.0)) if key == "us" else 0.0
+
+
+# ---------------------------------------------------------------- Belastbarkeit je Markt (Runde 9)
+
+EVIDENCE_TEXT = {
+    "belastbar": "Im Rückblick belastbar: verdient mehr als der eigene Index und schlägt den Welt-ETF nach Steuern "
+                 "in beiden Hälften (Runde 9).",
+    "schwach": "Schwach belegt: die Signale verdienen im Rückblick mehr als der eigene Index, schlagen aber im Depot "
+               "nach Kosten und Steuern den Welt-ETF nicht verlässlich (Runde 9).",
+    "nicht belegt": "Nicht belegt: in diesem Markt verdienten die Signale im Rückblick nicht verlässlich mehr als der "
+                    "eigene Index (Runde 9). Kein Vorteil gegenüber einem Index-ETF zu erwarten.",
+    "ungetestet": "Ungetestet: für diese Regel in diesem Markt gibt es keinen eigenen Rückblick-Test.",
+}
+
+
+def _evidence_file():
+    from pathlib import Path
+    return Path(__file__).parent / "config" / "signal_evidence.yaml"
+
+
+def evidence_table() -> dict:
+    """Etiketten je Regel und Markt aus config/signal_evidence.yaml (geschrieben von runde9 --etiketten)."""
+    import yaml
+    p = _evidence_file()
+    try:
+        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+
+
+def evidence(setup: str, market: str, table: dict | None = None) -> str:
+    """belastbar / schwach / nicht belegt / ungetestet für ein Setup in einem Markt."""
+    t = evidence_table() if table is None else table
+    return (t.get(setup) or {}).get(market) or "ungetestet"

@@ -72,6 +72,7 @@ class Candidate:
     tech: dict = field(default_factory=dict)
     fx: float = 1.0                    # EUR je Einheit Handelswährung (Euro-Dollar vom selben Tag)
     bar_date: str = ""                 # Datum des Kursbalkens, auf dem das Signal beruht
+    market_evidence: str = ""          # Belastbarkeit der Regel in diesem Markt (Runde 9): belastbar/schwach/...
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
@@ -236,6 +237,7 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     want_long = side in ("long", "beide")
     want_short = side in ("short", "beide") and bool(prof["allow_short"])
     stats_map = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}")
+    ev_table = markets_mod.evidence_table()
     ctx = build_context(conn, markets, tickers)
     info: dict = {"regime": {m: (st.bull, st.text) for m, st in ctx.states.items() if m in markets},
                   "states": ctx.states, "macro": ctx.macro, "dropped_backtest": 0, "dropped_risk": 0,
@@ -318,6 +320,12 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                 cand.warnings.insert(0, f"Backtest negativ: dieses Setup verlor im Horizont {hz} im Schnitt "
                                         f"{st.get('avg_net_pct', 0):+.1f} % je Trade nach Kosten ({st.get('trades', 0)} Trades). "
                                         "Erwartung ist ein Verlust.")
+            cand.market_evidence = markets_mod.evidence(sig.setup, sec["market"], ev_table)
+            if cand.market_evidence == "nicht belegt":
+                cand.warnings.insert(0, f"{markets_mod.label(sec['market'])}: "
+                                        + markets_mod.EVIDENCE_TEXT["nicht belegt"])
+            elif cand.market_evidence == "ungetestet" and sec["market"] not in markets_mod.ORIGINAL:
+                cand.warnings.append(f"{markets_mod.label(sec['market'])}: " + markets_mod.EVIDENCE_TEXT["ungetestet"])
             if not class_allowed(cand.risk_class, max_risk):
                 info["dropped_risk"] += 1
                 continue

@@ -333,7 +333,7 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                 busy_until = sim_i + days + 1
                 buy_fee = 0.0 if v.buy_fee_zero else fm.order_fee(position_eur)
                 sell_fee = fm.order_fee(position_eur * (1 + gross))
-                sp = fees.spread_pct(f["turnover20"].iloc[i], mkt)
+                sp = fees.spread_pct(turn[i], mkt)   # Umsatz in Euro (vorher Handelswährung: Yen, Pence zu günstig)
                 c = (buy_fee + sell_fee) / position_eur * 100 + sp
                 if v.score_by == "near_high":
                     score = float(nh[i]) * 100 if np.isfinite(nh[i]) else 0.0
