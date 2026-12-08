@@ -410,7 +410,12 @@ def daily_job(news: bool = False) -> None:
         last_info = _kv_get(conn, "fundamentals_refreshed")
         sectors.ensure_table(conn)
         old_rows = conn.execute("SELECT COUNT(*) FROM fundamentals WHERE IFNULL(v,0)<2").fetchone()[0]
-        if not last_info or old_rows or last_info < (date.today() - timedelta(days=7)).isoformat():
+        # neue Werte (z. B. neue Märkte) und leere Zeilen (gedrosselte Yahoo-Antworten) nicht eine Woche warten lassen
+        gaps = conn.execute(
+            "SELECT COUNT(*) FROM securities s LEFT JOIN fundamentals f USING(ticker) "
+            "WHERE IFNULL(s.indices,'') NOT IN ('', 'ausgeschieden') AND (f.ticker IS NULL OR "
+            "(IFNULL(f.sector,'')='' AND IFNULL(f.country,'')='' AND f.market_cap IS NULL))").fetchone()[0]
+        if not last_info or old_rows or gaps or last_info < (date.today() - timedelta(days=7)).isoformat():
             STATE.set_job(step="Fundamentaldaten (wöchentlich)")
             sectors.update(conn, [x["ticker"] for x in universe.load(conn, screener=True)],
                            max_age_days=7, log=lambda *_: None)
