@@ -145,7 +145,12 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
 
     ensure_table(conn)
     cutoff = (date.today() - timedelta(days=max_age_days)).isoformat()
-    fresh = {r["ticker"] for r in conn.execute("SELECT ticker FROM fundamentals WHERE updated>=? AND v>=2", (cutoff,))}
+    # Leere Zeilen (weder Sektor noch Land noch Marktwert) stammen von gedrosselten Yahoo-Antworten: nach einem Tag
+    # neu versuchen statt 30 Tage zu warten (Japan und Hongkong standen so wochenlang ohne Branche und Land da)
+    retry = (date.today() - timedelta(days=1)).isoformat()
+    fresh = {r["ticker"] for r in conn.execute(
+        "SELECT ticker FROM fundamentals WHERE updated>=? AND v>=2 AND (IFNULL(sector,'')<>'' OR IFNULL(country,'')<>'' "
+        "OR market_cap IS NOT NULL OR updated>=?)", (cutoff, retry))}
     n = 0
     fails = 0
     for tk in tickers:
@@ -155,7 +160,7 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
             continue
         try:
             info = yf.Ticker(tk).info or {}
-            if info:
+            if _usable(info):
                 store(conn, tk, parse_info(info))
                 n += 1
             fails = 0
@@ -169,6 +174,11 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
         if progress:
             progress(1)
     return n
+
+
+def _usable(info: dict) -> bool:
+    """Echte Antwort statt Drossel-Rest ({'trailingPegRatio': None}): mindestens Name, Sektor, Land oder Marktwert."""
+    return bool(info) and any(info.get(k) for k in ("longName", "shortName", "sector", "country", "marketCap"))
 
 
 def load(conn: sqlite3.Connection) -> dict[str, dict]:

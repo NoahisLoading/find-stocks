@@ -54,33 +54,55 @@ MARKETS: dict[str, Market] = {m.key: m for m in [
            spread_extra_pct=0.25, currencies=("AUD",)),
     Market("ca", "Kanada (S&P/TSX 60)", ("tsx60",), "^GSPTSE", "S&P/TSX Composite", "Kanada",
            spread_extra_pct=0.15, currencies=("CAD",)),
+    # China vor "asien": Hang-Seng-Werte, die auch im HSCEI stehen (Tencent, Alibaba, Banken), zählen zu China.
+    # In "asien" bleiben die übrigen Hongkonger Werte und Singapur.
+    Market("cn", "China (Hongkong-Listings, Hang Seng China Enterprises)", ("hscei",), "^HSCE",
+           "Hang Seng China Enterprises", "China", spread_extra_pct=0.25, currencies=("HKD",)),
     Market("asien", "Hongkong und Singapur (Hang Seng, STI)", ("hsi", "sti"), "^HSI", "Hang Seng", "Asien",
            spread_extra_pct=0.25, currencies=("HKD", "SGD")),
+    Market("in", "Indien (Nifty 50, Nifty Next 50)", ("nifty50", "niftynext50"), "^NSEI", "Nifty 50", "Indien",
+           spread_extra_pct=0.40, currencies=("INR",)),
+    Market("kr", "Südkorea (KOSPI 200)", ("kospi200",), "^KS11", "KOSPI", "Südkorea",
+           spread_extra_pct=0.30, currencies=("KRW",)),
+    Market("tw", "Taiwan (Taiwan 50)", ("tw50",), "^TWII", "TAIEX", "Taiwan",
+           spread_extra_pct=0.30, currencies=("TWD",)),
 ]}
+
+# Märkte, deren Heimatbörse während der deutschen Handelszeit geschlossen ist (breitere Spreads bei TR/Scalable)
+ASIA_PACIFIC = ("jp", "au", "cn", "asien", "in", "kr", "tw")
 
 ORIGINAL = ("us", "de")
 
 # Börsenkürzel-Endung bei Yahoo -> Handelswährung. GBp = britische Pence (Yahoo notiert London in Pence).
 SUFFIX_CURRENCY = {
     ".L": "GBp", ".SW": "CHF", ".ST": "SEK", ".CO": "DKK", ".OL": "NOK", ".T": "JPY", ".AX": "AUD",
-    ".TO": "CAD", ".V": "CAD", ".HK": "HKD", ".SI": "SGD",
+    ".TO": "CAD", ".V": "CAD", ".HK": "HKD", ".SI": "SGD", ".NS": "INR", ".BO": "INR", ".KS": "KRW", ".KQ": "KRW",
+    ".TW": "TWD", ".TWO": "TWD", ".SS": "CNY", ".SZ": "CNY",
 }
 EUR_SUFFIXES = (".DE", ".F", ".MU", ".SG", ".DU", ".HM", ".BE", ".HA", ".MI", ".PA", ".AS", ".BR", ".MC",
                 ".VI", ".LS", ".HE", ".IR")
 SUFFIX_MARKET = {".L": "uk", ".SW": "ch_nord", ".ST": "ch_nord", ".CO": "ch_nord", ".OL": "ch_nord", ".T": "jp",
-                 ".AX": "au", ".TO": "ca", ".V": "ca", ".HK": "asien", ".SI": "asien"}
+                 ".AX": "au", ".TO": "ca", ".V": "ca", ".HK": "asien", ".SI": "asien", ".NS": "in", ".BO": "in",
+                 ".KS": "kr", ".KQ": "kr", ".TW": "tw", ".TWO": "tw", ".SS": "cn", ".SZ": "cn"}
 
 # Yahoo-Devisenkurs: Einheiten der Währung je Euro. Pence laufen über das Pfund (× 100).
 FX_TICKERS = {"USD": "EURUSD=X", "GBP": "EURGBP=X", "CHF": "EURCHF=X", "SEK": "EURSEK=X", "DKK": "EURDKK=X",
               "NOK": "EURNOK=X", "JPY": "EURJPY=X", "AUD": "EURAUD=X", "CAD": "EURCAD=X", "HKD": "EURHKD=X",
-              "SGD": "EURSGD=X"}
+              "SGD": "EURSGD=X", "INR": "EURINR=X", "KRW": "EURKRW=X", "TWD": "EURTWD=X", "CNY": "EURCNY=X"}
 # Plausible Spanne je Euro seit 2000 (Schutz gegen kaputte Zeilen)
 FX_RANGE = {"USD": (0.7, 1.8), "GBP": (0.55, 1.05), "CHF": (0.85, 1.75), "SEK": (8.0, 13.5), "DKK": (7.2, 7.7),
             "NOK": (7.0, 13.5), "JPY": (85.0, 200.0), "AUD": (1.2, 2.2), "CAD": (1.15, 1.85), "HKD": (6.5, 11.5),
-            "SGD": (1.3, 2.2)}
+            "SGD": (1.3, 2.2), "INR": (40.0, 130.0), "KRW": (1000.0, 2000.0), "TWD": (28.0, 50.0),
+            "CNY": (6.0, 11.5)}
 # Grober Euro-Wert je Einheit für Umsatzfilter und Spread-Klasse (wie bisher 0,9 für den Dollar)
 APPROX_EUR = {"EUR": 1.0, "USD": 0.9, "GBp": 0.0115, "GBP": 1.15, "CHF": 1.05, "SEK": 0.088, "DKK": 0.134,
-              "NOK": 0.085, "JPY": 0.006, "AUD": 0.6, "CAD": 0.66, "HKD": 0.115, "SGD": 0.68}
+              "NOK": 0.085, "JPY": 0.006, "AUD": 0.6, "CAD": 0.66, "HKD": 0.115, "SGD": 0.68,
+              "INR": 0.0105, "KRW": 0.00068, "TWD": 0.028, "CNY": 0.13}
+
+# Kurz-Zeichen für Anzeigen (Kurs "123,45 HK$")
+SYMBOL = {"EUR": "€", "USD": "$", "GBp": "p", "GBP": "£", "JPY": "¥", "HKD": "HK$", "SGD": "S$", "AUD": "A$",
+          "CAD": "C$", "CHF": "CHF", "SEK": "skr", "DKK": "dkr", "NOK": "nkr", "INR": "₹", "KRW": "₩", "TWD": "NT$",
+          "CNY": "CN¥"}
 
 
 def get(key: str) -> Market:
@@ -158,6 +180,18 @@ EVIDENCE_TEXT = {
                     "eigene Index (Runde 9; Shorts Runde 11: Verlust je Trade). Kein Vorteil gegenüber einem "
                     "Index-ETF zu erwarten.",
     "ungetestet": "Ungetestet: für diese Regel in diesem Markt gibt es keinen eigenen Rückblick-Test.",
+}
+
+
+# Hinweise je Markt, die an jedem Signal stehen (Runde 12, docs/experimente.md)
+MARKET_NOTE = {
+    "in": "Indische Aktien gibt es bei Trade Republic nicht (TR-Liste 12/2026 ohne eine einzige INE-ISIN); nur über "
+          "andere Broker oder als ADR (anderer Kurs, Stops nicht übertragbar).",
+    "kr": "Koreanische Aktien gibt es bei Trade Republic nicht (TR-Liste 12/2026 ohne KR-ISIN). Kursdaten vor 2011 "
+          "teils fehlerhaft.",
+    "tw": "Taiwanische Aktien gibt es bei Trade Republic nicht (TR-Liste 12/2026 ohne TW-ISIN; TSMC nur als ADR). "
+          "'Belastbar' beruht auf der heutigen Taiwan-50-Liste mit 49 Aktien: Die Überlebens-Verzerrung ist hier "
+          "besonders groß (die Liste enthält die Gewinner der letzten Jahre).",
 }
 
 

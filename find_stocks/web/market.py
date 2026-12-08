@@ -22,9 +22,44 @@ GROUPS = {"sektor": "Sektor", "branche": "Branche", "land": "Land", "index": "In
 COUNTRY = {"United States": "USA", "Germany": "Deutschland", "Ireland": "Irland", "Switzerland": "Schweiz",
            "Netherlands": "Niederlande", "United Kingdom": "Großbritannien", "Luxembourg": "Luxemburg",
            "Bermuda": "Bermuda", "Singapore": "Singapur", "Canada": "Kanada", "France": "Frankreich",
-           "Austria": "Österreich", "China": "China", "Israel": "Israel", "Jersey": "Jersey", "Sweden": "Schweden"}
+           "Austria": "Österreich", "China": "China", "Israel": "Israel", "Jersey": "Jersey", "Sweden": "Schweden",
+           "Japan": "Japan", "Australia": "Australien", "Hong Kong": "Hongkong", "India": "Indien",
+           "South Korea": "Südkorea", "Korea": "Südkorea", "Taiwan": "Taiwan", "Italy": "Italien", "Spain": "Spanien",
+           "Finland": "Finnland", "Portugal": "Portugal", "Belgium": "Belgien", "Denmark": "Dänemark",
+           "Norway": "Norwegen", "Macau": "Macau", "Cayman Islands": "Kaimaninseln", "Guernsey": "Guernsey",
+           "Isle of Man": "Isle of Man", "New Zealand": "Neuseeland", "Mexico": "Mexiko", "Brazil": "Brasilien",
+           "South Africa": "Südafrika", "Greece": "Griechenland", "Poland": "Polen", "Czech Republic": "Tschechien",
+           "Philippines": "Philippinen", "Indonesia": "Indonesien", "Malaysia": "Malaysia", "Thailand": "Thailand",
+           "Chile": "Chile", "Argentina": "Argentinien", "Peru": "Peru", "Colombia": "Kolumbien", "Uruguay": "Uruguay",
+           "Gibraltar": "Gibraltar", "Cyprus": "Zypern", "Monaco": "Monaco", "United Arab Emirates": "VAE",
+           "Panama": "Panama", "Puerto Rico": "Puerto Rico", "Bahamas": "Bahamas", "Kazakhstan": "Kasachstan",
+           "Hungary": "Ungarn", "Bulgaria": "Bulgarien", "Turkey": "Türkei", "Russia": "Russland", "Malta": "Malta", "Iceland": "Island"}
 INDEX = {"sp500": "S&P 500", "nasdaq100": "Nasdaq 100", "dax": "DAX", "mdax": "MDAX", "sdax": "SDAX",
-         "tecdax": "TecDAX", "eurostoxx50": "Euro Stoxx 50", "fallback": "Sonstige"}
+         "tecdax": "TecDAX", "eurostoxx50": "Euro Stoxx 50", "fallback": "Sonstige", "sp400": "S&P 400",
+         "sp600": "S&P 600", "cac40": "CAC 40", "aex": "AEX", "amx": "AMX", "ftsemib": "FTSE MIB", "ibex35": "IBEX 35",
+         "omxh25": "OMX Helsinki 25", "psi": "PSI", "ftse100": "FTSE 100", "ftse250": "FTSE 250", "smi": "SMI",
+         "smim": "SMIM", "omxs30": "OMX Stockholm 30", "omxc25": "OMX Kopenhagen 25", "obx": "OBX",
+         "nikkei225": "Nikkei 225", "asx200": "ASX 200", "tsx60": "TSX 60", "hsi": "Hang Seng", "sti": "Straits Times",
+         "hscei": "Hang Seng China Enterprises", "nifty50": "Nifty 50", "niftynext50": "Nifty Next 50",
+         "kospi200": "KOSPI 200", "tw50": "Taiwan 50", "manuell": "Einzeln hinzugefügt"}
+
+# Land nach Börsen-Endung, wenn Yahoo keines kennt (statt des Sammelnamens "Asien" oder "Europa")
+SUFFIX_COUNTRY = {".HK": "Hongkong", ".SI": "Singapur", ".T": "Japan", ".AX": "Australien", ".TO": "Kanada",
+                  ".L": "Großbritannien", ".SW": "Schweiz", ".ST": "Schweden", ".CO": "Dänemark", ".OL": "Norwegen",
+                  ".PA": "Frankreich", ".AS": "Niederlande", ".MI": "Italien", ".MC": "Spanien", ".HE": "Finnland",
+                  ".LS": "Portugal", ".BR": "Belgien", ".DE": "Deutschland", ".NS": "Indien", ".BO": "Indien",
+                  ".KS": "Südkorea", ".KQ": "Südkorea", ".TW": "Taiwan", ".TWO": "Taiwan"}
+
+
+def _country_fallback(ticker: str, market: str) -> str:
+    t = str(ticker).upper()
+    if market == "cn":
+        return "China"
+    for suf, land in SUFFIX_COUNTRY.items():
+        if t.endswith(suf):
+            return land
+    return markets_mod.MARKETS[market].country if market in markets_mod.MARKETS else "USA"
+
 
 _CACHE: dict = {"t": 0.0, "key": None, "val": None}
 _LOCK = threading.Lock()
@@ -105,9 +140,8 @@ def _meta(conn: sqlite3.Connection, market: str | None) -> pd.DataFrame:
     fs = {r["ticker"]: r.get("sector") for r in sectors.load(conn).values()}
     m["sector"] = [sectors.normalize(fs.get(t) or s) or "Unbekannt" for t, s in zip(m["ticker"], m["sector"])]
     m["industry"] = m["industry"].fillna("").replace("", "Unbekannt")
-    m["country"] = [COUNTRY.get(c, c) if isinstance(c, str) and c else
-                    (markets_mod.MARKETS[mk].country if mk in markets_mod.MARKETS else "USA")
-                    for c, mk in zip(m["country"], m["market"])]
+    m["country"] = [COUNTRY.get(c, c) if isinstance(c, str) and c else _country_fallback(tk, mk)
+                    for tk, c, mk in zip(m["ticker"], m["country"], m["market"])]
     m = m[m["indices"].notna() & ~m["indices"].astype(str).isin(["", "ausgeschieden"])]   # Sparplan-ETFs u. Ä. nicht mitzählen
     if market in markets_mod.MARKETS:
         m = m[m["market"] == market]
