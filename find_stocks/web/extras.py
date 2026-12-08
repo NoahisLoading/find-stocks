@@ -34,6 +34,39 @@ def _sector(fund: dict, sec: dict) -> str:
     return sectors.normalize((fund.get(sec["ticker"]) or {}).get("sector") or sec.get("sector")) or "?"
 
 
+_COMMODITY = ("gold", "silber", "silver", "platin", "platinum", "palladium", "öl", "oil", "rohstoff", "commodit", "etc")
+
+
+def asset_class(ticker: str, name: str | None, instrument: str, side: str) -> str:
+    """Anlageklasse für die Verteilung: Aktien, ETFs, Rohstoffe (ETC/ETP) oder Short."""
+    if side != "long":
+        return "Short"
+    if rules.is_fund(ticker, name, instrument):
+        n = (name or "").lower()
+        return "Rohstoffe (ETC/ETP)" if instrument in ("etc", "etp") or any(w in n for w in _COMMODITY) else "ETFs"
+    return "Aktien"
+
+
+def country_of(fund: dict, sec: dict, klass: str) -> str:
+    """Land des Firmensitzes (Yahoo), sonst das Land des Markts. Fonds streuen über viele Länder."""
+    if klass in ("ETFs", "Rohstoffe (ETC/ETP)"):
+        return "Fonds (breit gestreut)" if klass == "ETFs" else "Rohstoffe"
+    from .market import COUNTRY
+
+    c = (fund.get(sec["ticker"]) or {}).get("country") or ""
+    if c:
+        return COUNTRY.get(c, c)
+    m = markets_mod.MARKETS.get(sec.get("market"))
+    return m.country if m else "unbekannt"
+
+
+def _shares(rows: list[dict], key: str) -> list[dict]:
+    out: dict[str, float] = {}
+    for r in rows:
+        out[r[key]] = out.get(r[key], 0.0) + r["weight_pct"]
+    return [{"label": k, "pct": v} for k, v in sorted(out.items(), key=lambda x: -x[1])]
+
+
 def fundamentals_db(conn: sqlite3.Connection) -> dict:
     return sectors.load(conn)
 
@@ -75,7 +108,9 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
         beta = _beta(cl, bench.get(sec["market"], pd.Series(dtype=float))) if len(cl) else None
         if beta is None:
             beta = (fund.get(p["ticker"]) or {}).get("beta") or 1.0
+        klass = asset_class(p["ticker"], sec.get("name"), p.get("instrument") or "aktie", p["side"])
         rows.append({"ticker": p["ticker"], "name": sec.get("name") or p["ticker"], "market": sec["market"],
+                     "asset_class": klass, "country": country_of(fund, sec, klass),
                      # ohne Sektor ist es im Depot fast immer ein Fonds (ETF/ETP wie MSCI World oder Gold)
                      "sector": _sector(fund, sec).replace("?", "ETF/ETP"),
                      "currency": p["currency"], "side": p["side"], "value_eur": value, "beta": round(float(beta), 2),
@@ -142,6 +177,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
     return {"equity": equity, "cash": prof["cash"], "cash_pct": prof["cash"] / equity * 100 if equity else 100.0,
             "positions": [{k: v for k, v in r.items() if k != "sign"} for r in rows],
             "sectors": [{"sector": k, "pct": v} for k, v in sorted(by_sector.items(), key=lambda x: -x[1])],
+            "countries": _shares(rows, "country"), "asset_classes": _shares(rows, "asset_class"),
             "usd_pct": usd / equity * 100 if equity else 0.0,
             "fx_pct": foreign / equity * 100 if equity else 0.0, "stress": stress, "lights": lights,
             "limits": lctx.summary(), "plan": lctx.plan,

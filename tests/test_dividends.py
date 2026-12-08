@@ -104,3 +104,23 @@ def test_refresh_uses_cache(home):
     assert dividends.refresh(conn, ["A", "B", "A"], fetch=fetch) == 2
     assert dividends.refresh(conn, ["A"], fetch=fetch) == 0 and calls == ["A", "B"]
     assert dividends.refresh(conn, ["A"], max_age_days=0, fetch=fetch) == 1
+
+
+def test_received_per_year_and_source(conn):
+    portfolio.create_profile(conn, "R", 1000, "tr", "bestpreis")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('KO','Coca-Cola','us','USD')")
+    ins = ("INSERT INTO trades (profile, ticker, side, instrument, action, shares, price, fee, date, gross_pnl, tax, "
+           "net_pnl, reason) VALUES ('R',?, 'long','aktie','dividende',10,0.5,0,?,?,?,?,?)")
+    conn.execute(ins, ("KO", "2025-04-01", 5.0, 0.75, 4.25, "Dividende (TR-Abrechnung)"))
+    conn.execute(ins, ("KO", "2026-04-01", 6.0, 0.9, 5.1, "Dividende (TR-Abrechnung)"))
+    conn.execute(ins, ("KO", "2026-07-01", 6.0, 0.9, 5.1, "Dividende"))
+    # Kauf zählt nicht als Dividende
+    conn.execute("INSERT INTO trades (profile, ticker, side, instrument, action, shares, price, fee, date) "
+                 "VALUES ('R','KO','long','aktie','kauf',10,60,1,'2025-01-02')")
+    r = dividends.received(conn, "R", today=date(2026, 10, 15))
+    assert r["count"] == 3 and [y["year"] for y in r["years"]] == [2026, 2025]
+    y26, y25 = r["years"]
+    assert y26["net"] == 10.2 and y26["estimated"] == 1 and y26["months"] == 10 and y26["per_month"] == 1.02
+    assert y25["net"] == 4.25 and y25["per_month"] == round(4.25 / 12, 2) and y25["estimated"] == 0
+    assert r["items"][0]["date"] == "2026-07-01" and r["items"][0]["source"] == "App"
+    assert r["items"][0]["name"] == "Coca-Cola" and r["items"][1]["source"] == "Abrechnung"

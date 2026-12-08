@@ -435,6 +435,8 @@ def test_long_term_fund_without_stop_labels(home):
     assert pos[0]["horizon_label"].startswith("Langfristig") and pos[0]["action"] == "halten"
     risk = extras.risk_payload(conn, "L")
     assert risk["positions"][0]["sector"] == "ETF/ETP"
+    assert risk["positions"][0]["asset_class"] == "ETFs"
+    assert risk["countries"] == [{"label": "Fonds (breit gestreut)", "pct": risk["positions"][0]["weight_pct"]}]
 
 def test_public_snapshot_has_no_depot(home):
     """Ansicht zum Teilen: keine Positionen, kein Cash, keine Größen, keine Depot-Gründe."""
@@ -579,3 +581,18 @@ def test_live_prices_every_five_seconds_up_to_25_values_then_every_minute(home, 
         finally:
             httpd.shutdown()
             conn.close()
+
+
+def test_allocation_by_asset_class_and_country():
+    from find_stocks.web import extras
+
+    assert extras.asset_class("AAPL", "Apple Inc.", "aktie", "long") == "Aktien"
+    assert extras.asset_class("EUNL.DE", "iShares Core MSCI World", "aktie", "long") == "ETFs"
+    assert extras.asset_class("3GOL.L", "WisdomTree Gold 3x Daily Leveraged", "aktie", "long") == "Rohstoffe (ETC/ETP)"
+    assert extras.asset_class("AAPL", "Apple Inc.", "knockout", "short") == "Short"
+    fund = {"AAPL": {"country": "United States"}, "XYZ": {"country": ""}}
+    assert extras.country_of(fund, {"ticker": "AAPL", "market": "us"}, "Aktien") == "USA"
+    assert extras.country_of(fund, {"ticker": "XYZ", "market": "jp"}, "Aktien") == "Japan"
+    assert extras.country_of(fund, {"ticker": "EUNL.DE", "market": "de"}, "ETFs") == "Fonds (breit gestreut)"
+    rows = [{"country": "USA", "weight_pct": 30.0}, {"country": "Japan", "weight_pct": 10.0}, {"country": "USA", "weight_pct": 5.0}]
+    assert extras._shares(rows, "country") == [{"label": "USA", "pct": 35.0}, {"label": "Japan", "pct": 10.0}]
