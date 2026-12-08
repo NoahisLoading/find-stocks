@@ -990,3 +990,26 @@ Insider, Shorts) wurden in Runde 9 nicht je Markt geprüft und tragen „ungetes
 **Offen:** TF10 als Vorwärtstest mitschreiben (ohne Kaufsignal), weil das Alpha je Trade über alle Märkte und
 beide Hälften trägt; vorher wäre ein Nachtest mit zeitpunktgenauer S&P-500-Liste nötig (Runde 3), um die
 Überlebens-Verzerrung abzuschätzen.
+
+# Runde 9b: Trendfolge TF10 im Vorwärtstest (festgelegt 8. 12. 2026, vor dem ersten Live-Tag)
+
+**Anlass:** TF10 ist die erste Regel mit Alpha je Trade in allen 11 Märkten und beiden Hälften, im Depot mit
+3 Plätzen aber nicht vor dem Welt-ETF (Runde 9). Sie wird deshalb **kein Kaufsignal**, sondern läuft ab 8. 12. 2026
+jeden Tag über alle Aktien des Signal-Scans mit (`find_stocks/trendfolge.py`, Karte „Beobachtung Trendfolge“ in der
+Heatmap). Regel unverändert wie in Runde 9 (k = 10).
+
+**Woran es liegt (Nachtrag aus der Probe auf 2025–2026):** Die Rendite je Trade ist stark schief. Ø netto +10 %,
+Median nur +1,6 %: Wenige große Gewinner tragen den Schnitt. Mit 3 Plätzen und zufälliger Auswahl landet man meist
+beim Median-Trade, deshalb verliert das Depot gegen den ETF, obwohl der Schnitt je Trade vorn liegt. Das ist kein
+Fehler des Vorwärtstests, sondern die Eigenschaft der Regel.
+
+**Prüfung (vorab):** erste Auswertung am 7. 12. 2027, zweite am 5. 12. 2028, jeweils frühestens ab 30 beendeten
+Trades. „Hält“ nur, wenn alle drei Punkte gelten: (1) Depot (1.600 €, 3 Plätze, Median von 50 Läufen) nach Kosten
+und Steuern über dem Welt-ETF, (2) je Trade im Schnitt in Euro vor dem ETF im selben Zeitraum, (3) dieser Vorsprung
+mit t ≥ 2. Vor der ersten Auswertung zeigt die App „zu früh“. Auch wenn die Regel hält, wird sie erst nach der
+zweiten Auswertung Kaufsignal.
+
+```
+python -m find_stocks.trendfolge lauf        # nachspielen und auswerten (läuft sonst im Tageslauf)
+python -m find_stocks.trendfolge             # nur Auswertung anzeigen
+```

@@ -74,3 +74,27 @@ def test_chosen_variant_and_labels_file(tmp_path, monkeypatch):
     assert markets.evidence("momentum_trend", "us") == "schwach"
     assert markets.evidence("momentum_trend", "jp") == "ungetestet"
     assert markets.evidence("pullback", "us") == "ungetestet"
+
+
+def test_trendfolge_logs_and_freezes_entry(conn, monkeypatch):
+    from datetime import date as _date
+    from find_stocks import data, trendfolge
+    df = make_prices(n=900, drift=0.002, vol=0.01, seed=3)
+    conn.execute("INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) "
+                 "VALUES ('AAA','AAA','us','USD','','sp500','2026-12-08')")
+    data.store_prices(conn, "AAA", df)
+    data.store_prices(conn, "SPY", make_prices(n=900, drift=0.0005, seed=4))
+    conn.commit()
+    start = str(df.index[0].date())
+    info = trendfolge.update(conn, start=start, log=lambda *_: None)
+    rows = trendfolge._rows(conn)
+    assert info["neue_trades"] == len(rows) > 0
+    assert all(r["signal_date"] >= start for r in rows)
+    px = rows[0]["entry_px"]
+    conn.execute("UPDATE tf_trades SET entry_px=? WHERE ticker=? AND signal_date=?",
+                 (px * 1.01, rows[0]["ticker"], rows[0]["signal_date"]))
+    conn.commit()
+    assert trendfolge.update(conn, start=start, log=lambda *_: None)["neue_trades"] == 0   # nichts doppelt
+    assert trendfolge._rows(conn)[0]["entry_px"] == px * 1.01                              # Kaufkurs eingefroren
+    rep = trendfolge.auswertung(conn, today=_date(2026, 12, 8))
+    assert rep["urteil"]["stufe"] == "zu früh" and rep["je_trade"]["trades"] == len(rows)
