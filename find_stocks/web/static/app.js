@@ -321,6 +321,7 @@ function renderStart() {
   }
   const p = o.profile, job = o.job || {};
   const mk = o.markets || {}, mac = o.macro || {};
+  const amp = o.makro_ampel || {};
   const alerts = (o.alerts || []).slice(0, 8);
   view.innerHTML = `
   <h1 class="page">Guten ${new Date().getHours() < 11 ? "Morgen" : new Date().getHours() < 18 ? "Tag" : "Abend"}</h1>
@@ -364,6 +365,15 @@ function renderStart() {
     </tbody></table></div>
     ${rt.available ? "" : '<p class="foot-note" style="margin:8px 0 0">Euro-Zinsen kommen mit dem nächsten Tageslauf (FRED und EZB).</p>'}
   </article>
+  ${amp.available ? `<article class="card">
+    <div class="card-head"><div><h3 class="card-title">Makro-Ampel</h3><div class="card-sub">Wachstum + Trend · für den ETF-Kern · nur Hinweis</div></div>${amp.risk_off ? status("Risiko aus", "red") : status("Risiko an", "green")}</div>
+    <div class="chips">
+      <span class="chip ${amp.unrate_rising ? "orange" : "green"}">${ICON.layers}Arbeitslosigkeit ${num(amp.unrate, 1)} % ${amp.unrate_rising ? "steigt" : "stabil"} <small class="mut">(Ø 12 M ${num(amp.unrate_mean12, 1)} %)</small></span>
+      <span class="chip ${amp.index_below ? "orange" : "green"}">${ICON.signal}S&amp;P 500 ${amp.index_below ? "unter" : "über"} MA200</span>
+    </div>
+    <p class="card-sub" style="margin-top:10px;line-height:1.5">${esc(amp.text)}. Risiko aus erst, wenn beides zutrifft. ${esc(amp.evidence)}</p>
+    ${amp.info ? `<p class="foot-note" style="margin:6px 0 0">Nur zur Info, allein im Test ohne Schutz: Sahm-Regel ${amp.info.sahm != null ? num(amp.info.sahm, 2) : "–"} (Warnung ab 0,5) · Baa-Aufschlag ${amp.info.baa != null ? num(amp.info.baa) + " PP" : "–"} · Zinskurve 10J − 3M ${amp.info.curve != null ? num(amp.info.curve) + " PP" : "–"}</p>` : ""}
+  </article>` : ""}
   <article class="card">
     <div class="card-head"><div><h3 class="card-title">Tageslauf</h3><div class="card-sub" id="job-sub">${job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE") : "noch nicht gelaufen"}</div></div>${job.running ? '<span class="spin"></span>' : ""}</div>
     <p class="card-sub" style="margin-top:12px;line-height:1.5">Lädt Kurse, prüft deine Positionen, zieht Stops nach und sucht neue Signale. ${job.error ? '<span class="neg">Fehler: ' + esc(job.error) + "</span>" : ""}</p>

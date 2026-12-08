@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, portfolio, rules, scanner, sectors, tax, tradejournal, universe
+from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
 
 STATIC = Path(__file__).parent / "static"
@@ -299,6 +299,7 @@ def overview(conn, profile: str | None) -> dict:
         "SELECT * FROM alerts WHERE profile IS NULL OR profile=? ORDER BY id DESC LIMIT 30", (prof["name"],))]
     last_price = data.last_price_date(conn)
     rates = macro_eu.state(conn)
+    ampel = makro_ampel.state(conn)
     return clean({
         "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name,
         "equity": equity, "invested": invested, "pnl_pct": (equity / prof["capital"] - 1) * 100,
@@ -307,7 +308,7 @@ def overview(conn, profile: str | None) -> dict:
                   "trading_positions": len(dsplit.trading), "trading_equity": dsplit.trading_equity(prof["cash"]),
                   "core_hint": rules.core_hint(dsplit.core_eur, equity)},
         "markets": {m: clean(st) for m, st in states.items()}, "macro": {**clean(mac), "text": mac.text()},
-        "rates": clean(rates), "dividends_year": corporate.dividends_received(conn, prof["name"], year),
+        "rates": clean(rates), "makro_ampel": clean(ampel), "dividends_year": corporate.dividends_received(conn, prof["name"], year),
         "alerts": alerts, "unseen": sum(1 for a in alerts if not a["seen"]), "job": job,
         "scan_time": scan["time"] if scan else None, "last_price_date": last_price,
         "auto_time": config.settings().get("web", {}).get("auto_time", "22:45"), "build": BUILD,
@@ -424,6 +425,13 @@ def daily_job(news: bool = False) -> None:
             add_alert(conn, "markt", n, mac.text(), "warn")
         for n in macro_eu.state(conn).notes:
             add_alert(conn, "markt", n, "Quelle: FRED / EZB", "warn")
+        amp = makro_ampel.state(conn)
+        if amp.get("available"):
+            prev, now = _kv_get(conn, "makro_ampel"), "aus" if amp["risk_off"] else "an"
+            if prev and prev != now:
+                add_alert(conn, "markt", f"Makro-Ampel: Risiko {now}", amp["text"] + ". " + makro_ampel.EVIDENCE,
+                          "warn" if now == "aus" else "info")
+            _kv_set(conn, "makro_ampel", now)
         try:
             corporate.backup(conn)
         except Exception:  # noqa: BLE001
