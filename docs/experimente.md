@@ -1210,3 +1210,7 @@ die App fragt FRED jetzt ohne eigenen User-Agent.
 python -m find_stocks.runde11 makro [--echtzeit] --cache ORDNER
 python -m find_stocks.runde11 aktien --db KOPIE.db --nur B1_sektor_bulle … [--echtzeit --makro-regel M5_wachstum_trend]
 ```
+
+**Nachtrag 8. 12. 2026 (mit Noah abgestimmt):** Das Short-Setup momentum_down heißt in der App jetzt „nicht belegt“
+(rot, in allen 11 Märkten, `config/signal_evidence.yaml`), statt „belegt“. Die Zins-/Kredit-Vorsicht in den
+Positionslimits (`limits.py`) bleibt, trägt aber den Hinweis, dass sie nicht getestet ist.

@@ -63,3 +63,16 @@ def test_makro_ampel_needs_both_conditions(tmp_path: Path):
     put_unrate([4.0] * 23 + [4.5])                 # Arbeitslosigkeit steigt
     s = makro_ampel.state(conn)
     assert s["unrate_rising"] and s["risk_off"]
+
+
+def test_write_labels_keeps_short_labels(tmp_path: Path):
+    import yaml
+
+    from find_stocks import runde9
+    p = tmp_path / "ev.yaml"
+    p.write_text(yaml.safe_dump({"momentum_trend": {"us": "alt"}, "momentum_down": {"us": "nicht belegt"}}))
+    verdict = pd.DataFrame([{"regel": "standard", "markt": "us", "stufe": "schwach"}])
+    runde9.write_labels(verdict, p, "2026-12-08")
+    t = yaml.safe_load(p.read_text())
+    assert t["momentum_trend"] == {"us": "schwach"}
+    assert t["momentum_down"] == {"us": "nicht belegt"}

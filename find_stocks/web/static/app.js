@@ -363,6 +363,7 @@ function renderStart() {
       <tr><td>Inflation (Vorjahr)</td><td>${rt.infl_eu != null ? num(rt.infl_eu, 1) + " %" : "–"}</td><td>${rt.infl_us != null ? num(rt.infl_us, 1) + " %" : "–"}</td></tr>
       <tr><td>Angst-Index VIX</td><td>–</td><td class="${mac.vix_high ? "neg" : ""}">${num(mac.vix, 1)}</td></tr>
     </tbody></table></div>
+    <p class="foot-note" style="margin:8px 0 0">Nur Information: „Vorsicht“ macht die Positionslimits eine Stufe enger. Das ist nicht getestet; als Ampel allein schützten Zinskurve und Kreditaufschlag im Test (Runde 11) nicht. Getestet ist nur die Makro-Ampel.</p>
     ${rt.available ? "" : '<p class="foot-note" style="margin:8px 0 0">Euro-Zinsen kommen mit dem nächsten Tageslauf (FRED und EZB).</p>'}
   </article>
   ${amp.available ? `<article class="card">
@@ -495,7 +496,7 @@ function signalCard(c, i) {
   const st = c.stats;
   const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
   const btCol = st ? (c.robust ? "green" : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
-  const ev = c.evidence === "belegt" ? "green" : c.evidence === "Heuristik" ? "orange" : "grey";
+  const ev = c.evidence === "belegt" ? "green" : c.evidence === "nicht belegt" ? "red" : c.evidence === "Heuristik" ? "orange" : "grey";
   const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
   const idx = S.scan.cands.indexOf(c);
   return `<article class="card tap ${c.sizing_ok ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">

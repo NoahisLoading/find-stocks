@@ -23,7 +23,8 @@ SETUPS = {
     "pullback": ("long", "swing", "Rücksetzer im Aufwärtstrend bei Top-Momentum, dreht wieder hoch", "Heuristik"),
     "breakout": ("long", "kurz", "Ausbruch auf neues 52-Wochen-Hoch bei Top-Momentum", "teilweise belegt"),
     "insider_cluster": ("long", "swing", "Mehrere Insider-Käufe (US, Form 4)", "belegt"),
-    "momentum_down": ("short", "mittel", "Composite unterste 10 % im Abwärtsmarkt (halbe Größe)", "belegt"),
+    "momentum_down": ("short", "mittel", "Composite unterste 10 % im Abwärtsmarkt (halbe Größe)",
+                      "nicht belegt"),  # Runde 11: −8 % je Trade nach Kosten, t −35, in beiden Hälften
     "dtc_short": ("short", "swing", "Hohe Days-to-Cover + negatives Momentum unter MA200", "belegt"),
     "rebound_fail": ("short", "swing", "Erholung im Abwärtstrend scheitert", "Heuristik"),
     "breakdown": ("short", "kurz", "Bruch des 20-Tage-Tiefs bei negativem Momentum", "Heuristik"),

@@ -191,6 +191,10 @@ def write_labels(verdict: pd.DataFrame, path: Path, stand: str) -> dict:
     """Etiketten je Regel und Markt für die App (markets.evidence)."""
     import yaml
     tf = chosen_variant(verdict)
+    keep: dict = {}
+    if path.exists():   # Etiketten anderer Runden (z. B. momentum_down aus Runde 11) nicht überschreiben
+        keep = {k: v for k, v in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).items()
+                if k not in ("stand", "quelle", "trend_variante", "trend_k", "momentum_trend", SETUP)}
     out: dict = {"stand": stand, "quelle": "Runde 9, docs/experimente.md", "trend_variante": tf,
                  "trend_k": VARIANTS.get(tf) if tf else None, "momentum_trend": {}, SETUP: {}}
     for _, row in verdict.iterrows():
@@ -200,6 +204,7 @@ def write_labels(verdict: pd.DataFrame, path: Path, stand: str) -> dict:
             out["momentum_trend"][row["markt"]] = row["stufe"]
         elif row["regel"] == tf:
             out[SETUP][row["markt"]] = row["stufe"]
+    out.update(keep)
     path.write_text("# Erzeugt von python -m find_stocks.runde9 --etiketten. Nicht von Hand ändern.\n"
                     + yaml.safe_dump(out, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return out
