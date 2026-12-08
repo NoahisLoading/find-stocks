@@ -1295,3 +1295,48 @@ C1 als Filter). Was nicht besteht, kommt nicht in die App.
 ```
 python -m find_stocks.runde12 --db KOPIE.db [--nur V1_vix_sperre …] [--laeufe 200]
 ```
+
+**Lauf Runde 12, 8. 12. 2026.** Datenbank-Kopie aus Runde 7 (`.find_stocks_demo/runde7/home/find_stocks.db`, Kurse
+bis 4. 12. 2026; die Kopie aus Runde 9 liegt nicht mehr auf dem Mac), 2.800 Aktien in 11 Märkten, 200 Depot-Läufe,
+Lauf in der Cloud in vier Teilen (`--nur …`), jeder Teil mit derselben basis. Vorab geprüft: Die ICT-Muster
+liefern Tag für Tag denselben Score wie `score_ict` aus v82 (400 Testtage, keine Abweichung).
+
+**Kontrolle nicht getroffen:** basis liegt hier im Depot bei 9,8 % pro Jahr (Runde 11: 11,2 %), Rückgang −40 %
+(−39 %); je Trade gleich (Alpha +1,31 %, t 6,6). Grund ist die andere Datenbank-Kopie (2.800 statt 2.783 Aktien,
+andere Kursstände). Alle Urteile unten vergleichen gepaart mit der basis auf denselben Daten; dass schon 17 Aktien
+mehr das Depot der basis um 1,4 Punkte verschieben, zeigt, wie stark das Depot mit 3 Plätzen vom Zufall abhängt.
+
+Depot „alle Märkte“ nach Kosten und Steuern (Median, in Klammern Anteil der Läufe über dem ETF), Welt-ETF 11,7 /
+10,6 / 13,5 %, Rückgang ETF −19 %; je Trade: Alpha netto gegen den eigenen Index des Markts:
+
+| Variante | 2012–2026 | Rückgang | 2012–2018 | 2019–2026 | Rückgang 2019–2026 | Trades | Alpha je Trade (t) | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| basis | 9,8 (28 %) | −40 % | 12,6 | 11,1 | −35 % | 15.517 | +1,31 % (6,6) | |
+| V1_vix_sperre | 9,6 (29 %) | −39 % | 13,4 | 10,6 | −34 % | 15.459 | +1,31 % (6,7) | nein |
+| V2_vix_skala | 8,8 (23 %) | −39 % | 12,8 | 10,0 | −33 % | 15.517 | +1,31 % (6,6) | nein |
+| I1_fvg | 6,1 (12 %) | −48 % | 7,4 | 5,3 | −44 % | 100.427 | +0,24 % (5,0) | nein (schwach) |
+| I2_order_block | 8,1 (20 %) | −43 % | 8,4 | 8,0 | −40 % | 94.909 | +0,29 % (5,7) | nein (schwach) |
+| I3_sweep | 8,5 (30 %) | −41 % | 9,3 | 6,2 | −37 % | 48.844 | +0,49 % (6,6) | nein (schwach) |
+| I4_ict_score | 10,8 (40 %) | −39 % | 10,0 | 12,9 | −38 % | 47.431 | +0,40 % (5,2) | nein (schwach) |
+| C1_ict_filter | 11,7 (50 %) | −42 % | 12,9 | 11,2 | −44 % | 13.827 | +1,17 % (5,6) | nein |
+
+**Urteil Teil A (VIX):** Beide fallen durch. Die Sperre ab VIX 35 greift ab 2012 nur an 1,7 % der Tage und ändert
+fast nichts. Die Skala kostet 1 Punkt pro Jahr und verkleinert den Rückgang um 1 Punkt: Sie kauft nach einem
+Einbruch, wenn die Kurse günstig sind, kleiner und in ruhigen Phasen (VIX unter 15) größer.
+
+**Urteil Teil B (ICT als eigene Regel):** Alle vier sind nur „schwach“: Sie verdienen je Trade etwas mehr als der
+eigene Index (+0,2 bis +0,5 %, ein Drittel bis ein Sechstel der Standardregel), aber im Depot schlagen sie weder den
+ETF noch die basis, und der Rückgang ist gleich oder größer. Die t-Werte sind zu hoch angegeben, weil sich bei
+50.000 bis 100.000 Trades viele zeitlich überlappen. Die Muster lösen drei- bis sechsmal so viele Käufe aus wie
+die Standardregel und tragen kaum Information.
+
+**Urteil Teil C (ICT-Filter):** Fällt durch. Das Depot liegt zwar 1,9 Punkte über basis und gleichauf mit dem ETF,
+aber nur in der Hälfte der Läufe vorn, in 2019–2026 unter dem ETF und mit größerem Rückgang (−42 statt −40 %). Je
+Trade ist der Filter sogar etwas **schlechter** als basis (+1,17 statt +1,31 %); der Vorsprung im Depot kommt also
+nicht aus besseren Trades, sondern aus dem Zufall, welche Trades die 3 Plätze bekommen.
+
+**Folge (laut Vorab-Karte):** Nichts davon kommt in die App. v82 bleibt Archiv.
+
+```
+python -m find_stocks.runde12 --db KOPIE.db --nur V1_vix_sperre V2_vix_skala   # usw., Ergebnisse nach runde12-ergebnis/
+```
