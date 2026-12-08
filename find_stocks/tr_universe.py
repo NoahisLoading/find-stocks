@@ -62,6 +62,13 @@ _STOP = {"inc", "corp", "corporation", "ltd", "limited", "co", "company", "plc",
          "reg", "shs", "of", "and", "cl", "lp", "l", "p", "oyj", "asa", "ab", "as", "spa", "holdings", "holding"}
 
 
+# Wörter, in denen sich zwei Schreibweisen desselben Firmennamens unterscheiden dürfen
+_GENERIC = {"group", "international", "intl", "global", "industries", "enterprises", "technologies", "technology",
+            "com", "bancorp", "bancshares", "financial", "systems", "brands", "worldwide", "partners", "properties",
+            "realty", "reit", "corporate", "gruppe", "groupe", "gruppo", "grupo", "kk", "kabushiki", "kaisha", "bhd",
+            "tbk", "pcl", "ltda", "adr", "new", "n", "v", "s", "de", "trading"}
+
+
 def norm_name(name: str) -> tuple[str, ...]:
     import re
     import unicodedata
@@ -95,8 +102,9 @@ def match_by_name(name: str, tr: dict[str, str], prefixes: tuple[str, ...]) -> s
             continue
         if got == want:
             exact.append(isin)
-        elif got[0] == want[0] and (set(want) <= set(got) or set(got) <= set(want)):
-            loose.append(isin)
+        elif got[0] == want[0] and (set(want) <= set(got) or set(got) <= set(want)) \
+                and set(want) ^ set(got) <= _GENERIC:
+            loose.append(isin)   # nur allgemeine Zusatzwörter ("IG Group" ist nicht "IG Design Group")
     hits = exact or loose
     return hits[0] if len(set(hits)) == 1 else None
 

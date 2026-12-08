@@ -236,6 +236,30 @@ def backfill(conn: sqlite3.Connection, tickers: list[str], years: int = 20, log=
     return n
 
 
+def backfill_many(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: int = 40, log=print) -> int:
+    """Wie backfill, aber 40 Werte je Abruf (für viele Werte auf einmal, z. B. wenn ein Markt neu in den
+    Signal-Scan kommt und bisher nur zwei Jahre Kurse für den Screener hatte)."""
+    target = date.today() - timedelta(days=int(365.25 * years))
+    todo = []
+    for tk in tickers:
+        first = conn.execute("SELECT MIN(date) AS d FROM prices WHERE ticker=?", (tk,)).fetchone()["d"]
+        if not first or pd.Timestamp(first).date() > target + timedelta(days=30):
+            todo.append(tk)
+    n = 0
+    for i in range(0, len(todo), batch):
+        for tk, full in download(todo[i:i + batch], target.isoformat(), log=log).items():
+            if full is None or not len(full):
+                continue
+            first = conn.execute("SELECT MIN(date) AS d FROM prices WHERE ticker=?", (tk,)).fetchone()["d"]
+            if not first or full.index.min().date() < pd.Timestamp(first).date():
+                conn.execute("DELETE FROM prices WHERE ticker=?", (tk,))
+                store_prices(conn, tk, full)
+                n += 1
+        conn.commit()
+        time.sleep(1.0)
+    return n
+
+
 _FX: dict = {}
 
 

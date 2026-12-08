@@ -403,7 +403,10 @@ def load(conn: sqlite3.Connection, markets: list[str] | None = None, screener: b
     if screener:
         return rows
     sig = set(mk.signal_keys())
-    return [r for r in rows if r["market"] in sig and not _screener_only(r["indices"])]
+    # Altbestand: nur Werte, die noch unter "us"/"de" stehen, aber nur aus Nebenwert-Listen kommen (S&P 400 unter
+    # us_mid ist dagegen richtig zugeordnet und gehört seit Runde 9 in den Scan)
+    return [r for r in rows if r["market"] in sig
+            and not (r["market"] in mk.ORIGINAL and _screener_only(r["indices"]))]
 
 
 def load_markets(conn: sqlite3.Connection, markets: list[str]) -> list[dict]:

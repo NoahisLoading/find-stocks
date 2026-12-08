@@ -471,6 +471,14 @@ function sigRR(c, short = false) {
   return e ? `Kein festes Ziel (${how}). Erwartetes Chance-Risiko laut Backtest <b>${rrText(e)}</b> (Ø Gewinn ${pct(st.avg_win_pct)} zu Ø Verlust ${pct(-Math.abs(st.avg_loss_pct))})` : `Kein festes Ziel (${how})`;
 }
 
+// Belastbarkeit der Regel im Markt der Aktie (Runde 9, docs/experimente.md)
+const MARKET_EV = {
+  belastbar: { col: "green", tip: "Schlägt im Rückblick den eigenen Index und den Welt-ETF nach Steuern, in beiden Hälften" },
+  schwach: { col: "orange", tip: "Verdient im Rückblick mehr als der eigene Index, schlägt den Welt-ETF nach Steuern aber nicht verlässlich" },
+  "nicht belegt": { col: "red", tip: "Im Rückblick kein verlässlicher Vorteil gegenüber dem eigenen Index" },
+  ungetestet: { col: "grey", tip: "Für diese Regel in diesem Markt gibt es keinen eigenen Test" },
+};
+
 function signalCard(c, i) {
   const long = c.side === "long";
   const target = c.tp1 ?? c.tp2;
@@ -478,6 +486,7 @@ function signalCard(c, i) {
   const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
   const btCol = st ? (c.robust ? "green" : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
   const ev = c.evidence === "belegt" ? "green" : c.evidence === "Heuristik" ? "orange" : "grey";
+  const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
   const idx = S.scan.cands.indexOf(c);
   return `<article class="card tap ${c.sizing_ok ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
     <div class="card-head"><div><h3 class="card-title">${esc(c.ticker)}</h3><div class="card-sub">${esc(c.name).slice(0, 28)}</div></div>${ICON.arrow}</div>
@@ -488,6 +497,7 @@ function signalCard(c, i) {
         <div class="chips" style="margin:0;justify-content:flex-end">
           <span class="chip ${ev}">${ICON.shield}${esc(c.evidence)}</span>
           <span class="chip ${btCol}">${ICON.layers}${bt}</span>
+          <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
         </div>
       </div>
     </div>
@@ -546,6 +556,7 @@ function openSignal(c) {
       <ul class="reason">${(c.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
       ${c.sector_note ? `<p class="reason" style="padding:0">Sektor: ${esc(c.sector_note)}</p>` : ""}
       ${c.expected_note ? `<p class="reason" style="padding:0">${esc(c.expected_note)}</p>` : ""}
+      <p class="reason" style="padding:0">Belastbarkeit in diesem Markt: <b>${esc(c.market_evidence || "ungetestet")}</b>. ${esc((MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet).tip)}.</p>
       ${st ? `<p class="reason" style="padding:0">Backtest: ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}</p>` : ""}
       ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
       ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
@@ -1201,6 +1212,7 @@ async function renderMarkt() {
     const vg = await api(`/api/vergleich?${q()}`).catch(() => null);
     const er = await api("/api/etfrotation").catch(() => null);
     const gw = await api("/api/gewinnwachstum").catch(() => null);
+    const tf = await api("/api/trendfolge").catch(() => null);
     if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
     ($("#mk") || {}).innerHTML = `<div class="grid">
@@ -1225,6 +1237,7 @@ async function renderMarkt() {
     </article>
     ${er ? etfRotationCard(er) : ""}
     ${gw ? gewinnwachstumCard(gw) : ""}
+    ${tf ? trendfolgeCard(tf) : ""}
     <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv</div></div>${ICON.arrow}</div>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
@@ -1297,6 +1310,33 @@ function gewinnwachstumCard(gw) {
     ${hits.length ? `<p class="reason" style="padding:0;margin-top:10px">Neue Treffer am ${esc(deDate(gw.treffer.datum))} (würden am nächsten Handelstag gekauft, wenn die Regel gälte):</p>
       <div class="scroll-x"><table class="bt"><thead><tr><th>Aktie</th><th>Regel</th><th>Gewinnwachstum je Bilanzsumme</th><th>Zahlen vom</th></tr></thead><tbody>${hitRows}</tbody></table></div>` : `<p class="reason" style="padding:0;margin-top:10px">Heute keine neuen Treffer. Offene Trades der Regel: ${(gw.im_modell || []).length}.</p>`}
     <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(gw.regel || "")}. Im Backtest 2012–2026 (Runde 6) nach Steuern 14,1 % pro Jahr gegen 12,0 % beim Welt-ETF, in beiden Zeithälften vorn, je Trade aber nur t ≈ 1. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(gw.pruefung))}, zweite am ${esc(deDate(gw.pruefung_2))}.${gw.sec_hinweis ? " " + esc(gw.sec_hinweis) + "." : ""}</p>
+  </article>`;
+}
+
+/* ---------- Trendfolge am 52-Wochen-Hoch (Kandidat aus Runde 9, nur Beobachtung) ---------- */
+
+function trendfolgeCard(tf) {
+  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Trendfolge</h3><div class="card-sub">Kauf am neuen 52-Wochen-Hoch, Verkauf rund 20 % unter dem Hoch, alle Märkte · läuft seit ${esc(deDate(tf.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  if (tf.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf. Erste Auswertung am ${esc(deDate(tf.pruefung))}.</div></article>`;
+  const t = tf.je_trade || {}, d = tf.depot || {}, u = tf.urteil || {};
+  const col = { "hält": "green", "hält nicht": "red" };
+  const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
+  const p = (x) => (x == null ? "–" : pct(x));
+  const hits = (tf.treffer || {}).liste || [];
+  const mk = Object.entries(tf.je_markt || {}).map(([m, v]) => `${esc(m.toUpperCase())} ${v.trades}${v.avg_vorsprung_pct == null ? "" : ` (${pct(v.avg_vorsprung_pct)})`}`).join(" · ");
+  return `<article class="card" style="grid-column:1/-1">${head}
+    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+    <div class="rows">
+      <div class="row"><span class="k">Trades (beendet / offen)</span><span class="v">${t.trades || 0} (${t.beendet || 0} / ${t.offen || 0})</span></div>
+      <div class="row"><span class="k">Ø je Trade in Euro</span><span class="v ${cls(t.avg_netto_pct)}">${p(t.avg_netto_pct)}</span></div>
+      <div class="row"><span class="k">Ø Welt-ETF im selben Zeitraum</span><span class="v">${p(t.avg_etf_pct)}</span></div>
+      <div class="row"><span class="k">Ø Vorsprung vor dem ETF${t.t_vorsprung == null ? "" : `<br><small class="mut">t ${num(t.t_vorsprung, 1)} · ${num(t.vor_etf_pct, 0)} % der Trades vorn</small>`}</span><span class="v ${cls(t.avg_vorsprung_pct)}">${p(t.avg_vorsprung_pct)}</span></div>
+      <div class="row"><span class="k">Depot 1.600 €, 3 Plätze, nach Steuern</span><span class="v ${cls(d.rendite_pct)}">${p(d.rendite_pct)}</span></div>
+      <div class="row"><span class="k">Welt-ETF nach Steuern</span><span class="v">${p(d.etf_rendite_pct)}</span></div>
+    </div>
+    ${mk ? `<p class="foot-note" style="margin:10px 0 0">Je Markt (Trades, Ø Vorsprung): ${mk}</p>` : ""}
+    <p class="reason" style="padding:0;margin-top:10px">${hits.length ? `Neue Hochs am ${esc(deDate(tf.treffer.datum))} (würden morgen gekauft, wenn die Regel gälte): ${hits.map((h) => esc(h.ticker)).join(", ")}` : "Heute keine neuen Hochs."} Offene Trades der Regel: ${(tf.offen || []).length}.</p>
+    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(tf.regel || "")}. Im Backtest 2012–2026 (Runde 9) je Trade in allen 11 Märkten vor dem eigenen Index, im Depot mit 3 Plätzen aber nicht vor dem Welt-ETF (11,0 % gegen 11,5 % pro Jahr): Wenige große Gewinner tragen den Schnitt, der typische Trade verdient wenig. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(tf.pruefung))}, zweite am ${esc(deDate(tf.pruefung_2))}.</p>
   </article>`;
 }
 

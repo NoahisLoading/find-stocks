@@ -845,3 +845,171 @@ enger der ATR-Stop nachzieht, desto schlechter je Trade; der reine Trailing-ATR-
 Schlechteste. Einziger Beobachtungs-Kandidat ist T8 (ab +2 R mit 4 × ATR22): im Depot über ETF und Basis in beiden
 Hälften, je Trade aber klar schlechter (t −4,5) und 2019–2026 unter der Basis. Keine Änderung an den
 Standardregeln, die App zieht im Mittel-Horizont weiter nicht nach.
+
+# Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah möchte Kaufsignale für alle Aktien der App (rund 1.830 in Screener und Suche), nicht nur für die
+Signal-Märkte us, de und ca, und eine eigene, neu entwickelte Regel, die getestet funktioniert. Wo eine Regel nicht
+besteht, soll die App das offen zeigen statt die Signale zu verschweigen.
+
+**Frage A (neue Regel):** Schlägt eine reine Trendfolge-Regel ohne Ranking den Welt-ETF nach Kosten und Steuern,
+und in welchen Märkten? Alle bisherigen Regeln ranken Aktien innerhalb ihres Markts (Composite). Diese Regel
+schaut nur auf die eigene Kursreihe und funktioniert deshalb in jedem Markt gleich.
+
+**Hypothese:** Neue Hochs werden von Anlegern unterschätzt (Anker am 52-Wochen-Hoch, George & Hwang 2004), und die
+großen Gewinner machen den Großteil der Rendite (Bessembinder 2018). Eine Regel, die am neuen Hoch kauft und den
+Gewinner mit einem **weiten** Nachzieh-Stop sehr lange laufen lässt, fängt diese Ausreißer und verkauft selten.
+Seltener Verkauf heißt weniger Gebühren, weniger Spread und spätere Steuer (Steuerstundung), genau das, woran die
+bisherigen Regeln im Depot scheitern. Angelehnt an Wilcox & Crittenden (2005, „Does Trend Following Work on
+Stocks?“). **Gegenargument:** Runde 8/8b: Nachzieh-Stops waren je Trade schlechter, je enger, desto schlechter, und
+der Breakout im Kurz-Horizont verdient nach Kosten nichts. Hier ist der Stop aber 6- bis 10-mal so weit wie dort und
+der Einstieg ohne Momentum-Rang. Ohne Ranking kauft die Regel in Hausse-Phasen sehr viele Aktien gleichzeitig: Bei 3
+Plätzen entscheidet dann der Zufall, welche (das bilden die 200 Läufe ab).
+
+**Regel** (beide Varianten gleich bis auf k):
+- Universum: alle Werte des Markts aus den heutigen Indexlisten, Kurs ≥ 2, Ø Tagesumsatz (20 Tage) ≥ 2 Mio. €.
+- Einstieg: Schlusskurs über dem höchsten Schlusskurs der 252 Handelstage davor (neues 52-Wochen-Schlusshoch),
+  Schlusskurs über der 200-Tage-Linie und 50-Tage-Linie über der 200-Tage-Linie. Kauf zum Eröffnungskurs des
+  nächsten Handelstags.
+- Ausstieg: Nachzieh-Stop = höchster Schlusskurs seit dem Kauf − k × ATR22 (vom jeweiligen Tag), steigt nur.
+  Anfangs-Stop = Kaufkurs − k × ATR22. Schließt der Kurs unter dem Stop, wird am nächsten Handelstag zur Eröffnung
+  verkauft. Kein Zeitstop, kein Kursziel. Trades, die bei Datenende noch laufen, werden zum letzten Schlusskurs
+  bewertet.
+- Nach einem Verkauf braucht ein neuer Kauf derselben Aktie ein neues 52-Wochen-Schlusshoch.
+
+| Variante | k | Abstand typisch (ATR22 ≈ 2 % des Kurses) |
+|---|---|---|
+| TF10 (Hauptvariante) | 10 | rund 20 % unter dem Hoch |
+| TF6 (Empfindlichkeit) | 6 | rund 12 % unter dem Hoch |
+
+**Frage B (Belastbarkeit je Markt):** Wie belastbar sind die heutigen Signale (momentum_trend long, Mittel-Horizont,
+unveränderte Regel, „Standardregel“) in jedem der 11 Märkte, gemessen mit derselben Skala? Das ergibt das Etikett,
+das die App an jedes Signal schreibt, wenn der Scan auf alle Märkte ausgeweitet wird.
+
+**Rahmen:** wie Runde 7 (heutige Indexlisten, Kurse ab 12/2006 von Yahoo, jeder Markt gegen seinen eigenen Index,
+TR Bestpreis, Spread nach Umsatz plus Auslandszuschlag aus markets.py, Depot mit 1.600 € Start, 3 Plätzen, ganzen
+Stücken, Euro-Umrechnung, Abgeltungsteuer mit Freibetrag und Verlusttopf, 200 Läufe mit zufälliger Auswahl bei
+mehr Signalen als Plätzen). Test ab 2012, Hälften 2012–2018 und 2019–2026. Welt-ETF wie in der App
+(VWCE ← EUNL ← SPY in Euro, nach Steuern). Je Markt läuft ein Depot nur mit den Signalen dieses Markts, dazu ein
+Depot „alle Märkte zusammen“, so wie die App die Signale nach der Ausweitung zeigt.
+
+**Erfolgskriterium je Markt und Regel (Skala für das Etikett):**
+- **belastbar**, wenn alle Punkte gelten:
+  1. mindestens 100 Trades ab 2012,
+  2. Ø Alpha je Trade gegen den eigenen Index (netto nach Kosten) in **beiden** Hälften > 0 und über 2012–2026 mit
+     t ≥ 2,
+  3. Depot nach Steuern: Median über dem Welt-ETF 2012–2026 **und** in beiden Hälften, ETF in ≥ 60 % der Läufe
+     geschlagen,
+  4. größter Rückgang (Median) höchstens 5 Prozentpunkte tiefer als beim ETF im selben Zeitraum.
+- **schwach**, wenn 1 und 2 gelten (die Signale verdienen mehr als der eigene Index), das Depot aber nicht besteht.
+- **nicht belegt** in allen anderen Fällen.
+
+**Folge (vorab):** Der Signal-Scan wird auf alle Märkte ausgeweitet; jedes Signal trägt das Etikett seines Markts
+für seine Regel, „nicht belegt“ mit deutlicher Warnung. Die neue Regel kommt nur in den Märkten als Kaufsignal in
+die App, in denen sie **belastbar** ist; bestehen beide Varianten irgendwo, gilt die mit mehr bestandenen Märkten
+(bei Gleichstand TF10). Besteht sie nirgends, bleibt sie draußen und dieses Protokoll ist das Ergebnis.
+
+**Versuchszähler:** 2 Varianten × 11 Märkte = 22 Prüfungen für die neue Regel (die Standardregel wird nur
+eingestuft, nicht verändert). Bei 22 Prüfungen ist ein „belastbar“ per Zufall möglich; ein Markt, der nur knapp
+besteht, gilt in der App als „belastbar im Rückblick“, und der Vorwärtstest (Signal-Journal) deckt ihn ab.
+
+**Bekannte Grenzen:** heutige Indexlisten (Überlebens-Verzerrung, Runde 3: in den USA verschwindet damit der größte
+Teil des Alphas der Standardregel); in den Märkten außer us/de/ca beginnen viele Kursreihen bei Yahoo später als 2006.
+
+```
+python -m find_stocks.runde9 --db KOPIE.db            # beide Fragen, Tabellen nach runde9-ergebnis/
+```
+
+**Lauf Runde 9, 8. 12. 2026, Kopie der echten Datenbank auf Noahs Mac.** 2.017 Kursreihen ab 12/2006 neu von Yahoo
+geladen (`runde7 laden`), 2.783 Aktien in 11 Märkten mit Kursen, 200 Depot-Läufe je Zeitraum. Abweichung zu Runde 7:
+Der Spread richtet sich jetzt nach dem Umsatz in Euro (vorher in Handelswährung, was Yen- und Pence-Werte in die
+günstigste Spread-Stufe schob); die Standardregel ist deshalb in Japan, Großbritannien und Asien etwas schlechter als
+in Runde 7. Lauf in drei Teilen parallel (`--regel standard`, `--regel TF10`, `--regel TF6`); jede Regel rechnet
+ohnehin für sich (eigener Zufallsstart je Depot-Rechnung).
+
+Je Trade gegen den eigenen Index (Alpha netto, % je Trade, t in Klammern), Trades ab 2012:
+
+| Markt | Standard: Trades | 2012–2026 | 2012–2018 | 2019–2026 | TF10: Trades | Ø Tage | 2012–2026 | 2012–2018 | 2019–2026 | TF6: 2012–2026 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| us | 3.254 | +0,94 (2,1) | +1,23 (2,7) | +0,70 (0,9) | 3.686 | 248 | +4,98 (5,6) | +7,59 (7,5) | +3,10 (2,3) | +1,33 (4,3) |
+| de | 859 | +1,69 (2,2) | +1,98 (1,8) | +1,48 (1,4) | 958 | 224 | +6,35 (4,5) | +8,75 (5,2) | +4,75 (2,3) | +2,33 (4,0) |
+| us_mid | 2.331 | +1,83 (3,6) | +1,75 (2,7) | +1,88 (2,6) | 2.566 | 239 | +6,93 (6,6) | +7,66 (5,5) | +6,45 (4,4) | +2,10 (4,4) |
+| us_small | 3.033 | +0,14 (0,3) | −0,20 (−0,3) | +0,35 (0,5) | 3.336 | 220 | +3,07 (3,7) | +5,46 (3,9) | +1,68 (1,6) | +0,60 (1,7) |
+| eu | 884 | +1,72 (2,6) | +1,77 (2,1) | +1,68 (1,8) | 969 | 234 | +10,64 (7,5) | +12,16 (6,3) | +9,68 (4,9) | +3,02 (6,1) |
+| uk | 1.202 | +0,60 (0,9) | +2,50 (2,7) | −0,62 (−0,7) | 1.208 | 238 | +4,08 (3,6) | +9,97 (5,8) | +0,60 (0,4) | +1,90 (3,4) |
+| ch_nord | 807 | +3,17 (4,4) | +4,02 (3,9) | +2,57 (2,6) | 838 | 233 | +11,22 (7,5) | +18,80 (5,9) | +6,47 (4,7) | +3,45 (6,9) |
+| jp | 1.429 | +0,09 (0,2) | +1,77 (2,5) | −1,44 (−1,7) | 1.767 | 200 | +4,96 (4,5) | +4,98 (3,8) | +4,95 (2,8) | +1,96 (4,0) |
+| au | 767 | +3,42 (3,9) | +3,38 (2,8) | +3,44 (3,0) | 829 | 233 | +7,41 (4,8) | +14,81 (3,8) | +4,10 (3,0) | +1,92 (3,2) |
+| ca | 439 | +2,58 (3,1) | +2,31 (2,3) | +2,84 (2,2) | 374 | 285 | +14,37 (4,8) | +17,99 (3,6) | +12,05 (3,3) | +3,61 (3,8) |
+| asien | 538 | +5,21 (4,4) | +1,32 (1,2) | +8,22 (4,3) | 566 | 228 | +15,33 (6,8) | +11,64 (3,3) | +17,91 (6,2) | +6,80 (5,8) |
+| alle | 15.543 | +1,33 (6,8) | +1,54 (6,3) | +1,18 (4,1) | 17.097 | 232 | +6,20 (16,4) | +8,55 (15,8) | +4,67 (9,1) | +1,93 (12,6) |
+
+Depot nach Kosten und Steuern, % pro Jahr, Median der 200 Läufe (in Klammern: Anteil der Läufe über dem Welt-ETF), größter Rückgang 2012–2026 (Median). Welt-ETF: 11,5 / 10,5 / 13,3 % pro Jahr, Rückgang −19 %:
+
+| Markt | Standard 2012–2026 | 2012–2018 | 2019–2026 | Rückgang | TF10 2012–2026 | 2012–2018 | 2019–2026 | Rückgang | TF6 2012–2026 | Etikett Standard | TF10 | TF6 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| us | 14,1 (78 %) | 13,8 | 18,3 | −28 % | 13,8 (92 %) | 19,7 | 8,9 | −26 % | 13,8 (81 %) | schwach | schwach | schwach |
+| de | 12,9 (81 %) | 7,8 | 13,7 | −23 % | 12,2 (78 %) | 6,2 | 19,2 | −35 % | 13,4 (94 %) | schwach | schwach | schwach |
+| us_mid | 7,7 (12 %) | 1,7 | 10,2 | −46 % | 10,9 (34 %) | 13,7 | 11,9 | −31 % | 7,3 (5 %) | schwach | schwach | schwach |
+| us_small | 11,7 (53 %) | 21,4 | 3,8 | −46 % | 7,7 (20 %) | 17,0 | 6,6 | −63 % | 5,1 (2 %) | nicht belegt | schwach | nicht belegt |
+| eu | 8,8 (8 %) | 0,3 | 20,0 | −34 % | 10,8 (0 %) | 11,9 | 8,8 | −27 % | 11,2 (43 %) | schwach | schwach | schwach |
+| uk | 1,7 (0 %) | 4,0 | −2,3 | −52 % | 7,6 (0 %) | 8,3 | 2,1 | −53 % | 3,6 (0 %) | nicht belegt | schwach | schwach |
+| ch_nord | 13,3 (88 %) | 11,8 | 14,3 | −29 % | 14,5 (100 %) | 25,1 | 4,7 | −48 % | 8,0 (0 %) | schwach | schwach | schwach |
+| jp | 8,2 (9 %) | 14,3 | 7,4 | −43 % | 5,8 (0 %) | 1,0 | 6,9 | −42 % | 14,2 (96 %) | nicht belegt | schwach | schwach |
+| au | 10,0 (16 %) | 4,6 | 14,1 | −37 % | −0,8 (0 %) | −4,5 | 6,8 | −41 % | −0,1 (0 %) | schwach | schwach | schwach |
+| ca | 11,3 (40 %) | 5,1 | 19,0 | −22 % | 12,4 (100 %) | 13,7 | 13,7 | −27 % | 10,3 (0 %) | schwach | schwach | schwach |
+| asien | 6,6 (1 %) | −0,2 | 14,8 | −33 % | 13,9 (100 %) | 19,8 | 14,1 | −48 % | 10,0 (8 %) | schwach | schwach | schwach |
+| alle | 11,2 (48 %) | 12,2 | 14,7 | −39 % | 11,0 (43 %) | 15,2 | 7,2 | −33 % | 8,2 (20 %) | schwach | schwach | schwach |
+
+**Urteil Frage A (neue Regel):** **Keine Variante ist in irgendeinem Markt belastbar.** TF10 ist trotzdem das
+auffälligste Ergebnis aller Runden: Als einzige Regel verdient sie je Trade in **allen 11 Märkten** mehr als der
+eigene Index, auch in den drei Märkten, in denen die Standardregel nichts taugt (US-Nebenwerte, Großbritannien,
+Japan), über alle Märkte +6,2 % je Trade (t 16,4) bei rund 230 Tagen Haltedauer. Im Depot mit 3 Plätzen kommt das
+nicht verlässlich an: Über alle Märkte 11,0 % pro Jahr gegen 11,5 % beim ETF, 2019–2026 nur 7,2 % gegen 13,3 %.
+Am nächsten dran sind Kanada (12,4 %, beide Hälften über dem ETF, 100 % der Läufe, aber Rückgang −27 % statt
+höchstens −24 %) und Asien (13,9 %, beide Hälften über dem ETF, Rückgang −48 %). Beides sind Fehlschläge nach dem
+vorab festgelegten Kriterium, kein „knapp bestanden“. Gründe: Mit 3 Plätzen und ohne Ranking entscheidet der
+Zufall, welche der vielen gleichzeitigen Hoch-Signale gekauft werden; der weite Stop gibt bei Gewinnern
+im Schnitt 20 % vom Hoch zurück, und die großen Ausreißer, die das Alpha je Trade tragen, landen nur selten in den
+3 Plätzen. Dazu kommt die Überlebens-Verzerrung (heutige Indexlisten), die eine Kaufen-am-Hoch-Regel besonders
+begünstigt, weil sie die Aufsteiger enthält. TF6 (enger Stop) ist je Trade klar schwächer als TF10, wie in Runde 8.
+Folge laut Karte: Die Trendfolge kommt **nicht** als Kaufsignal in die App.
+
+**Urteil Frage B (Etiketten der Standardregel):** Kein Markt ist belastbar. „Schwach“ (verdient mehr als der eigene
+Index, schlägt den ETF nach Steuern nicht verlässlich): USA, Deutschland, US-Mittelwerte, Euro-Länder,
+Schweiz/Skandinavien, Australien, Kanada, Asien. „Nicht belegt“ (in einer Hälfte kein Alpha oder t < 2): US-Nebenwerte,
+Großbritannien, Japan. Die USA allein liegen im Depot über dem ETF (14,1 %, 78 % der Läufe), scheitern aber am
+Rückgang (−28 % statt höchstens −24 %). Kanada, in Runde 7 nach dem milderen Kriterium „nicht schlechter als die
+Kontrolle“ aufgenommen, ist auf dieser Skala ebenfalls nur schwach (11,3 % gegen 11,5 %).
+
+Folge: Der Signal-Scan läuft seit 8. 12. 2026 über alle 11 Märkte (`signal_markets`), jedes Signal zeigt in der App
+„Markt: schwach“ oder „Markt: nicht belegt“ (rot, mit Warnung). Etiketten in `find_stocks/config/signal_evidence.yaml`
+(`python -m find_stocks.runde9 --urteile …/urteil.csv` bzw. `--etiketten`). Andere Setups (Pullback, Breakout,
+Insider, Shorts) wurden in Runde 9 nicht je Markt geprüft und tragen „ungetestet“.
+
+**Offen:** TF10 als Vorwärtstest mitschreiben (ohne Kaufsignal), weil das Alpha je Trade über alle Märkte und
+beide Hälften trägt; vorher wäre ein Nachtest mit zeitpunktgenauer S&P-500-Liste nötig (Runde 3), um die
+Überlebens-Verzerrung abzuschätzen.
+
+# Runde 9b: Trendfolge TF10 im Vorwärtstest (festgelegt 8. 12. 2026, vor dem ersten Live-Tag)
+
+**Anlass:** TF10 ist die erste Regel mit Alpha je Trade in allen 11 Märkten und beiden Hälften, im Depot mit
+3 Plätzen aber nicht vor dem Welt-ETF (Runde 9). Sie wird deshalb **kein Kaufsignal**, sondern läuft ab 8. 12. 2026
+jeden Tag über alle Aktien des Signal-Scans mit (`find_stocks/trendfolge.py`, Karte „Beobachtung Trendfolge“ in der
+Heatmap). Regel unverändert wie in Runde 9 (k = 10).
+
+**Woran es liegt (Nachtrag aus der Probe auf 2025–2026):** Die Rendite je Trade ist stark schief. Ø netto +10 %,
+Median nur +1,6 %: Wenige große Gewinner tragen den Schnitt. Mit 3 Plätzen und zufälliger Auswahl landet man meist
+beim Median-Trade, deshalb verliert das Depot gegen den ETF, obwohl der Schnitt je Trade vorn liegt. Das ist kein
+Fehler des Vorwärtstests, sondern die Eigenschaft der Regel.
+
+**Prüfung (vorab):** erste Auswertung am 7. 12. 2027, zweite am 5. 12. 2028, jeweils frühestens ab 30 beendeten
+Trades. „Hält“ nur, wenn alle drei Punkte gelten: (1) Depot (1.600 €, 3 Plätze, Median von 50 Läufen) nach Kosten
+und Steuern über dem Welt-ETF, (2) je Trade im Schnitt in Euro vor dem ETF im selben Zeitraum, (3) dieser Vorsprung
+mit t ≥ 2. Vor der ersten Auswertung zeigt die App „zu früh“. Auch wenn die Regel hält, wird sie erst nach der
+zweiten Auswertung Kaufsignal.
+
+```
+python -m find_stocks.trendfolge lauf        # nachspielen und auswerten (läuft sonst im Tageslauf)
+python -m find_stocks.trendfolge             # nur Auswertung anzeigen
+```

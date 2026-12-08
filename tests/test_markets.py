@@ -23,7 +23,7 @@ def test_currency_and_market_by_suffix():
 
 
 def test_signal_markets_default(home):
-    assert markets.signal_keys() == ["us", "de", "ca"]
+    assert markets.signal_keys() == markets.all_keys()   # seit Runde 9 alle Märkte, mit Etikett je Markt
     assert markets.benchmark("us") == "SPY"          # settings.yaml hat Vorrang
     assert markets.benchmark("jp") == "^N225"
 
@@ -68,7 +68,7 @@ def test_universe_load_signal_vs_screener(conn):
     _seed(conn, "RY.TO", "ca", "tsx60")
     conn.commit()
     sig = {r["ticker"] for r in universe.load(conn)}
-    assert sig == {"AAPL", "SAP.DE", "RY.TO"}
+    assert sig == {"AAPL", "SAP.DE", "RY.TO", "SHEL.L", "DECK"}   # alle Märkte seit Runde 9, Altbestand nicht
     assert {r["ticker"] for r in universe.load(conn, screener=True)} == {"AAPL", "SAP.DE", "CROX", "SHEL.L", "DECK", "RY.TO"}
     assert {r["ticker"] for r in universe.load_markets(conn, ["uk"])} == {"SHEL.L"}
 

@@ -389,6 +389,13 @@ def daily_job(news: bool = False) -> None:
             sectors.normalize_universe(conn)
             _kv_set(conn, "universe_refreshed", date.today().isoformat())
         secs = universe.load(conn)   # Märkte des Signal-Scans (settings.yaml: signal_markets)
+        sig_keys = ",".join(sorted(markets_mod.signal_keys()))
+        if _kv_get(conn, "signal_history_markets") != sig_keys:
+            # Neue Signal-Märkte hatten als Screener-Werte nur zwei Jahre Kurse; der Scan braucht rund 4,5 Jahre
+            # (Residual-Momentum). Einmalig nachladen, danach reicht das normale Update.
+            STATE.set_job(step=f"Kurshistorie für neue Signal-Märkte nachladen ({len(secs)} Werte prüfen)")
+            data.backfill_many(conn, [x["ticker"] for x in secs], years=6, log=lambda *_: None)
+            _kv_set(conn, "signal_history_markets", sig_keys)
         tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + markets_mod.fx_tickers()
                    + macro.all_tickers())
         tickers += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
@@ -483,6 +490,12 @@ def daily_job(news: bool = False) -> None:
         try:
             from .. import gewinnwachstum
             gewinnwachstum.tageslauf(conn)
+        except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
+        STATE.set_job(step="Trendfolge beobachten (nur Vorwärtstest)")
+        try:
+            from .. import trendfolge
+            trendfolge.tageslauf(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
             traceback.print_exc()
         STATE.set_job(step="Wochenbericht (Depots gegen Welt-ETF)")
@@ -695,6 +708,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(gewinnwachstum.gespeichert(conn) or {
                     "leer": True, "start": gewinnwachstum.START, "pruefung": gewinnwachstum.CHECK,
                     "regel": gewinnwachstum.REGEL})
+            if u.path == "/api/trendfolge":   # Beobachtung Trendfolge (Kandidat aus Runde 9)
+                from .. import trendfolge
+                return self._json(trendfolge.gespeichert(conn) or {
+                    "leer": True, "start": trendfolge.START, "pruefung": trendfolge.CHECK, "regel": trendfolge.REGEL})
             if u.path == "/api/scan":
                 hz = q.get("horizont") if q.get("horizont") in HORIZON_CHOICES else None
                 with STATE.lock:
