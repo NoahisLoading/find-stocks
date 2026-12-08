@@ -845,3 +845,77 @@ enger der ATR-Stop nachzieht, desto schlechter je Trade; der reine Trailing-ATR-
 Schlechteste. Einziger Beobachtungs-Kandidat ist T8 (ab +2 R mit 4 × ATR22): im Depot über ETF und Basis in beiden
 Hälften, je Trade aber klar schlechter (t −4,5) und 2019–2026 unter der Basis. Keine Änderung an den
 Standardregeln, die App zieht im Mittel-Horizont weiter nicht nach.
+
+# Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah möchte Kaufsignale für alle Aktien der App (rund 1.830 in Screener und Suche), nicht nur für die
+Signal-Märkte us, de und ca, und eine eigene, neu entwickelte Regel, die getestet funktioniert. Wo eine Regel nicht
+besteht, soll die App das offen zeigen statt die Signale zu verschweigen.
+
+**Frage A (neue Regel):** Schlägt eine reine Trendfolge-Regel ohne Ranking den Welt-ETF nach Kosten und Steuern,
+und in welchen Märkten? Alle bisherigen Regeln ranken Aktien innerhalb ihres Markts (Composite). Diese Regel
+schaut nur auf die eigene Kursreihe und funktioniert deshalb in jedem Markt gleich.
+
+**Hypothese:** Neue Hochs werden von Anlegern unterschätzt (Anker am 52-Wochen-Hoch, George & Hwang 2004), und die
+großen Gewinner machen den Großteil der Rendite (Bessembinder 2018). Eine Regel, die am neuen Hoch kauft und den
+Gewinner mit einem **weiten** Nachzieh-Stop sehr lange laufen lässt, fängt diese Ausreißer und verkauft selten.
+Seltener Verkauf heißt weniger Gebühren, weniger Spread und spätere Steuer (Steuerstundung), genau das, woran die
+bisherigen Regeln im Depot scheitern. Angelehnt an Wilcox & Crittenden (2005, „Does Trend Following Work on
+Stocks?“). **Gegenargument:** Runde 8/8b: Nachzieh-Stops waren je Trade schlechter, je enger, desto schlechter, und
+der Breakout im Kurz-Horizont verdient nach Kosten nichts. Hier ist der Stop aber 6- bis 10-mal so weit wie dort und
+der Einstieg ohne Momentum-Rang. Ohne Ranking kauft die Regel in Hausse-Phasen sehr viele Aktien gleichzeitig: Bei 3
+Plätzen entscheidet dann der Zufall, welche (das bilden die 200 Läufe ab).
+
+**Regel** (beide Varianten gleich bis auf k):
+- Universum: alle Werte des Markts aus den heutigen Indexlisten, Kurs ≥ 2, Ø Tagesumsatz (20 Tage) ≥ 2 Mio. €.
+- Einstieg: Schlusskurs über dem höchsten Schlusskurs der 252 Handelstage davor (neues 52-Wochen-Schlusshoch),
+  Schlusskurs über der 200-Tage-Linie und 50-Tage-Linie über der 200-Tage-Linie. Kauf zum Eröffnungskurs des
+  nächsten Handelstags.
+- Ausstieg: Nachzieh-Stop = höchster Schlusskurs seit dem Kauf − k × ATR22 (vom jeweiligen Tag), steigt nur.
+  Anfangs-Stop = Kaufkurs − k × ATR22. Schließt der Kurs unter dem Stop, wird am nächsten Handelstag zur Eröffnung
+  verkauft. Kein Zeitstop, kein Kursziel. Trades, die bei Datenende noch laufen, werden zum letzten Schlusskurs
+  bewertet.
+- Nach einem Verkauf braucht ein neuer Kauf derselben Aktie ein neues 52-Wochen-Schlusshoch.
+
+| Variante | k | Abstand typisch (ATR22 ≈ 2 % des Kurses) |
+|---|---|---|
+| TF10 (Hauptvariante) | 10 | rund 20 % unter dem Hoch |
+| TF6 (Empfindlichkeit) | 6 | rund 12 % unter dem Hoch |
+
+**Frage B (Belastbarkeit je Markt):** Wie belastbar sind die heutigen Signale (momentum_trend long, Mittel-Horizont,
+unveränderte Regel, „Standardregel“) in jedem der 11 Märkte, gemessen mit derselben Skala? Das ergibt das Etikett,
+das die App an jedes Signal schreibt, wenn der Scan auf alle Märkte ausgeweitet wird.
+
+**Rahmen:** wie Runde 7 (heutige Indexlisten, Kurse ab 12/2006 von Yahoo, jeder Markt gegen seinen eigenen Index,
+TR Bestpreis, Spread nach Umsatz plus Auslandszuschlag aus markets.py, Depot mit 1.600 € Start, 3 Plätzen, ganzen
+Stücken, Euro-Umrechnung, Abgeltungsteuer mit Freibetrag und Verlusttopf, 200 Läufe mit zufälliger Auswahl bei
+mehr Signalen als Plätzen). Test ab 2012, Hälften 2012–2018 und 2019–2026. Welt-ETF wie in der App
+(VWCE ← EUNL ← SPY in Euro, nach Steuern). Je Markt läuft ein Depot nur mit den Signalen dieses Markts, dazu ein
+Depot „alle Märkte zusammen“, so wie die App die Signale nach der Ausweitung zeigt.
+
+**Erfolgskriterium je Markt und Regel (Skala für das Etikett):**
+- **belastbar**, wenn alle Punkte gelten:
+  1. mindestens 100 Trades ab 2012,
+  2. Ø Alpha je Trade gegen den eigenen Index (netto nach Kosten) in **beiden** Hälften > 0 und über 2012–2026 mit
+     t ≥ 2,
+  3. Depot nach Steuern: Median über dem Welt-ETF 2012–2026 **und** in beiden Hälften, ETF in ≥ 60 % der Läufe
+     geschlagen,
+  4. größter Rückgang (Median) höchstens 5 Prozentpunkte tiefer als beim ETF im selben Zeitraum.
+- **schwach**, wenn 1 und 2 gelten (die Signale verdienen mehr als der eigene Index), das Depot aber nicht besteht.
+- **nicht belegt** in allen anderen Fällen.
+
+**Folge (vorab):** Der Signal-Scan wird auf alle Märkte ausgeweitet; jedes Signal trägt das Etikett seines Markts
+für seine Regel, „nicht belegt“ mit deutlicher Warnung. Die neue Regel kommt nur in den Märkten als Kaufsignal in
+die App, in denen sie **belastbar** ist; bestehen beide Varianten irgendwo, gilt die mit mehr bestandenen Märkten
+(bei Gleichstand TF10). Besteht sie nirgends, bleibt sie draußen und dieses Protokoll ist das Ergebnis.
+
+**Versuchszähler:** 2 Varianten × 11 Märkte = 22 Prüfungen für die neue Regel (die Standardregel wird nur
+eingestuft, nicht verändert). Bei 22 Prüfungen ist ein „belastbar“ per Zufall möglich; ein Markt, der nur knapp
+besteht, gilt in der App als „belastbar im Rückblick“, und der Vorwärtstest (Signal-Journal) deckt ihn ab.
+
+**Bekannte Grenzen:** heutige Indexlisten (Überlebens-Verzerrung, Runde 3: in den USA verschwindet damit der größte
+Teil des Alphas der Standardregel); in den Märkten außer us/de/ca beginnen viele Kursreihen bei Yahoo später als 2006.
+
+```
+python -m find_stocks.runde9 --db KOPIE.db            # beide Fragen, Tabellen nach runde9-ergebnis/
+```
