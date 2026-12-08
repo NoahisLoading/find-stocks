@@ -11,7 +11,19 @@ const nf = (d) => new Intl.NumberFormat("de-DE", { minimumFractionDigits: d, max
 const num = (v, d = 2) => (v == null || Number.isNaN(v) ? "–" : nf(d).format(v));
 const eur = (v) => (v == null ? "–" : nf(2).format(v) + " €");
 const pct = (v, d = 1) => (v == null ? "–" : (v > 0 ? "+" : "") + nf(d).format(v) + " %");
-const cur = (c) => (c === "USD" ? "$" : "€");
+// Kurz-Zeichen je Handelswährung (wie markets.SYMBOL); unbekannte Währung: Kürzel selbst
+const CUR = { EUR: "€", USD: "$", GBp: "p", GBP: "£", JPY: "¥", HKD: "HK$", SGD: "S$", AUD: "A$", CAD: "C$", CHF: "CHF",
+  SEK: "skr", DKK: "dkr", NOK: "nkr", INR: "₹", KRW: "₩", TWD: "NT$", CNY: "CN¥" };
+const CUR_NAME = { USD: "US-Dollar", EUR: "Euro", GBp: "Pence", GBP: "Pfund", JPY: "Yen", HKD: "Hongkong-Dollar",
+  SGD: "Singapur-Dollar", AUD: "Austral-Dollar", CAD: "Kanada-Dollar", CHF: "Franken", SEK: "Schwedische Kronen",
+  DKK: "Dänische Kronen", NOK: "Norwegische Kronen", INR: "Rupien", KRW: "Won", TWD: "Taiwan-Dollar", CNY: "Renminbi" };
+const cur = (c) => CUR[c] || c || "€";
+// Märkte wie markets.py (Reihenfolge wie dort), Kurzname für Auswahllisten
+const MARKETS = [["us", "USA"], ["de", "Deutschland/Euro-Großwerte"], ["us_mid", "USA Mittelwerte"], ["us_small", "USA Nebenwerte"],
+  ["eu", "Euro-Länder"], ["uk", "Großbritannien"], ["ch_nord", "Schweiz/Skandinavien"], ["jp", "Japan"], ["au", "Australien"],
+  ["ca", "Kanada"], ["cn", "China (HK)"], ["asien", "Hongkong/Singapur"], ["in", "Indien"], ["kr", "Südkorea"], ["tw", "Taiwan"]];
+// 1 € in Fremdwährung: Pence laufen über das Pfund
+const fxLine = (ccy, fx) => (ccy === "GBp" ? `1 € = ${num(1 / fx / 100, 4)} £` : `1 € = ${num(1 / fx, ccy === "KRW" || ccy === "JPY" || ccy === "INR" ? 2 : 4)} ${cur(ccy)}`);
 // US-Werte: Kurs in Dollar plus Euro-Wert wie beim Broker (Dollar ÷ Euro-Dollar-Kurs vom selben Tag)
 const px2 = (v, ccy, fx) => (v == null ? "–" : ccy && ccy !== "EUR" && fx ? `${num(v)} ${cur(ccy)} <span class="mut">≈ ${num(v * fx)} €</span>` : `${num(v)} ${cur(ccy)}`);
 const when = (iso) => {
@@ -549,7 +561,7 @@ function openSignal(c) {
         ${c.entry_limit ? `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
         <div class="row"><span class="k">${long ? "Nicht kaufen über" : "Nicht eröffnen unter"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>` : ""}
         <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${px2(c.stop, c.currency, c.fx)}</span></div>
-        ${c.currency !== "EUR" ? `<div class="row"><span class="k">Euro-Dollar</span><span class="v">1 € = ${num(1 / c.fx, 4)} $ <span class="mut">(Schlusskurs, beim Broker leicht anders)</span></span></div>` : ""}
+        ${c.currency !== "EUR" ? `<div class="row"><span class="k">Wechselkurs</span><span class="v">${fxLine(c.currency, c.fx)} <span class="mut">(Schlusskurs, beim Broker leicht anders)</span></span></div>` : ""}
         <div class="row"><span class="k">Stück / Position</span><span class="v">${c.sizing_ok ? `${num(c.shares, 3)} · ${eur(c.position_eur)}` : esc(c.sizing_note)}</span></div>
         <div class="row"><span class="k">Risiko bis Stop</span><span class="v">${eur(c.risk_eur)} · ${esc(c.risk_class)}</span></div>
         <div class="row"><span class="k">Kosten hin + zurück</span><span class="v">${eur(c.costs_eur)} (${num(c.costs_pct)} %)</span></div>
@@ -923,7 +935,7 @@ async function loadRisk() {
     const parts = r.positions.map((p, i) => ({ label: `${p.name} · ${p.market.toUpperCase()}, ${p.sector}`, pct: p.weight_pct, c: col(i) }))
       .concat([{ label: "Cash", pct: r.cash_pct, c: "rgba(255,255,255,.35)" }]);
     box.innerHTML = `<div class="grid">
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Verteilung</h3><div class="card-sub">${eur(r.equity)} Depotwert${r.usd_pct ? ` · ${num(r.usd_pct, 0)} % in Dollar` : ""}</div></div>${ICON.arrow}</div>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Verteilung</h3><div class="card-sub">${eur(r.equity)} Depotwert${r.usd_pct ? ` · ${num(r.usd_pct, 0)} % in Dollar` : ""}${r.fx_pct > (r.usd_pct || 0) + 0.5 ? ` · ${num(r.fx_pct, 0)} % in Fremdwährung` : ""}</div></div>${ICON.arrow}</div>
       <div class="rows">${parts.map((x) => `<div><div class="row"><span class="k">${esc(x.label)}</span><span class="v">${num(x.pct, 0)} %</span></div>
         <div class="wbar"><i style="width:${Math.max(1, x.pct).toFixed(1)}%;background:${x.c}"></i></div></div>`).join("")}</div>
       ${r.sectors.length > 1 ? `<p class="reason" style="padding:0">Sektoren: ${r.sectors.map((x) => `${esc(x.sector)} ${num(x.pct, 0)} %`).join(" · ")}</p>` : ""}
@@ -1594,7 +1606,7 @@ async function renderFin(box, per) {
     </tbody></table></div>
     ${f.surprises?.length ? `<p class="reason" style="padding:0">Letzte Zahlen gegen Erwartung: ${f.surprises.slice(0, 4).map((s) =>
       `${esc(s.date)} ${s.surprise_pct != null ? pct(s.surprise_pct, 0) : "–"}`).join(" · ")}</p>` : ""}
-    <p class="foot-note" style="margin:6px 0 0">Beträge in ${c === "$" ? "US-Dollar" : "Euro"}, Quelle Yahoo Finance.</p>`;
+    <p class="foot-note" style="margin:6px 0 0">Beträge in ${CUR_NAME[f.currency] || f.currency || "Euro"}, Quelle Yahoo Finance.</p>`;
 }
 
 function newsRow(n, showTicker = true) {
@@ -1891,7 +1903,7 @@ async function loadHeatmap() {
     <div class="hm-tools">
       ${seg("period", Object.keys(d.periods).map((k) => [k, k]))}
       ${seg("group", Object.entries(d.group_names))}
-      ${seg("market", [["alle", "Alle"], ["us", "USA"], ["de", "DE"]])}
+      <select class="hm-sel" data-k="market">${[["alle", "Alle Märkte"], ...MARKETS].map(([v, l]) => `<option value="${v}" ${h.market === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
       ${seg("size", [["cap", "Marktwert"], ["gleich", "Gleich"]])}
     </div>
     <div class="hm" id="hm"></div>
@@ -1907,6 +1919,7 @@ async function loadHeatmap() {
   box.querySelectorAll(".hm-seg").forEach((sg) => sg.addEventListener("click", (e) => {
     const v = e.target.dataset.v; if (!v) return; h[sg.dataset.k] = v; loadHeatmap();
   }));
+  box.querySelectorAll(".hm-sel").forEach((el) => el.addEventListener("change", () => { h[el.dataset.k] = el.value; loadHeatmap(); }));
   drawHeat($("#hm"), d, h.period);
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => $("#hm") && drawHeat($("#hm"), d, h.period), 200); }, { once: true });
 }
@@ -2010,7 +2023,7 @@ async function renderScreener(box) {
     </article>
     <div class="nfilter">${SCR_PRESETS.map(([l], i) => `<button class="fchip" data-preset="${i}">${l}</button>`).join("")}</div>
     <article class="card"><div class="form scr-form">
-      <div class="field"><label>Markt</label><select data-f="market">${opt("alle", "Alle", f.market)}${opt("us", "USA", f.market)}${opt("de", "Europa (Euro)", f.market)}</select></div>
+      <div class="field"><label>Markt</label><select data-f="market">${opt("alle", "Alle", f.market)}${MARKETS.map(([v, l]) => opt(v, l, f.market)).join("")}</select></div>
       <div class="field"><label>Sektor</label><select data-f="sector">${opt("", "Alle", f.sector)}${d.sectors.map((x) => opt(x, x, f.sector)).join("")}</select></div>
       <div class="field"><label>Land (Firmensitz)</label><select data-f="country">${opt("", "Alle", f.country)}${d.countries.map((x) => opt(x, x, f.country)).join("")}</select></div>
       <div class="field"><label>Marktwert ab</label><select data-f="cap">${[[0, "egal"], [1e9, "1 Mrd."], [1e10, "10 Mrd."], [1e11, "100 Mrd."]].map(([v, l]) => opt(v, l, f.cap)).join("")}</select></div>
@@ -2098,7 +2111,7 @@ function drawScreener() {
   if (f.sort !== "name" && !act.includes(f.sort)) act.push(f.sort);
   const cols = [SCR_COLS[0], ...SCR_COLS.filter(([k]) => act.includes(k)), ...SCR_COLS.slice(1).filter(([k]) => !act.includes(k))];
   const missing = d.fund_n && d.fund_v2 < d.fund_n * 0.8;
-  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${rows.length} von ${d.rows.length} Aktien${d.eurusd ? ` · Euro-Kurse umgerechnet mit 1 € = ${num(d.eurusd, 4)} $` : ""}</p>
+  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${rows.length} von ${d.rows.length} Aktien${d.eurusd ? ` · Euro-Kurse zum letzten Schlusskurs umgerechnet (z. B. 1 € = ${num(d.eurusd, 4)} $)` : ""}</p>
     ${missing ? `<div class="warn-line">Umsatzwachstum, Marge und Dividende werden gerade erst geladen (${d.fund_v2} von ${d.fund_n} Aktien). Der nächste Tageslauf holt den Rest.</div>` : ""}
     <article class="card"><div class="scroll-x"><table class="t scr-t"><thead><tr>${cols.map(([k, l]) => `<th data-sort="${k}" class="${f.sort === k ? "on" : act.includes(k) ? "act" : ""}">${l}${f.sort === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
     <tbody>${rows.slice(0, 200).map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${cols.map(([k]) => `<td>${cell[k](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>

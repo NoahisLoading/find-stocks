@@ -206,13 +206,17 @@ def _yf_financials(ticker: str, period: str) -> dict:
                                   "actual": _num(r.get("Reported EPS")), "surprise_pct": _num(r.get("Surprise(%)"))})
     except Exception:  # noqa: BLE001
         pass
-    return {"rows": rows, "surprises": surprises}
+    try:   # Berichtswährung weicht oft von der Handelswährung ab (Hongkong-Listings berichten in Renminbi)
+        fin_ccy = (t.info or {}).get("financialCurrency")
+    except Exception:  # noqa: BLE001
+        fin_ccy = None
+    return {"rows": rows, "surprises": surprises, "currency": fin_ccy}
 
 
 def financials_payload(conn: sqlite3.Connection, ticker: str, period: str = "year") -> dict:
     ensure_schema(conn)
     period = "quarter" if period == "quarter" else "year"
-    raw = cached(conn, f"fin:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
+    raw = cached(conn, f"fin2:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
     dates = sorted({d for r in raw["rows"].values() for d in r}, reverse=True)[: (5 if period == "quarter" else 4)]
     dates = sorted(dates)
     labels = {k: lbl for k, lbl, _ in _ROWS + _CF + _BS}
@@ -231,7 +235,7 @@ def financials_payload(conn: sqlite3.Connection, ticker: str, period: str = "yea
             table.append({"key": "margin", "label": "Nettomarge", "pct": True,
                           "values": [(n / r * 100 if n is not None and r else None) for n, r in zip(net, rev)]})
     sec = universe.ensure_security(conn, ticker)
-    return {"ticker": ticker, "period": period, "dates": dates, "rows": table, "currency": sec["currency"],
+    return {"ticker": ticker, "period": period, "dates": dates, "rows": table, "currency": raw.get("currency") or ("GBP" if sec["currency"] == "GBp" else sec["currency"]),
             "surprises": raw.get("surprises", [])}
 
 

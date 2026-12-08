@@ -87,6 +87,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
     for r in rows:
         r["weight_pct"] = r["value_eur"] / equity * 100 if equity else 0.0
     usd = sum(r["value_eur"] for r in rows if r["currency"] == "USD" and r["side"] == "long")
+    foreign = sum(r["value_eur"] for r in rows if r["currency"] not in ("EUR", "") and r["side"] == "long")
 
     def shock(m):  # Marktbewegung m (z. B. −0,10) über Beta auf jede Position
         return sum(r["sign"] * r["beta"] * m * r["value_eur"] for r in rows)
@@ -98,6 +99,8 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
         {"label": "Alle Stops ausgelöst", "eur": -sum(r["stop_loss_eur"] or 0 for r in rows)},
         {"label": "Dollar −10 % gegen Euro", "eur": -0.10 * usd},
     ]
+    if foreign > usd + 0.5:   # auch Yen, Pfund, HK-Dollar usw. im Depot
+        stress.append({"label": "Alle Fremdwährungen −10 % gegen Euro", "eur": -0.10 * foreign})
     for x in stress:
         x["pct"] = x["eur"] / equity * 100 if equity else 0.0
 
@@ -139,7 +142,8 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
     return {"equity": equity, "cash": prof["cash"], "cash_pct": prof["cash"] / equity * 100 if equity else 100.0,
             "positions": [{k: v for k, v in r.items() if k != "sign"} for r in rows],
             "sectors": [{"sector": k, "pct": v} for k, v in sorted(by_sector.items(), key=lambda x: -x[1])],
-            "usd_pct": usd / equity * 100 if equity else 0.0, "stress": stress, "lights": lights,
+            "usd_pct": usd / equity * 100 if equity else 0.0,
+            "fx_pct": foreign / equity * 100 if equity else 0.0, "stress": stress, "lights": lights,
             "limits": lctx.summary(), "plan": lctx.plan,
             "depot": {"core_eur": dsplit.core_eur, "dust_eur": dsplit.dust_eur,
                       "core_hint": rules.core_hint(dsplit.core_eur, equity)}}

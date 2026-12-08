@@ -142,3 +142,49 @@ def test_tr_match_by_name():
     assert tu.match_by_name("Shopify", tr, ("CA",)) == "CA82509L1076"
     assert tu.match_by_name("Toyota Motor Corporation", tr, ("JP",)) == "JP3633400001"
     assert tu.match_by_name("Unknown Mining", tr, ("CA",)) is None
+
+
+def test_asian_markets_currency_suffix_and_index_tables():
+    assert markets.currency_of("RELIANCE.NS") == "INR"
+    assert markets.currency_of("005930.KS") == "KRW"
+    assert markets.currency_of("2330.TW") == "TWD"
+    assert markets.market_of_suffix("2330.TW") == "tw" and markets.market_of_suffix("005930.KS") == "kr"
+    assert all(c in markets.FX_TICKERS for c in ("INR", "KRW", "TWD"))
+    assert markets.all_keys().index("cn") < markets.all_keys().index("asien")   # H-Aktien im HSI zählen zu China
+    # zh.wikipedia: Taiwan 50 in zwei Spaltenblöcken, Kürzel mit vollbreitem Doppelpunkt
+    tw = pd.DataFrame({"股票代號": ["臺證所：2330", "臺證所：2317"], "名稱": ["台積電", "鴻海"], "比重(%)": [40.0, 5.0],
+                       "股票代號.1": ["臺證所：2454", None], "名稱.1": ["聯發科", None], "比重(%).1": [4.0, None]})
+    rows = universe.parse_index_tables([tw], "tw", suffix=".TW", stack=True)
+    assert [r["ticker"] for r in rows] == ["2330.TW", "2317.TW", "2454.TW"]
+    # KOSPI 200: Ziffern-Kürzel mit führenden Nullen
+    ks = pd.DataFrame({"Company": ["Samsung Electronics", "Amorepacific"], "Symbol": [5930, "090430"],
+                       "GICS Sector": ["Information Technology", "Consumer Staples"]})
+    rows = universe.parse_index_tables([ks], "kr", suffix=".KS", pad=6)
+    assert [r["ticker"] for r in rows] == ["005930.KS", "090430.KS"]
+
+
+def test_tr_match_marks_country_without_any_tr_listing(home, monkeypatch):
+    from find_stocks import tr_universe as tu
+    tr = tu.read_tr_list("CNE1000003G1\tICBC\nKYG8167W1380\tSino Biopharmaceutical\n")
+    secs = [{"ticker": "1398.HK", "name": "ICBC", "market": "cn"},
+            {"ticker": "RELIANCE.NS", "name": "Reliance Industries", "market": "in"},
+            {"ticker": "0883.HK", "name": "CNOOC Limited", "market": "cn"}]
+    got, miss = tu.match(secs, tr, log=lambda *_: None)
+    assert got["1398.HK"]["tradable"] and got["1398.HK"]["isin"] == "CNE1000003G1"
+    assert got["RELIANCE.NS"]["tradable"] is False   # TR führt keine einzige indische Aktie
+    assert miss == ["0883.HK"]                        # China gibt es bei TR, CNOOC nicht gefunden: ungeprüft
+
+
+def test_withholding_asia():
+    from find_stocks import dividends
+    assert dividends.withholding("D05.SI") == (0.0, 0.0)
+    assert dividends.withholding("0700.HK") == (0.0, 0.0)
+    assert dividends.withholding("005930.KS") == (0.22, 0.15)
+    assert dividends.withholding("2330.TW") == (0.21, 0.10)
+    assert dividends.withholding("RELIANCE.NS")[1] == 0.10
+
+
+def test_fundamentals_throttled_answer_is_not_stored():
+    from find_stocks import sectors
+    assert not sectors._usable({"trailingPegRatio": None})
+    assert sectors._usable({"longName": "Toyota Motor Corporation", "country": "Japan"})

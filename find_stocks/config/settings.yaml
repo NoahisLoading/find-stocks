@@ -90,7 +90,7 @@ benchmarks:
 # Märkte im täglichen Signal-Scan. Seit 8. 12. 2026 alle Märkte (Runde 9): Signale gibt es für jede Aktie der App,
 # jedes Signal trägt das Etikett seines Markts (config/signal_evidence.yaml: belastbar / schwach / nicht belegt).
 # Bis Runde 7 nur geprüfte Märkte (us, de, ca).
-signal_markets: [us, de, us_mid, us_small, eu, uk, ch_nord, jp, au, ca, asien]
+signal_markets: [us, de, us_mid, us_small, eu, uk, ch_nord, jp, au, ca, cn, asien, in, kr, tw]
 regime_ma: 200
 
 # Positionsgröße

@@ -56,7 +56,13 @@ def generated() -> str | None:
 
 COUNTRY_PREFIX = {"ca": ("CA",), "jp": ("JP",), "au": ("AU",), "uk": ("GB", "JE", "GG", "IE"),
                   "ch_nord": ("CH", "SE", "DK", "NO"), "asien": ("HK", "KYG", "BMG", "SG", "CNE"),
+                  "cn": ("CNE", "HK", "KYG", "BMG"), "in": ("INE",), "kr": ("KR",), "tw": ("TW", "KYG"),
                   "us_mid": ("US",), "us_small": ("US",), "eu": ("FR", "NL", "IT", "ES", "FI", "PT", "BE", "LU")}
+# Von Hand geprüfte Zuordnungen, wo der Indexname vom TR-Namen abweicht (Abgleich 08.12.2026 mit der TR-Liste)
+MANUAL = {"0241.HK": "BMG0171K1018",   # Alibaba Health <-> Alibaba Health Information Technology
+          "0386.HK": "CNE1000002Q2",   # Sinopec <-> China Petroleum & Chemical
+          "2319.HK": "KYG210961051",   # Mengniu Dairy <-> China Mengniu Dairy
+          "0960.HK": "KYG5635P1090"}   # Longfor Properties <-> Longfor Group
 _STOP = {"inc", "corp", "corporation", "ltd", "limited", "co", "company", "plc", "the", "sa", "ag", "nv", "se",
          "class", "a", "b", "c", "sub", "voting", "shares", "common", "ord", "registered", "trust", "unit", "units",
          "reg", "shs", "of", "and", "cl", "lp", "l", "p", "oyj", "asa", "ab", "as", "spa", "holdings", "holding"}
@@ -136,12 +142,19 @@ def match(secs: list[dict], tr: dict[str, str], log=print) -> dict[str, dict]:
         tk = sec["ticker"]
         if tk in have:
             continue
-        isin = match_by_name(sec.get("name") or "", tr, COUNTRY_PREFIX.get(sec.get("market"), ()))
+        isin = MANUAL.get(tk) if MANUAL.get(tk) in tr else None
+        isin = isin or match_by_name(sec.get("name") or "", tr, COUNTRY_PREFIX.get(sec.get("market"), ()))
+        pre = COUNTRY_PREFIX.get(sec.get("market"), ())
         if isin:
             out[tk] = {"isin": isin, "name": sec.get("name") or tk, "tradable": True, "via": "name"}
+        elif pre and not any(i.startswith(pre[0]) for i in tr):   # erstes Kürzel = Heimatland
+            # TR führt keine einzige Aktie dieses Landes (Indien, Südkorea, Taiwan, Stand 08.12.2026): sicher nicht
+            # handelbar statt "ungeprüft"
+            out[tk] = {"isin": None, "name": sec.get("name") or tk, "tradable": False, "via": "land_fehlt"}
         else:
             miss.append(tk)
-    log(f"{len(out) + len(miss)} Werte ohne Eintrag, {len(out)} über den Namen bei Trade Republic gefunden")
+    found = sum(1 for e in out.values() if e["tradable"])
+    log(f"{len(out) + len(miss)} Werte ohne Eintrag, {found} über den Namen bei Trade Republic gefunden")
     return out, miss
 
 
@@ -168,7 +181,11 @@ def main(argv: list[str] | None = None) -> None:
     secs = universe.load_markets(conn, a.markt) if a.markt else universe.load(conn)
     got, miss = match(secs, tr)
     for tk, e in sorted(got.items()):
-        print(f"  {tk:12} {e['isin']}  {e['name']}  <->  {tr[e['isin']]}")
+        if e["isin"]:
+            print(f"  {tk:12} {e['isin']}  {e['name']}  <->  {tr[e['isin']]}")
+    nope = [tk for tk, e in got.items() if not e["isin"]]
+    if nope:
+        print(f"  {len(nope)} Werte nicht handelbar (TR führt keine Aktie ihres Landes)")
     for tk in miss:
         print(f"  ohne Treffer: {tk}")
     if not a.trocken:

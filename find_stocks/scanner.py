@@ -326,6 +326,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                                         + markets_mod.EVIDENCE_TEXT["nicht belegt"])
             elif cand.market_evidence == "ungetestet" and sec["market"] not in markets_mod.ORIGINAL:
                 cand.warnings.append(f"{markets_mod.label(sec['market'])}: " + markets_mod.EVIDENCE_TEXT["ungetestet"])
+            if sec["market"] in markets_mod.MARKET_NOTE:
+                cand.warnings.append(markets_mod.MARKET_NOTE[sec["market"]])
             if not class_allowed(cand.risk_class, max_risk):
                 info["dropped_risk"] += 1
                 continue
@@ -499,7 +501,7 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
                   f"und den nächsten Scan abwarten. Stop bleibt bei {de(lv.stop)}.")
     if sec["market"] in ("us", "us_mid", "us_small"):
         entry_note += " US-Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
-    elif sec["market"] in ("jp", "au", "asien"):
+    elif sec["market"] in markets_mod.ASIA_PACIFIC:
         entry_note += (" Die Heimatbörse ist während der deutschen Handelszeit geschlossen: Spreads sind breiter, "
                        "deshalb nur mit Limit kaufen, am besten vormittags.")
     elif sec["market"] == "ca":

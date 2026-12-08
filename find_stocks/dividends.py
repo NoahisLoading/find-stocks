@@ -40,7 +40,14 @@ WITHHOLDING_BY_SUFFIX: dict[str, tuple[float, float]] = {
     "SW": (0.35, 0.15), "PA": (0.25, 0.15), "AS": (0.15, 0.15), "BR": (0.30, 0.15), "MC": (0.19, 0.15),
     "MI": (0.26, 0.15), "VI": (0.275, 0.15), "CO": (0.27, 0.15), "HE": (0.35, 0.15), "ST": (0.30, 0.15),
     "OL": (0.25, 0.15), "IR": (0.25, 0.15), "LS": (0.25, 0.15), "TO": (0.25, 0.15), "AX": (0.30, 0.15),
+    # Asien: Japan 15,315 % (DBA 15 %), Singapur und Hongkong ohne Quellensteuer (festlandchinesische H-Aktien siehe
+    # H_SHARE_WITHHOLDING), Indien 20 % zzgl. Abgaben (DBA 10 %), Südkorea 22 % (DBA 15 %), Taiwan 21 % (Abkommen 10 %)
+    "T": (0.15315, 0.15), "SI": (0.0, 0.0), "HK": (0.0, 0.0), "NS": (0.208, 0.10), "BO": (0.208, 0.10),
+    "KS": (0.22, 0.15), "KQ": (0.22, 0.15), "TW": (0.21, 0.10), "TWO": (0.21, 0.10),
 }
+# In Festlandchina registrierte Firmen mit Hongkong-Listing (H-Aktien, ISIN CNE...) behalten 10 % ein (DBA China 10 %).
+# Erkannt an der ISIN aus der Trade-Republic-Liste; ohne ISIN gilt Hongkong (0 %).
+H_SHARE_WITHHOLDING = (0.10, 0.10)
 DEFAULT_FOREIGN = (0.15, 0.15)
 PAY_LAG_DAYS = {"DE": 3}      # Zahltag nach Ex-Tag, wenn Yahoo keinen nennt (Deutschland: 3 Bankarbeitstage)
 DEFAULT_PAY_LAG = 21
@@ -58,7 +65,19 @@ def withholding(ticker: str, instrument: str = "aktie") -> tuple[float, float]:
     """(Quellensteuer, anrechenbarer Teil) als Anteil der Bruttodividende."""
     if instrument != "aktie":
         return 0.0, 0.0   # ETF: Quellensteuer fällt im Fonds an, nicht beim Anleger
-    return WITHHOLDING_BY_SUFFIX.get(_suffix(ticker), DEFAULT_FOREIGN)
+    suf = _suffix(ticker)
+    if suf == "HK" and _isin(ticker).startswith("CNE"):
+        return H_SHARE_WITHHOLDING
+    return WITHHOLDING_BY_SUFFIX.get(suf, DEFAULT_FOREIGN)
+
+
+def _isin(ticker: str) -> str:
+    try:
+        from . import tr_universe
+        d = tr_universe._load() or {}
+        return ((d.get("tickers") or {}).get(ticker) or {}).get("isin") or ""
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def net_dividend(st: dict, gross: float, ticker: str, instrument: str, allowance: float,
