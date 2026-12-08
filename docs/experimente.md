@@ -1091,9 +1091,9 @@ Signale zeigt; us und de werden zusätzlich gezeigt.
 
 ## Teil C: Bärenfilter für die Short-Signale
 
-Short-Setup momentum_down (Composite-Rang ≤ 10 %, Kurs unter MA200, Mittel-Horizont), gerechnet wie ein
-Aktien-Leerverkauf mit denselben Gebühren und Spreads. Finanzierungskosten von Knock-outs oder Faktor-Zertifikaten
-sind **nicht** enthalten, die Zahlen sind also zu günstig. Der Schutz vor Momentum-Crash (`rebound`) bleibt außen vor.
+Short-Setup momentum_down (Composite-Rang ≤ 10 %, Kurs unter MA200, Mittel-Horizont), mit Gebühren, Spread und
+den geschätzten Finanzierungskosten eines Turbo-Puts wie im Backtest (`fees.knockout_cost_pct`). Der Schutz vor
+Momentum-Crash (`rebound`) bleibt außen vor.
 
 | Variante | Short nur, wenn |
 |---|---|
@@ -1112,8 +1112,8 @@ bestanden“ gekennzeichnet.
 **Versuchszähler:** 7 (Teil A) + 5 (Teil B) + 3 (Teil C) = 15 Prüfungen. Bei 15 Prüfungen ist ein knappes Bestehen
 auch per Zufall möglich; das wird im Urteil berücksichtigt.
 
-**Bekannte Grenzen:** Teil A nur USA (die langen Makroreihen gibt es frei nur für die USA). Teil B mit heutigen
-Indexlisten (Überlebens-Verzerrung, gilt für Filter und basis gleich). Teil C ohne Derivatekosten.
+**Bekannte Grenzen:** Teil A nur USA (die langen Makroreihen gibt es frei nur für die USA). Teil B und C mit heutigen
+Indexlisten (Überlebens-Verzerrung, gilt für Filter und basis gleich; bei Shorts ungünstig, weil Pleitewerte fehlen).
 
 ```
 python -m find_stocks.runde11 makro                 # Teil A
