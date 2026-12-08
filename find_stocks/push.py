@@ -199,7 +199,8 @@ def intraday(tickers: list[str]) -> dict[str, dict]:
             df = df.dropna(subset=["Close"])
             if df.empty or df.index[-1].date() != date.today():
                 continue
-            out[t] = {"low": float(df["Low"].min()), "high": float(df["High"].max()), "last": float(df["Close"].iloc[-1])}
+            out[t] = {"low": float(df["Low"].min()), "high": float(df["High"].max()), "last": float(df["Close"].iloc[-1]),
+                      "time": df.index[-1].isoformat()}
         except Exception:  # noqa: BLE001
             continue
     return out

@@ -1,5 +1,17 @@
 # Vorab-Karten der Experimente (Mittel-Horizont, momentum_trend long)
 
+## Vorwärtstest für neue Signalregeln
+
+- Vor dem ersten beobachteten Handelstag die Karte mit eindeutiger Regelversion, Datum, Einstieg, Ausstieg,
+  Anlageuniversum, Datenquellen und handelsüblichen Ausführungskosten ins Repo aufnehmen.
+- Vergleichsregel und Benchmark, Mindestzahl abgeschlossener Trades, frühesten Auswertungstermin und zulässigen
+  Rückgang vorher festlegen. Rendite nach Kosten, Depotentwicklung und Rückgang über dieselbe Zeitspanne messen.
+- Historische Nachrechnungen gesondert kennzeichnen. Für den eigentlichen Vorwärtstest zählen nur zeitnah
+  gespeicherte Beobachtungen. Die Auswertung weist offene, nicht ausgeführte und abgeschlossene Signale getrennt aus.
+- Ändern sich Regel, Datenfilter oder Erfolgskriterien, eine neue Version als getrennten Versuch protokollieren.
+  Eine Regel bleibt bis zur dokumentierten Entscheidung im Vorwärtstest. Ein positives Zwischenresultat allein
+  schaltet die Regel nicht als Kaufsignal frei.
+
 Festgelegt am 2. Dezember 2026, bevor ein Ergebnis gerechnet wurde. Grundlage: Recherche „Neue Techniken finden“.
 Änderungen an Varianten oder Kriterien nach dem ersten Lauf zählen als neue Versuche und werden hier mit Datum ergänzt.
 

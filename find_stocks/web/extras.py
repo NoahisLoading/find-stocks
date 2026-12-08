@@ -180,7 +180,7 @@ def _f(v):
     return float(str(v).replace(",", "."))
 
 
-def watch_payload(conn: sqlite3.Connection, profile: str, scan: dict | None) -> list[dict]:
+def watch_payload(conn: sqlite3.Connection, profile: str, scan: dict | None, *, cached_ranks: bool = False) -> list[dict]:
     ensure_schema(conn)
     from ..indicators import features
 
@@ -189,9 +189,10 @@ def watch_payload(conn: sqlite3.Connection, profile: str, scan: dict | None) -> 
         sig_by.setdefault(c["ticker"], c)
     ranks = {}
     try:
-        ctx = context(conn)
-        for tk in [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (profile,))]:
-            ranks[tk] = ctx.panel.last(tk).get("comp")
+        ctx = scanner.last_context(conn, markets_mod.signal_keys()) if cached_ranks else context(conn)
+        if ctx is not None:
+            for tk in [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (profile,))]:
+                ranks[tk] = ctx.panel.last(tk).get("comp")
     except Exception:  # noqa: BLE001
         pass
     out = []

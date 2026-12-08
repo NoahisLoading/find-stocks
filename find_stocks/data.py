@@ -9,6 +9,7 @@ import sqlite3
 import time
 from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 
 FX_TICKER = "EURUSD=X"
@@ -76,6 +77,11 @@ def clean_prices(df: pd.DataFrame, spike: float = 0.35) -> pd.DataFrame:
     return df
 
 
+def quote_is_stale(last: date, today: date, max_lag: int = 2) -> bool:
+    """Grobe Prüfung nach Wochentagen für Reihen ohne aktuellen Börsenkalender."""
+    return bool(np.busday_count(last, today) > max_lag)
+
+
 def quality_issue(df: pd.DataFrame, bench_index: pd.Index | None, max_lag: int = 2, window: int = 60,
                   max_missing: int = 3, frozen_days: int = 5) -> str | None:
     """Prüft eine Kursreihe gegen den Handelskalender ihres Index. None = in Ordnung, sonst der Grund.
@@ -107,20 +113,34 @@ def quality_issue(df: pd.DataFrame, bench_index: pd.Index | None, max_lag: int =
     return None
 
 
-def store_prices(conn: sqlite3.Connection, ticker: str, df: pd.DataFrame) -> int:
+def _price_rows(ticker: str, df: pd.DataFrame) -> list[tuple]:
     df = df.dropna(subset=["Close"])
     if ":" not in ticker and not ticker.startswith("^"):
         # Wertpapiere haben keine Kurse <= 0. Yahoo liefert bei manchen Euro-Werten in der frühen Historie
         # negative "bereinigte" Kurse (z. B. ABI.BR bis 11/2008), die Renditen und Faktoren zerstören.
         # Zinsreihen (FRED:/EZB:) und Indizes (^…) dürfen negativ bzw. bleiben unangetastet.
         df = df[(df[["Open", "High", "Low", "Close"]] > 0).all(axis=1)]
-    rows = [
-        (ticker, idx.strftime("%Y-%m-%d"), float(r.Open), float(r.High), float(r.Low),
-         float(r.Close), float(r.Volume) if pd.notna(r.Volume) else 0.0)
-        for idx, r in df.iterrows()
-    ]
-    conn.executemany("INSERT OR REPLACE INTO prices VALUES (?,?,?,?,?,?,?)", rows)
-    conn.commit()
+    values = df[["Open", "High", "Low", "Close", "Volume"]].astype(float)
+    values["Volume"] = values["Volume"].fillna(0.0)
+    return [(ticker, day, *row) for day, row in zip(df.index.strftime("%Y-%m-%d"),
+                                                   values.itertuples(index=False, name=None))]
+
+
+def _write_prices(conn: sqlite3.Connection, rows: list[tuple], *, changed_only: bool = False) -> None:
+    if changed_only:
+        # REPLACE vergibt eine neue Row-ID. Identische Zeilen sollen den Scan-Cache nicht verwerfen.
+        conn.executemany(
+            "INSERT OR REPLACE INTO prices SELECT ?1,?2,?3,?4,?5,?6,?7 "
+            "WHERE NOT EXISTS (SELECT 1 FROM prices WHERE ticker=?1 AND date=?2 "
+            "AND open IS ?3 AND high IS ?4 AND low IS ?5 AND close IS ?6 AND volume IS ?7)", rows)
+    else:
+        conn.executemany("INSERT OR REPLACE INTO prices VALUES (?,?,?,?,?,?,?)", rows)
+
+
+def store_prices(conn: sqlite3.Connection, ticker: str, df: pd.DataFrame) -> int:
+    rows = _price_rows(ticker, df)
+    with conn:
+        _write_prices(conn, rows)
     return len(rows)
 
 
@@ -159,6 +179,9 @@ def download(tickers: list[str], start: str, retries: int = 3, log=print) -> dic
             )
             return _split(raw, tickers)
         except Exception as exc:  # noqa: BLE001
+            if attempt + 1 == retries:
+                log(f"[yellow]Download fehlgeschlagen ({exc})[/yellow]")
+                break
             wait = 5 * (attempt + 1)
             log(f"[yellow]Download-Fehler ({exc}), neuer Versuch in {wait}s[/yellow]")
             time.sleep(wait)
@@ -166,37 +189,53 @@ def download(tickers: list[str], start: str, retries: int = 3, log=print) -> dic
 
 
 def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: int = 40,
-           log=print, progress=None) -> dict[str, int]:
+           log=print, progress=None, *, changed_only: bool = False) -> dict[str, int]:
     """Lädt fehlende Kurse nach. Erstbefüllung: `years` Jahre Historie."""
     default_start = (date.today() - timedelta(days=365 * years)).isoformat()
     groups: dict[str, list[str]] = {}
-    for tk in tickers:
+    for tk in dict.fromkeys(tickers):
         last = last_date(conn, tk)
-        start = (pd.Timestamp(last) - pd.Timedelta(days=5)).strftime("%Y-%m-%d") if last else default_start
+        start = (date.fromisoformat(last) - timedelta(days=5)).isoformat() if last else default_start
         groups.setdefault(start, []).append(tk)
     stored: dict[str, int] = {}
     reload: list[str] = []
-    for start, tks in groups.items():
-        for i in range(0, len(tks), batch):
-            chunk = tks[i:i + batch]
-            for tk, df in download(chunk, start, log=log).items():
+    chunks = [(start, tks[i:i + batch]) for start, tks in groups.items() for i in range(0, len(tks), batch)]
+    for i, (start, chunk) in enumerate(chunks):
+        if i:
+            time.sleep(1.0)
+        downloaded = download(chunk, start, log=log)
+        with conn:
+            for tk, df in downloaded.items():
                 if _adjustment_changed(conn, tk, df):
                     reload.append(tk)   # Split/Dividende: alte bereinigte Kurse passen nicht mehr
                     continue
-                n = store_prices(conn, tk, df)
-                if n:
-                    stored[tk] = n
-            if progress:
-                progress(len(chunk))
-            time.sleep(1.0)
+                rows = _price_rows(tk, df)
+                if rows:
+                    _write_prices(conn, rows, changed_only=changed_only)
+                    stored[tk] = len(rows)
+        if progress:
+            progress(len(chunk))
     if reload:
         log(f"{len(reload)} Werte mit Split/Dividenden-Anpassung komplett neu geladen: {', '.join(reload[:10])}")
+        histories: dict[str, list[str]] = {}
         for tk in reload:
-            first = conn.execute("SELECT MIN(date) AS d FROM prices WHERE ticker=?", (tk,)).fetchone()["d"]
-            full = download([tk], first or default_start, log=log).get(tk)
-            if full is not None and len(full):
-                conn.execute("DELETE FROM prices WHERE ticker=?", (tk,))
-                stored[tk] = store_prices(conn, tk, full)
+            first = conn.execute("SELECT MIN(date) FROM prices WHERE ticker=?", (tk,)).fetchone()[0]
+            histories.setdefault(first or default_start, []).append(tk)
+        for start, tks in histories.items():
+            for i in range(0, len(tks), batch):
+                time.sleep(1.0)
+                downloaded = download(tks[i:i + batch], start, log=log)
+                with conn:
+                    for tk, full in downloaded.items():
+                        rows = _price_rows(tk, full)
+                        new_days = {row[1] for row in rows}
+                        old_days = {day for (day,) in conn.execute("SELECT date FROM prices WHERE ticker=?", (tk,))}
+                        if not rows or not old_days.issubset(new_days):
+                            log(f"[yellow]{tk}: vollständige Kurshistorie fehlt, bisherige Kurse bleiben erhalten[/yellow]")
+                            continue
+                        conn.execute("DELETE FROM prices WHERE ticker=?", (tk,))
+                        _write_prices(conn, rows)
+                        stored[tk] = len(rows)
     return stored
 
 
@@ -206,13 +245,17 @@ def _adjustment_changed(conn: sqlite3.Connection, ticker: str, new: pd.DataFrame
     sonst entsteht ein falscher Kurssprung (z. B. −50 % bei einem 2:1-Split)."""
     if new is None or new.empty:
         return False
-    old = load_prices(conn, ticker, new.index.min().strftime("%Y-%m-%d"), clean=False)
-    if old.empty:
-        return False
-    both = pd.concat([old["Close"].rename("o"), new["Close"].rename("n")], axis=1).dropna()
-    if both.empty:
-        return False
-    return bool(((both["n"] / both["o"] - 1).abs() > tol).any())
+    closing = dict(zip(new.index.strftime("%Y-%m-%d"), new["Close"]))
+    old = conn.execute("SELECT date, close FROM prices WHERE ticker=? AND date BETWEEN ? AND ?",
+                       (ticker, min(closing), max(closing)))
+    for day, prior in old:
+        current = closing.get(day)
+        if pd.isna(prior) or pd.isna(current):
+            continue
+        changed = abs(current / prior - 1) > tol if prior else current != 0
+        if changed:
+            return True
+    return False
 
 
 def backfill(conn: sqlite3.Connection, tickers: list[str], years: int = 20, log=print, progress=None) -> int:
