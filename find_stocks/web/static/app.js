@@ -377,12 +377,20 @@ function renderStart() {
   </article>` : ""}
   <article class="card">
     <div class="card-head"><div><h3 class="card-title">Tageslauf</h3><div class="card-sub" id="job-sub">${job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE") : "noch nicht gelaufen"}</div></div>${job.running ? '<span class="spin"></span>' : ""}</div>
-    <p class="card-sub" style="margin-top:12px;line-height:1.5">Lädt Kurse, prüft deine Positionen, zieht Stops nach und sucht neue Signale. ${job.error ? '<span class="neg">Fehler: ' + esc(job.error) + "</span>" : ""}</p>
-    <div class="btn-row"><button class="btn ghost" id="run" ${job.running ? "disabled" : ""}>${ICON.refresh} Jetzt aktualisieren</button></div>
+    <p class="card-sub" style="margin-top:12px;line-height:1.5">Der Tageslauf lädt alle Märkte, prüft Positionen und sucht neue Signale. ${job.error ? '<span class="neg">' + esc(job.error) + "</span>" : ""}</p>
+    ${job.warning ? `<p class="foot-note">${esc(job.warning)}</p>` : ""}
+    <div class="btn-row">
+      <button class="btn ghost" id="quick-prices" ${job.running ? "disabled" : ""}>${ICON.refresh} Depotkurse aktualisieren</button>
+      <button class="btn ghost" id="run" ${job.running ? "disabled" : ""}>Tageslauf starten</button>
+    </div>
   </article>
   </div>
   <p class="foot-note">${esc(o.disclaimer)}</p>`;
-  $("#run")?.addEventListener("click", async () => { await api("/api/run", { body: { news: true } }); toast("Tageslauf gestartet"); pollJob(); });
+  $("#run")?.addEventListener("click", async () => {
+    try { await api("/api/run", { body: { news: true } }); toast("Tageslauf gestartet"); pollJob(); }
+    catch (e) { toast(e.message); }
+  });
+  $("#quick-prices")?.addEventListener("click", refreshDepotPrices);
   view.querySelectorAll(".card")[1]?.addEventListener("click", markSeen);
 }
 
@@ -394,12 +402,37 @@ function alertRow(a) {
 async function markSeen() { if (S.overview?.unseen) { await api("/api/alerts/seen", { body: {} }); await refreshOverview(); } }
 
 let jobTimer = null;
+async function refreshDepotPrices(event) {
+  const button = event.currentTarget;
+  button.disabled = true;
+  const fullRun = $("#run");
+  if (fullRun) fullRun.disabled = true;
+  try {
+    await api("/api/run/prices", { body: { profil: S.profile } });
+    toast("Kursabruf für Depot, Sparpläne und Watchlist gestartet");
+    pollJob();
+  } catch (e) {
+    toast(e.message);
+    button.disabled = false;
+    if (fullRun) fullRun.disabled = false;
+  }
+}
+
 function pollJob() {
   clearInterval(jobTimer);
   jobTimer = setInterval(async () => {
     const j = await api("/api/job");
     if (S.overview) S.overview.job = j;
-    if (!j.running) { clearInterval(jobTimer); S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null; await refreshOverview(); toast(j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig"); }
+    if (!j.running) {
+      clearInterval(jobTimer);
+      if (j.mode === "view-prices") return;
+      S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null;
+      await refreshOverview();
+      if (j.mode === "prices" && S.tab === "depot") renderDepot();
+      const message = j.mode === "prices" ? (j.error || [j.step, j.warning].filter(Boolean).join(" · "))
+        : (j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig");
+      toast(message);
+    }
     else if (S.tab === "start" && $("#job-sub")) { $("#job-sub").textContent = j.step; }
   }, 2500);
 }
@@ -653,28 +686,66 @@ const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixe
 /* ---------- Depot ---------- */
 
 async function renderDepot() {
-  view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p><div id="psum">${depotSummary(null)}</div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
+  view.innerHTML = `<h1 class="page">Depot</h1><p class="page-sub">Halten, Stop nachziehen oder verkaufen</p>
+    <div class="btn-row"><button class="btn ghost" id="quick-prices" ${S.overview?.job?.running ? "disabled" : ""}>${ICON.refresh} Depotkurse aktualisieren</button></div>
+    <p id="view-price-status" class="foot-note" role="status"></p>
+    <div id="psum">${depotSummary(S.positions)}</div><div id="depot-day"></div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>
     <h2 class="section">Trade-Journal</h2><div id="tj"><div class="skeleton"></div></div>
     <h2 class="section">Steuer</h2><div id="tax"><div class="skeleton"></div></div>
     <h2 class="section">Risiko</h2><div id="risk"><div class="skeleton"></div></div>
     <h2 class="section">Kern und Screener</h2><div id="kern"><div class="skeleton"></div></div>
     <h2 class="section">Sparpläne</h2><div id="plans"><div class="skeleton"></div></div>`;
+  $("#quick-prices")?.addEventListener("click", refreshDepotPrices);
   loadJournal();
+  loadDepotDay();
   loadTax();
   loadRisk();
   loadKern();
   loadPlans();
+  loadDepotPositions();
+}
+
+async function loadDepotPositions(fresh = false) {
+  const box = $("#plist"), profile = S.profile;
+  if (!box) return;
+  const request = Symbol();
+  box.priceRequest = request;
   try {
-    S.positions = S.positions || await api(`/api/positions?${q()}`);
-    if (!$("#plist")) return;
-    const ps = S.positions;
+    const ps = (!fresh && S.positions) || await api(`/api/positions?${q()}`);
+    if (!box.isConnected || S.profile !== profile || box.priceRequest !== request) return;
+    S.positions = ps;
     ($("#psum") || {}).innerHTML = depotSummary(ps);
     ($("#plist") || {}).innerHTML = (ps.length ? `<div class="cards">${ps.map(positionCard).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein, oder lies deine Abrechnungen ein.</div>')
       + '<div class="btn-row"><button class="btn ghost" id="tr-imp">Abrechnungen von Trade Republic einlesen</button></div>';
     $("#tr-imp")?.addEventListener("click", openTrImport);
     $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
     hydrateCharts($("#plist"));
-  } catch (e) { ($("#plist") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  } catch (e) {
+    if (box.isConnected && box.priceRequest === request && !fresh) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function loadDepotDay() {
+  const box = $("#depot-day");
+  if (!box) return;
+  const profile = S.profile;
+  const request = Symbol();
+  box.priceRequest = request;
+  try {
+    const { rows } = await api(`/api/depot-tag?${q()}`);
+    if (!box.isConnected || S.profile !== profile || box.priceRequest !== request || !rows.length) return;
+    box.innerHTML = `<details class="card" open><summary>Depot auf einen Blick</summary>
+      <p class="foot-note">Letzter Handelstag in Handelswährung · Meldungen der letzten drei Tage · Dividendentermine der nächsten 90 Tage</p>
+      <ul>${rows.map((r) => {
+        const news = r.news && /^https?:\/\//i.test(r.news.link)
+          ? `<a href="${esc(r.news.link)}" target="_blank" rel="noopener noreferrer">${esc(r.news.title)}</a> · ${esc(r.news.source || "")}` : "";
+        return `<li><b>${esc(r.ticker)}</b> · ${r.change_pct == null ? "Tagesbewegung fehlt" : pct(r.change_pct)}
+          ${r.date ? ` · ${esc(r.date)}` : ""}${r.dividend ? ` · Dividende ${esc(r.dividend.pay_date)} (${esc(r.dividend.status)})` : ""}
+          ${news ? `<div class="foot-note">${news}</div>` : ""}</li>`;
+      }).join("")}</ul></details>`;
+  } catch {
+    if (box.isConnected && box.priceRequest === request && !box.children.length) box.textContent = "Depot-Tagesübersicht vorübergehend nicht verfügbar.";
+  }
 }
 
 /* ---------- TR-Abrechnungen (PDF) einlesen: Vorschau, Doppelte, Grund/Gefühl, dann buchen ---------- */
@@ -682,23 +753,25 @@ const TRI_STATUS = { neu: ["neu", "green"], pruefen: ["prüfen", "orange"], dopp
 const readB64 = (f) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
 
 function openTrImport() {
+  const profile = S.profile;
   openSheet(`
-    <div class="sheet-head"><div><h2>Abrechnungen einlesen</h2><p>Käufe, Verkäufe, Sparpläne und Dividenden aus Trade-Republic-PDFs</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sheet-head"><div><h2>Trade Republic importieren</h2><p>PDF-Abrechnungen und CSV-Transaktionsexporte</p></div><button class="close" data-close>${ICON.close}</button></div>
     <div class="sub">
-      <p class="reason" style="padding:0">In der TR-App unter Profil › Aktivität › Dokumente die Abrechnung öffnen und als PDF sichern. Du kannst mehrere auf einmal wählen. Gebucht wird erst, wenn du bestätigst. Schon eingelesene Abrechnungen erkennt die App.</p>
-      <div class="form"><div class="field full"><label>PDF-Dateien</label><input type="file" id="tri-f" accept=".pdf,application/pdf" multiple style="padding-top:11px"></div></div>
+      <p class="reason" style="padding:0">In der TR-App findest du den CSV-Transaktionsexport unter Kontoauszüge. Du kannst CSV und PDF zusammen auswählen. Die Vorschau zeigt erkannte Dubletten und Buchungen, die eine PDF-Abrechnung brauchen.</p>
+      <div class="form"><div class="field full"><label for="tri-f">PDF- oder CSV-Dateien</label><input type="file" id="tri-f" accept=".pdf,.csv,application/pdf,text/csv" multiple style="padding-top:11px"></div></div>
       <div class="btn-row"><button class="btn" id="tri-go">Lesen</button></div></div>
     <div id="tri-out"></div>`);
   $("#tri-go").addEventListener("click", async () => {
     const files = [...($("#tri-f").files || [])];
-    if (!files.length) return toast("Bitte PDF-Dateien wählen");
-    $("#tri-go").disabled = true; $("#tri-out").innerHTML = '<div class="skeleton"></div>';
+    if (!files.length) return toast("Bitte PDF- oder CSV-Dateien wählen");
+    const go = $("#tri-go"), out = $("#tri-out");
+    go.disabled = true; out.innerHTML = '<div class="skeleton"></div>';
     try {
-      const body = { profil: S.profile, files: await Promise.all(files.map(async (f) => ({ name: f.name, data: await readB64(f) }))) };
-      S.tri = await api("/api/trimport/preview", { body });
-      renderTrImport();
-    } catch (e) { $("#tri-out").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
-    finally { if ($("#tri-go")) $("#tri-go").disabled = false; }
+      const body = { profil: profile, files: await Promise.all(files.map(async (f) => ({ name: f.name, data: await readB64(f) }))) };
+      const preview = await api("/api/trimport/preview", { body });
+      if (S.profile === profile && out.isConnected) renderTrImport(preview, profile);
+    } catch (e) { out.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    finally { go.disabled = false; }
   });
 }
 
@@ -724,10 +797,10 @@ function trItem(it, i) {
     </div>` : ""}</div>`;
 }
 
-function renderTrImport() {
-  const d = S.tri, box = $("#tri-out"); if (!box) return;
+function renderTrImport(d, profile) {
+  const box = $("#tri-out"); if (!box) return;
   const n = d.items.filter((x) => ["neu", "pruefen"].includes(x.status)).length;
-  box.innerHTML = `<p class="page-sub" style="margin:6px 8px 10px">${d.count} Datei${d.count === 1 ? "" : "en"} gelesen · ${n} buchbar · Grund und Gefühl kannst du auch später im Trade-Journal nachtragen</p>
+  box.innerHTML = `<p class="page-sub" style="margin:6px 8px 10px">${d.count} Einträge geprüft · ${d.bookable} ausgewählt · Grund und Gefühl kannst du später im Trade-Journal nachtragen</p>
     ${d.items.map(trItem).join("")}
     ${n ? `<div class="btn-row" style="margin:6px 8px 12px"><button class="btn" id="tri-book">Ausgewählte buchen</button></div>
     <p class="foot-note" style="margin:0 10px 12px">Gebucht werden die Beträge der Abrechnung: Gebühr, Steuer und Quellensteuer wie bei TR. Reicht das Cash im Profil für einen Kauf nicht, zählt die App den fehlenden Betrag als Einzahlung und hebt das Startkapital an. Aktien ohne Signal der App kommen ohne Stop ins Depot: Stop danach in der Position setzen.</p>` : ""}`;
@@ -743,7 +816,7 @@ function renderTrImport() {
     });
     $("#tri-book").disabled = true;
     try {
-      const r = await api("/api/trimport/book", { body: { profil: S.profile, items: d.items } });
+      const r = await api("/api/trimport/book", { body: { profil: profile, items: d.items.filter((item) => item.on) } });
       const msg = `${r.booked.length} gebucht` + (r.failed.length ? `, ${r.failed.length} nicht` : "");
       const dep = r.booked.reduce((a, x) => a + (x.deposit || 0), 0);
       toast(msg + (dep > 0.005 ? ` · Einzahlung ${eur(dep)} angenommen` : ""));
@@ -943,6 +1016,7 @@ async function loadRisk() {
 
 async function renderWatch() {
   view.innerHTML = `<h1 class="page">Watchlist</h1><p class="page-sub">Werte beobachten. Der Tageslauf meldet Kursalarme, neue Signale und Quartalszahlen.</p>
+    <p id="view-price-status" class="foot-note" role="status"></p>
     <article class="card"><h3 class="card-title">Hinzufügen</h3>
       <div class="inline-form">
         <div class="field"><label>Ticker (z. B. RHM.DE, NVDA)</label><input id="w-t" autocapitalize="characters" placeholder="Ticker"></div>
@@ -959,12 +1033,21 @@ async function renderWatch() {
     catch (e) { toast(e.message); $("#w-go").disabled = false; }
   });
   $("#w-t").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#w-go").click(); });
+  loadWatchRows();
+  loadCalendar($("#cal"));
+}
+
+async function loadWatchRows(fresh = false) {
+  const box = $("#wl"), profile = S.profile;
+  if (!box) return;
+  const request = Symbol();
+  box.priceRequest = request;
   try {
-    const ws = await api(`/api/watchlist?${q()}`);
-    if (!$("#wl")) return;
-    ($("#wl") || {}).innerHTML = ws.length ? `<article class="card"><div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th>Rang</th><th>RSI</th><th>Signal</th><th>Alarm</th><th></th></tr></thead><tbody>
+    const ws = await api(`/api/watchlist?${q("&leicht=1")}`);
+    if (!box.isConnected || S.profile !== profile || box.priceRequest !== request) return;
+    box.innerHTML = ws.length ? `<article class="card"><div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th title="Rang aus der letzten Berechnung">Rang</th><th>RSI</th><th>Signal</th><th>Alarm</th><th></th></tr></thead><tbody>
       ${ws.map((w, i) => `<tr class="tap" data-w="${i}"><td>${esc(w.name).slice(0, 26)} <span class="mut">${esc(w.ticker)}</span></td>
-        <td>${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}</td>
+        <td data-live-price="${esc(w.ticker)}">${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}</td>
         <td class="${(w.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
         <td>${w.comp_rank == null ? "–" : num(w.comp_rank * 100, 0) + " %"}</td>
         <td>${w.rsi14 == null ? "–" : num(w.rsi14, 0)}</td>
@@ -975,8 +1058,9 @@ async function renderWatch() {
     $("#wl").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async (e) => {
       e.stopPropagation(); await api("/api/watch/remove", { body: { profil: S.profile, ticker: b.dataset.del } }); renderWatch(); }));
     $("#wl").querySelectorAll("[data-w]").forEach((tr) => tr.addEventListener("click", () => openWatch(ws[+tr.dataset.w])));
-  } catch (e) { ($("#wl") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
-  loadCalendar($("#cal"));
+  } catch (e) {
+    if (box.isConnected && box.priceRequest === request && !fresh) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
 }
 
 function openWatch(w) {
@@ -1127,12 +1211,12 @@ function positionCard(p, i) {
     <div class="card-head"><div><h3 class="card-title">${esc(p.ticker)}</h3><div class="card-sub">${esc(p.name || "").slice(0, 28)} · ${p.side === "long" ? "Long" : "Short"}</div></div>${ICON.arrow}</div>
     <div class="sig-body">
       <div data-chart="${esc(p.ticker)}" ${p.stop != null ? `data-stop="${p.stop}"` : ""} ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
-      <div class="sig-side">${actionStatus(p)}<div class="big" style="font-size:30px">${pct(p.pnl_pct)}</div></div>
+      <div class="sig-side">${actionStatus(p)}<div class="big" style="font-size:30px" data-live-pnl>${pct(p.pnl_pct)}</div></div>
     </div>
     <div class="sig-foot"><div><div class="k">Stop</div><div class="v">${num(p.stop)} ${cur(p.currency)}</div></div>
       <div style="text-align:right"><div class="k">${esc(p.horizon_label)}</div><div class="v">${num(p.shares, 3)} Stk · seit ${esc(p.entry_date)}</div></div></div>
-    ${p.value_eur != null ? `<div class="sig-foot"><div><div class="k">Wert jetzt</div><div class="v">${eur(p.value_eur)}</div></div>
-      <div style="text-align:right"><div class="k">Gewinn/Verlust</div><div class="v" style="color:var(${p.pnl_pct < 0 ? "--red" : "--green"})">${(() => { const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1); return `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`; })()}</div></div></div>` : ""}
+    ${p.value_eur != null ? `<div class="sig-foot"><div><div class="k">Wert jetzt</div><div class="v" data-live-value>${eur(p.value_eur)}</div></div>
+      <div style="text-align:right"><div class="k">Gewinn/Verlust</div><div class="v" data-live-gain style="color:var(${p.pnl_pct < 0 ? "--red" : "--green"})">${(() => { const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1); return `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`; })()}</div></div></div>` : ""}
     ${p.role === "restposten" ? `<div class="warn-line" style="color:var(--text-2)">${esc(p.reason)}</div>` : ""}
     ${p.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
     ${p.stop != null && p.role !== "hebel" && Math.abs(p.shares - Math.round(p.shares)) > 1e-6 && S.overview?.profile?.broker === "tr" ? `<div class="warn-line">Bruchstücke: Trade Republic nimmt dafür keine Stop-Order. Fällt der Kurs unter ${num(p.stop)}, selbst verkaufen (die App meldet es).</div>` : ""}
@@ -1296,7 +1380,7 @@ function etfRotationCard(er) {
 const deDate = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
 
 function gewinnwachstumCard(gw) {
-  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Gewinnwachstum</h3><div class="card-sub">Momentum plus Gewinnwachstum aus SEC-Zahlen, nur US-Aktien · läuft seit ${esc(deDate(gw.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Gewinnwachstum</h3><div class="card-sub">${esc(gw.version)} · Momentum plus Gewinnwachstum aus SEC-Zahlen, nur US-Aktien · läuft seit ${esc(deDate(gw.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
   if (gw.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem ersten Tageslauf ab ${esc(deDate(gw.start))}. Erste Auswertung am ${esc(deDate(gw.pruefung))}.</div></article>`;
   const v = gw.varianten || {}, f = v.F3 || {}, b = v.basis || {};
   const tf = f.je_trade || {}, tb = b.je_trade || {}, df = f.depot || {}, db = b.depot || {};
@@ -1327,7 +1411,7 @@ function gewinnwachstumCard(gw) {
 /* ---------- Trendfolge am 52-Wochen-Hoch (Kandidat aus Runde 9, nur Beobachtung) ---------- */
 
 function trendfolgeCard(tf) {
-  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Trendfolge</h3><div class="card-sub">Kauf am neuen 52-Wochen-Hoch, Verkauf rund 20 % unter dem Hoch, alle Märkte · läuft seit ${esc(deDate(tf.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Trendfolge</h3><div class="card-sub">${esc(tf.version)} · Kauf am neuen 52-Wochen-Hoch, Verkauf rund 20 % unter dem Hoch, alle Märkte · läuft seit ${esc(deDate(tf.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
   if (tf.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf. Erste Auswertung am ${esc(deDate(tf.pruefung))}.</div></article>`;
   const t = tf.je_trade || {}, d = tf.depot || {}, u = tf.urteil || {};
   const col = { "hält": "green", "hält nicht": "red" };
@@ -1749,11 +1833,59 @@ function drawProjection(el, pr) {
 
 const C_CORE = "var(--green)", C_SCR = "var(--orange)", C_ALL = "rgba(255,255,255,.55)";
 
+function depositPlanner(positions) {
+  const total = positions.every((p) => p.value != null) ? positions.reduce((sum, p) => sum + p.value, 0) : 0;
+  return `<article class="card" style="grid-column:1/-1">
+    <div class="card-head"><div><h3 class="card-title">Einmalige Einzahlung planen</h3>
+      <div class="card-sub">Zielgewichte für gebuchte Aktien und ETFs im Profil</div></div></div>
+    ${positions.length ? `<form id="k-deposit">
+      <div class="form"><div class="field full"><label for="k-budget">Neues Geld (€)</label>
+      <input id="k-budget" name="amount" inputmode="decimal" required></div>
+      ${positions.map((p, i) => `<div class="field"><label for="k-target-${i}">${esc(p.ticker)} · Zielgewicht (%)</label>
+        <input id="k-target-${i}" data-ticker="${esc(p.ticker)}" name="target-${i}" inputmode="decimal"
+          placeholder="0" value="${positions.length === 1 ? "100" : ""}">
+        <span class="foot-note">${p.value == null ? esc(p.issue || "Bestand oder Kurs fehlt") :
+          `${eur(p.value)} Bestand${total > 0 ? ` · ${num(p.value / total * 100, 1)} % Ist` : ""} · Kurs vom ${esc(p.date)}`}</span></div>`).join("")}</div>
+      <p class="foot-note">Die Ziele müssen zusammen 100 % ergeben. Die Vorschau plant Käufe in ganzen Stücken mit Ordergebühr auf Basis der gespeicherten Kurse.
+        Cash, Shorts und separat modellierte Sparpläne fließen hier nicht ein.</p>
+      <div class="btn-row"><button class="btn" type="submit">Vorschau berechnen</button></div>
+      <div id="k-deposit-result" role="status" aria-live="polite"></div></form>`
+      : '<p class="reason">Sobald Aktien oder ETFs eingebucht sind, kannst du hier eine Einzahlung aufteilen.</p>'}
+  </article>`;
+}
+
+function bindDepositPlanner(profile) {
+  const form = $("#k-deposit");
+  if (!form) return;
+  const result = $("#k-deposit-result");
+  const button = form.querySelector("button");
+  let version = 0;
+  form.addEventListener("input", () => { version += 1; result.textContent = ""; });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const request = ++version;
+    button.disabled = true;
+    result.textContent = "";
+    const targets = Object.fromEntries([...form.querySelectorAll("[data-ticker]")]
+      .map((field) => [field.dataset.ticker, field.value.trim()]));
+    try {
+      const plan = await api("/api/kernplan/einzahlung", { body: { profil: profile, amount: form.elements.amount.value, targets } });
+      if (request !== version) return;
+      result.innerHTML = `<p><b>${eur(plan.invested)}</b> für Wertpapiere · ${eur(plan.fees)} Gebühren · <b>${eur(plan.remaining)}</b> übrig</p>
+        <ul>${plan.rows.map((row) => `<li><b>${esc(row.ticker)}</b> · ${row.buy_shares ? `${num(row.buy_shares, 0)} Stück für ${eur(row.cost)} inkl. Gebühr` : "Kein Kauf"}
+          · ${num(row.actual_pct, 1)} % Ist → ${num(row.after_pct, 1)} % nach Vorschau · Ziel ${num(row.target, 2)} %</li>`).join("")}</ul>`;
+    } catch (e) {
+      if (request === version) result.textContent = e.message;
+    } finally { button.disabled = false; }
+  });
+}
+
 async function loadKern() {
   const box = $("#kern"); if (!box) return;
+  const profile = S.profile;
   let r;
   try { r = await api(`/api/kernplan?${q()}`); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  if (!$("#kern")) return;
+  if ($("#kern") !== box || S.profile !== profile) return;
   const n = r.now, a = r.assumptions, m = r.monthly, st = r.settings, pr = r.projection, h = r.history;
   const sp = n.screener_pct, over = sp != null && sp > st.max_pct + 0.05;
   const src = a.source === "backtest"
@@ -1783,6 +1915,7 @@ async function loadKern() {
       <div class="btn-row"><button class="btn" id="k-go">Plan speichern</button></div>
       <p class="foot-note" style="margin:10px 0 0">Renditen nach Steuern ${own ? "von dir gesetzt (leer lassen für die Werte aus dem Backtest)" : src}. Die Grenze ist ein Schutz: Wächst der Screener darüber, wird der Überschuss einmal im Jahr in den Kern umgeschichtet. Der Screener braucht kein Monatsgeld, 0 € heißt: nur das Startkapital.</p>
     </article>
+    ${depositPlanner(r.deposit_positions)}
     <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Hochrechnung 10 Jahre</h3>
       <div class="card-sub">Kern ${num(a.mu_core, 1)} %, Screener ${num(a.mu_screener, 1)} % im Jahr nach Steuern · Schwankung ${num(a.sigma_core, 0)} % und ${num(a.sigma_screener, 0)} %</div></div>${ICON.arrow}</div>
       <div class="proj" id="kproj"></div>
@@ -1798,9 +1931,10 @@ async function loadKern() {
       <div class="proj" id="khist"></div>
       <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.8)"></i>Gesamt ${eur(h.core.at(-1) + h.screener.at(-1))}</span><span><i style="background:${C_CORE}"></i>Kern ${eur(h.core.at(-1))}</span><span><i style="background:${C_SCR}"></i>Screener ${eur(h.screener.at(-1))}</span>
         ${h.all_etf ? `<span><i style="background:${C_ALL}"></i>Alles im ETF ${eur(h.all_etf.at(-1))}</span>` : ""}<span><i style="background:rgba(255,255,255,.25)"></i>Eingesetzt</span></div>
-      <p class="reason" style="padding:0">„Alles im ETF“: Startkapital des Profils und jede Sparrate am selben Tag in den Welt-ETF. Der Screener-Teil ist aus deinen Trades nachgerechnet (Short vereinfacht zum Einstand).</p>
+      <p class="reason" style="padding:0">„Alles im ETF“ legt Startkapital, gebuchte Einzahlungen und Sparraten frühestens am jeweiligen Tag zum ersten verfügbaren Schlusskurs im Welt-ETF an. Der Screener-Teil ist aus deinen Buchungen nachgerechnet (Short vereinfacht zum Einstand).</p>
     </article>` : ""}</div>`;
   $("#k-max").addEventListener("input", (e) => { $("#k-maxv").textContent = num(+e.target.value, 0) + " %"; });
+  bindDepositPlanner(profile);
   $("#k-go").addEventListener("click", async () => {
     const b = $("#k-go"); b.disabled = true;
     const opt = (id) => { const v = $(id).value.trim(); return v === "" ? "" : parseDe(v); };
@@ -2361,11 +2495,92 @@ async function refreshOverview() {
   if (S.tab === "start") renderStart();
 }
 
+let visiblePriceRefresh = Promise.resolve();
+function refreshVisiblePrices(tab) {
+  const label = $("#view-price-status"), profile = S.profile;
+  if (!label || !profile || !["depot", "watch"].includes(tab)) return;
+  visiblePriceRefresh = visiblePriceRefresh.then(async () => {
+    if (!label.isConnected || S.profile !== profile) return;
+    label.textContent = "Kurse werden im Hintergrund geprüft …";
+    try {
+      const { changed, warning } = await api("/api/run/view-prices", { body: { profil: profile, scope: tab } });
+      if (!label.isConnected || S.profile !== profile) return;
+      label.textContent = warning || "";
+      if (changed && tab === "depot") {
+        await Promise.all([loadDepotDay(), loadDepotPositions(true)]);
+      } else if (changed && tab === "watch") {
+        await loadWatchRows(true);
+      }
+    } catch {
+      if (label.isConnected) label.textContent = "Gespeicherte Kurse · Aktualisierung gerade nicht verfügbar";
+    }
+  });
+}
+
+// Depot und Watchlist: letzter Kurs alle 5 Sekunden bis 25 Werte, darüber jede Minute (Takt kommt vom Server),
+// solange die Ansicht offen und sichtbar ist.
+let livePoll = null;
+function startLivePrices(tab) {
+  clearTimeout(livePoll); livePoll = null;
+  if (!["depot", "watch"].includes(tab)) return;
+  const profile = S.profile;
+  const tick = async () => {
+    livePoll = null;
+    if (S.tab !== tab || S.profile !== profile) return;
+    let wait = 5;
+    if (!document.hidden) {
+      try {
+        const r = await api("/api/run/live-prices", { body: { profil: profile, scope: tab } });
+        if (!r.enabled) wait = 60;   // zu viele oder keine Werte: später erneut prüfen
+        else {
+          wait = r.interval || 5; S.liveInterval = wait;
+          if (S.tab === tab && S.profile === profile) applyLiveQuotes(tab, r.quotes || {});
+        }
+      } catch { wait = 30; }
+    }
+    if (S.tab === tab && S.profile === profile) livePoll = setTimeout(tick, wait * 1000);
+  };
+  livePoll = setTimeout(tick, 1500);
+}
+
+function applyLiveQuotes(tab, quotes) {
+  const times = Object.values(quotes).map((q) => q.time).filter(Boolean).sort();
+  if (!times.length) return;
+  if (tab === "watch") {
+    document.querySelectorAll("[data-live-price]").forEach((td) => {
+      const q = quotes[td.dataset.livePrice];
+      if (q && q.price != null) td.textContent = `${num(q.price)} ${cur(q.currency)}`;
+    });
+  } else {
+    (S.positions || []).forEach((p, i) => {
+      const q = quotes[p.ticker], card = document.querySelector(`#plist [data-p="${i}"]`);
+      // Nur direkt gehaltene Long-Aktien/ETFs: bei Hebelprodukten ist der Basiswertkurs nicht der Positionskurs
+      if (!q || q.price == null || !card || p.side !== "long" || p.role === "hebel" || q.currency !== p.currency || !p.entry) return;
+      const fx = p.price ? p.price_eur / p.price : (p.fx || 1);
+      p.price = q.price; p.price_eur = q.price * fx;
+      p.pnl_pct = (p.price_eur / (p.entry * (p.fx_entry || 1)) - 1) * 100;
+      p.value_eur = p.shares * p.price_eur;
+      const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1), color = `var(${p.pnl_pct < 0 ? "--red" : "--green"})`;
+      const set = (sel, text) => { const el = card.querySelector(sel); if (el) el.textContent = text; return el; };
+      set("[data-live-pnl]", pct(p.pnl_pct));
+      set("[data-live-value]", eur(p.value_eur));
+      const gain = set("[data-live-gain]", `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`);
+      if (gain) gain.style.color = color;
+    });
+    ($("#psum") || {}).innerHTML = depotSummary(S.positions);
+  }
+  const label = $("#view-price-status");
+  const last = new Date(times[times.length - 1]);
+  if (label && !isNaN(last)) label.textContent = `Live-Kurse alle ${S.liveInterval || 5} s · letzter Kurs ${last.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr (Yahoo, je nach Börse bis 15 Min. verzögert)`;
+}
+
 function go(tab) {
   S.tab = tab; save();
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === tab));
   window.scrollTo({ top: 0, behavior: "smooth" });
   ({ start: renderStart, suche: renderSuche, signale: renderSignale, watch: renderWatch, news: renderNews, depot: renderDepot, markt: renderMarkt, profil: renderProfil })[tab]();
+  refreshVisiblePrices(tab);
+  startLivePrices(tab);
 }
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => go(t.dataset.tab)));

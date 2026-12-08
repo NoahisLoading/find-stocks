@@ -450,7 +450,7 @@ def cmd_tagebuch(args, conn) -> None:
 
 
 def cmd_import(args, conn) -> None:
-    """TR-Abrechnungen (PDF) einlesen: erst Vorschau, mit --buchen buchen."""
+    """TR-Abrechnungen und CSV-Transaktionsexporte einlesen."""
     from pathlib import Path
 
     from . import trimport
@@ -458,10 +458,11 @@ def cmd_import(args, conn) -> None:
     files = []
     for f in args.dateien:
         p = Path(f).expanduser()
-        for x in (sorted(p.glob("*.pdf")) + sorted(p.glob("*.PDF")) if p.is_dir() else [p]):
-            files.append((x.name, x.read_bytes()))
+        for x in (sorted(p.iterdir()) if p.is_dir() else [p]):
+            if x.is_file() and x.suffix.lower() in (".pdf", ".csv"):
+                files.append((x.name, x.read_bytes()))
     if not files:
-        raise ValueError("Keine PDF-Dateien gefunden")
+        raise ValueError("Keine PDF- oder CSV-Dateien gefunden")
     pv = trimport.preview(conn, args.profil, files)
     t = Table(title=f"TR-Abrechnungen – {args.profil}")
     for col in ("", "Datei", "Art", "Datum", "Aktie", "Stück", "Betrag", "Hinweis"):
@@ -947,8 +948,8 @@ def build_parser() -> argparse.ArgumentParser:
     tb.add_argument("--plan", choices=["ja", "nein"], help="nach deinen Regeln?")
     tb.add_argument("--anzahl", type=int, default=20)
 
-    im = sub.add_parser("import", help="Trade-Republic-Abrechnungen (PDF) einlesen: Käufe, Verkäufe, Sparpläne, Dividenden")
-    im.add_argument("dateien", nargs="+", help="PDF-Dateien oder Ordner")
+    im = sub.add_parser("import", help="Trade Republic importieren (PDF-Abrechnungen und CSV-Transaktionsexporte)")
+    im.add_argument("dateien", nargs="+", help="PDF- oder CSV-Dateien oder Ordner")
     im.add_argument("--profil", required=True)
     im.add_argument("--buchen", action="store_true", help="ohne: nur Vorschau")
 

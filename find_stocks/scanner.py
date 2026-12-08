@@ -122,7 +122,7 @@ def data_age_warning(benches: dict[str, pd.DataFrame], today: date | None = None
             old.append(f"{m.upper()}: keine Indexkurse")
             continue
         last = b.index[-1].date()
-        if np.busday_count(last, today) > 2:
+        if data.quote_is_stale(last, today):
             old.append(f"{m.upper()}: letzter Kurs {last:%d.%m.%Y}")
     if not old:
         return None
@@ -141,6 +141,15 @@ def invalidate_context() -> None:
     with _CTX_LOCK:
         _CTX_CACHE.clear()
         _LOAD_CACHE.clear()
+
+
+def last_context(conn: sqlite3.Connection, markets: list[str]) -> Context | None:
+    """Zuletzt berechneten Querschnitt verwenden, ohne beim Öffnen einer Liste neu zu ranken."""
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    market_key = tuple(sorted(markets))
+    with _CTX_LOCK:
+        recent = [item for key, item in _CTX_CACHE.items() if key[0] == market_key and key[1][0] == path]
+        return max(recent, key=lambda item: item[0])[1] if recent else None
 
 
 def _data_stamp(conn: sqlite3.Connection, secs: list[dict]) -> tuple:

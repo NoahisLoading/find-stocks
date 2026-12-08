@@ -145,11 +145,13 @@ def apply(st: dict, pnl: float, is_stock: bool, allowance: float, church_tax: fl
     return TaxResult(round(-refund, 2), 0.0, 0.0, note or "Verlust verrechnet")
 
 
-def realize(conn: sqlite3.Connection, profile: dict, year: int, pnl: float, is_stock: bool) -> TaxResult:
+def realize(conn: sqlite3.Connection, profile: dict, year: int, pnl: float, is_stock: bool,
+            *, commit: bool = True) -> TaxResult:
     st = _state(conn, profile["name"], year, profile["allowance"])
     res = apply(st, pnl, is_stock, profile["allowance"], profile.get("church_tax", 0.0))
     _save(conn, st)
-    conn.commit()
+    if commit:
+        conn.commit()
     return res
 
 
