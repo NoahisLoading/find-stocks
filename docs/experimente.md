@@ -1281,3 +1281,64 @@ python -m find_stocks.runde7 laden --markt cn asien in kr tw --db KOPIE.db
 python -m find_stocks.runde9 --db KOPIE.db --markt cn asien in kr tw --regel standard
 python -m find_stocks.tr_universe abgleich --liste tr_liste.txt --markt cn in kr tw
 ```
+
+# Runde 14: Maschinelles Lernen statt fester Regel (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Frage (Noah):** Liefert ein ML-Modell (Gradient Boosting auf Kurs-, Makro- und Bilanz-Merkmalen) bessere
+Kaufsignale als die heutige Regel (Composite-Rang ≥ 90 %, Kurs über MA200, Halteband 60 %)?
+
+**Erwartung vorab:** eher kein Bestehen. Gründe: Überanpassung trotz Walk-forward, und die in der Literatur
+berichteten ML-Gewinne (Gu/Kelly/Xiu 2020 u. a.) stammen zum großen Teil aus kleinen, teuren Werten und gelten
+vor Kosten. Die Merkmale überschneiden sich stark mit dem Composite (Momentum, Volatilität, Nähe zum Hoch).
+
+**Gegenpartei:** wer sollte uns die Rendite überlassen? Wenn das Modell etwas findet, dann eher
+Verhaltensmuster (Unterreaktion), die die Regel schon grob ausnutzt; ein Mehrwert müsste aus Wechselwirkungen
+kommen (z. B. Momentum wirkt nur bei ruhigem Markt).
+
+**Daten:** DB-Kopie aus Runde 12/13 (11 Märkte, ~3.200 Werte inkl. Screener-only, Kurse ab 12/2006), SEC-Bilanzen
+zeitpunktgenau (`edgar.pit_metrics`, gültig ab Tag nach Veröffentlichung, nur US), Makro nur aus Reihen in der DB
+(VIX, 10J-Zins ^TNX, 3M-Zins ^IRX, je Markt der eigene Index). FRED/Arbeitslosigkeit ist aus der Cloud nicht
+erreichbar und fehlt deshalb; das ist vorab so festgelegt, nicht nachträglich.
+
+**Merkmale (alle mit Daten bis einschließlich Schlusskurs Tag t, Kauf zur Eröffnung t+1):**
+- Kurs (je Markt und Tag in Ränge 0–1 umgerechnet): Momentum 12-1, 6-1, 3 M, 1 M; Nähe zu 52W-Hoch/-Tief; RSI 14
+  und 3; MACD-Histogramm/Kurs; ATR %; Volatilität 1 J und 60 T; Volumen-Verhältnis; Umsatz (log, EUR);
+  Abstand zu MA50/MA200, MA50/MA200; Composite- und Momentum-Rang der heutigen Regel; Momentum 12-1 minus Index.
+- Makro (roh, je Markt): Index über/unter MA200 (Abstand), Index-Momentum 12 M, Index-Volatilität 20 T,
+  VIX, VIX/1-J-Median, ^TNX, ^TNX − ^IRX, Änderung ^TNX über 3 M.
+- Bilanz (US, sonst leer; Rang je Markt und Tag): ROA, Bruttomarge, Bruttogewinn/Bilanzsumme, Gewinnwachstum,
+  Umsatzwachstum, Verschuldung, Accruals.
+
+**Ziel:** Rang der Überrendite gegenüber dem eigenen Index von Eröffnung t+1 bis Schluss t+64 (63 Handelstage),
+je Markt und Tag 0–1. Trainingsstichprobe jeder 5. Handelstag.
+
+**Training, strikt zeitpunktgenau:** Walk-forward, jährlich neu, wachsendes Fenster ab 2008. Modell für Testjahr J
+sieht nur Stichproben, deren Ziel-Zeitraum mehr als 21 Handelstage (Embargo) vor dem 1. 1. J endet (purged).
+Ein einziges, vorab festes Modell ohne Tuning: `HistGradientBoostingRegressor(learning_rate=0.05, max_iter=300,
+max_leaf_nodes=31, min_samples_leaf=500, l2_regularization=1.0, random_state=0)`. Testjahre 2012–2026.
+
+**Varianten (4 Versuche):**
+- `M1_kurs`: ML-Rang aus Kurs-Merkmalen ersetzt den Composite-Rang: Kauf bei ML-Rang ≥ 90 % (je Markt und Tag)
+  plus alle Grundfilter der Regel (Kurs > MA200, Mindestpreis, Mindestumsatz, Limit-Regel); Halteband ebenfalls
+  über den ML-Rang (60 %, monatlich), Notfall-Stop und 252 Tage wie Mittel.
+- `M2_kurs_makro`: wie M1, Merkmale Kurs + Makro.
+- `M3_alles`: wie M1, Merkmale Kurs + Makro + Bilanz.
+- `F1_ml_filter`: heutige Regel unverändert, aber nur Signale mit M3-Rang ≥ 50 %.
+
+**Kosten und Steuern:** wie immer TR 1 € je Order, Spread nach Umsatz/Markt, Depot-Simulation 1.600 €, 3 Plätze,
+200 Läufe mit zufälliger Auswahl, Abgeltungsteuer mit Pauschbetrag, Vergleich Welt-ETF nach Steuern.
+
+**Bestehen (je Variante):** Skala aus Runde 9 „belastbar“ (≥ 100 Trades; Alpha je Trade gegen den eigenen Index
+in beiden Hälften > 0 und t ≥ 2 gesamt; Depot nach Steuern über dem Welt-ETF gesamt und in beiden Hälften 2012–2018
+und 2019–2026, in ≥ 60 % der Läufe; größter Rückgang höchstens 5 Punkte schlechter als der ETF) **und** Depot-Median
+gesamt über der heutigen Regel. Ausgewiesen wird dreifach: gegen ETF nach Steuern, Alpha je Trade gegen den eigenen
+Markt und größter Rückgang, jeweils gesamt und je Zeithälfte. Nur bei Bestehen wird Noah gefragt, ob etwas in die
+App kommt.
+
+**Nur zur Einordnung (kein Kriterium):** Rang-Korrelation (IC) zwischen Vorhersage und echtem Ziel je Testjahr,
+und getrennt nach Umsatz-Drittel (klein/mittel/groß), um zu sehen, ob das Modell vor Kosten überhaupt etwas
+findet und wo.
+
+```
+python -m find_stocks.runde14 --db KOPIE.db --sec sec_facts.csv.gz
+```
