@@ -1214,3 +1214,84 @@ python -m find_stocks.runde11 aktien --db KOPIE.db --nur B1_sektor_bulle … [--
 **Nachtrag 8. 12. 2026 (mit Noah abgestimmt):** Das Short-Setup momentum_down heißt in der App jetzt „nicht belegt“
 (rot, in allen 11 Märkten, `config/signal_evidence.yaml`), statt „belegt“. Die Zins-/Kredit-Vorsicht in den
 Positionslimits (`limits.py`) bleibt, trägt aber den Hinweis, dass sie nicht getestet ist.
+
+# Runde 12: VIX-Positionsgröße und ICT-Muster aus dem alten Scanner v82 (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah hat den alten Scanner v82 (Repo stock-scanner, Branch v82-archiv) geprüft haben wollen. Fast alles
+dort gibt es in find-stocks schon. Ungetestet sind zwei Ideen: die Positionsgröße nach dem VIX und die
+„ICT“-Chartmuster (Fair Value Gap, Order Block, Liquidity Sweep, Break of Structure), die v82 als Bonus in seinen
+Score rechnet. Noah wollte beide nach dem üblichen Protokoll getestet haben.
+
+**Gegenargumente vorab:** Zu ICT-Mustern gibt es keine Studien; es sind Regeln aus dem Daytrading-Umfeld, die
+für Tageskerzen und Haltedauern von Monaten nicht gedacht sind. Runde 8/8b zeigte, dass kurzfristige Einstiege nach
+Kosten nichts verdienen. Ein hoher VIX fällt meist mit dem Ende eines Rückgangs zusammen; wer dann weniger kauft,
+verpasst oft die Erholung (wie die Kaufsperren in Runde 4 und 11).
+
+## Teil A: VIX steuert Kauf und Positionsgröße (Standardregel unverändert)
+
+VIX = Schlusskurs von ^VIX am Signaltag (US-Angstindex, für alle Märkte), Regeln genau wie in v82
+(`sc_market.get_vix_risiko_scaler`, `get_marktregime`):
+
+| Variante | Regel |
+|---|---|
+| V1_vix_sperre | keine neuen Käufe, wenn VIX > 35 |
+| V2_vix_skala | Positionsgröße = Platzgröße × Faktor: VIX < 15 → 1,2; 15–25 → 1,0; 25–35 linear von 1,0 auf 0,7; ab 35 → 0,4 (höchstens das freie Bargeld) |
+
+**Erfolgskriterium** (Depot „alle Märkte“, Median der Läufe), bestanden auf einem der beiden Wege:
+- **Risiko-Weg** (wie Runde 11 Teil B): größter Rückgang 2012–2026 mindestens 5 Punkte kleiner als basis, Rendite
+  höchstens 1 Punkt pro Jahr unter basis und höchstens 1 Punkt unter dem Welt-ETF, in beiden Hälften kleinerer
+  Rückgang als basis und Rendite höchstens 2 Punkte unter basis.
+- **Rendite-Weg** (wie Runde 4): Rendite nach Steuern 2012–2026 über basis und über dem ETF, ETF in ≥ 60 % der
+  Läufe geschlagen, in beiden Hälften über dem ETF.
+
+## Teil B: ICT-Muster als eigene Kaufregel
+
+Muster genau wie in v82 (`sc_scoring.py`), auf Tageskerzen, nur mit Daten bis zum Signaltag:
+- Bullisches Fair Value Gap: Tief von Kerze 3 über dem Hoch von Kerze 1; Lücke = Hoch 1 bis Tief 3; Kerze 3 in den
+  letzten 18 Tagen. „In der Lücke“: Schlusskurs zwischen beiden Grenzen.
+- Bullischer Order Block: rote Kerze (Schluss < Eröffnung), danach steigt der Schluss von Tag +1 bis Tag +3 um mehr als
+  1,5 %; Zone = Schluss bis Eröffnung der roten Kerze, rote Kerze 3 bis 49 Tage zurück. „Am Order Block“: Schluss in
+  der Zone.
+- Bullischer Liquidity Sweep: Tagestief unter dem tiefsten Tief der 20 Tage davor, Schluss darüber, gestern oder
+  vorgestern (v82 wertet den heutigen Tag nicht).
+- Break of Structure: Schluss über dem höchsten Hoch der 20 Tage davor.
+- ICT-Score wie v82: ±2 Fair Value Gap, ±2 Order Block, ±1 Sweep, ±1 Break of Structure (bärische Muster spiegelbildlich).
+
+| Variante | Kaufsignal (jeweils zusätzlich Kurs über MA200, Kurs ≥ 2, Ø Umsatz wie im Scan) |
+|---|---|
+| I1_fvg | Schluss heute in einer bullischen Lücke, gestern nicht |
+| I2_order_block | Schluss heute an einem bullischen Order Block, gestern nicht |
+| I3_sweep | bullischer Liquidity Sweep am Signaltag (Schluss zurück über dem alten Tief) |
+| I4_ict_score | ICT-Score heute ≥ 3, gestern < 3 |
+
+Kauf zur Eröffnung am nächsten Tag (mit der Lückenregel des Scans), Ausstieg mit den unveränderten Regeln des
+Mittel-Horizonts (Notfall-Stop 4 × ATR22, Halteband Composite-Rang ≥ 60 %, höchstens 252 Tage), ein Trade je Aktie
+gleichzeitig.
+
+**Erfolgskriterium** je Variante, alle Märkte zusammen: die Skala „belastbar“ aus Runde 9 (≥ 100 Trades ab 2012,
+Alpha je Trade gegen den eigenen Index in beiden Hälften > 0 und 2012–2026 t ≥ 2, Depot nach Steuern über dem ETF
+ganz und in beiden Hälften, ETF in ≥ 60 % der Läufe geschlagen, Rückgang höchstens 5 Punkte tiefer als beim ETF).
+
+## Teil C: ICT-Score als Filter der Standardregel
+
+| Variante | Regel |
+|---|---|
+| C1_ict_filter | Standardsignal nur, wenn der ICT-Score am Signaltag > 0 ist (so wirkt der Bonus in v82) |
+
+**Erfolgskriterium:** wie Runde 4 (Rendite-Weg oben): über basis und ETF 2012–2026, ≥ 60 % der Läufe, beide
+Hälften über dem ETF.
+
+**Rahmen (alle Teile):** wie Runde 11 Teil B (11 Märkte, heutige Indexlisten, Kurse ab 12/2006, TR Bestpreis,
+Spread nach Umsatz in Euro, Depot 1.600 € Start, 3 Plätze, ganze Stücke, Euro, Abgeltungsteuer mit Freibetrag und
+Verlusttopf, 200 Läufe mit zufälliger Auswahl). Test ab 2012, Hälften 2012–2018 und 2019–2026. Datenbank: Kopie aus
+Runde 7/9 (`.find_stocks_demo/runde7/home/find_stocks.db`, Kurse bis 4. 12. 2026). Kontrolle: basis muss Runde 11
+treffen (11,2 % pro Jahr, Rückgang −39 %).
+
+**Folge (vorab):** Was besteht, kommt in die App (V1/V2 in die Positionsgröße, I-Regeln als Kaufsignal mit Etikett,
+C1 als Filter). Was nicht besteht, kommt nicht in die App.
+
+**Versuchszähler:** 2 (A, je zwei Wege) + 4 (B) + 1 (C) = 7 Varianten.
+
+```
+python -m find_stocks.runde12 --db KOPIE.db [--nur V1_vix_sperre …] [--laeufe 200]
+```
