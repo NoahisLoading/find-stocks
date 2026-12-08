@@ -134,6 +134,7 @@ _CTX_LOCK = threading.Lock()
 _CTX_TTL = 1800                  # Sicherheitsnetz, falls sich Daten ändern, ohne dass der Stempel es merkt
 _CTX_MAX = 4                     # z. B. Risiko-Ansicht und je Profil die Positionsprüfung (eigene Extra-Werte)
 _LOAD_CACHE: dict = {}           # Ticker -> (Stempel, Kurse und Indikatoren); geteilt von allen Kontexten
+_LOAD_SEEN: dict = {}            # Datenbank -> (MAX(rowid) der Kurse, Tag), bis zu dem _LOAD_CACHE abgeglichen ist
 
 
 def invalidate_context() -> None:
@@ -141,6 +142,7 @@ def invalidate_context() -> None:
     with _CTX_LOCK:
         _CTX_CACHE.clear()
         _LOAD_CACHE.clear()
+        _LOAD_SEEN.clear()
 
 
 def last_context(conn: sqlite3.Connection, markets: list[str]) -> Context | None:
@@ -185,8 +187,7 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
         cur = (key[1][0], key[1][1], key[1][4])
         for k in [k for k in _CTX_CACHE if (k[1][0], k[1][1], k[1][4]) != cur]:
             _CTX_CACHE.pop(k, None)
-        for t in [t for t, v in _LOAD_CACHE.items() if v[0] != cur]:
-            _LOAD_CACHE.pop(t, None)
+        _sync_load_cache(conn, key[1])
     import gc
     gc.collect()
     ctx = _build_context(conn, markets, secs, key[1])
@@ -197,10 +198,28 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
     return ctx
 
 
+def _sync_load_cache(conn: sqlite3.Connection, stamp: tuple) -> None:
+    """Nur die Aktien aus _LOAD_CACHE werfen, deren Kurse sich seit dem letzten Abgleich geändert haben.
+
+    INSERT OR REPLACE (auch nach DELETE) vergibt neue rowids. Alles oberhalb der zuletzt gesehenen MAX(rowid) ist
+    also neu oder korrigiert. Früher verwarf jeder neue Kurs (etwa das Nachladen von fünf Depotwerten) den Cache
+    aller rund 3.200 Aktien, und der Neuaufbau belegte die App minutenlang (8. 12. 2026). Neuer Tag, andere
+    Datenbank oder kleinere MAX(rowid): alles verwerfen. Aufruf unter _CTX_LOCK."""
+    path, px, day = stamp[0], stamp[1], stamp[4]
+    seen = _LOAD_SEEN.get(path)
+    if seen is None or seen[1] != day or px is None or seen[0] is None or px < seen[0]:
+        for t in [t for t, v in _LOAD_CACHE.items() if v[0][0] == path or v[0][1] != day]:
+            _LOAD_CACHE.pop(t, None)
+    elif px > seen[0]:
+        for (t,) in conn.execute("SELECT DISTINCT ticker FROM prices WHERE rowid > ?", (seen[0],)):
+            _LOAD_CACHE.pop(t, None)
+    _LOAD_SEEN[path] = (px, day)
+
+
 def _load_cached(conn: sqlite3.Connection, ticker: str, stamp: tuple):
     """Kurse plus Indikatoren je Aktie: der teuerste Teil des Kontexts. Einmal gerechnet, nutzen ihn Scan,
-    Risiko und die Positionsprüfung aller Profile, bis neue Kurse kommen."""
-    st = (stamp[0], stamp[1], stamp[4])           # Datenbank, MAX(rowid) der Kurse, Tag
+    Risiko und die Positionsprüfung aller Profile, bis neue Kurse für genau diese Aktie kommen (_sync_load_cache)."""
+    st = (stamp[0], stamp[4])                     # Datenbank, Tag
     with _CTX_LOCK:
         hit = _LOAD_CACHE.get(ticker)
     if hit and hit[0] == st:

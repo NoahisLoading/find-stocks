@@ -516,8 +516,7 @@ def refresh_profile_prices(tickers: list[str], *, automatic: bool = False) -> di
             raise RuntimeError("Der Kursanbieter hat keine Kurse geliefert. Gespeicherte Kurse bleiben erhalten.")
         if changed:
             memo_clear()
-            if not automatic:
-                extras.invalidate()
+            if not automatic:   # Kontext-Cache nicht ganz verwerfen: neu gerechnet werden nur die geänderten Aktien
                 with STATE.lock:
                     STATE.scans.clear()
                     STATE.hscans.clear()
