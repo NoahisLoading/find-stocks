@@ -55,6 +55,31 @@ CONCEPTS: dict[str, list[str]] = {
 FLOWS = ("ni", "rev", "gp", "cogs", "ocf")
 INSTANTS = ("assets", "liab", "equity")
 
+# Zusatzposten für das Analysten-Scoring (Runde 15): Bewertung, Kapitalrückfluss, Investitionen, Gewinnüberraschung.
+# Je Posten (Taxonomie, Einheit, XBRL-Namen in Prioritätsreihenfolge). Sie ändern die Kennzahlen oben nicht.
+EXTRA: dict[str, tuple[str, str, list[str]]] = {
+    "shares": ("dei", "shares", ["EntityCommonStockSharesOutstanding"]),
+    "shares_bs": ("us-gaap", "shares", ["CommonStockSharesOutstanding"]),
+    "shares_dil": ("us-gaap", "shares", ["WeightedAverageNumberOfDilutedSharesOutstanding",
+                                         "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"]),
+    "eps": ("us-gaap", "USD/shares", ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted",
+                                      "EarningsPerShareBasic"]),
+    "div": ("us-gaap", "USD", ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"]),
+    "buyback": ("us-gaap", "USD", ["PaymentsForRepurchaseOfCommonStock"]),
+    "issue": ("us-gaap", "USD", ["ProceedsFromIssuanceOfCommonStock"]),
+    "capex": ("us-gaap", "USD", ["PaymentsToAcquirePropertyPlantAndEquipment"]),
+    "opinc": ("us-gaap", "USD", ["OperatingIncomeLoss"]),
+    "cash": ("us-gaap", "USD", ["CashAndCashEquivalentsAtCarryingValue",
+                                "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]),
+    "ltdebt": ("us-gaap", "USD", ["LongTermDebtNoncurrent", "LongTermDebt"]),
+}
+EXTRA_FLOWS = ("eps", "div", "buyback", "issue", "capex", "opinc", "shares_dil")
+EXTRA_INSTANTS = ("shares", "shares_bs", "cash", "ltdebt")
+
+
+def concept_names(item: str) -> list[str]:
+    return CONCEPTS[item] if item in CONCEPTS else EXTRA[item][2]
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sec_facts (
     ticker TEXT, cik INTEGER, item TEXT, concept TEXT, start TEXT, end TEXT, val REAL, form TEXT, filed TEXT,
@@ -138,14 +163,26 @@ def us_tickers(conn: sqlite3.Connection) -> dict[str, str]:
     return {tk: (nm or "") for tk, nm in names.items() if tk in have and "." not in tk and not tk.startswith("^")}
 
 
-def extract(facts: dict) -> list[dict]:
-    """Nur die benötigten Posten aus einer companyfacts-Antwort (USD, 10-K/10-Q und Änderungen)."""
+def extract(facts: dict, extra: bool = True) -> list[dict]:
+    """Nur die benötigten Posten aus einer companyfacts-Antwort (10-K/10-Q und Änderungen), mit `extra` auch die
+    Zusatzposten für das Analysten-Scoring (Aktienzahl, EPS, Dividenden, Rückkäufe, Investitionen)."""
     rows = []
     gaap = (facts.get("facts") or {}).get("us-gaap") or {}
     for item, names in CONCEPTS.items():
         for c in names:
             units = (gaap.get(c) or {}).get("units") or {}
             for x in units.get("USD", []):
+                form = str(x.get("form", ""))
+                if not form.startswith(("10-K", "10-Q", "20-F", "40-F")):
+                    continue
+                rows.append({"item": item, "concept": c, "start": x.get("start"), "end": x.get("end"),
+                             "val": x.get("val"), "form": form, "filed": x.get("filed")})
+    if not extra:
+        return rows
+    for item, (tax, unit, names) in EXTRA.items():
+        tx = (facts.get("facts") or {}).get(tax) or {}
+        for c in names:
+            for x in ((tx.get(c) or {}).get("units") or {}).get(unit, []):
                 form = str(x.get("form", ""))
                 if not form.startswith(("10-K", "10-Q", "20-F", "40-F")):
                     continue
@@ -231,10 +268,10 @@ def _pool(df: pd.DataFrame, item: str) -> pd.DataFrame:
     d = df[df["item"] == item]
     if d.empty:
         return d
-    prio = {c: i for i, c in enumerate(CONCEPTS[item])}
+    prio = {c: i for i, c in enumerate(concept_names(item))}
     d = d.assign(prio=d["concept"].map(prio).fillna(99))
     d = d.sort_values(["filed", "prio"])
-    keys = ["start", "end"] if item in FLOWS else ["end"]
+    keys = ["start", "end"] if item in FLOWS or item in EXTRA_FLOWS else ["end"]
     # erst je Name die erste Meldung, dann je Zeitraum den wichtigsten Namen
     d = d.drop_duplicates(keys + ["concept"], keep="first")
     d = d.sort_values(["prio", "filed"]).drop_duplicates(keys, keep="first")

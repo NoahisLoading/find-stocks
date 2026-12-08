@@ -1390,4 +1390,122 @@ bewerten.
 ```
 python -m find_stocks.runde14 --db KOPIE.db --sec sec_facts.csv.gz
 python -m find_stocks.runde14 --db KOPIE.db --zeitpunktgenau
+
+# Runde 15: Analysten-Scoring aus belegten Faktoren (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Bringt ein Multi-Faktor-Score, wie ihn quantitative Analysten bauen (Bewertung, Qualität, Investitionen,
+Kapitalrückfluss, Gewinnüberraschung, Momentum, ruhiger Kurs), dem Screener etwas, wenn jede Zahl erst ab ihrer
+Veröffentlichung bekannt ist? Anlass: ein Punkte-Score mit festen geschätzten Punkten (200-Tage-Abstand 20,
+6 Monate 20, 12 Monate 15, Rücksetzer 10, Dividende 15, ruhiger Kurs 10, neue Branche 10), bei dem 55 von 100 Punkten
+dasselbe messen (Momentum).
+
+**Grundlage (Literatur, kurz):** Belegt und nach Veröffentlichung noch vorhanden, aber schwächer (McLean/Pontiff
+2016; Jensen/Kelly/Pedersen 2023, 153 Faktoren in 13 Themen): Value, Profitabilität/Qualität, Investitionen (wenig
+Bilanzwachstum), Momentum, niedriges Risiko, Gewinn-Momentum/-Überraschung (PEAD, seit 2006 deutlich schwächer),
+Aktienrückkauf statt Kapitalerhöhung. Dividendenrendite ist kein eigener Faktor neben Value. Profis rechnen je
+Kennzahl z-Werte je Sektor (Value-Vergleich Bank gegen Softwarefirma ist sinnlos), kappen Ausreißer, mitteln je Thema
+und gewichten die Themen gleich oder nach Risiko (MSCI Diversified Multi-Factor, S&P DJI Factor Scores), nicht nach
+geschätzten Punkten. Analystenziele und Schätzungsrevisionen wären ein eigenes Thema, aber dafür gibt es keine
+kostenlose zeitpunktgenaue Historie; sie werden hier **nicht** getestet (Ersatz: Reaktion des Kurses auf die
+Quartalszahlen).
+
+**Daten:** SEC EDGAR wie Runde 6, zusätzlich Aktienzahl (dei), verwässerte Aktien, Dividenden, Rückkäufe,
+Kapitalerhöhungen, Investitionen (`edgar.EXTRA`). Gilt ab dem Kalendertag nach der Veröffentlichung, höchstens
+15 Monate nach dem Stichtag. Börsenwert = Kurs × Aktienzahl; Aktiensplits werden aus runden Sprüngen der Aktienzahl
+erkannt, die Dividendenbereinigung der Kurse wird mit der eigenen Dividendenrendite zurückgerechnet. Nur US-Aktien.
+
+**Bausteine** (je Kennzahl z-Wert je Sektor, gekappt bei ±3, Thema = Mittel der vorhandenen Kennzahlen):
+
+| Kürzel | Thema | Kennzahlen |
+|---|---|---|
+| V | Bewertung | Gewinn/Börsenwert, Buchwert/Börsenwert, Umsatz/Börsenwert, op. Cashflow/Börsenwert |
+| Q | Qualität | Bruttogewinn/Bilanzsumme, ROA, Cashflow-Qualität, niedrige Verschuldung |
+| I | Investitionen | − Wachstum der Bilanzsumme über 12 Monate |
+| R | Kapitalrückfluss | − Veränderung der Aktienzahl über 12 Monate, (Dividenden + Rückkäufe − Kapitalerhöhungen)/Börsenwert |
+| E | Gewinnüberraschung | SUE (Veränderung des 12-Monats-Gewinns zum Vorquartal / Streuung der letzten 8), Kursreaktion 3 Tage um die Meldung gegen den Markt (gilt bis 100 Tage) |
+| M | Momentum | wie im Scan (Residual-Momentum) |
+| L | ruhiger Kurs | wie im Scan (− Volatilität) |
+| D | Dividende | Dividenden/Börsenwert (nur zur Information, nicht im Score) |
+| G | Gewinnwachstum | wie F3 aus Runde 6 (nur zur Information, nicht im Score) |
+
+**Analysten-Score S** = Mittel der Themen V, Q, I, R, E, M, L mit **gleichem Gewicht** (vorab fest, nicht
+optimiert), mindestens 4 Themen vorhanden.
+
+**Teil A, Faktor-Labor (Querschnitt):** an jedem Monatsende alle US-Aktien mit Kurs ≥ 2 $, Rang-Korrelation (IC)
+des Bausteins mit der Rendite des Folgemonats, und Rendite des besten Fünftels minus Mittel aller (gleich gewichtet,
+vor Kosten). Ein Baustein **trägt**, wenn der IC über 2012–2026 im Mittel mit t > 2 positiv ist **und** in beiden
+Hälften (2012–2018, 2019–2026) positiv. Versuchszähler 10 (9 Bausteine + S).
+
+**Teil B, Depot** (Rahmen wie Runde 6: 3 Plätze, 1.600 € Start, Position 530 €, TR, Spread, Steuern, 200 Läufe,
+Test ab 2012):
+
+| Variante | Regel |
+|---|---|
+| basis | aktuelle Regel |
+| B1_score_gewicht | aktuelle Regel, S mit Gewicht 0,35 im Composite |
+| B2_score_veto | aktuelle Regel, Kauf nur wenn S > 0 (über dem Sektor-Schnitt) |
+| B3_score_depot | eigene Regel: am Monatsende die Aktien mit S im obersten Zehntel kaufen (Auswahl nach S), verkaufen am Monatsende, wenn S unter das oberste Fünftel fällt |
+
+**Erfolgskriterium** wie Runde 6 (Median nach Steuern über ETF und Basis, ≥ 60 % der Läufe über dem ETF, beide
+Hälften über dem ETF) und je Trade: B1/B2 gepaart gegen die Basis t > 2, B3 Alpha gegen den S&P 500 je Trade t > 2.
+Zusätzlich berichtet: Alpha je Trade gegen den eigenen Markt, größter Rückgang, je Hälfte.
+
+**Folge für die App (vorab):** Ein Kaufkriterium wird S nur, wenn eine B-Variante besteht. Bausteine, die in Teil A
+tragen, darf die App als Erklärung zeigen („spricht dafür / dagegen“), mit Etikett „belegt“; die übrigen nur mit
+„nicht belegt“ oder gar nicht. Die feste Punkteliste wird durch nichts ersetzt, was hier durchfällt.
+
+**Lauf Runde 15, 8. 12. 2026.** SEC-Daten neu geladen mit den Zusatzposten (548 Firmen, 1,78 Mio. Zahlen, ab April
+2009), Kurse vom Mac bis 8. 12. 2026. 513 US-Aktien der heutigen Indexlisten; zweiter Lauf zeitpunktgenau mit
+S&P-500-Mitgliedszeiten (520 Werte, aber nur 21 von 346 ausgeschiedenen Firmen mit Kursen, die Verzerrung bleibt
+also größtenteils). Börsenwert für 25 Aktien verworfen (SEC-Aktienzahl passt nicht zu Yahoo, meist mehrere
+Aktiengattungen). Stichprobe plausibel: Apple Mitte 2014 Börsenwert 564 Mrd. $, KGV 14,9; Microsoft Mitte 2019
+1.025 Mrd. $, KGV 29. Abdeckung 2012: Bewertung 65 %, Qualität 70 %, 2019: 79/87 %.
+
+Teil A, IC mit der Rendite des Folgemonats (t), heutige Listen / zeitpunktgenau:
+
+| Baustein | IC 2012–2026 (t) | 1. Hälfte | 2. Hälfte | bestes Fünftel % p. a. | zeitpunktgenau IC (t) | trägt |
+|---|---|---|---|---|---|---|
+| V Bewertung | 0,000 (0,0) | −0,008 | +0,008 | +1,4 | +0,008 (0,8) | nein |
+| Q Qualität | −0,008 (−1,1) | −0,011 | −0,006 | −0,4 | −0,009 (−1,1) | nein |
+| I Investitionen | −0,007 (−1,1) | −0,010 | −0,004 | −0,2 | −0,003 (−0,4) | nein |
+| R Kapitalrückfluss | +0,001 (0,1) | −0,003 | +0,005 | +1,2 | +0,008 (1,2) | nein |
+| E Gewinnüberraschung | +0,002 (0,3) | +0,004 | −0,001 | +1,6 | −0,004 (−0,6) | nein |
+| M Momentum | +0,001 (0,1) | +0,004 | −0,001 | +2,3 | −0,004 (−0,5) | nein |
+| L ruhiger Kurs | −0,026 (−2,0) | −0,025 | −0,027 | −4,7 | −0,016 (−1,2) | nein (schadet eher) |
+| D Dividende | −0,009 (−1,1) | −0,014 | −0,005 | −1,2 | +0,004 (0,4) | nein |
+| G Gewinnwachstum | −0,004 (−0,6) | −0,004 | −0,003 | +1,6 | −0,008 (−1,3) | nein |
+| S Analysten-Score | −0,013 (−1,5) | −0,015 | −0,011 | −2,2 | −0,007 (−0,9) | nein |
+
+Die Themen messen tatsächlich Verschiedenes (mittlere Korrelation meist unter 0,3; am engsten Bewertung,
+Kapitalrückfluss und Dividende mit 0,22–0,27). Kontrolle der Rechnung: 12-1-Momentum und 1-Monats-Umkehr allein
+haben in diesen großen US-Werten 2012–2026 ebenfalls IC um 0.
+
+Teil B, je Trade (Alpha gegen S&P 500, t über Einstiegsmonate) und Depot nach Steuern, Median % p. a. (Anteil der
+Läufe über dem ETF), heutige Listen:
+
+| Variante | Trades | gepaart vs Basis (t) | Alpha je Trade (t) | 2012–2026 (ETF 12,0) | 2012–2018 (10,5) | 2019–2026 (14,1) | Rückgang | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| basis | 3.268 | – | +0,77 (2,1) | 12,7 (56 %) | 11,0 | 17,4 | −29 % | |
+| B1_score_gewicht | 3.016 | +0,87 (1,4) | +0,71 (2,8) | 13,8 (72 %) | 14,0 | 17,7 | −31 % | nein, je Trade t 1,4 |
+| B2_score_veto | 2.909 | +0,21 (0,4) | +0,61 (1,9) | 13,8 (77 %) | 14,2 | 17,4 | −29 % | nein, je Trade t 0,4 |
+| B3_score_depot | 1.722 | – | +0,41 (0,7) | 13,2 (69 %) | 16,0 | 11,7 (40 %) | −30 % | nein |
+
+Zeitpunktgenau (ETF 12,0): basis 10,0 (22 %), B1 9,3 (10 %, gepaart t 2,0), B2 11,0 (36 %), B3 11,7 (50 %), Alpha
+je Trade B3 −1,08 (t −1,5). Keine Variante über dem ETF.
+
+**Urteil:** Kein Baustein trägt, der Analysten-Score auch nicht, keine Depot-Variante besteht. Mit den heutigen
+Listen sehen B1 und B2 im Depot gut aus (über ETF und Basis in beiden Hälften), je Trade ist der Vorteil aber
+nicht gesichert (t 1,4 und 0,4), und zeitpunktgenau liegen alle Varianten unter dem ETF. Das passt zur Literatur:
+In großen US-Werten waren Value, Qualität und niedrige Volatilität 2012–2026 schwach (Growth- und Tech-Rallye),
+die Faktor-Prämien sind seit ihrer Veröffentlichung kleiner geworden, und unser Universum (≈ 500 Großwerte, heutige
+Listen) ist genau der Teil des Markts, in dem sie am kleinsten sind. Der Test sagt nicht, dass die Faktoren
+nirgends wirken, sondern dass sie dem Screener in diesem Universum nichts Messbares hinzufügen.
+
+Folge (vorab festgelegt): S wird kein Kaufkriterium, Standardregeln und Composite bleiben unverändert. Kein Baustein
+darf in der App als „belegt“ erscheinen. Eine reine Einordnung je Aktie („im Sektorvergleich teuer / verwässert die
+Aktionäre / Bilanz wächst stark“) wäre nur als Erklärung mit dem Etikett „nicht belegt, kein Kaufsignal“ zulässig.
+
+```
+python -m find_stocks.edgar laden --db KOPIE.db --csv sec_facts_r15.csv.gz      # auf dem Mac (SEC)
+python -m find_stocks.runde15 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
 ```
