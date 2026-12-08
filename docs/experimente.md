@@ -1119,3 +1119,8 @@ Indexlisten (Überlebens-Verzerrung, gilt für Filter und basis gleich; bei Shor
 python -m find_stocks.runde11 makro                 # Teil A
 python -m find_stocks.runde11 aktien --db KOPIE.db  # Teil B und C
 ```
+
+**Nachtrag vor der Echtzeit-Prüfung (8. 12. 2026, nach dem Lauf von Teil A, vor der Prüfung):** Eine Regel, die in
+Teil A besteht und die Arbeitslosenquote nutzt, gilt nur dann als bestanden, wenn sie das Kriterium auch mit den
+damals veröffentlichten Werten besteht (ALFRED-Stand vom 10. jedes Monats statt heutigem Datenstand). Das ist eine
+Prüfung der Datenqualität, keine neue Variante.
