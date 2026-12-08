@@ -1342,3 +1342,52 @@ findet und wo.
 ```
 python -m find_stocks.runde14 --db KOPIE.db --sec sec_facts.csv.gz
 ```
+
+**Lauf Runde 14, 8. 12. 2026.** DB-Kopie aus Runde 12/13 (11 Märkte, 3.155 Aktien mit Kursen, heutige
+Indexlisten), SEC-Bilanzen für 1.540 US-Firmen. 15 Testjahre × 3 Merkmalssätze = 45 Modelle, zuletzt 1,4 Mio.
+Trainingszeilen. Depot 1.600 €, 3 Plätze, 200 Läufe, nach Kosten und Steuern. Welt-ETF nach Steuern 11,7 % p. a.,
+größter Rückgang −19 %.
+
+| Variante | Trades | Alpha je Trade (t) | 2012–2018 | 2019–2026 | Depot % p. a. (über ETF) | 2012–2018 | 2019–2026 | Rückgang | Stufe |
+|---|---|---|---|---|---|---|---|---|---|
+| basis | 15.517 | +1,31 (6,6) | +1,54 | +1,15 | 9,8 (28 %) | 12,6 | 11,1 | −40 % | – |
+| M1_kurs | 20.548 | +2,81 (14,2) | +1,76 | +3,84 | 16,5 (84 %) | 14,5 | 22,8 | −38 % | schwach |
+| M2_kurs_makro | 24.789 | +2,35 (13,7) | +1,94 | +2,71 | 14,5 (76 %) | 12,4 | 16,3 | −39 % | schwach |
+| M3_alles | 21.805 | +2,49 (13,4) | +2,33 | +2,61 | 17,3 (86 %) | 11,1 | 24,5 | −42 % | schwach |
+| F1_ml_filter | 11.437 | +1,94 (8,4) | +2,04 | +1,86 | 15,3 (82 %) | 13,3 | 19,2 | −33 % | schwach |
+
+Alle vier schaffen ≥ 100 Trades, Alpha in beiden Hälften und Depot über ETF und Regel, scheitern aber am Rückgang
+(erlaubt höchstens −24 %). Nach der Vorab-Regel: **nicht bestanden**. Je Markt uneinheitlich: In den USA
+M1 +3,0 % Alpha je Trade, in Deutschland +0,3 % (t 0,5) und 2019–2026 negativ; M2 in Deutschland im Depot 0,2 % p. a.
+Rang-Korrelation (IC) vor Kosten nur 0,01–0,06, im Mittel kaum Unterschied zwischen kleinen und großen Werten
+(die Vorab-Vermutung „Effekt vor allem bei kleinen Werten“ trifft hier nicht zu).
+
+**Nachtest S&P 500 zeitpunktgenau (nach dem Hauptlauf ergänzt, nicht vorab festgelegt, wie Runde 3).** Verdacht:
+Ein Modell, das auf heutigen Indexlisten lernt, lernt die Überlebens-Verzerrung mit (wer heute im Index ist, hat
+überlebt). Daher nur USA, Universum = S&P-500-Mitglieder am jeweiligen Tag plus 84 ausgeschiedene Firmen mit Kursen
+(195 ohne Kurse bei Yahoo, Verzerrung also kleiner, nicht weg); Training, Ziel-Rang und Einstieg nur an
+Mitgliedstagen. Gleiche Modelle und Regeln.
+
+| Variante | Trades | Alpha je Trade (t) | 2012–2018 | 2019–2026 | Depot % p. a. (über ETF) | 2012–2018 | 2019–2026 | Rückgang |
+|---|---|---|---|---|---|---|---|---|
+| basis | 2.973 | −0,97 (−3,0) | −0,19 | −1,54 | 10,3 (32 %) | 15,7 | 6,7 | −30 % |
+| M1_kurs | 6.623 | −0,39 (−2,5) | −0,25 | −0,48 | 15,1 (80 %) | 17,0 | 15,1 | −31 % |
+| M2_kurs_makro | 5.746 | −0,32 (−1,8) | −0,19 | −0,43 | 10,5 (36 %) | 6,5 | 15,0 | −37 % |
+| M3_alles | 3.692 | −0,50 (−2,0) | −0,24 | −0,71 | 11,7 (50 %) | 6,2 | 17,2 | −35 % |
+| F1_ml_filter | 2.172 | −0,82 (−2,2) | −0,40 | −1,14 | 9,5 (18 %) | 8,9 | 9,5 | −39 % |
+
+IC je Jahr im Mittel 0,012–0,020, in 6–7 von 15 Jahren negativ. Ohne den Großteil der Überlebens-Verzerrung
+verdient keine Variante je Trade mehr als der S&P 500 im selben Zeitraum. Dass M1 im Depot trotzdem über dem
+Welt-ETF liegt, ist US-Marktrendite in einem konzentrierten 3-Plätze-Depot (2012–2026 lief der S&P 500 dem
+Welt-ETF weit voraus), kein Können: Alpha negativ, Rückgang −31 % statt −19 %.
+
+**Urteil:** Kein ML-Modell besteht, weder im Hauptlauf (Rückgang) noch im zeitpunktgenauen Nachtest (Alpha
+negativ). Der glänzende Hauptlauf (+2,5 bis +2,8 % je Trade, t > 13) ist zum größten Teil gelernte
+Überlebens-Verzerrung: Ein flexibles Modell nutzt die Verzerrung der heutigen Indexlisten stärker aus als die
+feste Regel. Nichts kommt in die App. Lehre für künftige Runden: ML-Ideen nur noch mit zeitpunktgenauem Universum
+bewerten.
+
+```
+python -m find_stocks.runde14 --db KOPIE.db --sec sec_facts.csv.gz
+python -m find_stocks.runde14 --db KOPIE.db --zeitpunktgenau
+```
