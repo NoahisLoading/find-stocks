@@ -2202,3 +2202,69 @@ Shorten von teuren, schwachen, schwankenden oder schrumpfenden Aktien 2005–202
 Short-Anomalien kommen vor allem aus kleinen, teuren-zu-shortenden Aktien (Hong u. a., Days-to-Cover:
 gleichgewichtet 1,2 % je Monat, wertgewichtet nur 0,6 %, vor Kosten). Grenze bleibt: 195 ausgeschiedene Firmen ohne
 Yahoo-Kurse (Pleiten fehlen), das benachteiligt Shorts. **Folge:** unverändert nichts in die App.
+
+# Runde 23: Buffett-Check (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Hilft der „Buffett-Check“ (Faustregeln aus Mary Buffett/David Clark, „Warren Buffett and the
+Interpretation of Financial Statements“, 2008, verbreitet als Tabelle von Brian Feroldi) als Filter für die
+Signale oder als eigene Rangliste im Screener, wenn jede Zahl erst ab ihrer Veröffentlichung bekannt ist?
+
+**Was neu ist gegenüber Runde 6 und 15:** Dort wurden Qualitätskennzahlen (ROA, Bruttogewinn je Bilanzsumme,
+Gewinnwachstum, Verschuldung, Cashflow-Qualität) als z-Werte **im Sektorvergleich** getestet. Der Buffett-Check
+nutzt dagegen **feste Schwellen** und zählt erfüllte Regeln, und er prüft Dinge, die bisher fehlten:
+Kostenstruktur (Vertriebs-/Verwaltungs-, Forschungs- und Abschreibungskosten je Bruttogewinn), Zinslast je
+operatives Ergebnis, Kasse gegen Finanzschulden, Investitionen je Gewinn, wachsende Gewinnrücklagen. Banken,
+Versicherer, Versorger und Immobilienfirmen werden nicht geprüft.
+
+**Regeln** (`find_stocks/buffett.py`, 12-Monats-Werte zum letzten Stichtag, Kern = ★):
+
+| Regel | Schwelle |
+|---|---|
+| ★ Bruttomarge | > 40 % |
+| Vertriebs- und Verwaltungskosten / Bruttogewinn | < 30 % |
+| Forschungskosten / Bruttogewinn (keine Angabe = 0) | < 30 % |
+| Abschreibungen / Bruttogewinn | < 10 % |
+| Zinsaufwand / operatives Ergebnis (Verlust = nicht erfüllt) | < 15 % |
+| ★ Nettomarge | > 20 % |
+| ★ Gewinn positiv und über Vorjahr (statt EPS, Splits verzerren) | ja |
+| ★ Kasse > lang- und kurzfristige Finanzschulden | ja |
+| Verbindlichkeiten / (Eigenkapital + eigene Aktien) | < 0,8 |
+| keine Vorzugsaktien | ja |
+| Gewinnrücklagen über Vorjahr | ja |
+| Netto-Aktienrückkäufe 12 Monate (Rückkauf − Ausgabe) | > 0 |
+| ★ Investitionen / Gewinn (Verlust = nicht erfüllt) | < 25 % |
+
+Weggelassen: Steuerquote. Voller Check = Anteil erfüllter Regeln (mindestens 9 messbar), Kern = Anteil der 5
+Kern-Regeln (mindestens 4 messbar). Neue SEC-Posten in `edgar.EXTRA`: sga, rnd, dep, interest, stdebt, retained,
+treasury, pref.
+
+**Teil A (Labor, nur Information für die App):** IC mit der Rendite des Folgemonats für voll, Kern und jede Regel
+einzeln, dazu Mehrrendite des besten und des schlechtesten Fünftels (Schutz vor schlechten Aktien). „Trägt“ = t > 2
+und IC in beiden Hälften positiv.
+
+**Teil B, Varianten (Versuchszähler 4):**
+
+| Variante | Regel |
+|---|---|
+| B1_filter_kern | Kauf nur, wenn mindestens 60 % des Kerns erfüllt (oder nicht prüfbar) |
+| B2_filter_voll | Kauf nur, wenn mindestens 50 % des vollen Checks erfüllt (oder nicht prüfbar) |
+| B3_gewicht | Punkte (voll) als Sektor-z-Wert mit Gewicht 0,25 im Composite |
+| B4_buffett_depot | eigenes Depot: am Monatsende oberstes Zehntel nach Punkten kaufen, unter dem obersten Fünftel verkaufen |
+
+**Rahmen:** wie Runde 15 (513 US-Aktien der heutigen Indexlisten, 3 Plätze, 1.600 € Start, Position 530 €, TR,
+Steuern, 200 Läufe, Test ab 2012, Hälften 2012–2018 und 2019–2026), zweiter Lauf zeitpunktgenau mit
+S&P-500-Mitgliedszeiten.
+
+**Erfolgskriterium:** wie Runde 15 (Median nach Steuern über ETF und Basis, ≥ 60 % der Läufe über dem ETF, beide
+Hälften über dem ETF, je Trade gepaart gegen die Basis t > 2, bei B4 Alpha je Trade t > 2) **und** im
+zeitpunktgenauen Lauf Depot-Median über dem ETF und Alpha je Trade > 0.
+
+**Folge (vorab festgelegt):** Besteht eine Variante, kommt sie als Filter bzw. Rangliste in die App (Noah
+entscheidet). Besteht keine, zeigt die App den Check nur als Einordnung im Steckbrief mit dem Etikett „nicht belegt,
+kein Kaufsignal“. Trägt die Schutz-Seite (schlechtestes Fünftel in beiden Läufen mit t < −2), darf die Karte das
+als „belegt“ nennen.
+
+```
+python -m find_stocks.runde23 --db KOPIE.db --laden --sec-csv sec_facts_r23.csv.gz   # auf dem Mac (SEC)
+python -m find_stocks.runde23 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
+```
