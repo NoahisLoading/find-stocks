@@ -1558,3 +1558,31 @@ Aufruf (auf dem Mac, nur auf einer Kopie der Datenbank):
 python -m find_stocks.runde17 laden --db KOPIE.db
 python -m find_stocks.runde17 test --db KOPIE.db --csv ORDNER
 ```
+
+**Lauf Runde 17, 9. 12. 2026** (Mac, DB-Kopie aus Runde 7, Kurse bis 4. 12. 2026). 1.948 Ticker je in den Listen,
+842 heute in keinem US-Index; 255 Kursreihen neu von Yahoo, SEC-Zahlen für 1.375 Ticker (4,1 Mio. Zahlen).
+Zeitpunktgenau mit Kursen: S&P 400 676 Aktien (43 von 443 ausgeschiedenen), Anteil der damaligen Mitglieder mit
+Kursen 2011 51 %, 2016 56 %, 2019 71 %, 2021 78 %; S&P 600 841 Aktien (164 von 550 ausgeschiedenen), 2020 57 %,
+2022 73 %, 2024 82 %. In den frühen Jahren fehlt also fast die Hälfte der Mitglieder (meist übernommen oder pleite).
+
+Teil A, Analysten-Score S, IC (t): S&P 400 heute 0,001 (0,2), zeitpunktgenau 0,013 (1,6); S&P 600 heute 0,006 (0,6),
+zeitpunktgenau 0,016 (1,3). Hypothese 1 (Q und E tragen bei Nebenwerten) nicht bestätigt. Einzige tragende Bausteine:
+S&P 400 zeitpunktgenau Bewertung V (IC 0,018, t 2,1) und Kapitalrückfluss R (0,020, t 2,9), beide Hälften positiv;
+bei 20 Labor-Tests ist das schwach (ein zufälliger Treffer ist zu erwarten), in den heutigen Listen und im S&P 600
+nicht.
+
+Teil B, Urteil: **keine Variante besteht, in keinem der vier Läufe.** Je Trade (t gepaart gegen die Basis):
+
+| Lauf | B1 Gewicht | B2 Veto | B3 Score-Depot | B3 je Trade, Hälften |
+|---|---|---|---|---|
+| S&P 400 heute | 0,5 | −0,4 | 2,1 | 2012–18 +0,7 PP, 2019–26 +3,9 PP |
+| S&P 400 zeitpunktgenau | 0,9 | −0,3 | 2,7 | +3,1 PP (t 2,5), +3,1 PP (t 1,6) |
+| S&P 600 heute | 0,6 | −0,3 | 1,5 | 2020–22 +3,7 PP, 2023–26 +1,0 PP |
+| S&P 600 zeitpunktgenau | 0,3 | −0,8 | −0,8 | 2020–22 +2,9 PP, 2023–26 −2,9 PP |
+
+B3 im S&P 400 ist je Trade auffällig, verfehlt aber im Depot nach Steuern „≥ 60 % der Läufe über dem ETF“ und „beide
+Hälften“; im S&P 600 kippt es zeitpunktgenau ins Minus. Depotzahlen: .find_stocks_demo/runde17/ergebnis/*-depot.csv.
+
+**Folge:** Nichts in Regeln oder App. Hypothese 3 bestätigt (Score schlägt den ETF nach Kosten nicht). Das
+Analysten-Scoring ist damit auch bei Nebenwerten erledigt. V und R im S&P 400 bleiben ein schwacher Hinweis, kein
+Kandidat für eine Regel.
