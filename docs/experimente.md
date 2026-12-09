@@ -2097,3 +2097,26 @@ sind daher nur über Quartalszahlen-Reaktionen erfasst (Kapitalrückfluss selbst
 python -m find_stocks.runde21 laden --db KOPIE.db
 python -m find_stocks.runde21 test --db KOPIE.db --zeitpunktgenau --csv runde21
 ```
+
+**Lauf Runde 21, 9. 12. 2026, echte Datenbank auf Noahs Mac (Kopie).** 570 US-Ticker, 165.367 8-K-Meldungen
+(rund 6.500 je Jahr seit 2008), daraus 13.139 gute, 12.554 schlechte und 709 harte Ereignisse.
+Zeitpunktgenau 581 Aktien, 2.966 Basis-Trades ab 2012. **Keine Variante besteht, in keinem Universum.**
+
+Je Trade gepaart gegen basis, Differenz in % des Budgets (t), zeitpunktgenau / heutige Listen:
+
+| Variante | gesamt | 2012–18 | 2019–26 | Depot % p. a. gesamt | Rückgang | Urteil |
+|---|---|---|---|---|---|---|
+| basis | – | – | – | 8,9 / 14,3 | −37 / −27 | |
+| L1_lockern_gut | −0,01 (−0,1) / −0,01 (−0,3) | −0,05 / 0,00 | +0,03 / −0,02 | 8,3 / 14,1 | −36 / −28 | nein |
+| R1_news_rang | +0,23 (0,5) / +0,35 (0,7) | +0,60 / +0,82 | −0,09 / −0,06 | 11,6 / 13,0 | −29 / −37 | nein |
+| V1_veto_schlecht | −0,11 (−0,6) / −0,11 (−0,6) | −0,13 / −0,16 | −0,09 / −0,05 | 9,8 / 14,3 | −33 / −24 | nein |
+| V2_veto_hart | −0,08 (−1,7) / +0,01 (0,2) | −0,10 / −0,01 | −0,07 / +0,04 | 8,4 / 14,3 | −36 / −29 | nein |
+
+ETF 11,6 % p. a. (2012–18: 10,5, 2019–26: 13,3), Rückgang −19 %.
+
+**Ergebnis:** Die Lockerung nach guten Meldungen ändert fast nichts (nur ~10 Trades mehr, Differenz 0). Das Veto
+verhindert kaum Verluste: Nach schlechten Meldungen laufen die Signale im Schnitt so gut wie andere. Der
+Meldungs-Saldo im Rang hilft nur 2012–18 und kippt 2019–26 (Depot heutige Listen 21,3 → 5,6 % p. a.), je Trade
+nirgends t > 1,2. Wie Runde 2 (Kurssprünge) und Runde 15 (Gewinnüberraschung, Rückfluss): Was in Meldungen steckt,
+ist im Kurs und damit im Momentum-Rang schon drin. News bleiben in der App Hinweis und Veto für sehr schlechte
+Schlagzeilen, kein Teil der Kaufregel. Logs/CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde21/.
