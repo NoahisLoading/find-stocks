@@ -237,6 +237,30 @@ def test_web_csv_import_uses_preview_and_rejects_repeated_booking(home):
         conn.close()
 
 
+def test_watchlist_since_added(home):
+    """+/- seit Aufnahme: Kurs bei Aufnahme wird gespeichert; alte Einträge nehmen den Schlusskurs am Aufnahmetag."""
+    import numpy as np, pandas as pd
+    from find_stocks import data, portfolio
+    from find_stocks.web import extras, server
+
+    conn = server._conn()
+    portfolio.create_profile(conn, "W", 1000, "tr", "bestpreis")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('AAA','A','us','USD')")
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
+    close = np.linspace(10, 20, 300)
+    data.store_prices(conn, "AAA", pd.DataFrame({"Open": close, "High": close, "Low": close, "Close": close, "Volume": 1e6}, index=idx))
+    extras.watch_add(conn, "W", "AAA")
+    w = extras.watch_payload(conn, "W", None)[0]
+    assert w["added_price"] == 20 and abs(w["since_pct"]) < 1e-9
+    extras.watch_add(conn, "W", "AAA", above="25")   # Alarm ändern lässt Aufnahmekurs stehen
+    assert conn.execute("SELECT added_price FROM watchlist").fetchone()[0] == 20
+    # älterer Eintrag ohne gespeicherten Kurs (vor diesem Update aufgenommen)
+    day = idx[99]
+    conn.execute("UPDATE watchlist SET added=?, added_price=NULL", (day.date().isoformat(),))
+    w = extras.watch_payload(conn, "W", None)[0]
+    assert w["added_price"] == close[99] and abs(w["since_pct"] - (20 / close[99] - 1) * 100) < 1e-6
+
+
 def test_extras_watchlist_risk_calendar(home):
     from find_stocks import db, portfolio
     from find_stocks.web import extras, server

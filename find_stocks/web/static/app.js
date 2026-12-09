@@ -483,12 +483,25 @@ async function renderSignale(force = false) {
   } catch (e) { ($("#list") || {}).innerHTML = `<div class="empty">Scan fehlgeschlagen: ${esc(e.message)}</div>`; }
 }
 
+// Signal-Karten sortieren. "Score" ist die Reihenfolge des Scanners (Composite-Score).
+const SIGNAL_SORT = [
+  ["score", "Score", null, 1],
+  ["comp_rank", "Rang", (c) => c.comp_rank, -1],
+  ["crv", "Chance-Risiko", (c) => c.crv_net ?? rr(c.entry_limit ?? c.price, c.stop, c.tp1 ?? c.tp2), -1],
+  ["bt", "Backtest Ø netto", (c) => c.stats?.avg_net_pct, -1],
+  ["position", "Positionsgröße", (c) => c.position_eur, -1],
+  ["name", "Name", (c) => (c.name || c.ticker).toLowerCase(), 1],
+];
+
 function drawSignals() {
   const scan = S.hz ? S.hscan : S.scan;
   const list = $("#list"); if (!list || !scan) return;
   let cs = scan.cands || [];
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
-  const buy = cs.filter((c) => c.sizing_ok), blocked = S.filter === "kaufbar" ? [] : cs.filter((c) => !c.sizing_ok);
+  const sf = sortPref("signale", { k: "score", dir: 1 });
+  const scol = SIGNAL_SORT.find((c) => c[0] === sf.k) || SIGNAL_SORT[0];
+  const ok = cs.filter((c) => c.sizing_ok);
+  const buy = scol[2] ? sortBy(ok, scol[2], sf.dir) : (sf.dir < 0 ? ok.reverse() : ok), blocked = S.filter === "kaufbar" ? [] : cs.filter((c) => !c.sizing_ok);
   const lim = scan.info?.limits, dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0,
     db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
@@ -498,12 +511,14 @@ function drawSignals() {
     (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
     (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
     (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Backtest (18.000 Mittel-Trades seit 2007) lief der Kandidat mit dem höchsten Score nicht besser als die anderen. Der Vorteil entsteht über viele Signale, also lieber auf mehrere verteilen als nur den obersten kaufen.</p>` : "") +
+    (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
       : `<div class="empty"><b>Heute nichts kaufen.</b><br>${cs.length ? "Es gibt Signale, aber jedes reißt ein Limit oder wäre zu klein (siehe unten)." : "Keine passenden Signale."}</div>`) +
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
     `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
+  bindSortBar("ssort", sf, (k) => (SIGNAL_SORT.find((c) => c[0] === k) || SIGNAL_SORT[0])[3], drawSignals);
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(buy[+el.dataset.i])));
   list.querySelectorAll("[data-b]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.b])));
   hydrateCharts(list);
@@ -728,14 +743,35 @@ async function loadDepotPositions(fresh = false) {
     if (!box.isConnected || S.profile !== profile || box.priceRequest !== request) return;
     S.positions = ps;
     ($("#psum") || {}).innerHTML = depotSummary(ps);
-    ($("#plist") || {}).innerHTML = (ps.length ? `<div class="cards">${ps.map(positionCard).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein, oder lies deine Abrechnungen ein.</div>')
-      + '<div class="btn-row"><button class="btn ghost" id="tr-imp">Abrechnungen von Trade Republic einlesen</button></div>';
-    $("#tr-imp")?.addEventListener("click", openTrImport);
-    $("#plist").querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
-    hydrateCharts($("#plist"));
+    drawDepotCards();
   } catch (e) {
     if (box.isConnected && box.priceRequest === request && !fresh) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
+}
+
+// Depot-Karten sortieren. "Empfehlung" ist die Reihenfolge des Servers (Handlungsbedarf zuerst).
+const gainEur = (p) => (p.value_eur == null ? null : p.value_eur - p.shares * p.entry * (p.fx_entry || 1));
+const DEPOT_SORT = [
+  ["empfehlung", "Empfehlung", null, 1],
+  ["pnl_pct", "Gewinn in %", (p) => p.pnl_pct, -1],
+  ["gain_eur", "Gewinn in €", gainEur, -1],
+  ["value_eur", "Wert", (p) => p.value_eur, -1],
+  ["entry_date", "Kaufdatum", (p) => p.entry_date, -1],
+  ["name", "Name", (p) => (p.name || p.ticker).toLowerCase(), 1],
+];
+function drawDepotCards() {
+  const box = $("#plist"), ps = S.positions || [];
+  if (!box) return;
+  const f = sortPref("depot", { k: "empfehlung", dir: 1 });
+  const col = DEPOT_SORT.find((c) => c[0] === f.k) || DEPOT_SORT[0];
+  const order = col[2] ? sortBy(ps, col[2], f.dir) : (f.dir < 0 ? [...ps].reverse() : ps);
+  box.innerHTML = (ps.length > 1 ? sortBar("dsort", DEPOT_SORT, f) : "")
+    + (ps.length ? `<div class="cards">${order.map((p, j) => positionCard(p, ps.indexOf(p), j)).join("")}</div>` : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein, oder lies deine Abrechnungen ein.</div>')
+    + '<div class="btn-row"><button class="btn ghost" id="tr-imp">Abrechnungen von Trade Republic einlesen</button></div>';
+  bindSortBar("dsort", f, (k) => (DEPOT_SORT.find((c) => c[0] === k) || DEPOT_SORT[0])[3], drawDepotCards);
+  $("#tr-imp")?.addEventListener("click", openTrImport);
+  box.querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
+  hydrateCharts(box);
 }
 
 async function loadDepotDay() {
@@ -1075,22 +1111,58 @@ async function loadWatchRows(fresh = false) {
   try {
     const ws = await api(`/api/watchlist?${q("&leicht=1")}`);
     if (!box.isConnected || S.profile !== profile || box.priceRequest !== request) return;
-    box.innerHTML = ws.length ? `<article class="card"><div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th title="Rang aus der letzten Berechnung">Rang</th><th>RSI</th><th>Signal</th><th>Alarm</th><th></th></tr></thead><tbody>
-      ${ws.map((w, i) => `<tr class="tap" data-w="${i}"><td>${esc(w.name).slice(0, 26)} <span class="mut">${esc(w.ticker)}</span></td>
+    S.watchRows = ws;
+    drawWatchRows();
+  } catch (e) {
+    if (box.isConnected && box.priceRequest === request && !fresh) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+// Spalten der Watchlist: Schlüssel, Kopf, Wert zum Sortieren, Standardrichtung beim ersten Tipp
+const WATCH_COLS = [
+  ["name", "Aktie", (w) => (w.name || w.ticker).toLowerCase(), 1],
+  ["price", "Kurs", null, 0],
+  ["change_pct", "Heute", (w) => w.change_pct, -1],
+  ["since_pct", "Seit Aufn.", (w) => w.since_pct, -1],
+  ["comp_rank", "Rang", (w) => w.comp_rank, -1],
+  ["rsi14", "RSI", (w) => w.rsi14, -1],
+  ["signal", "Signal", (w) => (w.signal ? 1 : 0), -1],
+  ["alarm", "Alarm", null, 0],
+  ["added", "Aufgenommen", (w) => w.added, -1],
+];
+const shortDate = (d) => (d ? new Date(d).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" }) : "–");
+
+function drawWatchRows() {
+  const box = $("#wl"), all = S.watchRows || [];
+  if (!box) return;
+  if (!all.length) { box.innerHTML = '<div class="empty">Noch nichts auf der Watchlist. Füge oben einen Ticker hinzu oder tippe bei einem Signal auf „Zur Watchlist“.</div>'; return; }
+  const f = sortPref("watch", { k: "added", dir: -1 });
+  const col = WATCH_COLS.find((c) => c[0] === f.k && c[2]) || WATCH_COLS.at(-1);
+  const ws = sortBy(all, col[2], f.dir);
+  const head = WATCH_COLS.map(([k, l, get]) => get
+    ? `<th data-sort="${k}" class="${col[0] === k ? "on" : ""}" ${k === "comp_rank" ? 'title="Rang aus der letzten Berechnung"' : k === "since_pct" ? 'title="Kursänderung seit dem Tag, an dem die Aktie auf die Watchlist kam"' : ""}>${l}${col[0] === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`
+    : `<th>${l}</th>`).join("") + "<th></th>";
+  box.innerHTML = `<article class="card"><div class="tscroll"><table class="t watch-t"><thead><tr>${head}</tr></thead><tbody>
+      ${ws.map((w) => `<tr class="tap" data-w="${all.indexOf(w)}"><td>${esc(w.name).slice(0, 26)} <span class="mut">${esc(w.ticker)}</span></td>
         <td data-live-price="${esc(w.ticker)}">${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}</td>
         <td class="${(w.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
+        <td class="${(w.since_pct ?? 0) >= 0 ? "up" : "dn"}" data-live-since="${esc(w.ticker)}" ${w.added_price ? `data-p0="${w.added_price}"` : ""}
+          title="${w.added_price ? `Aufnahme ${shortDate(w.added)} zu ${num(w.added_price)} ${cur(w.currency)}` : ""}">${pct(w.since_pct)}</td>
         <td>${w.comp_rank == null ? "–" : num(w.comp_rank * 100, 0) + " %"}</td>
         <td>${w.rsi14 == null ? "–" : num(w.rsi14, 0)}</td>
         <td>${w.signal ? status("Signal", "green") : status("kein", "grey")}</td>
         <td>${w.triggered ? status("erreicht", "orange") : [w.above ? "über " + num(w.above) : "", w.below ? "unter " + num(w.below) : ""].filter(Boolean).join(" · ") || (w.earnings ? "Zahlen " + new Date(w.earnings).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) : "–")}</td>
+        <td class="mut">${shortDate(w.added)}</td>
         <td><button class="pill-btn" data-del="${esc(w.ticker)}" title="Entfernen">✕</button></td></tr>`).join("")}
-      </tbody></table></div></article>` : '<div class="empty">Noch nichts auf der Watchlist. Füge oben einen Ticker hinzu oder tippe bei einem Signal auf „Zur Watchlist“.</div>';
-    $("#wl").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async (e) => {
-      e.stopPropagation(); await api("/api/watch/remove", { body: { profil: S.profile, ticker: b.dataset.del } }); renderWatch(); }));
-    $("#wl").querySelectorAll("[data-w]").forEach((tr) => tr.addEventListener("click", () => openWatch(ws[+tr.dataset.w])));
-  } catch (e) {
-    if (box.isConnected && box.priceRequest === request && !fresh) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
-  }
+      </tbody></table></div></article>`;
+  box.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
+    const c = WATCH_COLS.find((x) => x[0] === th.dataset.sort);
+    if (f.k === c[0]) f.dir = -f.dir; else { f.k = c[0]; f.dir = c[3]; }
+    sortSave(); drawWatchRows();
+  }));
+  box.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async (e) => {
+    e.stopPropagation(); await api("/api/watch/remove", { body: { profil: S.profile, ticker: b.dataset.del } }); renderWatch(); }));
+  box.querySelectorAll("[data-w]").forEach((tr) => tr.addEventListener("click", () => openWatch(all[+tr.dataset.w])));
 }
 
 function openWatch(w) {
@@ -1257,8 +1329,8 @@ function depotSummary(ps) {
   </article>`;
 }
 
-function positionCard(p, i) {
-  return `<article class="card tap" data-p="${i}" style="animation-delay:${i * 40}ms">
+function positionCard(p, i, pos = i) {
+  return `<article class="card tap" data-p="${i}" style="animation-delay:${Math.min(pos, 8) * 40}ms">
     <div class="card-head"><div><h3 class="card-title">${esc(p.ticker)}</h3><div class="card-sub">${esc(p.name || "").slice(0, 28)} · ${p.side === "long" ? "Long" : "Short"}</div></div>${ICON.arrow}</div>
     <div class="sig-body">
       <div data-chart="${esc(p.ticker)}" ${p.stop != null ? `data-stop="${p.stop}"` : ""} ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
@@ -2622,6 +2694,34 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet
 
 function save() { try { localStorage.setItem("fs.profile", S.profile || ""); localStorage.setItem("fs.tab", S.tab); } catch (e) {} }
 
+/* ---------- Sortieren (Watchlist, Depot, Signale): Wahl bleibt je Liste im Browser gespeichert ---------- */
+function sortPref(list, def) {
+  S.sorts = S.sorts || (() => { try { return JSON.parse(localStorage.getItem("fs.sort") || "{}"); } catch (e) { return {}; } })();
+  if (!S.sorts[list]) S.sorts[list] = { ...def };
+  return S.sorts[list];
+}
+function sortSave() { try { localStorage.setItem("fs.sort", JSON.stringify(S.sorts || {})); } catch (e) {} }
+// Sortiert eine Kopie; get liefert den Wert, fehlende Werte stehen immer unten
+function sortBy(arr, get, dir) {
+  return arr.map((x, i) => [x, get(x), i]).sort((a, b) => {
+    const x = a[1], y = b[1];
+    if (x == null || Number.isNaN(x)) return y == null || Number.isNaN(y) ? a[2] - b[2] : 1;
+    if (y == null || Number.isNaN(y)) return -1;
+    const c = typeof x === "string" ? x.localeCompare(y, "de") : x - y;
+    return (c || a[2] - b[2]) * (c ? dir : 1);
+  }).map((t) => t[0]);
+}
+// Auswahl + Richtungsknopf für Kartenlisten (auf dem iPhone öffnet die Auswahl das native Menü)
+function sortBar(id, opts, pref) {
+  return `<div class="sortbar" id="${id}"><label class="mut" for="${id}-k">Sortieren</label>
+    <select class="pill-btn" id="${id}-k">${opts.map(([k, l]) => `<option value="${k}" ${pref.k === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+    <button class="pill-btn" id="${id}-d" aria-label="Richtung umkehren" title="Richtung umkehren">${pref.dir < 0 ? "↓ absteigend" : "↑ aufsteigend"}</button></div>`;
+}
+function bindSortBar(id, pref, defDir, redraw) {
+  $(`#${id}-k`)?.addEventListener("change", (e) => { pref.k = e.target.value; pref.dir = defDir(pref.k); sortSave(); redraw(); });
+  $(`#${id}-d`)?.addEventListener("click", () => { pref.dir = -pref.dir; sortSave(); redraw(); });
+}
+
 async function refreshOverview() {
   S.overview = await api(`/api/overview?${S.profile ? q() : ""}`);
   if (S.build && S.overview.build && S.overview.build !== S.build) return location.reload();
@@ -2710,6 +2810,16 @@ function applyLiveQuotes(tab, quotes) {
     document.querySelectorAll("[data-live-price]").forEach((td) => {
       const q = quotes[td.dataset.livePrice];
       if (q && q.price != null) setText(td, `${num(q.price)} ${cur(q.currency)}`);
+    });
+    (S.watchRows || []).forEach((w) => {   // damit erneutes Sortieren die Live-Werte nimmt
+      const q = quotes[w.ticker];
+      if (q && q.price != null) { w.price = q.price; if (w.added_price) w.since_pct = (q.price / w.added_price - 1) * 100; }
+    });
+    document.querySelectorAll("[data-live-since][data-p0]").forEach((td) => {
+      const q = quotes[td.dataset.liveSince];
+      if (!q || q.price == null) return;
+      const v = (q.price / +td.dataset.p0 - 1) * 100;
+      setText(td, pct(v)); td.classList.toggle("up", v >= 0); td.classList.toggle("dn", v < 0);
     });
   } else {
     (S.positions || []).forEach((p, i) => {
