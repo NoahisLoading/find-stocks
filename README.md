@@ -192,7 +192,7 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** robus
 |---|---|---|---|
 | Stop | 2 × ATR(14) | 2,5 × ATR(14) | 4 × ATR(22) |
 | Trailing (Chandelier) | ab +1 R: 10-Tage-Hoch − k × ATR | 22-Tage-Hoch − k × ATR | aus (A/B-Variante: 3 × ATR(22)) |
-| Ziel | +2 R als Alarm | keins | keins, Halteband |
+| Ziel | +2 R als Alarm | keins (Profil-Schalter „Verkaufsziel +3 R“) | keins, Halteband (Profil-Schalter „Verkaufsziel +3 R“, Runde 8: je Trade −1,8 %) |
 | Break-even | nein | ab +2 R | nein |
 | Zeitstop | 10 Tage ohne +1 R, max. 15 | 25 Tage ohne +1 R, max. 40 | max. 12 Monate |
 

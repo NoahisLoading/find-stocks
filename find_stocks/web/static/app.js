@@ -1632,6 +1632,7 @@ async function renderProfil() {
         <div class="row"><span class="k">Max. Risikoklasse</span><span class="v">${esc(p.max_risk_class)}</span></div>
         <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
         <div class="row"><span class="k">Marktampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Verkaufen“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
     ${pushCard(ps)}
@@ -1652,6 +1653,13 @@ async function renderProfil() {
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
   const ml = $("#ml-go");
   if (ml) ml.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
+  const vz = $("#vz-go");
+  if (vz) vz.addEventListener("click", async () => {
+    try {
+      await api("/api/verkaufsziel", { body: { profil: S.profile, on: !p.sell_target_r } });
+      S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
+    } catch (e) { toast(e.message); }
+  });
   bindPushCard(ps);
   bindProfileForm();
 }

@@ -326,7 +326,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "id": p["id"], "ticker": p["ticker"], "name": sec.get("name"), "side": p["side"], "shares": p["shares"],
             "entry": p["entry_price"], "entry_date": p["entry_date"], "price": c.price, "price_eur": c.price_eur,
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
-            "tp2": p["tp2"], "horizon": p["horizon"], "k": p.get("k"),
+            "tp2": p["tp2"], "tp2_from_profile": bool(p.get("tp2_from_profile")), "horizon": p["horizon"], "k": p.get("k"),
             "avg_win_pct": (stats_map.get((p["setup"], p["horizon"])) or {}).get("avg_win_pct"),
             "vol_scale": scanner.vol_scale(vctx, p["ticker"], p["horizon"]),
             "horizon_label": (rules.ROLE_TEXT.get(c.role) if c.role in ("kern", "restposten", "ohne_stop")
@@ -1155,6 +1155,9 @@ class Handler(BaseHTTPRequestHandler):
                 prof = portfolio.get_profile(conn, b["profil"])
                 vals = {k: b.get(k) for k in ("allowance_used", "stock_loss_pot", "general_loss_pot")}
                 return self._json(clean(tax.set_state(conn, prof, date.today().year, **vals)))
+            if u.path == "/api/verkaufsziel":   # festes Verkaufsziel +3 R je Profil an/aus (Runde 8: kostet Rendite)
+                p = portfolio.update_profile(conn, b["profil"], sell_target_r=3.0 if b.get("on") else 0.0)
+                return self._json({"ok": True, "sell_target_r": p.get("sell_target_r") or 0})
             if u.path == "/api/marktampel":
                 p = portfolio.update_profile(conn, b["profil"], market_light=1 if b.get("on") else 0)
                 with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft (alle Horizonte)

@@ -44,7 +44,7 @@ def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: 
 def update_profile(conn: sqlite3.Connection, name: str, **changes) -> dict:
     get_profile(conn, name)
     allowed = {"broker", "tariff", "risk", "allow_short", "horizon", "max_risk_class", "church_tax", "allowance",
-               "market_light"}
+               "market_light", "sell_target_r"}
     for key, value in changes.items():
         if value is None:
             continue

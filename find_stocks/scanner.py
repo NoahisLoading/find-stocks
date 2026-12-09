@@ -884,6 +884,21 @@ def vol_scale(ctx: Context | None, ticker: str, horizon: str = "mittel") -> floa
     return float(min(2.5, max(0.5, own / med)))
 
 
+def with_sell_target(pos: dict, target_r: float) -> dict:
+    """Verkaufsziel aus dem Profil (Vielfaches von R = Einstieg − Anfangs-Stop) für Positionen ohne eigenes Ziel.
+
+    Wird nur zur Prüfung gesetzt, nicht gespeichert: Abschalten im Profil nimmt das Ziel sofort wieder weg.
+    exits.check_position meldet am Ziel „Verkaufen“ (wie T1 in Runde 8)."""
+    if not target_r or pos.get("tp2") is not None or pos.get("stop") is None:
+        return pos
+    entry = float(pos["entry_price"])
+    r = abs(entry - float(pos.get("initial_stop") or pos["stop"]))
+    if r <= 0:
+        return pos
+    sign = 1 if pos["side"] == "long" else -1
+    return {**pos, "tp2": round(entry + sign * target_r * r, 4), "tp2_from_profile": True}
+
+
 def band_check(panel, pos: dict, df: pd.DataFrame, hz: dict) -> tuple[pd.Timestamp | None, float | None, int]:
     """Letzte Halteband-Prüfung wie im Backtest: an Handelstag 21, 42, … nach dem Einstieg (held % check_days == 0,
     ab rank_min_days). Gibt (Prüftag, Composite-Rang an dem Tag, Handelstage bis zur nächsten Prüfung) zurück."""
@@ -912,7 +927,9 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
     fm = fees.model(prof["broker"], prof["tariff"])
     markets = sorted({universe.ensure_security(conn, p["ticker"])["market"] for p in positions})
     ctx = build_context(conn, markets, [p["ticker"] for p in positions])
+    target_r = float(prof.get("sell_target_r") or 0)
     for pos in positions:
+        pos = with_sell_target(pos, target_r)
         sec = universe.ensure_security(conn, pos["ticker"])
         got = ctx.loaded.get(pos["ticker"])
         if not got:
