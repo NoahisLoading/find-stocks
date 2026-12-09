@@ -1510,3 +1510,60 @@ Aktionäre / Bilanz wächst stark“) wäre nur als Erklärung mit dem Etikett �
 python -m find_stocks.edgar laden --db KOPIE.db --csv sec_facts_r15.csv.gz      # auf dem Mac (SEC)
 python -m find_stocks.runde15 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
 ```
+
+# Runde 16: Faktor-ETFs als Beimischung zum Welt-ETF (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Bringt es nach Kosten und Steuern mehr, 20 % der Sparrate statt in den Welt-ETF in einen Faktor-ETF
+(Small-Cap-Value, Value, Momentum, Qualität, Minimum-Volatilität, Multi-Faktor) zu stecken, statt Einzelaktien selbst
+auszuwählen? Anlass: Runden 1–15 fanden keine Einzelaktien-Regel, die den Welt-ETF nach Steuern schlägt.
+
+**Hypothese (Literatur):** Die Faktor-Prämien (Fama/French 1993 und 2015, Carhart 1997, Asness/Moskowitz/Pedersen
+2013, Frazzini/Pedersen 2014) sind außerhalb kleiner US-Großwert-Universen größer, vor allem bei kleinen Werten.
+Ein Faktor-ETF erntet sie billig (TER 0,25–0,30 %, kostenloser Sparplan), ohne Einzelaktien-Gebühren und ohne
+Steuern auf Umschichtungen (die macht der Fonds steuerfrei). **Gegenpartei:** Anleger, die Wachstumswerte, Lotterie-
+Aktien und hohe Volatilität überbezahlen; Risiko-Ausgleich (kleine Value-Werte fallen in Krisen stärker).
+**Dagegen spricht:** Prämien seit Veröffentlichung kleiner (McLean/Pontiff 2016), Value 2007–2020 lange schwach,
+Runde 15 fand in großen US-Werten 2012–2026 keinen tragenden Faktor.
+
+**Varianten** (je 80 % Welt + 20 % Faktor; Versuchszähler 6 plus Kontrolle 100 % Welt):
+
+| Kürzel | Faktor | Lange Reihe (Stellvertreter, Ken French, USD, ab 7/1990) | Echter UCITS-ETF (Xetra, Euro) |
+|---|---|---|---|
+| F1_scv | Small-Cap-Value | Developed, SMALL HiBM (6 Size/BM) | 50/50 SPDR MSCI USA SCV Weighted (IE00BSPLC413) + Europe SCV (IE00BSPLC298) |
+| F2_value | Value | Developed, BIG HiBM | iShares Edge MSCI World Value (IE00BP3QZB59) |
+| F3_momentum | Momentum | Developed, BIG HiPRIOR (6 Size/Prior 12-2) | iShares Edge MSCI World Momentum (IE00BP3QZ825) |
+| F4_quality | Qualität/Profitabilität | Developed, BIG HiOP (6 Size/OP) | iShares Edge MSCI World Quality (IE00BP3QZ601) |
+| F5_minvol | Minimum-Volatilität | **nur USA**: Portfolios on Variance, Lo 20 (ab 7/1963, gegen US-Markt) | iShares MSCI World Min Vol (IE00B8FHGS14) |
+| F6_multi | Multi-Faktor | je 1/3 F2, F3, F4 (monatlich ausgeglichen) | iShares World Multifactor (IE00BZ0PKT83) |
+
+Welt = Developed Mkt (Mkt-RF + RF) bzw. echte Reihe wie in der App (VWCE, davor EUNL). Die Stellvertreter sind
+**Papier-Portfolios ohne Kosten** und schärfer als die MSCI-Faktorindizes (oberstes/unterstes Drittel). Deshalb
+werden von ihnen abgezogen: TER (Welt 0,20 %, Faktor 0,30 %, F6 0,50 %) und ein Umsetzungsabschlag für Handel und
+Verwässerung (F1 0,5 %, F2 0,3 %, F3 0,8 %, F4 0,3 %, F5 0,3 %, F6 0,5 % p. a.). Wie gut ein Stellvertreter den
+echten ETF trifft, wird in der Überschneidung gemessen und berichtet (Korrelation, Renditeabstand), ändert die
+Abschläge aber nicht. Währung: Stellvertreter in USD, beide Seiten gleich betroffen, nur der Abstand zählt.
+Zusätzlich (nur berichtet, kein Kriterium): US-ETFs mit langer Historie (IJS, VBR, IWN, SPHQ, USMV, MTUM, QUAL)
+gegen SPY in Euro, und die US-Reihen von Ken French ab 1963.
+
+**Rechnung:** (a) Zeitgewichtet: Mix monatlich auf 80/20 gehalten, nach Kosten. (b) Sparplan 500 €/Monat, feste
+Aufteilung 80/20 ohne Verkäufe (wie ein TR-Sparplan), Vorabpauschale je Fonds jährlich (Basiszins ab 2018), am Ende
+Verkauf mit Abgeltungsteuer, 30 % Teilfreistellung, 1.000 € Freibetrag; Rendite = interner Zinsfuß nach Steuern.
+(c) Nur berichtet: jährlich auf 80/20 zurück mit Verkäufen (Steuer auf realisierte Gewinne). Außerdem 10 % und
+30 % Beimischung nur als Empfindlichkeit.
+
+**Erfolgskriterium** (alle fünf, je Variante):
+1. Stellvertreter 1990–2026: monatliche Überrendite Faktor minus Welt nach Abschlägen, Mittel t > 2.
+2. Zeitgewichteter Mix über der Welt in beiden Hälften (7/1990–6/2008 und 7/2008–Ende).
+3. Sparplan nach Steuern (Zinsfuß) über die ganze Stellvertreter-Zeit über der Welt.
+4. Größter Rückgang des Mix höchstens 2 Prozentpunkte tiefer als bei der Welt.
+5. Echte ETFs seit Auflage (Sparplan nach Steuern): höchstens 0,5 Prozentpunkte p. a. hinter der Welt (die
+   Zeit ist mit ~11 Jahren zu kurz für einen Vorsprung als Pflicht, ein klarer Rückstand widerlegt aber).
+
+**Folge für die App (vorab):** Nur eine bestandene Variante darf im Kern-Plan als Vorschlag erscheinen („20 %
+Faktor-Beimischung, belegt“), und erst nach Noahs Entscheid. Besteht 1–4, aber nicht 5: Kandidat, nur im Protokoll.
+Sonst bleibt der Kern 100 % Welt-ETF.
+
+```
+python -m find_stocks.runde16 laden --ordner DATEN       # auf dem Mac (Ken French + Yahoo)
+python -m find_stocks.runde16 rechnen --ordner DATEN [--csv ORDNER]
+```
