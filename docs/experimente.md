@@ -1885,3 +1885,12 @@ find-stocks-Neuaufnahmen. **Folge:** Erst ein bestandener Filter bekommt einen T
 ```
 python -m find_stocks.runde19b --db KOPIE.db
 ```
+
+**Lauf Runde 19b, 9. 12. 2026.** Gleiche Daten wie Runde 19. 69.905 v2-Neuaufnahmen (heutige Listen), 14.026 im
+S&P 500 zeitpunktgenau. **Kein Filter besteht, bei keiner Haltedauer.** Zeitpunktgenau ist jeder Filter gesamt
+negativ (6 M: ohne Filter −0,74 %, F1 −0,74, F2 −0,58, F3 −0,59, F4 −1,51, F5 −0,84, F6 −0,95, F7 −0,51,
+F8 −1,59; find-stocks −0,93). Muster: 2012–2018 leicht positiv, 2019–2026 klar negativ, bei allen Filtern gleich.
+Die Trefferquote (Anteil über Index nach 6 M) bleibt mit jedem Filter bei 43–46 %; kein Filter trennt Gewinner von
+Fehlstarts. Ruhige Aktien (F4, F8) sind am schlechtesten. Mit heutigen Listen sehen F2 (Momentum) und F3 (Markt)
+am besten aus, das ist aber dieselbe Überlebens-Verzerrung wie in Runde 14. Kein Folgetest, nichts in die App.
+CSVs: Projektdateien find-stocks/runde19b/.
