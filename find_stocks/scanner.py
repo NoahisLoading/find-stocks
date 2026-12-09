@@ -858,6 +858,24 @@ class PositionCheck:
     role: str = "trade"
 
 
+def band_check(panel, pos: dict, df: pd.DataFrame, hz: dict) -> tuple[pd.Timestamp | None, float | None, int]:
+    """Letzte Halteband-Prüfung wie im Backtest: an Handelstag 21, 42, … nach dem Einstieg (held % check_days == 0,
+    ab rank_min_days). Gibt (Prüftag, Composite-Rang an dem Tag, Handelstage bis zur nächsten Prüfung) zurück."""
+    every = int(hz.get("rank_check_days", 21))
+    min_days = int(hz.get("rank_min_days") or 0)
+    since = df.index[df.index >= pd.Timestamp(pos["entry_date"])]
+    held = len(since) - 1
+    to_next = every - held % every if held >= 0 else every
+    last = (held // every) * every if held > 0 else 0
+    if last <= 0 or last < min_days or pos["ticker"] not in panel.comp_rank.columns:
+        return None, None, to_next
+    day = since[last]
+    s = panel.comp_rank[pos["ticker"]].loc[:day].dropna()
+    if s.empty:
+        return day, None, to_next
+    return day, float(s.iloc[-1]), to_next
+
+
 def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, apply_stops: bool = True) -> list[PositionCheck]:
     """Prüft alle offenen Positionen: halten, Stop nachziehen oder verkaufen."""
     out = []
@@ -898,10 +916,22 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
             out_long = pos["side"] == "long" and pos["setup"] in ("momentum_trend", "pullback", "breakout") and rk < band
             band_s = config.horizon(pos["horizon"]).get("rank_exit_short") or band
             out_short = pos["side"] == "short" and rk > 1 - band_s
-            if (out_long or out_short) and hz_band:
+            if hz_band:
+                # Wie im Backtest (backtest.py): Halteband nur an jedem rank_check_days-ten Handelstag nach dem
+                # Einstieg prüfen. Täglich geprüft verkauft die App öfter, als die Regel getestet wurde.
                 lim = band if pos["side"] == "long" else 1 - band_s
-                actions = [ExitCheck("verkaufen", f"Halteband verlassen: Composite-Rang {rk:.0%} (Grenze {lim:.0%})",
-                                     price=price)] + [a for a in actions if a.action != "halten"]
+                chk_date, chk_rk, to_next = band_check(ctx.panel, pos, df, config.horizon(pos["horizon"]))
+                chk_out = chk_rk is not None and (
+                    (pos["side"] == "long" and pos["setup"] in ("momentum_trend", "pullback", "breakout")
+                     and chk_rk < band) or (pos["side"] == "short" and chk_rk > 1 - band_s))
+                if chk_out:
+                    actions = [ExitCheck("verkaufen", f"Halteband verlassen: Composite-Rang {chk_rk:.0%} bei der "
+                                         f"Monatsprüfung am {chk_date:%d.%m.%Y} (Grenze {lim:.0%})", price=price)
+                               ] + [a for a in actions if a.action != "halten"]
+                elif out_long or out_short:
+                    warnings.append(f"Composite-Rang jetzt {rk:.0%}, Grenze {lim:.0%}. Geprüft wird monatlich wie im "
+                                    f"Backtest: Verkauf erst, wenn er bei der nächsten Prüfung (in {to_next} "
+                                    f"Handelstagen) noch darunter liegt")
             elif out_long:
                 warnings.append(f"Signal gekippt: Momentum-Rang nur noch {rk:.0%} – Verkauf erwägen")
             elif out_short:
