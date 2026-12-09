@@ -248,8 +248,10 @@ def fetch(conn: sqlite3.Connection, ua: str | None = None, csv_out: str | None =
                           for r in rows])
         conn.execute("INSERT OR REPLACE INTO sec_ciks VALUES (?,?,?,date('now'))", (tk, cik, how))
         stats["facts"] += len(rows)
+        # Nach jedem Ticker festschreiben: sonst hält der Lauf die Schreibsperre über 50 SEC-Abrufe (Minuten)
+        # hinweg, und die Web-App bekommt in der Zeit nur "database is locked".
+        conn.commit()
         if i % 50 == 0:
-            conn.commit()
             log(f"  {i}/{len(tickers)} Ticker, {stats['facts']} Zahlen")
     conn.commit()
     if csv_out:
