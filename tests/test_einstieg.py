@@ -48,3 +48,15 @@ def test_einstieg_endpoint(home, monkeypatch):
     finally:
         httpd.shutdown()
         conn.close()
+
+
+def test_positionen_haben_vol_scale_ohne_vorherigen_scan(home):
+    from find_stocks import scanner
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    portfolio.buy(conn, "P", "T25.DE", 1, 100.0, horizon="mittel", stop=90.0)
+    scanner.invalidate_context()   # wie nach einem Neustart: noch kein Scan im Speicher
+    ps = server.positions_payload(conn, "P")
+    assert ps and ps[0]["vol_scale"] is not None
+    conn.close()
