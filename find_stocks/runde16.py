@@ -136,21 +136,16 @@ def laden(ordner: Path) -> None:
             print("French ok", name)
         except Exception as e:   # noqa: BLE001
             print("French FEHLER", name, e)
-    tickers: dict[str, str] = {}
+    # Xetra-Ticker fest (Euro); die Yahoo-Suche wählt sonst oft London (USD oder GBp) und wird nur protokolliert.
+    tickers: dict[str, str] = dict(UCITS)
     for isin, guess in UCITS.items():
-        found = None
         try:
             r = s.get("https://query2.finance.yahoo.com/v1/finance/search", params={"q": isin}, timeout=30)
             quotes = [q.get("symbol") for q in r.json().get("quotes", []) if q.get("symbol")]
-            de = [q for q in quotes if q.endswith(".DE")]
-            found = de[0] if de else (quotes[0] if quotes else None)
+            print("ISIN", isin, "->", guess, "| Suche:", ", ".join(quotes[:5]))
         except Exception as e:   # noqa: BLE001
             print("Suche FEHLER", isin, e)
-        if isin in ("IE00BK5BQT80", "IE00B4L5Y983"):
-            found = guess
-        tickers[isin] = found or guess
-        print("ISIN", isin, "->", tickers[isin], "(Suche)" if found else "(Vorgabe)")
-        time.sleep(0.5)
+        time.sleep(0.3)
     (ordner / "tickers.json").write_text(json.dumps(tickers, indent=1))
     rows = []
     for tk in sorted(set(tickers.values()) | set(US_ETFS)):
