@@ -60,3 +60,28 @@ def test_positionen_haben_vol_scale_ohne_vorherigen_scan(home):
     ps = server.positions_payload(conn, "P")
     assert ps and ps[0]["vol_scale"] is not None
     conn.close()
+
+
+def test_verkaufsziel_aus_dem_profil(home):
+    from find_stocks import scanner
+    pos = {"entry_price": 100.0, "initial_stop": 90.0, "stop": 92.0, "tp2": None, "side": "long"}
+    assert scanner.with_sell_target(pos, 0)["tp2"] is None
+    assert scanner.with_sell_target(pos, 3.0)["tp2"] == 130.0
+    assert scanner.with_sell_target({**pos, "tp2": 120.0}, 3.0)["tp2"] == 120.0   # eigenes Ziel bleibt
+    assert scanner.with_sell_target({**pos, "stop": None, "initial_stop": None}, 3.0)["tp2"] is None  # Kern ohne Stop
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    df = __import__("find_stocks.data", fromlist=["x"]).load_prices(conn, "T27.DE")
+    entry = float(df["Close"].iloc[-120])   # danach Tief −2,4 %, Hoch +46 %: Ziel +9 % wird erreicht
+    portfolio.buy(conn, "P", "T27.DE", 1, entry, horizon="mittel", stop=entry * 0.97,
+                  on=df.index[-120].strftime("%Y-%m-%d"))
+    off = server.positions_payload(conn, "P")[0]
+    assert off["tp2"] is None
+    portfolio.update_profile(conn, "P", sell_target_r=3.0)
+    on = server.positions_payload(conn, "P")[0]
+    assert on["tp2"] and on["tp2_from_profile"]
+    assert on["action"] == "verkaufen"
+    acts = scanner.check(conn, "P", apply_stops=False)[0].actions
+    assert any(a.action == "verkaufen" and "Ziel" in a.reason for a in acts)
+    conn.close()
