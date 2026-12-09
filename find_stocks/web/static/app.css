@@ -523,3 +523,12 @@ p.small { font-size: 12px; margin: 8px 2px 0; line-height: 1.45; }
 .tv-chart { position: relative; }
 .vp-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .vp-layer i { position: absolute; display: block; border-radius: 2px 0 0 2px; }
+
+/* Sortieren: Spaltenköpfe der Watchlist, Auswahl über Depot- und Signal-Karten */
+.watch-t th[data-sort] { cursor: pointer; user-select: none; -webkit-user-select: none; padding-top: 12px; padding-bottom: 12px; }
+.watch-t th.on { color: var(--text); }
+.sortbar { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+.sortbar label { font-size: 14px; }
+.sortbar select.pill-btn { height: 38px; font-size: 16px; max-width: 60vw; }   /* 16px: iOS zoomt sonst beim Antippen */
+.sortbar button.pill-btn { height: 38px; padding: 0 14px; }
+@media (max-width: 520px) { .watch-t th, .watch-t td { padding-left: 4px; padding-right: 4px; } .watch-t td:first-child { min-width: 96px; } }

@@ -14,7 +14,7 @@ WATCH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
     profile TEXT NOT NULL, ticker TEXT NOT NULL, added TEXT NOT NULL,
     above REAL, below REAL, note TEXT,
-    last_signal TEXT, last_alert TEXT,
+    last_signal TEXT, last_alert TEXT, added_price REAL,
     PRIMARY KEY (profile, ticker)
 );
 """
@@ -73,6 +73,10 @@ def fundamentals_db(conn: sqlite3.Connection) -> dict:
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(WATCH_SCHEMA)
+    # Kurs bei Aufnahme (für „seit Aufnahme“); ältere Datenbanken haben die Spalte noch nicht
+    if "added_price" not in {r[1] for r in conn.execute("PRAGMA table_info(watchlist)")}:
+        conn.execute("ALTER TABLE watchlist ADD COLUMN added_price REAL")
+        conn.commit()
 
 
 def _closes(conn: sqlite3.Connection, ticker: str, days: int) -> pd.Series:
@@ -195,10 +199,13 @@ def watch_add(conn: sqlite3.Connection, profile: str, ticker: str, above=None, b
         data.update(conn, [sec["ticker"]], log=lambda *_: None)
         if data.load_prices(conn, sec["ticker"]).empty:
             raise ValueError(f"Keine Kurse für {sec['ticker']} gefunden. Ticker wie bei Yahoo schreiben, z. B. RHM.DE oder NVDA.")
-    conn.execute("INSERT INTO watchlist (profile, ticker, added, above, below, note) VALUES (?,?,?,?,?,?) "
+    # Kurs bei Aufnahme: letzter Schlusskurs. Ändert man später nur den Alarm, bleiben Datum und Kurs der Aufnahme.
+    last = data.load_prices(conn, sec["ticker"], (date.today() - timedelta(days=14)).isoformat())
+    px0 = float(last["Close"].iloc[-1]) if not last.empty else None
+    conn.execute("INSERT INTO watchlist (profile, ticker, added, above, below, note, added_price) VALUES (?,?,?,?,?,?,?) "
                  "ON CONFLICT(profile, ticker) DO UPDATE SET above=excluded.above, below=excluded.below, "
-                 "note=COALESCE(excluded.note, note), last_alert=NULL",
-                 (profile, sec["ticker"], date.today().isoformat(), _f(above), _f(below), note))
+                 "note=COALESCE(excluded.note, note), last_alert=NULL, added_price=COALESCE(added_price, excluded.added_price)",
+                 (profile, sec["ticker"], date.today().isoformat(), _f(above), _f(below), note, px0))
     conn.commit()
     return {"ok": True, "ticker": sec["ticker"]}
 
@@ -214,6 +221,20 @@ def _f(v):
     if v in (None, ""):
         return None
     return float(str(v).replace(",", "."))
+
+
+def _added_price(conn: sqlite3.Connection, w: dict, df: pd.DataFrame) -> float | None:
+    """Kurs bei Aufnahme: gespeicherter Wert, sonst (ältere Einträge) Schlusskurs am Aufnahmetag oder davor."""
+    if w.get("added_price"):
+        return float(w["added_price"])
+    try:
+        day = pd.Timestamp(w["added"])
+    except (TypeError, ValueError):
+        return None
+    if df.empty or df.index[0] > day:
+        df = data.load_prices(conn, w["ticker"], (day - timedelta(days=14)).date().isoformat())
+    before = df.loc[:day, "Close"] if not df.empty else df
+    return float(before.iloc[-1]) if len(before) else None
 
 
 def watch_payload(conn: sqlite3.Connection, profile: str, scan: dict | None, *, cached_ranks: bool = False) -> list[dict]:
@@ -244,8 +265,10 @@ def watch_payload(conn: sqlite3.Connection, profile: str, scan: dict | None, *, 
             r = f["rsi14"].iloc[-1]
             rsi = float(r) if np.isfinite(r) else None
         c = sig_by.get(w["ticker"])
+        px0 = _added_price(conn, w, df)
         out.append({**w, "name": sec.get("name") or w["ticker"], "currency": sec["currency"], "price": px,
-                    "change_pct": chg, "rsi14": rsi, "comp_rank": ranks.get(w["ticker"]),
+                    "change_pct": chg, "added_price": px0,
+                    "since_pct": (px / px0 - 1) * 100 if px is not None and px0 else None, "rsi14": rsi, "comp_rank": ranks.get(w["ticker"]),
                     "signal": c["setup_text"] if c else None, "signal_setup": c["setup"] if c else None,
                     "earnings": news.next_earnings(conn, w["ticker"]),
                     "triggered": bool(px is not None and ((w["above"] and px >= w["above"]) or (w["below"] and px <= w["below"])))})
