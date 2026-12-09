@@ -1998,3 +1998,44 @@ Die Trefferquote (Anteil über Index nach 6 M) bleibt mit jedem Filter bei 43–
 Fehlstarts. Ruhige Aktien (F4, F8) sind am schlechtesten. Mit heutigen Listen sehen F2 (Momentum) und F3 (Markt)
 am besten aus, das ist aber dieselbe Überlebens-Verzerrung wie in Runde 14. Kein Folgetest, nichts in die App.
 CSVs: Projektdateien find-stocks/runde19b/.
+
+# Runde 20: Nachkaufen, Aufstocken und Risiko senken (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage (Noah):** Sollte die App bei Positionen auch „Nachkaufen“ und andere Schritte vorschlagen, die das Risiko
+senken? Heute gibt es nur Halten, Stop nachziehen und Verkaufen.
+
+**Erwartung vorab:** Verbilligen (Nachkaufen nach Verlust) schadet eher: Momentum-Aktien, die fallen, fallen oft
+weiter, und der Notfall-Stop liegt bei −1 R. Aufstocken bei Gewinn passt zum Momentum, kostet aber Einstiegsrendite.
+Halbieren und Volatilitäts-Deckel senken den Rückgang vermutlich, aber auch die Rendite. Die Warnung „vor
+Quartalszahlen halbieren“ lässt sich nicht testen, weil historische Termine fehlen (wie in Runde 19).
+
+**Rahmen:** dieselben Trades wie die Standardregel (momentum_trend, Mittel-Horizont, Halteband 60 %, Notfall-Stop
+4 × ATR22), nur die investierte Menge ändert sich. Budget je Trade überall gleich (530 €); bei 50 % Start bleibt der
+Rest als Reserve im Depot liegen, bis die Regel auslöst. Ausführung zur Eröffnung nach dem Auslöse-Schluss, jede
+Zusatz-Order mit Gebühr. Depot je Trade mit eigener Wertreihe (Anteil zum Kurs, Reserve als Bargeld).
+
+| Variante | Regel |
+|---|---|
+| N1_verbilligen_05r | 50 % Start, +50 % bei Schluss ≤ Einstieg − 0,5 R (−2 ATR22) |
+| N2_verbilligen_10 | 50 % Start, +50 % bei −10 % |
+| S1_gestaffelt_21t | 50 % Start, +50 % am 21. Handelstag, wenn die Position noch läuft |
+| P1_aufstocken_1r | 50 % Start, +50 % bei Schluss ≥ Einstieg + 1 R |
+| P2_aufstocken_10 | 50 % Start, +50 % bei +10 % |
+| H1_halbieren_05r | 100 % Start, Hälfte verkaufen bei Schluss ≤ Einstieg − 0,5 R |
+| V1_vol_deckel | Anteil = min(1, Markt-Median ATR22/Kurs ÷ eigene ATR22/Kurs), Rest Reserve |
+
+**Messung:** je Trade in % des Budgets, gepaart gegen basis (t über Einstiegsmonate), beide Hälften 2012–2018 und
+2019–2026; Risiko je Trade (5-%-Quantil, Anteil Trades mit mehr als 10 % Verlust); Depot nach Kosten und Steuern,
+3 Plätze, 1.600 €, 200 Läufe. Zwei Universen: heutige Listen US + DE und S&P 500 zeitpunktgenau (Pflicht seit
+Runde 14).
+
+**Bestehen, Rendite:** wie Runde 8 (je Trade t > 2 gegen basis, Depot über ETF und basis, ≥ 60 % der Läufe, beide
+Hälften über ETF), in beiden Universen. **Bestehen, Risiko (neu, weil Noah das Risiko senken will):** Median-Rückgang
+im Depot mindestens 5 Punkte kleiner als basis, gesamt und in beiden Hälften, bei höchstens 0,5 Punkten weniger
+Jahresrendite gesamt, in beiden Universen. **Folge:** Nur eine Variante, die eines der beiden Kriterien besteht, kommt
+als Hinweis im Depot in Frage, und erst nach Noahs Entscheid. Sonst bleibt es bei Halten/Verkaufen.
+
+```
+python -m find_stocks.runde20 --db KOPIE.db --aus runde20
+python -m find_stocks.runde20 --db KOPIE.db --zeitpunktgenau --aus runde20
+```
