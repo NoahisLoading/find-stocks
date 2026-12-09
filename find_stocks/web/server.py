@@ -339,7 +339,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "vol_scale": scanner.vol_scale(vctx, p["ticker"], p["horizon"]),
             "horizon_label": (rules.ROLE_TEXT.get(c.role) if c.role in ("kern", "restposten", "ohne_stop")
                               or p["stop"] is None else config.horizon(p["horizon"])["label"]),
-            "currency": p["currency"], "setup": p["setup"],
+            "currency": p["currency"], "setup": p["setup"], "instrument": p.get("instrument") or "aktie",
             "action": main.action if main else ("stop" if trail else "halten"),
             "reason": main.reason if main else (trail.reason if trail else "alles im Plan"),
             "new_stop": trail.new_stop if trail else None, "warnings": warnings, "preview": c.preview,
