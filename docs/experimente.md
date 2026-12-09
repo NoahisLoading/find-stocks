@@ -1280,6 +1280,131 @@ Etikett momentum_down „nicht belegt“ wie überall).
 python -m find_stocks.runde7 laden --markt cn asien in kr tw --db KOPIE.db
 python -m find_stocks.runde9 --db KOPIE.db --markt cn asien in kr tw --regel standard
 python -m find_stocks.tr_universe abgleich --liste tr_liste.txt --markt cn in kr tw
+
+# Runde 13: VIX-Positionsgröße und ICT-Muster aus dem alten Scanner v82 (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah hat den alten Scanner v82 (Repo stock-scanner, Branch v82-archiv) geprüft haben wollen. Fast alles
+dort gibt es in find-stocks schon. Ungetestet sind zwei Ideen: die Positionsgröße nach dem VIX und die
+„ICT“-Chartmuster (Fair Value Gap, Order Block, Liquidity Sweep, Break of Structure), die v82 als Bonus in seinen
+Score rechnet. Noah wollte beide nach dem üblichen Protokoll getestet haben.
+
+**Gegenargumente vorab:** Zu ICT-Mustern gibt es keine Studien; es sind Regeln aus dem Daytrading-Umfeld, die
+für Tageskerzen und Haltedauern von Monaten nicht gedacht sind. Runde 8/8b zeigte, dass kurzfristige Einstiege nach
+Kosten nichts verdienen. Ein hoher VIX fällt meist mit dem Ende eines Rückgangs zusammen; wer dann weniger kauft,
+verpasst oft die Erholung (wie die Kaufsperren in Runde 4 und 11).
+
+## Teil A: VIX steuert Kauf und Positionsgröße (Standardregel unverändert)
+
+VIX = Schlusskurs von ^VIX am Signaltag (US-Angstindex, für alle Märkte), Regeln genau wie in v82
+(`sc_market.get_vix_risiko_scaler`, `get_marktregime`):
+
+| Variante | Regel |
+|---|---|
+| V1_vix_sperre | keine neuen Käufe, wenn VIX > 35 |
+| V2_vix_skala | Positionsgröße = Platzgröße × Faktor: VIX < 15 → 1,2; 15–25 → 1,0; 25–35 linear von 1,0 auf 0,7; ab 35 → 0,4 (höchstens das freie Bargeld) |
+
+**Erfolgskriterium** (Depot „alle Märkte“, Median der Läufe), bestanden auf einem der beiden Wege:
+- **Risiko-Weg** (wie Runde 11 Teil B): größter Rückgang 2012–2026 mindestens 5 Punkte kleiner als basis, Rendite
+  höchstens 1 Punkt pro Jahr unter basis und höchstens 1 Punkt unter dem Welt-ETF, in beiden Hälften kleinerer
+  Rückgang als basis und Rendite höchstens 2 Punkte unter basis.
+- **Rendite-Weg** (wie Runde 4): Rendite nach Steuern 2012–2026 über basis und über dem ETF, ETF in ≥ 60 % der
+  Läufe geschlagen, in beiden Hälften über dem ETF.
+
+## Teil B: ICT-Muster als eigene Kaufregel
+
+Muster genau wie in v82 (`sc_scoring.py`), auf Tageskerzen, nur mit Daten bis zum Signaltag:
+- Bullisches Fair Value Gap: Tief von Kerze 3 über dem Hoch von Kerze 1; Lücke = Hoch 1 bis Tief 3; Kerze 3 in den
+  letzten 18 Tagen. „In der Lücke“: Schlusskurs zwischen beiden Grenzen.
+- Bullischer Order Block: rote Kerze (Schluss < Eröffnung), danach steigt der Schluss von Tag +1 bis Tag +3 um mehr als
+  1,5 %; Zone = Schluss bis Eröffnung der roten Kerze, rote Kerze 3 bis 49 Tage zurück. „Am Order Block“: Schluss in
+  der Zone.
+- Bullischer Liquidity Sweep: Tagestief unter dem tiefsten Tief der 20 Tage davor, Schluss darüber, gestern oder
+  vorgestern (v82 wertet den heutigen Tag nicht).
+- Break of Structure: Schluss über dem höchsten Hoch der 20 Tage davor.
+- ICT-Score wie v82: ±2 Fair Value Gap, ±2 Order Block, ±1 Sweep, ±1 Break of Structure (bärische Muster spiegelbildlich).
+
+| Variante | Kaufsignal (jeweils zusätzlich Kurs über MA200, Kurs ≥ 2, Ø Umsatz wie im Scan) |
+|---|---|
+| I1_fvg | Schluss heute in einer bullischen Lücke, gestern nicht |
+| I2_order_block | Schluss heute an einem bullischen Order Block, gestern nicht |
+| I3_sweep | bullischer Liquidity Sweep am Signaltag (Schluss zurück über dem alten Tief) |
+| I4_ict_score | ICT-Score heute ≥ 3, gestern < 3 |
+
+Kauf zur Eröffnung am nächsten Tag (mit der Lückenregel des Scans), Ausstieg mit den unveränderten Regeln des
+Mittel-Horizonts (Notfall-Stop 4 × ATR22, Halteband Composite-Rang ≥ 60 %, höchstens 252 Tage), ein Trade je Aktie
+gleichzeitig.
+
+**Erfolgskriterium** je Variante, alle Märkte zusammen: die Skala „belastbar“ aus Runde 9 (≥ 100 Trades ab 2012,
+Alpha je Trade gegen den eigenen Index in beiden Hälften > 0 und 2012–2026 t ≥ 2, Depot nach Steuern über dem ETF
+ganz und in beiden Hälften, ETF in ≥ 60 % der Läufe geschlagen, Rückgang höchstens 5 Punkte tiefer als beim ETF).
+
+## Teil C: ICT-Score als Filter der Standardregel
+
+| Variante | Regel |
+|---|---|
+| C1_ict_filter | Standardsignal nur, wenn der ICT-Score am Signaltag > 0 ist (so wirkt der Bonus in v82) |
+
+**Erfolgskriterium:** wie Runde 4 (Rendite-Weg oben): über basis und ETF 2012–2026, ≥ 60 % der Läufe, beide
+Hälften über dem ETF.
+
+**Rahmen (alle Teile):** wie Runde 11 Teil B (11 Märkte, heutige Indexlisten, Kurse ab 12/2006, TR Bestpreis,
+Spread nach Umsatz in Euro, Depot 1.600 € Start, 3 Plätze, ganze Stücke, Euro, Abgeltungsteuer mit Freibetrag und
+Verlusttopf, 200 Läufe mit zufälliger Auswahl). Test ab 2012, Hälften 2012–2018 und 2019–2026. Datenbank: Kopie aus
+Runde 7/9 (`.find_stocks_demo/runde7/home/find_stocks.db`, Kurse bis 4. 12. 2026). Kontrolle: basis muss Runde 11
+treffen (11,2 % pro Jahr, Rückgang −39 %).
+
+**Folge (vorab):** Was besteht, kommt in die App (V1/V2 in die Positionsgröße, I-Regeln als Kaufsignal mit Etikett,
+C1 als Filter). Was nicht besteht, kommt nicht in die App.
+
+**Versuchszähler:** 2 (A, je zwei Wege) + 4 (B) + 1 (C) = 7 Varianten.
+
+```
+python -m find_stocks.runde13 --db KOPIE.db [--nur V1_vix_sperre …] [--laeufe 200]
+```
+
+**Lauf Runde 13, 8. 12. 2026.** Datenbank-Kopie aus Runde 7 (`.find_stocks_demo/runde7/home/find_stocks.db`, Kurse
+bis 4. 12. 2026; die Kopie aus Runde 9 liegt nicht mehr auf dem Mac), 2.800 Aktien in 11 Märkten, 200 Depot-Läufe,
+Lauf in der Cloud in vier Teilen (`--nur …`), jeder Teil mit derselben basis. Vorab geprüft: Die ICT-Muster
+liefern Tag für Tag denselben Score wie `score_ict` aus v82 (400 Testtage, keine Abweichung).
+
+**Kontrolle nicht getroffen:** basis liegt hier im Depot bei 9,8 % pro Jahr (Runde 11: 11,2 %), Rückgang −40 %
+(−39 %); je Trade gleich (Alpha +1,31 %, t 6,6). Grund ist die andere Datenbank-Kopie (2.800 statt 2.783 Aktien,
+andere Kursstände). Alle Urteile unten vergleichen gepaart mit der basis auf denselben Daten; dass schon 17 Aktien
+mehr das Depot der basis um 1,4 Punkte verschieben, zeigt, wie stark das Depot mit 3 Plätzen vom Zufall abhängt.
+
+Depot „alle Märkte“ nach Kosten und Steuern (Median, in Klammern Anteil der Läufe über dem ETF), Welt-ETF 11,7 /
+10,6 / 13,5 %, Rückgang ETF −19 %; je Trade: Alpha netto gegen den eigenen Index des Markts:
+
+| Variante | 2012–2026 | Rückgang | 2012–2018 | 2019–2026 | Rückgang 2019–2026 | Trades | Alpha je Trade (t) | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| basis | 9,8 (28 %) | −40 % | 12,6 | 11,1 | −35 % | 15.517 | +1,31 % (6,6) | |
+| V1_vix_sperre | 9,6 (29 %) | −39 % | 13,4 | 10,6 | −34 % | 15.459 | +1,31 % (6,7) | nein |
+| V2_vix_skala | 8,8 (23 %) | −39 % | 12,8 | 10,0 | −33 % | 15.517 | +1,31 % (6,6) | nein |
+| I1_fvg | 6,1 (12 %) | −48 % | 7,4 | 5,3 | −44 % | 100.427 | +0,24 % (5,0) | nein (schwach) |
+| I2_order_block | 8,1 (20 %) | −43 % | 8,4 | 8,0 | −40 % | 94.909 | +0,29 % (5,7) | nein (schwach) |
+| I3_sweep | 8,5 (30 %) | −41 % | 9,3 | 6,2 | −37 % | 48.844 | +0,49 % (6,6) | nein (schwach) |
+| I4_ict_score | 10,8 (40 %) | −39 % | 10,0 | 12,9 | −38 % | 47.431 | +0,40 % (5,2) | nein (schwach) |
+| C1_ict_filter | 11,7 (50 %) | −42 % | 12,9 | 11,2 | −44 % | 13.827 | +1,17 % (5,6) | nein |
+
+**Urteil Teil A (VIX):** Beide fallen durch. Die Sperre ab VIX 35 greift ab 2012 nur an 1,7 % der Tage und ändert
+fast nichts. Die Skala kostet 1 Punkt pro Jahr und verkleinert den Rückgang um 1 Punkt: Sie kauft nach einem
+Einbruch, wenn die Kurse günstig sind, kleiner und in ruhigen Phasen (VIX unter 15) größer.
+
+**Urteil Teil B (ICT als eigene Regel):** Alle vier sind nur „schwach“: Sie verdienen je Trade etwas mehr als der
+eigene Index (+0,2 bis +0,5 %, ein Drittel bis ein Sechstel der Standardregel), aber im Depot schlagen sie weder den
+ETF noch die basis, und der Rückgang ist gleich oder größer. Die t-Werte sind zu hoch angegeben, weil sich bei
+50.000 bis 100.000 Trades viele zeitlich überlappen. Die Muster lösen drei- bis sechsmal so viele Käufe aus wie
+die Standardregel und tragen kaum Information.
+
+**Urteil Teil C (ICT-Filter):** Fällt durch. Das Depot liegt zwar 1,9 Punkte über basis und gleichauf mit dem ETF,
+aber nur in der Hälfte der Läufe vorn, in 2019–2026 unter dem ETF und mit größerem Rückgang (−42 statt −40 %). Je
+Trade ist der Filter sogar etwas **schlechter** als basis (+1,17 statt +1,31 %); der Vorsprung im Depot kommt also
+nicht aus besseren Trades, sondern aus dem Zufall, welche Trades die 3 Plätze bekommen.
+
+**Folge (laut Vorab-Karte):** Nichts davon kommt in die App. v82 bleibt Archiv.
+
+```
+python -m find_stocks.runde13 --db KOPIE.db --nur V1_vix_sperre V2_vix_skala   # usw., Ergebnisse nach runde13-ergebnis/
 ```
 
 # Runde 14: Maschinelles Lernen statt fester Regel (festgelegt 8. 12. 2026, vor dem ersten Lauf)
