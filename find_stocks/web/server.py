@@ -163,6 +163,14 @@ _MEMO_TTL = 1800
 _MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "/api/peers", "/api/etfrotation"}
 
 
+# POSTs, die nichts Gespeichertes ändern, dürfen den Speicher nicht leeren: Depot und Watchlist fragen Live-Kurse
+# alle 5 s ab, sonst rechnete jede Screener-/Heatmap-/Suche-Ansicht 3–15 s neu. Neue Tageskurse (view-prices)
+# leeren ihn selbst in refresh_profile_prices, und MAX(rowid) im Schlüssel ändert sich dann ohnehin.
+_EINSTIEG_QUOTES: dict = {}   # Ticker -> (Abrufzeit, Live-Kurs oder None) für /api/einstieg
+_POST_READ_ONLY = {"/api/run/live-prices", "/api/run/view-prices", "/api/trimport/preview",
+                   "/api/kernplan/einzahlung", "/api/push/test"}
+
+
 def memo_clear() -> None:
     with _MEMO_LOCK:
         _MEMO.clear()
@@ -991,10 +999,17 @@ class Handler(BaseHTTPRequestHandler):
                     scan = STATE.scans.get(prof)
                     quote = STATE.live_quotes.get(tk)
                 if quote is None or str(quote.get("time", ""))[:10] != date.today().isoformat():
-                    try:
-                        quote = push.intraday([tk]).get(tk)
-                    except Exception:  # noqa: BLE001  ohne Live-Kurs gilt der letzte Schluss
-                        quote = None
+                    # Abruf je Wert höchstens einmal pro Minute (auch Fehlschläge), sonst kostet jeder Steckbrief
+                    # 0,7 s und bei Yahoo-Aussetzern bis zu 10 s.
+                    hit = _EINSTIEG_QUOTES.get(tk)
+                    if hit and time.monotonic() - hit[0] < 60:
+                        quote = hit[1]
+                    else:
+                        try:
+                            quote = push.intraday([tk]).get(tk)
+                        except Exception:  # noqa: BLE001  ohne Live-Kurs gilt der letzte Schluss
+                            quote = None
+                        _EINSTIEG_QUOTES[tk] = (time.monotonic(), quote)
                 return self._json(clean(einstieg.payload(conn, prof, tk, scan, quote)))
             if u.path == "/api/ampel":
                 from . import ampel
@@ -1065,7 +1080,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         u = urlparse(self.path)
-        memo_clear()   # Kauf, Watchlist, Profil usw. ändern, was Screener und Suche zeigen
+        if u.path not in _POST_READ_ONLY:
+            memo_clear()   # Kauf, Watchlist, Profil usw. ändern, was Screener und Suche zeigen
         conn = _conn()
         try:
             b = self._body()
