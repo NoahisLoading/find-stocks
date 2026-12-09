@@ -237,16 +237,17 @@ news_feeds:
 # Sparpläne: Auswahl gängiger ETFs (Yahoo-Kürzel an Xetra). Weitere einfach ergänzen.
 # basiszins_pct: Basiszins für die Vorabpauschale (BMF, jedes Jahr im Januar neu; hier pflegen).
 savings:
-  basiszins_pct: 2.53
+  basiszins_pct: 3.20   # 2026 (BMF 13.01.2026); 2027 kommt im Januar 2027
   # Basiszins früherer Jahre (BMF-Schreiben), für die Vorabpauschale im Backtest. Vor 2018 gab es keine,
   # 2021/2022 war der Basiszins negativ (Vorabpauschale 0). Fehlende Jahre: basiszins_pct.
-  basiszins_hist: {2018: 0.87, 2019: 0.52, 2020: 0.07, 2021: 0.0, 2022: 0.0, 2023: 2.55, 2024: 2.29, 2025: 2.53}
+  basiszins_hist: {2018: 0.87, 2019: 0.52, 2020: 0.07, 2021: 0.0, 2022: 0.0, 2023: 2.55, 2024: 2.29, 2025: 2.53, 2026: 3.20}
+  # ter: laufende Kosten in % p. a. (Stand Dezember 2026). welt: breiter Welt-ETF, Vergleich im Kern-Check.
   etfs:
-    - {name: "iShares Core MSCI World", isin: "IE00B4L5Y983", ticker: "EUNL.DE", ter: 0.20}
-    - {name: "Vanguard FTSE All-World (thes.)", isin: "IE00BK5BQT80", ticker: "VWCE.DE", ter: 0.22}
-    - {name: "Vanguard FTSE All-World (aussch.)", isin: "IE00B3RBWM25", ticker: "VGWL.DE", ter: 0.22}
-    - {name: "Xtrackers MSCI World", isin: "IE00BJ0KDQ92", ticker: "XDWD.DE", ter: 0.19}
-    - {name: "SPDR MSCI ACWI IMI", isin: "IE00B3YLTY66", ticker: "SPYI.DE", ter: 0.17}
+    - {name: "iShares Core MSCI World", isin: "IE00B4L5Y983", ticker: "EUNL.DE", ter: 0.20, welt: true}
+    - {name: "Vanguard FTSE All-World (thes.)", isin: "IE00BK5BQT80", ticker: "VWCE.DE", ter: 0.14, welt: true}   # TER gesenkt ab 28.07.2026
+    - {name: "Vanguard FTSE All-World (aussch.)", isin: "IE00B3RBWM25", ticker: "VGWL.DE", ter: 0.14, welt: true}
+    - {name: "Xtrackers MSCI World", isin: "IE00BJ0KDQ92", ticker: "XDWD.DE", ter: 0.12, welt: true}
+    - {name: "SPDR MSCI ACWI IMI", isin: "IE00B3YLTY66", ticker: "SPYI.DE", ter: 0.17, welt: true}
     - {name: "iShares Core MSCI EM IMI", isin: "IE00BKM4GZ66", ticker: "IS3N.DE", ter: 0.18}
     - {name: "iShares Core S&P 500", isin: "IE00B5BMR087", ticker: "SXR8.DE", ter: 0.07}
     - {name: "iShares Nasdaq 100", isin: "IE00B53SL201", ticker: "SXRV.DE", ter: 0.33}

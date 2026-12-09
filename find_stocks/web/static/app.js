@@ -1947,6 +1947,19 @@ function bindDepositPlanner(profile) {
   });
 }
 
+// Kern-Check: belegte Stellschrauben (Kosten, Rhythmus, Freibetrag, Vorabpauschale), keine Kaufempfehlung.
+function kernCheck(items) {
+  if (!items || !items.length) return "";
+  const col = { ok: "green", tipp: "orange", achtung: "red" }, lbl = { ok: "passt", tipp: "Tipp", achtung: "kostet Geld" };
+  const n = items.filter((x) => x.status !== "ok").length;
+  return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Kern-Check</h3>
+      <div class="card-sub">${n ? `${n} ${n === 1 ? "Stellschraube" : "Stellschrauben"} mit sicherem Effekt` : "Alles eingestellt"} · Kosten, Rhythmus, Steuern</div></div></div>
+    ${items.map((x) => `<div class="row" style="align-items:flex-start;gap:12px;padding:12px 0"><span class="k" style="min-width:0;color:inherit"><b>${esc(x.title)}</b>
+      <span class="reason" style="display:block;padding:4px 0 0">${esc(x.text)}</span></span><span class="v">${status(lbl[x.status] || x.status, col[x.status] || "orange")}</span></div>`).join("")}
+    <p class="foot-note" style="margin:10px 0 0">Rechnungen mit deinen Buchungen, Backtests mit dem Welt-ETF in Euro 2004 bis 2026 (Details: docs/kern-optimierung.md). Schätzung, keine Steuerberatung.</p>
+  </article>`;
+}
+
 async function loadKern() {
   const box = $("#kern"); if (!box) return;
   const profile = S.profile;
@@ -1980,8 +1993,9 @@ async function loadKern() {
         <div class="field"><label>Rendite Screener p. a. (%)</label><input id="k-ms" inputmode="decimal" placeholder="${deIn(a.screener, 1)}" value="${st.mu_screener != null ? deIn(st.mu_screener, 1) : ""}"></div>
       </div>
       <div class="btn-row"><button class="btn" id="k-go">Plan speichern</button></div>
-      <p class="foot-note" style="margin:10px 0 0">Renditen nach Steuern ${own ? "von dir gesetzt (leer lassen für die Werte aus dem Backtest)" : src}. Die Grenze ist ein Schutz: Wächst der Screener darüber, wird der Überschuss einmal im Jahr in den Kern umgeschichtet. Der Screener braucht kein Monatsgeld, 0 € heißt: nur das Startkapital.</p>
+      <p class="foot-note" style="margin:10px 0 0">Renditen nach Steuern ${own ? "von dir gesetzt (leer lassen für die Werte aus dem Backtest)" : src}. Die Grenze ist ein Schutz: Wächst der Screener darüber, geht neues Geld in den Kern und im Dezember wird der Überschuss umgeschichtet, soweit der Freibetrag reicht (ab 5 Punkten drüber auch mit Steuer). Der Screener braucht kein Monatsgeld, 0 € heißt: nur das Startkapital.</p>
     </article>
+    ${kernCheck(r.check)}
     ${depositPlanner(r.deposit_positions)}
     <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Hochrechnung 10 Jahre</h3>
       <div class="card-sub">Kern ${num(a.mu_core, 1)} %, Screener ${num(a.mu_screener, 1)} % im Jahr nach Steuern · Schwankung ${num(a.sigma_core, 0)} % und ${num(a.sigma_screener, 0)} %</div></div>${ICON.arrow}</div>

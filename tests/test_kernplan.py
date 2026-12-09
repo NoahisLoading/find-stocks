@@ -121,3 +121,60 @@ def test_deposit_blocks_a_stale_fx_rate_even_when_the_stock_price_is_current(con
     data.store_prices(conn, "EURUSD=X", make_prices(7, vol=0, start=1.1, end=pd.Timestamp("2026-11-30")))
     with pytest.raises(portfolio.ProfileError, match="Wechselkurs veraltet"):
         kernplan.deposit_preview(conn, "P", {"amount": 250, "targets": {"USD": 100}})
+
+
+# ------------------------------------------------------------------ Kern-Check
+
+from find_stocks.web import kerncheck, stock  # noqa: E402
+
+
+def _flat(conn, ticker, start, end, p0, p1):
+    """Kurs p0 bis Jahresende 2025, danach p1 (keine Wochenenden nötig, asof genügt)."""
+    idx = pd.to_datetime([start, "2025-12-31", "2026-01-02", end])
+    df = pd.DataFrame({"Open": [p0, p0, p1, p1], "High": [p0, p0, p1, p1], "Low": [p0, p0, p1, p1],
+                       "Close": [p0, p0, p1, p1], "Volume": [1e6] * 4}, index=idx)
+    data.store_prices(conn, ticker, df)
+
+
+def test_vorabpauschale_prorates_purchases_and_caps_at_the_gain(conn):
+    portfolio.create_profile(conn, "P", 5000, "tr", "bestpreis")
+    _flat(conn, "EUNL.DE", "2025-01-02", "2026-12-07", 100, 110)
+    portfolio.buy(conn, "P", "EUNL.DE", 10, 100, instrument="etf", on="2025-06-02")
+    portfolio.buy(conn, "P", "EUNL.DE", 12, 110, instrument="etf", on="2026-07-01")
+    v = kerncheck.vorabpauschale(conn, "P", date(2026, 12, 7))
+    per_unit = 100 * 0.032 * 0.7                     # 2,24 € je Anteil, Zuwachs 10 € deckelt nicht
+    assert v["basiszins_pct"] == pytest.approx(3.2)
+    assert v["vap"] == pytest.approx(per_unit * (10 + 12 * 6 / 12), abs=0.01)
+    assert v["taxable"] == pytest.approx(v["vap"] * 0.7, abs=0.01)
+    _flat(conn, "EUNL.DE", "2025-01-02", "2026-12-07", 100, 101)
+    assert kerncheck.vorabpauschale(conn, "P", date(2026, 12, 7))["vap"] == pytest.approx(1 * 16, abs=0.01)
+
+
+def test_checks_flag_single_buys_quarterly_plan_and_harvest_in_december(conn):
+    portfolio.create_profile(conn, "P", 2000, "tr", "bestpreis")
+    _flat(conn, "EUNL.DE", "2024-01-02", "2026-12-07", 100, 160)
+    portfolio.buy(conn, "P", "EUNL.DE", 1, 100, instrument="etf", on="2026-02-02")
+    portfolio.buy(conn, "P", "EUNL.DE", 10, 100, instrument="etf", on="2025-03-03")
+    stock.ensure_schema(conn)
+    conn.execute("INSERT INTO savings_plans (profile,name,isin,ticker,amount,rhythm,day,start,created) VALUES "
+                 "('P','iShares Core MSCI World','IE00B4L5Y983','EUNL.DE',30,'vierteljaehrlich',2,'2026-11-02','2026-11-01')")
+    prof = portfolio.get_profile(conn, "P")
+    plans = {"plans": [{"name": "iShares Core MSCI World", "ticker": "EUNL.DE", "rhythm": "vierteljaehrlich", "day": 2,
+                        "value": 0.0, "per_month": 10.0}], "monthly": 10.0}
+    now = {"core": 1760.0, "screener": 0.0, "total": 1760.0, "screener_pct": 0.0}
+    out = {c["key"]: c for c in kerncheck.checks(conn, prof, plans, now, {}, date(2026, 12, 7))}
+    assert out["sparplan"]["status"] == "achtung"          # 1 € auf 100 € = 1 %
+    assert out["rhythmus"]["status"] == "tipp"
+    assert out["saveback"]["status"] == "tipp"              # 10 € im Monat < 50 €
+    assert out["ter"]["status"] == "tipp"                   # 0,20 % gegen 0,12 %
+    assert out["freibetrag"]["status"] == "tipp"            # 660 € Buchgewinn, Freibetrag frei, Dezember
+    assert "Vorabpauschale" in out["vorabpauschale"]["title"]
+
+
+def test_missing_allowance_is_flagged(conn):
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    conn.execute("UPDATE profiles SET allowance=0 WHERE name='P'")
+    prof = portfolio.get_profile(conn, "P")
+    out = kerncheck.checks(conn, prof, {"plans": [], "monthly": 0.0},
+                           {"core": 0.0, "screener": 1000.0, "total": 1000.0, "screener_pct": 100.0}, {}, date(2026, 12, 7))
+    assert [c["key"] for c in out] == ["fsa"]

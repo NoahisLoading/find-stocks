@@ -1617,3 +1617,16 @@ senkt den Rückgang, kostet aber Rendite. Momentum ist in beiden Datenquellen le
 Folge (vorab festgelegt): Der Kern bleibt 100 % Welt-ETF, kein Faktor-Vorschlag in der App. Wer trotzdem einen
 Faktor beimischen will, verliert nach diesen Daten wenig (Rückgang praktisch gleich), gewinnt aber auch nichts
 Belegbares; dann am ehesten SCV (lange US-Historie t 3,2) mit Geduld für Jahrzehnte ohne Vorsprung.
+
+# Runde 18: ETF-Kern optimieren (9. 12. 2026)
+
+Keine Kaufregel, sondern Sparplan-Rhythmus, Freibetrag jährlich nutzen und Rebalancing (Screener-Grenze, Kern aus
+zwei ETFs) auf dem Welt-ETF in Euro 2004–2026. Ergebnis und Tabellen: [kern-optimierung.md](kern-optimierung.md).
+Kurz: monatlich am Monatsanfang ist am besten (einmal im Jahr −2 bis −5 %), Freibetrag im Dezember nutzen bringt
++1 bis +5 % Endvermögen, Rebalancing ist Risikokontrolle; mit Sparrate in den Kern hält sich die Screener-Grenze
+von selbst, sonst Dezember im Freibetrag umschichten. In der App als Kern-Check (Depot › Kern und Screener).
+
+```
+python -m find_stocks.runde18 --csv etf-kurse-20261205.csv.gz
+```
+
