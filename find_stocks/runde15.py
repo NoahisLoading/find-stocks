@@ -390,7 +390,7 @@ def theme_correlation(T: dict[str, pd.DataFrame], close: pd.DataFrame) -> pd.Dat
 
 def score_depot(prep: research.Prepared, S: pd.DataFrame, fm: fees.FeeModel, position_eur: float,
                 bench: pd.DataFrame | None, start: str, members: dict[str, pd.Series] | None = None,
-                top_in: float = 0.90, keep: float = 0.80) -> list[TradeResult]:
+                top_in: float = 0.90, keep: float = 0.80, market: str = "us") -> list[TradeResult]:
     """Am Monatsende kaufen, was im obersten Zehntel des Scores steht; verkaufen am Monatsende, wenn es unter das
     oberste Fünftel fällt. Kauf und Verkauf zur Eröffnung des nächsten Handelstags."""
     s = config_settings()
@@ -416,7 +416,7 @@ def score_depot(prep: research.Prepared, S: pd.DataFrame, fm: fees.FeeModel, pos
         gross = x_px / e_px - 1
         e_day, x_day = idx[i_sig + 1], idx[j]
         tv = turn[tk].iat[i_sig] if np.isfinite(turn[tk].iat[i_sig]) else 0.0
-        sp = fees.spread_pct(tv * markets_mod.approx_eur(markets_mod.currency_of(tk)), "us")
+        sp = fees.spread_pct(tv * markets_mod.approx_eur(markets_mod.currency_of(tk)), market)
         c = (fm.order_fee(position_eur) + fm.order_fee(position_eur * (1 + gross))) / position_eur * 100 + sp
         b = 0.0
         if bclose is not None:
@@ -425,7 +425,7 @@ def score_depot(prep: research.Prepared, S: pd.DataFrame, fm: fees.FeeModel, pos
                 b = (b1 / b0 - 1) * 100
         sc = float(rank.get(tk, np.nan)) * 100 if tk in rank.index else float("nan")
         out.append(TradeResult(tk, "analyst", "long", "mittel", idx[i_sig], j - i_sig - 1, gross * 100,
-                               gross * 100 - c, reason, c, b, scores.get(tk, sc), "us", sp, e_day, x_day, e_px,
+                               gross * 100 - c, reason, c, b, scores.get(tk, sc), market, sp, e_day, x_day, e_px,
                                "mittel"))
 
     scores: dict[str, float] = {}
@@ -489,12 +489,20 @@ def run_all(conn, fm, position_eur=530.0, first_test_year=2012, split_year=2019,
         from . import survivorship
         members, _, note = survivorship.prepare(conn, dfs, mk, sc)
         log(note)
+    return evaluate(conn, fm, dfs, mk, sc, bench, shares, members, "us", position_eur, first_test_year, split_year,
+                    slots, capital, runs, depot_runs, log, label="Runde 15")
+
+
+def evaluate(conn, fm, dfs, mk, sc, bench, shares, members, bench_key="us", position_eur=530.0,
+             first_test_year=2012, split_year=2019, slots=3, capital=1600.0, runs=200, depot_runs=True, log=print,
+             label="Runde 15", end_year=2026) -> dict:
+    """Teil A und B für ein fertig geladenes Universum (Runde 17 nutzt das für S&P 400 und 600)."""
     facts = edgar.load_facts(conn)
     if facts.empty:
         raise SystemExit("Keine SEC-Daten: zuerst `python -m find_stocks.edgar laden` (oder `import --csv`).")
     facts = facts[facts["ticker"].isin(dfs.keys())]
     have_extra = set(facts["item"].unique()) & set(edgar.EXTRA)
-    log(f"Runde 15 über {len(dfs)} US-Aktien, {facts['ticker'].nunique()} mit SEC-Zahlen, "
+    log(f"{label} über {len(dfs)} US-Aktien, {facts['ticker'].nunique()} mit SEC-Zahlen, "
         f"Zusatzposten: {sorted(have_extra) or 'keine (Bewertung/Rückfluss fehlen)'}")
     prep = research.prepare(dfs, mk, sc, bench, shares)
     T, cov = build_themes(prep, facts, sc, mk, shares, log)
@@ -512,8 +520,8 @@ def run_all(conn, fm, position_eur=530.0, first_test_year=2012, split_year=2019,
         log(f"  rechne {v.name}: {v.note}")
         results[v.name] = research.run_variant(prep, v, fm, position_eur, members=members)
     log("  rechne B3_score_depot: eigenes Score-Depot")
-    results["B3_score_depot"] = score_depot(prep, T["S"], fm, position_eur, bench.get("us"),
-                                            f"{first_test_year}-01-01", members)
+    results["B3_score_depot"] = score_depot(prep, T["S"], fm, position_eur, bench.get(bench_key),
+                                            f"{first_test_year}-01-01", members, market=bench_key)
     start = pd.Timestamp(f"{first_test_year}-01-01")
     trade_table = runde4.per_trade(results, start)
     sp = f"{split_year}-01-01"
@@ -527,10 +535,10 @@ def run_all(conn, fm, position_eur=530.0, first_test_year=2012, split_year=2019,
     for a, b in ((f"{first_test_year}-01-01", sp), (sp, None)):
         sub = {k: [r for r in v if pd.Timestamp(r.entry_date) >= pd.Timestamp(a)
                    and (b is None or pd.Timestamp(r.entry_date) < pd.Timestamp(b))] for k, v in results.items()}
-        halves[f"{a[:4]}–{int(b[:4]) - 1 if b else 2026}"] = runde4.per_trade(sub, pd.Timestamp(a))
+        halves[f"{a[:4]}–{int(b[:4]) - 1 if b else end_year}"] = runde4.per_trade(sub, pd.Timestamp(a))
     periods = [(f"{first_test_year}-01-01", None), (f"{first_test_year}-01-01", sp), (sp, None)]
     dep = runde4.depot(conn, dfs, results, fm, periods, slots, capital, runs, log)
-    full = f"{first_test_year}–2026"
+    full = f"{first_test_year}–{end_year}"
     hl = [x for x in dep["zeitraum"].unique() if x != full]
     urteil = runde4.judge(dep, full, hl).merge(trade_table[["variante", "t_diff", "alpha_t"]], on="variante",
                                                how="left")

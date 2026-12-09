@@ -1743,6 +1743,82 @@ Folge (vorab festgelegt): Der Kern bleibt 100 % Welt-ETF, kein Faktor-Vorschlag 
 Faktor beimischen will, verliert nach diesen Daten wenig (Rückgang praktisch gleich), gewinnt aber auch nichts
 Belegbares; dann am ehesten SCV (lange US-Historie t 3,2) mit Geduld für Jahrzehnte ohne Vorsprung.
 
+# Runde 17: Analysten-Scoring auf US-Mittel- und Nebenwerte (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Trägt das Analysten-Scoring aus Runde 15 bei kleineren US-Werten (S&P 400 und S&P 600), wo die Forschung
+stärkere Faktorprämien findet (weniger Analysten, langsamere Verarbeitung von Nachrichten, mehr Fehlbewertung)?
+
+**Was gleich bleibt:** Bausteine V, Q, I, R, E, M, L (D und G nur zur Information), Score S mit gleichem Gewicht,
+Varianten basis, B1_score_gewicht, B2_score_veto, B3_score_depot, Depot-Rahmen (3 Plätze, 1.600 €, 530 €, TR,
+Spread, Steuern, 200 Läufe) und das Erfolgskriterium aus Runde 15. Nichts wird an die Nebenwerte angepasst.
+
+**Was anders ist:** Jeder Markt für sich (S&P 400 gegen ^SP400, S&P 600 gegen ^SP600, z-Werte je Sektor innerhalb des
+Markts). Spread mit dem Zuschlag des Markts (markets.py). Alpha je Trade gegen den eigenen Index.
+
+**Zeitpunktgenau (maßgeblich):** Lehre aus Runde 14: Nur dieser Lauf zählt. Indexzugehörigkeit aus alten Versionen
+der Wikipedia-Listen, je Quartal die erste Version (daten/runde17/index_historie.json.gz). Eine Aktie gilt ab der
+Version, in der sie steht, bis zur nächsten Version ohne sie. Das nutzt nie Wissen aus der Zukunft, ist aber grob:
+2011–2013 wurde die S&P-400-Liste kaum gepflegt (Änderungen kommen dort bis zu ein Jahr zu spät). Ausgeschiedene
+Firmen werden mit Yahoo-Kursen und SEC-Zahlen (CIK aus der Liste, sonst Name, sonst Ticker) nachgeladen; Firmen ohne
+Kurse fehlen (meist übernommen oder pleite), das bleibt eine Verzerrung unbekannter Richtung.
+
+| Markt | Listen ab | Test | Teilung |
+|---|---|---|---|
+| S&P 400 | Januar 2011 | 2012–2026 | 2019 |
+| S&P 600 | Februar 2019 (bis Anfang 2021 als S&P 1000 minus S&P 400) | 2020–2026 | 2023 |
+
+Der S&P-600-Test ist kurz (7 Jahre); er kann eine Regel eher verwerfen als belegen. Zusätzlich läuft jeder Markt mit
+den heutigen Listen ab 2012 (nur zum Vergleich, verzerrt).
+
+**Hypothesen (vorab):**
+1. Qualität (Q) und Gewinnüberraschung (E) tragen bei Nebenwerten (Literatur: Junk-Aktien und PEAD vor allem bei
+   kleinen Werten). Erwartung IC > 0, t > 2 mindestens im S&P 600.
+2. Bewertung (V) ist positiv, aber schwach (Value 2012–2020 weltweit schlecht).
+3. Der Gesamtscore S schlägt im Faktor-Labor seinen Markt (IC > 0), im Depot nach Kosten und Steuern aber
+   wahrscheinlich nicht den Welt-ETF, weil 3 Plätze zu wenig streuen und Spreads bei Nebenwerten höher sind.
+
+**Versuchszähler:** 2 Märkte × 10 Bausteine im Labor, 2 Märkte × 3 Varianten im Depot. Bei 20 Labor-Tests ist ein
+zufälliges t > 2 zu erwarten; ein Baustein zählt nur, wenn er auch in beiden Hälften positiv ist.
+
+**Folge für die App (vorab):** wie Runde 15. Ein Kaufkriterium nur, wenn eine Variante zeitpunktgenau besteht, und dann
+erst nach Noahs Entscheid. Bausteine, die tragen, dürfen in der Analysten-Einordnung als „belegt bei Nebenwerten“
+erscheinen.
+
+Aufruf (auf dem Mac, nur auf einer Kopie der Datenbank):
+
+```
+python -m find_stocks.runde17 laden --db KOPIE.db
+python -m find_stocks.runde17 test --db KOPIE.db --csv ORDNER
+```
+
+**Lauf Runde 17, 9. 12. 2026** (Mac, DB-Kopie aus Runde 7, Kurse bis 4. 12. 2026). 1.948 Ticker je in den Listen,
+842 heute in keinem US-Index; 255 Kursreihen neu von Yahoo, SEC-Zahlen für 1.375 Ticker (4,1 Mio. Zahlen).
+Zeitpunktgenau mit Kursen: S&P 400 676 Aktien (43 von 443 ausgeschiedenen), Anteil der damaligen Mitglieder mit
+Kursen 2011 51 %, 2016 56 %, 2019 71 %, 2021 78 %; S&P 600 841 Aktien (164 von 550 ausgeschiedenen), 2020 57 %,
+2022 73 %, 2024 82 %. In den frühen Jahren fehlt also fast die Hälfte der Mitglieder (meist übernommen oder pleite).
+
+Teil A, Analysten-Score S, IC (t): S&P 400 heute 0,001 (0,2), zeitpunktgenau 0,013 (1,6); S&P 600 heute 0,006 (0,6),
+zeitpunktgenau 0,016 (1,3). Hypothese 1 (Q und E tragen bei Nebenwerten) nicht bestätigt. Einzige tragende Bausteine:
+S&P 400 zeitpunktgenau Bewertung V (IC 0,018, t 2,1) und Kapitalrückfluss R (0,020, t 2,9), beide Hälften positiv;
+bei 20 Labor-Tests ist das schwach (ein zufälliger Treffer ist zu erwarten), in den heutigen Listen und im S&P 600
+nicht.
+
+Teil B, Urteil: **keine Variante besteht, in keinem der vier Läufe.** Je Trade (t gepaart gegen die Basis):
+
+| Lauf | B1 Gewicht | B2 Veto | B3 Score-Depot | B3 je Trade, Hälften |
+|---|---|---|---|---|
+| S&P 400 heute | 0,5 | −0,4 | 2,1 | 2012–18 +0,7 PP, 2019–26 +3,9 PP |
+| S&P 400 zeitpunktgenau | 0,9 | −0,3 | 2,7 | +3,1 PP (t 2,5), +3,1 PP (t 1,6) |
+| S&P 600 heute | 0,6 | −0,3 | 1,5 | 2020–22 +3,7 PP, 2023–26 +1,0 PP |
+| S&P 600 zeitpunktgenau | 0,3 | −0,8 | −0,8 | 2020–22 +2,9 PP, 2023–26 −2,9 PP |
+
+B3 im S&P 400 ist je Trade auffällig, verfehlt aber im Depot nach Steuern „≥ 60 % der Läufe über dem ETF“ und „beide
+Hälften“; im S&P 600 kippt es zeitpunktgenau ins Minus. Depotzahlen: .find_stocks_demo/runde17/ergebnis/*-depot.csv.
+
+**Folge:** Nichts in Regeln oder App. Hypothese 3 bestätigt (Score schlägt den ETF nach Kosten nicht). Das
+Analysten-Scoring ist damit auch bei Nebenwerten erledigt. V und R im S&P 400 bleiben ein schwacher Hinweis, kein
+Kandidat für eine Regel.
+
 # Runde 18: ETF-Kern optimieren (9. 12. 2026)
 
 Keine Kaufregel, sondern Sparplan-Rhythmus, Freibetrag jährlich nutzen und Rebalancing (Screener-Grenze, Kern aus
@@ -1755,6 +1831,34 @@ von selbst, sonst Dezember im Freibetrag umschichten. In der App als Kern-Check 
 python -m find_stocks.runde18 --csv etf-kurse-20261205.csv.gz
 ```
 
+
+# Runde 17b: Analysten-Score-Depot S&P 400 als Vorwärtstest (festgelegt 9. 12. 2026, vor dem Start)
+
+**Anlass:** In Runde 17 war B3 (eigenes Score-Depot) im S&P 400 je Trade auffällig (zeitpunktgenau +3,1 PP gegen die
+Basis, t 2,7), bestand aber das Depot-Kriterium nicht. Noah wollte es anpassen; auf denselben Daten wäre das
+Überanpassung (Lehre aus Runde 14). Stattdessen läuft die Regel **unverändert** ab 9. 12. 2026 als Beobachtung mit
+(`find_stocks/analystendepot.py`, Tageslauf-Schritt „Analysten-Depot Mittelwerte beobachten“, Karte im Heatmap-Tab).
+Kein Kaufsignal, Scan und Signale unverändert.
+
+**Regel:** wie B3 in Runde 15/17. Heutige S&P-400-Werte (vorwärts ist die heutige Liste zeitpunktgenau), Score aus
+V, Q, I, R, E, M, L mit gleichem Gewicht, am Monatsende oberstes Zehntel kaufen, unter dem obersten Fünftel am
+Monatsende verkaufen, jeweils zur Eröffnung am nächsten Handelstag; wer aus dem Index fällt, wird am nächsten
+Monatsende verkauft. SEC-Zahlen der Mittelwerte lädt der Tageslauf höchstens wöchentlich. Einstieg wird beim ersten
+Eintrag eingefroren (Tabelle `ad_trades`).
+
+**Prüfung (vorab):** erste Auswertung 7. 12. 2027, zweite 5. 12. 2028, jeweils ab 30 Trades (offene zum Tageskurs).
+Der Vorsprung **hält**, wenn alle vier Punkte erfüllt sind:
+1. Depot 1.600 €, 3 Plätze, nach Kosten und Steuern über dem Welt-ETF.
+2. Je Trade in Euro im Schnitt vor dem Welt-ETF im selben Zeitraum.
+3. Je Trade im Schnitt vor dem S&P 400 (Alpha gegen den eigenen Markt).
+4. Größter Rückgang des Depots höchstens 10 Prozentpunkte schlechter als der des ETF.
+
+Ein Kaufsignal kommt nur in Frage, wenn beide Auswertungen halten, und dann erst nach Noahs Entscheid. Hält die
+erste nicht, ist das Analysten-Scoring endgültig erledigt.
+
+Probelauf auf der DB-Kopie aus Runde 17 mit Start 1. 1. 2026 (nur Technik, liegt im Testzeitraum von Runde 17 und
+zählt nicht): 131 Trades, Ø +9,9 % je Trade, +3,6 PP vor dem ETF, +3,5 PP vor dem S&P 400, Laufzeit rund 2,5 Minuten,
+zweiter Lauf ohne doppelte Einträge.
 
 # Runde 19: Findet Stock-Screener v2 früher, und taugt seine Auswahl mit anderem Ausstieg? (festgelegt 9. 12. 2026, vor dem ersten Lauf)
 

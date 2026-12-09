@@ -1358,6 +1358,7 @@ async function renderMarkt() {
     const er = await api("/api/etfrotation").catch(() => null);
     const gw = await api("/api/gewinnwachstum").catch(() => null);
     const tf = await api("/api/trendfolge").catch(() => null);
+    const ad = await api("/api/analystendepot").catch(() => null);
     if (!$("#mk")) return;
     const info = S.scan.info || {}, sec = info.sectors || [], lim = info.limits;
     ($("#mk") || {}).innerHTML = `<div class="grid">
@@ -1383,6 +1384,7 @@ async function renderMarkt() {
     ${er ? etfRotationCard(er) : ""}
     ${gw ? gewinnwachstumCard(gw) : ""}
     ${tf ? trendfolgeCard(tf) : ""}
+    ${ad ? analystenDepotCard(ad) : ""}
     <article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv</div></div>${ICON.arrow}</div>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
@@ -1482,6 +1484,32 @@ function trendfolgeCard(tf) {
     ${mk ? `<p class="foot-note" style="margin:10px 0 0">Je Markt (Trades, Ø Vorsprung): ${mk}</p>` : ""}
     <p class="reason" style="padding:0;margin-top:10px">${hits.length ? `Neue Hochs am ${esc(deDate(tf.treffer.datum))} (würden morgen gekauft, wenn die Regel gälte): ${hits.map((h) => esc(h.ticker)).join(", ")}` : "Heute keine neuen Hochs."} Offene Trades der Regel: ${(tf.offen || []).length}.</p>
     <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(tf.regel || "")}. Im Backtest 2012–2026 (Runde 9) je Trade in allen 11 Märkten vor dem eigenen Index, im Depot mit 3 Plätzen aber nicht vor dem Welt-ETF (11,0 % gegen 11,5 % pro Jahr): Wenige große Gewinner tragen den Schnitt, der typische Trade verdient wenig. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(tf.pruefung))}, zweite am ${esc(deDate(tf.pruefung_2))}.</p>
+  </article>`;
+}
+
+/* ---------- Analysten-Score-Depot S&P 400 (Kandidat aus Runde 17, nur Beobachtung) ---------- */
+
+function analystenDepotCard(ad) {
+  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Analysten-Score Mittelwerte</h3><div class="card-sub">${esc(ad.version)} · S&amp;P 400, oberstes Zehntel des Scores, Wechsel am Monatsende · läuft seit ${esc(deDate(ad.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  if (ad.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf. Erste Auswertung am ${esc(deDate(ad.pruefung))}.</div></article>`;
+  const t = ad.je_trade || {}, d = ad.depot || {}, u = ad.urteil || {}, a = ad.alpha_markt || {};
+  const col = { "hält": "green", "hält nicht": "red" };
+  const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
+  const p = (x) => (x == null ? "–" : pct(x));
+  const rl = (ad.rangliste || {}).monatsende;
+  return `<article class="card" style="grid-column:1/-1">${head}
+    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+    <div class="rows">
+      <div class="row"><span class="k">Trades (beendet / offen)</span><span class="v">${t.trades || 0} (${t.beendet || 0} / ${t.offen || 0})</span></div>
+      <div class="row"><span class="k">Ø je Trade in Euro</span><span class="v ${cls(t.avg_netto_pct)}">${p(t.avg_netto_pct)}</span></div>
+      <div class="row"><span class="k">Ø Vorsprung vor dem Welt-ETF${t.t_vorsprung == null ? "" : `<br><small class="mut">t ${num(t.t_vorsprung, 1)} · ${num(t.vor_etf_pct, 0)} % der Trades vorn</small>`}</span><span class="v ${cls(t.avg_vorsprung_pct)}">${p(t.avg_vorsprung_pct)}</span></div>
+      <div class="row"><span class="k">Ø Vorsprung vor dem S&amp;P 400${a.t == null ? "" : `<br><small class="mut">t ${num(a.t, 1)}</small>`}</span><span class="v ${cls(a.avg_pct)}">${p(a.avg_pct)}</span></div>
+      <div class="row"><span class="k">Depot 1.600 €, 3 Plätze, nach Steuern</span><span class="v ${cls(d.rendite_pct)}">${p(d.rendite_pct)}</span></div>
+      <div class="row"><span class="k">Welt-ETF nach Steuern</span><span class="v">${p(d.etf_rendite_pct)}</span></div>
+      <div class="row"><span class="k">Größter Rückgang (ETF)</span><span class="v">${d.rueckgang_pct == null ? "–" : pct(d.rueckgang_pct, 0)} (${d.etf_rueckgang_pct == null ? "–" : pct(d.etf_rueckgang_pct, 0)})</span></div>
+    </div>
+    ${rl ? `<p class="reason" style="padding:0;margin-top:10px">Oberstes Zehntel am ${esc(deDate(rl.datum))} (${rl.anzahl_oberstes_zehntel} von ${rl.aktien}, würden gehalten, wenn die Regel gälte): ${rl.oberstes_zehntel.map((h) => esc(h.ticker)).join(", ")}</p>` : ""}
+    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(ad.regel || "")}. Im Backtest (Runde 17, S&amp;P 400 zeitpunktgenau 2012–2026) je Trade rund 3 Prozentpunkte vor der Basisregel, im Depot nach Steuern aber nicht verlässlich vor dem Welt-ETF. Deshalb nur beobachten, unverändert. Erste Auswertung am ${esc(deDate(ad.pruefung))}, zweite am ${esc(deDate(ad.pruefung_2))}.</p>
   </article>`;
 }
 
