@@ -858,6 +858,32 @@ class PositionCheck:
     role: str = "trade"
 
 
+def vol_scale(ctx: Context | None, ticker: str, horizon: str = "mittel") -> float | None:
+    """Schwankung der Aktie (ATR/Kurs) geteilt durch den Median ihres Marktes, gekappt auf 0,5 bis 2,5.
+
+    Für die Orientierungs-Linie im Chart: Ø-Gewinner-Trade aus dem Backtest × diesem Faktor. Ruhige Aktien bekommen
+    eine nähere, wilde eine fernere Linie. Reine Anzeige, kein Verkaufsziel (Runde 8: Ziele kosten Rendite)."""
+    if ctx is None or ticker not in ctx.loaded:
+        return None
+    col = atr_col(horizon)
+    cache = ctx.__dict__.setdefault("_vol_median", {})
+    sec, _df, f = ctx.loaded[ticker]
+    mkt = sec.get("market")
+    if (mkt, col) not in cache:
+        vals = []
+        for s2, _d2, f2 in ctx.loaded.values():
+            if s2.get("market") == mkt and col in f2 and len(f2):
+                v = f2[col].iloc[-1] / f2["close"].iloc[-1]
+                if np.isfinite(v) and v > 0:
+                    vals.append(float(v))
+        cache[(mkt, col)] = float(np.median(vals)) if len(vals) >= 5 else None
+    med = cache[(mkt, col)]
+    own = f[col].iloc[-1] / f["close"].iloc[-1] if col in f and len(f) else float("nan")
+    if not med or not np.isfinite(own) or own <= 0:
+        return None
+    return float(min(2.5, max(0.5, own / med)))
+
+
 def band_check(panel, pos: dict, df: pd.DataFrame, hz: dict) -> tuple[pd.Timestamp | None, float | None, int]:
     """Letzte Halteband-Prüfung wie im Backtest: an Handelstag 21, 42, … nach dem Einstieg (held % check_days == 0,
     ab rank_min_days). Gibt (Prüftag, Composite-Rang an dem Tag, Handelstage bis zur nächsten Prüfung) zurück."""
