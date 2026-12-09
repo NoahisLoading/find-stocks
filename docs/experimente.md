@@ -2067,3 +2067,50 @@ Volatilitäts-Deckel senken weder den Rückgang um 5 Punkte noch halten sie die 
 die Grundregel mit 11,1 % unter dem ETF (11,5 %, nur 43 % der Läufe vorn), wie in Runde 14/19. Nichts in die App,
 kein „Nachkaufen“-Hinweis. Was das Risiko wirklich senkt, bleibt der größere ETF-Anteil (Kern-Check).
 Logs/CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde20/.
+
+# Runde 22: Neue Short-Regeln (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah sieht nie Short-Signale. Grund: Alle heutigen Short-Setups verlieren im Backtest nach Kosten
+(Runde 11 Teil C: momentum_down −8,3 % je Trade), die App blendet sie aus. Noah: „dann entwickle neue Regeln“.
+Umsetzung bei Trade Republic nur über Knock-out-Puts/Faktor-Shorts, daher immer mit Turbo-Kosten
+(`fees.knockout_cost_pct`: Finanzierung + Spread) und 1 € je Order.
+
+**Teil A, Index-Shorts** (Turbo Put auf S&P 500 bzw. DAX; Daten: SPY, ^GDAXI). Signal am Tagesschluss, Einstieg
+zur nächsten Eröffnung, Ausstieg zur Eröffnung nach dem ersten Schluss ohne Signal.
+
+| Variante | Short, solange |
+|---|---|
+| A1_unter_ma200 | Index unter seiner 200-Tage-Linie |
+| A2_ma200_nervoes | A1 und 20-Tage-Volatilität nervös (≥ 1,25 × Median des Vorjahres oder ≥ 25 % p. a.) |
+| A3_ma200_12m | A1 und 12-Monats-Rendite des Index < 0 |
+| A4_ma200_breite | A1 und weniger als 40 % der Indexaktien über ihrer 200-Tage-Linie |
+
+**Teil B, Einzelaktien-Shorts**, zeitpunktgenau S&P 500 (nur Tage echter Mitgliedschaft, ausgeschiedene Firmen mit
+Kursen dabei, `survivorship.prepare`). Einstieg zur nächsten Eröffnung, Ausstieg nach 63 Handelstagen oder am Stop
+Einstieg + 3 × ATR22 (wie eine Knock-out-Barriere, Prüfung am Tageshoch, Lücke zum Eröffnungskurs). Je Aktie nur ein
+offener Trade. Kennzahlen aus SEC EDGAR, nur was am Signaltag veröffentlicht war.
+
+| Variante | Short, wenn |
+|---|---|
+| B1_verwaesserung | Aktienzahl ≥ 10 % über Vorjahr (Pontiff/Woodgate) und Kurs unter MA200 |
+| B2_gewinnschock | Gewinnüberraschung SUE ≤ −1 und Kursreaktion auf die Zahlen ≤ −5 % gegen den Markt (Post-Earnings-Drift), erste 5 Handelstage, Kurs unter MA50 |
+| B3_lotterie | Idiosynkratische Volatilität (60 T gegen Index) im obersten Zehntel und 12-1-Momentum im untersten Drittel des Index, Kurs unter MA200 |
+| B4_belegt_im_baer | B1 oder B2, aber nur wenn der S&P 500 unter seiner 200-Tage-Linie liegt |
+
+**Erfolgskriterium (je Variante, Trades ab 2012):**
+- Teil A, je Markt: Ø netto je Trade > 0 in **beiden** Hälften (2012–2018, 2019–2026) **und** Summe aller Short-Renditen
+  nach Kosten 2012–2026 > 0. Zusätzlich als Absicherung geprüft (nur Hinweis, kein eigenes Bestehen): Index + 50 % Short
+  während des Signals gegen Index allein, Rendite p. a. und größter Rückgang.
+- Teil B: Ø netto je Trade > 0 in **beiden** Hälften, 2012–2026 mit t ≥ 2, und Ø Alpha gegen einen Index-Short im
+  selben Zeitraum > 0. Heutige Indexlisten laufen nur zur Information mit; es zählt zeitpunktgenau.
+
+**Versuchszähler:** 4 Varianten A × 2 Märkte + 4 Varianten B = 12 Prüfungen. Bei 12 Prüfungen kann ein knappes
+Bestehen Zufall sein; das wird im Urteil berücksichtigt.
+
+**Folge (vorab):** Was besteht, wird Noah als Short-Regel vorgeschlagen und kommt nur mit seiner Zustimmung in die App
+(Signal mit Turbo-Put-Plan). Was nicht besteht, kommt nicht in die App; die heutigen Short-Setups bleiben „nicht
+belegt“ und ausgeblendet.
+
+**Bekannte Grenzen:** Yahoo hat Kurse pleitegegangener Firmen meist nicht (gerade die besten Shorts fehlen, das
+benachteiligt Teil B). SEC-Zahlen nur für US-Firmen. Turbo-Kosten geschätzt, Leihe/Hard-to-borrow nicht modelliert.
+Index-Short gegen SPY (Total Return), also Dividenden gegen den Short gerechnet.
