@@ -1562,3 +1562,13 @@ App.
 ```
 python -m find_stocks.runde19 --db KOPIE.db [--laeufe 200]
 ```
+
+**Nachtrag 9. 12. 2026, nach einem Probelauf (nur Kanada + S&P 500 zeitpunktgenau, 5 Depot-Läufe), vor dem
+Hauptlauf:** H3 („Vorlauf lohnt“) ist falsch gebaut. Ob find-stocks später ein Signal gibt, hängt davon ab, dass
+der Kurs zwischendurch gestiegen ist (das Signal braucht einen hohen Momentum-Rang). Die Vorlauf-Rendite vom v2-Tag
+zum find-stocks-Tag ist deshalb mechanisch positiv; am v2-Tag weiß man aber nicht, ob find-stocks folgt. H3 wird
+nur noch zur Beschreibung ausgewiesen, nicht als Kriterium. **Ersatz H3b:** Folge-Alpha **aller**
+v2-Neuaufnahmen gegen den eigenen Index, je Horizont 1/3/6/12 M getrennt: > 0 in beiden Hälften und t (Monats-
+Cluster) ≥ 2 gesamt, in beiden Universen. Eine „Frühe Kandidaten“-Liste käme nur für einen Horizont in Frage, der
+H2 und H3b besteht. Außerdem behoben: Trades trugen alle den Depot-Horizont „mittel“, sodass die Depot-Simulation
+kurz/swing/lang-Trades teils verwarf; jetzt trägt jeder Trade seinen Horizont.

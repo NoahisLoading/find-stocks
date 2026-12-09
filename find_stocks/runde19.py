@@ -243,7 +243,7 @@ def trades(prep: research.Prepared, sigs: dict, rule: str, exit_: str, fm: fees.
                     bench = (b1 / b0 - 1) * 100
             out.append(TradeResult(tk, f"{rule}_{exit_}", "long", HORIZON_OF[exit_], idx[i], int(days),
                                    gross * 100, gross * 100 - cost, reason, cost, bench, float("nan"), mkt, sp,
-                                   idx[e], idx[x], float(O[e]), "mittel"))
+                                   idx[e], idx[x], float(O[e]), HORIZON_OF[exit_]))
     return out
 
 
@@ -477,6 +477,31 @@ def judge_early(ps: pd.DataFrame, base: dict[str, float]) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def judge_h3b(es: pd.DataFrame) -> pd.DataFrame:
+    """H3b (Nachtrag nach Probelauf, ersetzt H3): Folge-Alpha ALLER v2-Neuaufnahmen je Horizont (1/3/6/12 M) > 0 in
+    beiden Hälften und t (Monats-Cluster) ≥ 2 gesamt, in beiden Universen. Ohne Wissen, ob find-stocks später folgt."""
+    full = runde7._label(*PERIODS[0])
+    halves = [runde7._label(*p) for p in PERIODS[1:]]
+    out = []
+    for h in FWD:
+        row = {"folge_tage": h}
+        ok_all = True
+        for uni in ("heute", "sp500_pit"):
+            g = es[(es["universum"] == uni) & (es["auswahl"] == "v2") & (es["teil"] == "alle")].set_index("zeitraum")
+            f = es[(es["universum"] == uni) & (es["auswahl"] == "fs") & (es["teil"] == "alle")].set_index("zeitraum")
+            if g.empty:
+                ok_all = False
+                continue
+            ok = bool(all(g.loc[x, f"alpha{h}"] > 0 for x in halves) and g.loc[full, f"t{h}"] >= 2)
+            row[f"{uni}_v2_alpha"] = g.loc[full, f"alpha{h}"]
+            row[f"{uni}_v2_t"] = g.loc[full, f"t{h}"]
+            row[f"{uni}_fs_alpha"] = f.loc[full, f"alpha{h}"] if not f.empty else np.nan
+            ok_all = ok_all and ok
+        row["H3b_bestanden"] = ok_all
+        out.append(row)
+    return pd.DataFrame(out)
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -511,8 +536,10 @@ def main(argv: list[str] | None = None) -> None:
     u.to_csv(out / "urteil.csv", index=False)
     ue = judge_early(ps, r["base"]) if not ps.empty else pd.DataFrame()
     ue.to_csv(out / "urteil_frueh.csv", index=False)
+    u3 = judge_h3b(es)
+    u3.to_csv(out / "urteil_h3b.csv", index=False)
     for name, df in (("Depot", r["depot"]), ("Trades", r["trades"]), ("Neuaufnahmen", es), ("Vorlauf", ps),
-                     ("Urteil", u), ("Urteil früh", ue)):
+                     ("Urteil", u), ("Urteil früh", ue), ("Urteil H3b", u3)):
         print(f"\n== {name}\n{df.to_string(index=False)}")
 
 
