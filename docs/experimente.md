@@ -1860,3 +1860,28 @@ beiden Regeln (wie Runde 14). Kurz und swing verlieren bei beiden schon an den K
 „Frühe Kandidaten“-Liste (H3b nicht bestanden). Neben der Hauptfrage: Auch die find-stocks-Auswahl hat
 zeitpunktgenau gegen den S&P 500 je Trade kein positives Alpha, passend zu Runde 14 und dazu, dass der Welt-ETF
 der Kern bleibt.
+
+# Runde 19b: Lassen sich die frühen v2-Kandidaten filtern? (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage (Noah):** „Kann man das irgendwie noch filtern oder verbessern?“ Runde 19 zeigte, dass v2 die späteren
+Gewinner früh auf der Liste hat, aber zusammen mit doppelt so vielen Fehlstarts.
+
+**Erwartung vorab:** eher kein Bestehen. Die naheliegenden Filter (Rang, Momentum, Markt, Ruhe, Hoch) stecken schon
+in der find-stocks-Regel, und die zeigte zeitpunktgenau selbst kein positives Alpha. Ein Filter, der die Fehlstarts
+aussortiert, macht die Auswahl vermutlich einfach wieder zur find-stocks-Auswahl, nur ohne den Zeitvorsprung.
+
+**Grundmenge:** alle v2-Neuaufnahmen aus Runde 19 (gleiche Definition, gleiche Daten). **Filter (8, fest):**
+F1 Composite-Rang am v2-Tag ≥ 70 %; F2 Residual-Momentum-Rang ≥ 70 %; F3 eigener Index über MA200; F4 Volatilität
+60 T unter dem Markt-Median des Tages; F5 Kurs ≥ 95 % des 52W-Hochs; F6 v2-Score ≥ 85; F7 = F1 + F3; F8 = F1 + F4.
+
+**Messung:** Folge-Alpha gegen den eigenen Index 3/6/12 M ab Eröffnung t+1, t mit Monats-Clustern, gesamt und je
+Hälfte; heutige Listen aller Märkte und S&P 500 zeitpunktgenau. Kurz/swing nicht mehr, sie scheiterten an den Kosten.
+
+**Bestehen (je Filter und Haltedauer):** in beiden Universen Alpha > 0 in beiden Hälften, t ≥ 3 gesamt (strenger
+als sonst, weil 24 Versuche), ≥ 300 Neuaufnahmen; und zeitpunktgenau gesamt über v2 ohne Filter und über den
+find-stocks-Neuaufnahmen. **Folge:** Erst ein bestandener Filter bekommt einen Trade- und Depottest wie Runde 19
+(H1, nach Steuern gegen ETF, Rückgang); nur wenn auch der besteht, wird Noah gefragt, ob er in die App kommt.
+
+```
+python -m find_stocks.runde19b --db KOPIE.db
+```

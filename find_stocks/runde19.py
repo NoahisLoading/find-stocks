@@ -192,6 +192,7 @@ def signals(prep: research.Prepared, members: dict[str, pd.Series] | None = None
         fs[:260] = False
         v2[:260] = False
         out[tk] = {"idx": idx, "v2": v2, "fs": fs, "max_entry": fr["max_entry"].to_numpy(), "comp": comp,
+                   "v2score": fr["score"].to_numpy(),
                    "turn": turn, "bclose": bclose}
     return out
 
