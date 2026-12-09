@@ -279,7 +279,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     ev_table = markets_mod.evidence_table()
     ctx = build_context(conn, markets, tickers)
     info: dict = {"regime": {m: (st.bull, st.text) for m, st in ctx.states.items() if m in markets},
-                  "states": ctx.states, "macro": ctx.macro, "dropped_backtest": 0, "dropped_risk": 0,
+                  "states": ctx.states, "macro": ctx.macro, "dropped_backtest": 0, "dropped_backtest_short": 0,
+                  "dropped_risk": 0,
                   "dropped_size": 0, "dropped_takeover": 0, "dropped_earnings": 0, "scanned": 0,
                   "backtest_available": bool(stats_map), "sector_table": ctx.panel.sector_table,
                   "rate_betas": ctx.rate_betas, "dropped_data": 0, "data_issues": {},
@@ -351,6 +352,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
             usable = backtest.setup_usable(stats_map, sig.setup, hz)
             if usable is False and not show_all and not include_negative:
                 info["dropped_backtest"] += 1
+                if sig.side == "short":
+                    info["dropped_backtest_short"] += 1   # für den Hinweis im leeren Short-Filter der App
                 continue
             cand = build_candidate(conn, prof, fm, sec, df, f, sig, hz, stats_map.get((sig.setup, hz)), ctx, held_pos,
                                    trade_equity=trade_equity)
