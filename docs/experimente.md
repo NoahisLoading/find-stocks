@@ -1510,3 +1510,16 @@ Aktionäre / Bilanz wächst stark“) wäre nur als Erklärung mit dem Etikett �
 python -m find_stocks.edgar laden --db KOPIE.db --csv sec_facts_r15.csv.gz      # auf dem Mac (SEC)
 python -m find_stocks.runde15 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
 ```
+
+# Runde 18: ETF-Kern optimieren (9. 12. 2026)
+
+Keine Kaufregel, sondern Sparplan-Rhythmus, Freibetrag jährlich nutzen und Rebalancing (Screener-Grenze, Kern aus
+zwei ETFs) auf dem Welt-ETF in Euro 2004–2026. Ergebnis und Tabellen: [kern-optimierung.md](kern-optimierung.md).
+Kurz: monatlich am Monatsanfang ist am besten (einmal im Jahr −2 bis −5 %), Freibetrag im Dezember nutzen bringt
++1 bis +5 % Endvermögen, Rebalancing ist Risikokontrolle; mit Sparrate in den Kern hält sich die Screener-Grenze
+von selbst, sonst Dezember im Freibetrag umschichten. In der App als Kern-Check (Depot › Kern und Screener).
+
+```
+python -m find_stocks.runde18 --csv etf-kurse-20261205.csv.gz
+```
+
