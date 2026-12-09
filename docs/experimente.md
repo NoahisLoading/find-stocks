@@ -1510,3 +1510,51 @@ Aktionäre / Bilanz wächst stark“) wäre nur als Erklärung mit dem Etikett �
 python -m find_stocks.edgar laden --db KOPIE.db --csv sec_facts_r15.csv.gz      # auf dem Mac (SEC)
 python -m find_stocks.runde15 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
 ```
+
+# Runde 17: Analysten-Scoring auf US-Mittel- und Nebenwerte (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Trägt das Analysten-Scoring aus Runde 15 bei kleineren US-Werten (S&P 400 und S&P 600), wo die Forschung
+stärkere Faktorprämien findet (weniger Analysten, langsamere Verarbeitung von Nachrichten, mehr Fehlbewertung)?
+
+**Was gleich bleibt:** Bausteine V, Q, I, R, E, M, L (D und G nur zur Information), Score S mit gleichem Gewicht,
+Varianten basis, B1_score_gewicht, B2_score_veto, B3_score_depot, Depot-Rahmen (3 Plätze, 1.600 €, 530 €, TR,
+Spread, Steuern, 200 Läufe) und das Erfolgskriterium aus Runde 15. Nichts wird an die Nebenwerte angepasst.
+
+**Was anders ist:** Jeder Markt für sich (S&P 400 gegen ^SP400, S&P 600 gegen ^SP600, z-Werte je Sektor innerhalb des
+Markts). Spread mit dem Zuschlag des Markts (markets.py). Alpha je Trade gegen den eigenen Index.
+
+**Zeitpunktgenau (maßgeblich):** Lehre aus Runde 14: Nur dieser Lauf zählt. Indexzugehörigkeit aus alten Versionen
+der Wikipedia-Listen, je Quartal die erste Version (daten/runde17/index_historie.json.gz). Eine Aktie gilt ab der
+Version, in der sie steht, bis zur nächsten Version ohne sie. Das nutzt nie Wissen aus der Zukunft, ist aber grob:
+2011–2013 wurde die S&P-400-Liste kaum gepflegt (Änderungen kommen dort bis zu ein Jahr zu spät). Ausgeschiedene
+Firmen werden mit Yahoo-Kursen und SEC-Zahlen (CIK aus der Liste, sonst Name, sonst Ticker) nachgeladen; Firmen ohne
+Kurse fehlen (meist übernommen oder pleite), das bleibt eine Verzerrung unbekannter Richtung.
+
+| Markt | Listen ab | Test | Teilung |
+|---|---|---|---|
+| S&P 400 | Januar 2011 | 2012–2026 | 2019 |
+| S&P 600 | Februar 2019 (bis Anfang 2021 als S&P 1000 minus S&P 400) | 2020–2026 | 2023 |
+
+Der S&P-600-Test ist kurz (7 Jahre); er kann eine Regel eher verwerfen als belegen. Zusätzlich läuft jeder Markt mit
+den heutigen Listen ab 2012 (nur zum Vergleich, verzerrt).
+
+**Hypothesen (vorab):**
+1. Qualität (Q) und Gewinnüberraschung (E) tragen bei Nebenwerten (Literatur: Junk-Aktien und PEAD vor allem bei
+   kleinen Werten). Erwartung IC > 0, t > 2 mindestens im S&P 600.
+2. Bewertung (V) ist positiv, aber schwach (Value 2012–2020 weltweit schlecht).
+3. Der Gesamtscore S schlägt im Faktor-Labor seinen Markt (IC > 0), im Depot nach Kosten und Steuern aber
+   wahrscheinlich nicht den Welt-ETF, weil 3 Plätze zu wenig streuen und Spreads bei Nebenwerten höher sind.
+
+**Versuchszähler:** 2 Märkte × 10 Bausteine im Labor, 2 Märkte × 3 Varianten im Depot. Bei 20 Labor-Tests ist ein
+zufälliges t > 2 zu erwarten; ein Baustein zählt nur, wenn er auch in beiden Hälften positiv ist.
+
+**Folge für die App (vorab):** wie Runde 15. Ein Kaufkriterium nur, wenn eine Variante zeitpunktgenau besteht, und dann
+erst nach Noahs Entscheid. Bausteine, die tragen, dürfen in der Analysten-Einordnung als „belegt bei Nebenwerten“
+erscheinen.
+
+Aufruf (auf dem Mac, nur auf einer Kopie der Datenbank):
+
+```
+python -m find_stocks.runde17 laden --db KOPIE.db
+python -m find_stocks.runde17 test --db KOPIE.db --csv ORDNER
+```
