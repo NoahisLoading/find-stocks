@@ -418,7 +418,9 @@ async function renderHeute() {
     bindProfileForm(); return;
   }
   const job = o.job || {}, mk = o.markets || {}, amp = o.makro_ampel || {};
-  const alerts = (o.alerts || []).slice(0, 8);
+  const isTodo = (a) => a.level === "sell" || a.kind === "stop" || a.kind === "verkauf";
+  const todo = (o.alerts || []).filter((a) => isTodo(a) && !a.seen).slice(0, 6);
+  const other = (o.alerts || []).filter((a) => !todo.includes(a)).slice(0, 8);
   const hour = new Date().getHours();
   const lastRun = job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr" : "noch nicht gelaufen";
   const marketLine = ["us", "de"].filter((m) => mk[m]).map((m) => `<span class="chip ${mk[m].bull ? "green" : "red"}">${ICON.layers}${m === "us" ? "USA" : "DAX"} ${mk[m].bull ? "über" : "unter"} MA200</span>`).join("")
@@ -435,8 +437,9 @@ async function renderHeute() {
   <div class="grid">
   <article class="card tap" data-go="kern" id="h-total"><div class="skeleton" style="height:120px"></div></article>
   <article class="card" id="h-alerts">
-    <div class="card-head"><div><h3 class="card-title">Zu tun</h3><div class="card-sub">${o.unseen ? o.unseen + " neu" : "alles gelesen"}</div></div></div>
-    <div style="margin-top:8px">${alerts.length ? alerts.map(alertRow).join("") : '<div class="empty">Nichts zu tun. Der Tageslauf meldet Verkäufe, Stops zum Nachziehen und neue Signale hier.</div>'}</div>
+    <div class="card-head"><div><h3 class="card-title">Zu tun</h3><div class="card-sub">${todo.length ? todo.length + " offen" : "nichts offen"}</div></div></div>
+    <div style="margin-top:8px">${todo.length ? todo.map(alertRow).join("") : '<p class="reason" style="padding:0">Nichts zu tun. Verkaufen und Stops zum Nachziehen erscheinen hier.</p>'}</div>
+    ${other.length ? `<details class="more-alerts"><summary>Weitere Hinweise (${other.length}${o.unseen ? `, ${o.unseen} neu` : ""}): Signale, Markt, Infos</summary>${other.map(alertRow).join("")}</details>` : ""}
   </article>
   <article class="card tap" data-go="termine" id="h-dates"><div class="card-head"><div><h3 class="card-title">Nächste Termine</h3><div class="card-sub">Sparplan, Zahlen, Dividenden</div></div>${ICON.arrow}</div>
     <div class="rows" id="h-dates-rows"><div class="skeleton" style="height:60px"></div></div></article>
@@ -452,13 +455,13 @@ async function renderHeute() {
   if (S.tab !== "heute" || S.profile !== profile || !$("#h-total")) return;
   if (kp) {
     const n = kp.now, st = kp.settings, sp = n.screener_pct;
-    $("#h-total").innerHTML = `<div class="card-head"><div><h3 class="card-title">Gesamt</h3><div class="card-sub">Depot ${esc(o.profile.name)} plus Sparpläne</div></div>${ICON.arrow}</div>
-      <div class="inset split"><div>${bigNumber(n.total, "€", 2)}<div class="big-label">Kern ${eur(n.core)} · Screener ${eur(n.screener)}</div></div>
+    $("#h-total").innerHTML = `<div class="card-head"><div><h3 class="card-title">Gesamt</h3><div class="card-sub">alles, was dir in ${esc(o.profile.name)} gehört</div></div>${ICON.arrow}</div>
+      <div class="inset split"><div>${bigNumber(n.total, "€", 2)}<div class="big-label">Depot ${eur(o.equity)} · Sparpläne ${eur(plans?.value || 0)}</div></div>
         <div style="text-align:right">${status(pct(o.pnl_pct), o.pnl_pct >= 0 ? "green" : "red")}<div class="big-label">Depot seit Start</div></div></div>
       <div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${n.total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
         <b class="kmark" style="left:${100 - st.max_pct}%"></b></div>
       <div class="cmp-legend"><span><i style="background:${C_CORE}"></i>Kern ${sp != null ? num(100 - sp, 0) + " %" : "–"}</span><span><i style="background:${C_SCR}"></i>Screener ${sp != null ? num(sp, 0) + " %" : "–"}</span><span>Grenze ${num(st.max_pct, 0)} %</span></div>
-      ${kp.hints.filter((x) => x.level === "gelb").slice(0, 1).map((x) => `<p class="warn-line" style="margin-top:8px">${esc(x.text)}</p>`).join("")}`;
+      ${sp != null && sp > st.max_pct + 0.05 ? `<p class="warn-line" style="margin-top:8px">Screener über deiner Grenze. Was zu tun ist, steht unter Kern.</p>` : ""}`;
   } else {
     $("#h-total").innerHTML = `<div class="card-head"><div><h3 class="card-title">Depot ${esc(o.profile.name)}</h3></div></div>${bigNumber(o.equity, "€", 2)}`;
   }
@@ -523,14 +526,16 @@ function renderFilter() {
 }
 
 async function renderSignale(force = false) {
-  view.innerHTML = `${head("signale")}<p class="page-sub">Kandidaten nach Kosten und Limits, sortiert nach Composite-Score</p>
-    <div class="toolbar"><div class="segmented" id="hzseg">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<button data-h="${h}" class="${(S.hz || "") === h ? "on" : ""}">${l}</button>`).join("")}</div></div>
-    <div class="toolbar"><div class="segmented" id="seg">${["alle", "long", "short", "kaufbar"].map((f) => `<button data-f="${f}" class="${S.filter === f ? "on" : ""}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div>
-    <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
+  // Ein Werkzeugzeile statt drei Umschalter übereinander: Horizont und Auswahl als kleine Auswahllisten
+  view.innerHTML = `${head("signale")}
+    <div class="toolbar sig-tools">
+      <label class="mini-sel">Horizont <select id="hzsel" class="pill-btn">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<option value="${h}" ${(S.hz || "") === h ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="mini-sel">Zeigen <select id="fsel" class="pill-btn">${[["alle", "Alle"], ["kaufbar", "Kaufbar"], ["long", "Long"], ["short", "Short"]].map(([f, l]) => `<option value="${f}" ${S.filter === f ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
     <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
-  $("#seg").addEventListener("click", (e) => { const f = e.target.dataset.f; if (f) { S.filter = f; drawSignals(); $("#seg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.f === f)); } });
+  $("#fsel").addEventListener("change", (e) => { S.filter = e.target.value; drawSignals(); });
   $("#rescan").addEventListener("click", () => renderSignale(true));
-  $("#hzseg").addEventListener("click", (e) => { const h = e.target.dataset.h; if (h == null) return; S.hz = h; S.hscan = null; renderSignale(); });
+  $("#hzsel").addEventListener("change", (e) => { S.hz = e.target.value; S.hscan = null; renderSignale(); });
   try {
     if (S.hz) {   // gewählter Horizont: eigener Scan, Standard-Scan (S.scan) bleibt unberührt
       if (!S.hscan || S.hscan.horizon !== S.hz || force) {
@@ -782,9 +787,10 @@ async function renderDepot() {
   if (page === "aktivitaet") {
     view.innerHTML = `${head(page)}
       <div class="btn-row" style="margin-top:0"><button class="btn ghost" id="tr-imp">Abrechnungen von Trade Republic einlesen</button></div>
-      <div id="tj"><div class="skeleton"></div></div><div id="divs"></div>`;
+      <div id="tj"><div class="skeleton"></div></div><div id="pruns"></div><div id="divs"></div>`;
     $("#tr-imp").addEventListener("click", openTrImport);
     loadJournal();
+    loadPlanRuns($("#pruns"));
     loadDividends($("#divs"));
     return;
   }
@@ -793,10 +799,27 @@ async function renderDepot() {
   view.innerHTML = `${head("depot")}
     <div class="btn-row" style="margin-top:0"><button class="btn ghost" id="quick-prices" ${S.overview?.job?.running ? "disabled" : ""}>${ICON.refresh} Depotkurse aktualisieren</button></div>
     <p id="view-price-status" class="foot-note" role="status"></p>
-    <div id="psum">${depotSummary(S.positions)}</div><div id="depot-day"></div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
+    <div id="psum">${depotSummary(S.positions)}</div><div id="plansum"></div><div id="depot-day"></div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
   $("#quick-prices")?.addEventListener("click", refreshDepotPrices);
+  api(`/api/plans?${q()}`).then((r) => {
+    if (!r.plans.length || !$("#plansum")) return;
+    $("#plansum").innerHTML = `<article class="card tap" data-go="sparplaene"><div class="card-head"><div><h3 class="card-title">Dazu Sparpläne ${eur(r.value)}</h3>
+      <div class="card-sub">werden getrennt geführt · zusammen mit dem Depot ${eur((S.overview?.equity || 0) + r.value)} · ${r.plans.length} ${r.plans.length === 1 ? "Plan" : "Pläne"}, ${eur(r.monthly)} im Monat</div></div>${ICON.arrow}</div></article>`;
+  }).catch(() => {});
   loadDepotDay();
   loadDepotPositions();
+}
+
+async function loadPlanRuns(box) {
+  const r = await api(`/api/plans?${q()}`).catch(() => null);
+  if (!box.isConnected || !r || !r.plans.length) return;
+  const runs = r.plans.flatMap((p) => (p.runs || []).map((x) => ({ ...x, name: p.name, ticker: p.ticker })))
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
+  box.innerHTML = `<article class="card" style="margin-top:14px"><div class="card-head"><div><h3 class="card-title">Sparplan-Ausführungen</h3>
+    <div class="card-sub">geschätzt zum Schlusskurs am Ausführungstag · Pläne verwalten unter Kern</div></div></div>
+    <div style="margin-top:8px">${runs.length ? runs.map((x) => `<div class="alert"><span class="dot" style="background:var(--green)"></span>
+      <div><div class="t">${esc(x.ticker)} · Sparplan ${eur(x.amount)}</div><div class="d">${esc(x.name)} · ${num(x.shares, 4)} Stück</div></div>
+      <span class="time">${esc(x.date)}</span></div>`).join("") : '<div class="empty">Noch keine Ausführung.</div>'}</div></article>`;
 }
 
 async function loadDividends(box) {

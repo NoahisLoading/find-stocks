@@ -582,3 +582,11 @@ p.small { font-size: 12px; margin: 8px 2px 0; line-height: 1.45; }
   .searchbtn .tl { display: inline; font-size: 15px; }
   .app { padding-bottom: 60px; }
 }
+.sig-tools { gap: 10px; flex-wrap: wrap; align-items: center; }
+.mini-sel { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 14px; }
+.mini-sel select { padding-right: 30px; }
+.more-alerts { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+.more-alerts summary { cursor: pointer; color: var(--text-2); font-size: 14px; }
+.sig-tools { flex-wrap: nowrap; }
+.sig-tools #rescan { margin-left: auto; flex: none; }
+@media (max-width: 460px) { .mini-sel { font-size: 13px; gap: 6px; } .mini-sel select { max-width: 110px; } }
