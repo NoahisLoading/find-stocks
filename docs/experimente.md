@@ -2134,7 +2134,7 @@ Teil A, Index-Shorts je Trade nach Kosten (2012–2018 / 2019–2026), Summe 201
 Trefferquote 6 bis 27 %: Der Index fällt meist nur kurz unter die 200-Tage-Linie und dreht dann wieder, der Short
 wird mit Verlust geschlossen. Nur 2007–2011 (Finanzkrise) waren einzelne Varianten im Plus (Info, nicht gewertet).
 Als Absicherung (Index + 50 % Short) wird der größte Rückgang um 4 bis 13 Punkte kleiner, kostet aber 0,4 bis
-3,5 Punkte Rendite im Jahr, gesamt 2012–2026 immer mehr als 1 Punkt außer A2 USA (−1,2).
+3,5 Punkte Rendite im Jahr (2012–2026 gesamt 1,2 bis 2,8 Punkte).
 
 Teil B, Einzelaktien-Shorts zeitpunktgenau, je Trade nach Kosten:
 
