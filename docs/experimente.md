@@ -1280,6 +1280,131 @@ Etikett momentum_down „nicht belegt“ wie überall).
 python -m find_stocks.runde7 laden --markt cn asien in kr tw --db KOPIE.db
 python -m find_stocks.runde9 --db KOPIE.db --markt cn asien in kr tw --regel standard
 python -m find_stocks.tr_universe abgleich --liste tr_liste.txt --markt cn in kr tw
+
+# Runde 13: VIX-Positionsgröße und ICT-Muster aus dem alten Scanner v82 (festgelegt 8. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah hat den alten Scanner v82 (Repo stock-scanner, Branch v82-archiv) geprüft haben wollen. Fast alles
+dort gibt es in find-stocks schon. Ungetestet sind zwei Ideen: die Positionsgröße nach dem VIX und die
+„ICT“-Chartmuster (Fair Value Gap, Order Block, Liquidity Sweep, Break of Structure), die v82 als Bonus in seinen
+Score rechnet. Noah wollte beide nach dem üblichen Protokoll getestet haben.
+
+**Gegenargumente vorab:** Zu ICT-Mustern gibt es keine Studien; es sind Regeln aus dem Daytrading-Umfeld, die
+für Tageskerzen und Haltedauern von Monaten nicht gedacht sind. Runde 8/8b zeigte, dass kurzfristige Einstiege nach
+Kosten nichts verdienen. Ein hoher VIX fällt meist mit dem Ende eines Rückgangs zusammen; wer dann weniger kauft,
+verpasst oft die Erholung (wie die Kaufsperren in Runde 4 und 11).
+
+## Teil A: VIX steuert Kauf und Positionsgröße (Standardregel unverändert)
+
+VIX = Schlusskurs von ^VIX am Signaltag (US-Angstindex, für alle Märkte), Regeln genau wie in v82
+(`sc_market.get_vix_risiko_scaler`, `get_marktregime`):
+
+| Variante | Regel |
+|---|---|
+| V1_vix_sperre | keine neuen Käufe, wenn VIX > 35 |
+| V2_vix_skala | Positionsgröße = Platzgröße × Faktor: VIX < 15 → 1,2; 15–25 → 1,0; 25–35 linear von 1,0 auf 0,7; ab 35 → 0,4 (höchstens das freie Bargeld) |
+
+**Erfolgskriterium** (Depot „alle Märkte“, Median der Läufe), bestanden auf einem der beiden Wege:
+- **Risiko-Weg** (wie Runde 11 Teil B): größter Rückgang 2012–2026 mindestens 5 Punkte kleiner als basis, Rendite
+  höchstens 1 Punkt pro Jahr unter basis und höchstens 1 Punkt unter dem Welt-ETF, in beiden Hälften kleinerer
+  Rückgang als basis und Rendite höchstens 2 Punkte unter basis.
+- **Rendite-Weg** (wie Runde 4): Rendite nach Steuern 2012–2026 über basis und über dem ETF, ETF in ≥ 60 % der
+  Läufe geschlagen, in beiden Hälften über dem ETF.
+
+## Teil B: ICT-Muster als eigene Kaufregel
+
+Muster genau wie in v82 (`sc_scoring.py`), auf Tageskerzen, nur mit Daten bis zum Signaltag:
+- Bullisches Fair Value Gap: Tief von Kerze 3 über dem Hoch von Kerze 1; Lücke = Hoch 1 bis Tief 3; Kerze 3 in den
+  letzten 18 Tagen. „In der Lücke“: Schlusskurs zwischen beiden Grenzen.
+- Bullischer Order Block: rote Kerze (Schluss < Eröffnung), danach steigt der Schluss von Tag +1 bis Tag +3 um mehr als
+  1,5 %; Zone = Schluss bis Eröffnung der roten Kerze, rote Kerze 3 bis 49 Tage zurück. „Am Order Block“: Schluss in
+  der Zone.
+- Bullischer Liquidity Sweep: Tagestief unter dem tiefsten Tief der 20 Tage davor, Schluss darüber, gestern oder
+  vorgestern (v82 wertet den heutigen Tag nicht).
+- Break of Structure: Schluss über dem höchsten Hoch der 20 Tage davor.
+- ICT-Score wie v82: ±2 Fair Value Gap, ±2 Order Block, ±1 Sweep, ±1 Break of Structure (bärische Muster spiegelbildlich).
+
+| Variante | Kaufsignal (jeweils zusätzlich Kurs über MA200, Kurs ≥ 2, Ø Umsatz wie im Scan) |
+|---|---|
+| I1_fvg | Schluss heute in einer bullischen Lücke, gestern nicht |
+| I2_order_block | Schluss heute an einem bullischen Order Block, gestern nicht |
+| I3_sweep | bullischer Liquidity Sweep am Signaltag (Schluss zurück über dem alten Tief) |
+| I4_ict_score | ICT-Score heute ≥ 3, gestern < 3 |
+
+Kauf zur Eröffnung am nächsten Tag (mit der Lückenregel des Scans), Ausstieg mit den unveränderten Regeln des
+Mittel-Horizonts (Notfall-Stop 4 × ATR22, Halteband Composite-Rang ≥ 60 %, höchstens 252 Tage), ein Trade je Aktie
+gleichzeitig.
+
+**Erfolgskriterium** je Variante, alle Märkte zusammen: die Skala „belastbar“ aus Runde 9 (≥ 100 Trades ab 2012,
+Alpha je Trade gegen den eigenen Index in beiden Hälften > 0 und 2012–2026 t ≥ 2, Depot nach Steuern über dem ETF
+ganz und in beiden Hälften, ETF in ≥ 60 % der Läufe geschlagen, Rückgang höchstens 5 Punkte tiefer als beim ETF).
+
+## Teil C: ICT-Score als Filter der Standardregel
+
+| Variante | Regel |
+|---|---|
+| C1_ict_filter | Standardsignal nur, wenn der ICT-Score am Signaltag > 0 ist (so wirkt der Bonus in v82) |
+
+**Erfolgskriterium:** wie Runde 4 (Rendite-Weg oben): über basis und ETF 2012–2026, ≥ 60 % der Läufe, beide
+Hälften über dem ETF.
+
+**Rahmen (alle Teile):** wie Runde 11 Teil B (11 Märkte, heutige Indexlisten, Kurse ab 12/2006, TR Bestpreis,
+Spread nach Umsatz in Euro, Depot 1.600 € Start, 3 Plätze, ganze Stücke, Euro, Abgeltungsteuer mit Freibetrag und
+Verlusttopf, 200 Läufe mit zufälliger Auswahl). Test ab 2012, Hälften 2012–2018 und 2019–2026. Datenbank: Kopie aus
+Runde 7/9 (`.find_stocks_demo/runde7/home/find_stocks.db`, Kurse bis 4. 12. 2026). Kontrolle: basis muss Runde 11
+treffen (11,2 % pro Jahr, Rückgang −39 %).
+
+**Folge (vorab):** Was besteht, kommt in die App (V1/V2 in die Positionsgröße, I-Regeln als Kaufsignal mit Etikett,
+C1 als Filter). Was nicht besteht, kommt nicht in die App.
+
+**Versuchszähler:** 2 (A, je zwei Wege) + 4 (B) + 1 (C) = 7 Varianten.
+
+```
+python -m find_stocks.runde13 --db KOPIE.db [--nur V1_vix_sperre …] [--laeufe 200]
+```
+
+**Lauf Runde 13, 8. 12. 2026.** Datenbank-Kopie aus Runde 7 (`.find_stocks_demo/runde7/home/find_stocks.db`, Kurse
+bis 4. 12. 2026; die Kopie aus Runde 9 liegt nicht mehr auf dem Mac), 2.800 Aktien in 11 Märkten, 200 Depot-Läufe,
+Lauf in der Cloud in vier Teilen (`--nur …`), jeder Teil mit derselben basis. Vorab geprüft: Die ICT-Muster
+liefern Tag für Tag denselben Score wie `score_ict` aus v82 (400 Testtage, keine Abweichung).
+
+**Kontrolle nicht getroffen:** basis liegt hier im Depot bei 9,8 % pro Jahr (Runde 11: 11,2 %), Rückgang −40 %
+(−39 %); je Trade gleich (Alpha +1,31 %, t 6,6). Grund ist die andere Datenbank-Kopie (2.800 statt 2.783 Aktien,
+andere Kursstände). Alle Urteile unten vergleichen gepaart mit der basis auf denselben Daten; dass schon 17 Aktien
+mehr das Depot der basis um 1,4 Punkte verschieben, zeigt, wie stark das Depot mit 3 Plätzen vom Zufall abhängt.
+
+Depot „alle Märkte“ nach Kosten und Steuern (Median, in Klammern Anteil der Läufe über dem ETF), Welt-ETF 11,7 /
+10,6 / 13,5 %, Rückgang ETF −19 %; je Trade: Alpha netto gegen den eigenen Index des Markts:
+
+| Variante | 2012–2026 | Rückgang | 2012–2018 | 2019–2026 | Rückgang 2019–2026 | Trades | Alpha je Trade (t) | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| basis | 9,8 (28 %) | −40 % | 12,6 | 11,1 | −35 % | 15.517 | +1,31 % (6,6) | |
+| V1_vix_sperre | 9,6 (29 %) | −39 % | 13,4 | 10,6 | −34 % | 15.459 | +1,31 % (6,7) | nein |
+| V2_vix_skala | 8,8 (23 %) | −39 % | 12,8 | 10,0 | −33 % | 15.517 | +1,31 % (6,6) | nein |
+| I1_fvg | 6,1 (12 %) | −48 % | 7,4 | 5,3 | −44 % | 100.427 | +0,24 % (5,0) | nein (schwach) |
+| I2_order_block | 8,1 (20 %) | −43 % | 8,4 | 8,0 | −40 % | 94.909 | +0,29 % (5,7) | nein (schwach) |
+| I3_sweep | 8,5 (30 %) | −41 % | 9,3 | 6,2 | −37 % | 48.844 | +0,49 % (6,6) | nein (schwach) |
+| I4_ict_score | 10,8 (40 %) | −39 % | 10,0 | 12,9 | −38 % | 47.431 | +0,40 % (5,2) | nein (schwach) |
+| C1_ict_filter | 11,7 (50 %) | −42 % | 12,9 | 11,2 | −44 % | 13.827 | +1,17 % (5,6) | nein |
+
+**Urteil Teil A (VIX):** Beide fallen durch. Die Sperre ab VIX 35 greift ab 2012 nur an 1,7 % der Tage und ändert
+fast nichts. Die Skala kostet 1 Punkt pro Jahr und verkleinert den Rückgang um 1 Punkt: Sie kauft nach einem
+Einbruch, wenn die Kurse günstig sind, kleiner und in ruhigen Phasen (VIX unter 15) größer.
+
+**Urteil Teil B (ICT als eigene Regel):** Alle vier sind nur „schwach“: Sie verdienen je Trade etwas mehr als der
+eigene Index (+0,2 bis +0,5 %, ein Drittel bis ein Sechstel der Standardregel), aber im Depot schlagen sie weder den
+ETF noch die basis, und der Rückgang ist gleich oder größer. Die t-Werte sind zu hoch angegeben, weil sich bei
+50.000 bis 100.000 Trades viele zeitlich überlappen. Die Muster lösen drei- bis sechsmal so viele Käufe aus wie
+die Standardregel und tragen kaum Information.
+
+**Urteil Teil C (ICT-Filter):** Fällt durch. Das Depot liegt zwar 1,9 Punkte über basis und gleichauf mit dem ETF,
+aber nur in der Hälfte der Läufe vorn, in 2019–2026 unter dem ETF und mit größerem Rückgang (−42 statt −40 %). Je
+Trade ist der Filter sogar etwas **schlechter** als basis (+1,17 statt +1,31 %); der Vorsprung im Depot kommt also
+nicht aus besseren Trades, sondern aus dem Zufall, welche Trades die 3 Plätze bekommen.
+
+**Folge (laut Vorab-Karte):** Nichts davon kommt in die App. v82 bleibt Archiv.
+
+```
+python -m find_stocks.runde13 --db KOPIE.db --nur V1_vix_sperre V2_vix_skala   # usw., Ergebnisse nach runde13-ergebnis/
 ```
 
 # Runde 14: Maschinelles Lernen statt fester Regel (festgelegt 8. 12. 2026, vor dem ersten Lauf)
@@ -1510,6 +1635,126 @@ Aktionäre / Bilanz wächst stark“) wäre nur als Erklärung mit dem Etikett �
 python -m find_stocks.edgar laden --db KOPIE.db --csv sec_facts_r15.csv.gz      # auf dem Mac (SEC)
 python -m find_stocks.runde15 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
 ```
+
+# Runde 16: Faktor-ETFs als Beimischung zum Welt-ETF (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Bringt es nach Kosten und Steuern mehr, 20 % der Sparrate statt in den Welt-ETF in einen Faktor-ETF
+(Small-Cap-Value, Value, Momentum, Qualität, Minimum-Volatilität, Multi-Faktor) zu stecken, statt Einzelaktien selbst
+auszuwählen? Anlass: Runden 1–15 fanden keine Einzelaktien-Regel, die den Welt-ETF nach Steuern schlägt.
+
+**Hypothese (Literatur):** Die Faktor-Prämien (Fama/French 1993 und 2015, Carhart 1997, Asness/Moskowitz/Pedersen
+2013, Frazzini/Pedersen 2014) sind außerhalb kleiner US-Großwert-Universen größer, vor allem bei kleinen Werten.
+Ein Faktor-ETF erntet sie billig (TER 0,25–0,30 %, kostenloser Sparplan), ohne Einzelaktien-Gebühren und ohne
+Steuern auf Umschichtungen (die macht der Fonds steuerfrei). **Gegenpartei:** Anleger, die Wachstumswerte, Lotterie-
+Aktien und hohe Volatilität überbezahlen; Risiko-Ausgleich (kleine Value-Werte fallen in Krisen stärker).
+**Dagegen spricht:** Prämien seit Veröffentlichung kleiner (McLean/Pontiff 2016), Value 2007–2020 lange schwach,
+Runde 15 fand in großen US-Werten 2012–2026 keinen tragenden Faktor.
+
+**Varianten** (je 80 % Welt + 20 % Faktor; Versuchszähler 6 plus Kontrolle 100 % Welt):
+
+| Kürzel | Faktor | Lange Reihe (Stellvertreter, Ken French, USD, ab 7/1990) | Echter UCITS-ETF (Xetra, Euro) |
+|---|---|---|---|
+| F1_scv | Small-Cap-Value | Developed, SMALL HiBM (6 Size/BM) | 50/50 SPDR MSCI USA SCV Weighted (IE00BSPLC413) + Europe SCV (IE00BSPLC298) |
+| F2_value | Value | Developed, BIG HiBM | iShares Edge MSCI World Value (IE00BP3QZB59) |
+| F3_momentum | Momentum | Developed, BIG HiPRIOR (6 Size/Prior 12-2) | iShares Edge MSCI World Momentum (IE00BP3QZ825) |
+| F4_quality | Qualität/Profitabilität | Developed, BIG HiOP (6 Size/OP) | iShares Edge MSCI World Quality (IE00BP3QZ601) |
+| F5_minvol | Minimum-Volatilität | **nur USA**: Portfolios on Variance, Lo 20 (ab 7/1963, gegen US-Markt) | iShares MSCI World Min Vol (IE00B8FHGS14) |
+| F6_multi | Multi-Faktor | je 1/3 F2, F3, F4 (monatlich ausgeglichen) | iShares World Multifactor (IE00BZ0PKT83) |
+
+Welt = Developed Mkt (Mkt-RF + RF) bzw. echte Reihe wie in der App (VWCE, davor EUNL). Die Stellvertreter sind
+**Papier-Portfolios ohne Kosten** und schärfer als die MSCI-Faktorindizes (oberstes/unterstes Drittel). Deshalb
+werden von ihnen abgezogen: TER (Welt 0,20 %, Faktor 0,30 %, F6 0,50 %) und ein Umsetzungsabschlag für Handel und
+Verwässerung (F1 0,5 %, F2 0,3 %, F3 0,8 %, F4 0,3 %, F5 0,3 %, F6 0,5 % p. a.). Wie gut ein Stellvertreter den
+echten ETF trifft, wird in der Überschneidung gemessen und berichtet (Korrelation, Renditeabstand), ändert die
+Abschläge aber nicht. Währung: Stellvertreter in USD, beide Seiten gleich betroffen, nur der Abstand zählt.
+Zusätzlich (nur berichtet, kein Kriterium): US-ETFs mit langer Historie (IJS, VBR, IWN, SPHQ, USMV, MTUM, QUAL)
+gegen SPY in Euro, und die US-Reihen von Ken French ab 1963.
+
+**Rechnung:** (a) Zeitgewichtet: Mix monatlich auf 80/20 gehalten, nach Kosten. (b) Sparplan 500 €/Monat, feste
+Aufteilung 80/20 ohne Verkäufe (wie ein TR-Sparplan), Vorabpauschale je Fonds jährlich (Basiszins ab 2018), am Ende
+Verkauf mit Abgeltungsteuer, 30 % Teilfreistellung, 1.000 € Freibetrag; Rendite = interner Zinsfuß nach Steuern.
+(c) Nur berichtet: jährlich auf 80/20 zurück mit Verkäufen (Steuer auf realisierte Gewinne). Außerdem 10 % und
+30 % Beimischung nur als Empfindlichkeit.
+
+**Erfolgskriterium** (alle fünf, je Variante):
+1. Stellvertreter 1990–2026: monatliche Überrendite Faktor minus Welt nach Abschlägen, Mittel t > 2.
+2. Zeitgewichteter Mix über der Welt in beiden Hälften (7/1990–6/2008 und 7/2008–Ende).
+3. Sparplan nach Steuern (Zinsfuß) über die ganze Stellvertreter-Zeit über der Welt.
+4. Größter Rückgang des Mix höchstens 2 Prozentpunkte tiefer als bei der Welt.
+5. Echte ETFs seit Auflage (Sparplan nach Steuern): höchstens 0,5 Prozentpunkte p. a. hinter der Welt (die
+   Zeit ist mit ~11 Jahren zu kurz für einen Vorsprung als Pflicht, ein klarer Rückstand widerlegt aber).
+
+**Folge für die App (vorab):** Nur eine bestandene Variante darf im Kern-Plan als Vorschlag erscheinen („20 %
+Faktor-Beimischung, belegt“), und erst nach Noahs Entscheid. Besteht 1–4, aber nicht 5: Kandidat, nur im Protokoll.
+Sonst bleibt der Kern 100 % Welt-ETF.
+
+```
+python -m find_stocks.runde16 laden --ordner DATEN       # auf dem Mac (Ken French + Yahoo)
+python -m find_stocks.runde16 rechnen --ordner DATEN [--csv ORDNER]
+```
+
+**Lauf Runde 16, 9. 12. 2026.** Ken French Data Library (Stand Oktober 2026) und Yahoo (Mac, 9. 12. 2026, feste
+Xetra-Ticker in Euro: ZPRV, ZPRX, IS3S, IS3R, IS3Q, IQQ0, IBCZ; Welt VWCE, davor EUNL). Erster Ladeversuch hatte über
+die Yahoo-Suche London-Ticker (USD/GBp) erwischt, wurde vor jeder Rechnung verworfen. Momentum-Reihe erst ab 11/1990.
+
+Teil A, Stellvertreter nach TER und Umsetzungsabschlag, 20 % Beimischung (Welt 1990–2026: 8,25 % p. a., Sparplan
+nach Steuern 8,09 %; Min-Vol gegen US-Markt: 10,82 % / 10,01 %):
+
+| Variante | Faktor − Welt % p. a. (t) | Mix − Welt 1. / 2. Hälfte | Sparplan n. St. Mix (Welt) | Rückgang Mix (Welt) | 10-J.-Fenster vorn | Kriterien | Urteil |
+|---|---|---|---|---|---|---|---|
+| F1_scv | +1,56 (1,3) | +0,91 / −0,16 | 8,34 (8,09) | −53,7 (−53,8) | 65 % | ✗✗✓✓✓ | nein |
+| F2_value | +0,09 (0,1) | +0,22 / −0,24 | 8,02 (8,09) | −55,3 (−53,8) | 40 % | ✗✗✗✓✓ | nein |
+| F3_momentum | +0,83 (0,7) | +0,54 / −0,16 | 8,16 (8,10) | −53,6 (−53,8) | 72 % | ✗✗✓✓✓ | nein |
+| F4_quality | +0,75 (1,4) | +0,19 / +0,19 | 8,28 (8,09) | −52,6 (−53,8) | 84 % | ✗✓✓✓✓ | nein, t 1,4 |
+| F5_minvol (USA) | −0,50 (−0,4) | +0,06 / +0,06 | 10,00 (10,01) | −48,0 (−50,5) | 81 % | ✗✓✗✓✗ | nein |
+| F6_multi | +0,31 (0,8) | +0,27 / −0,11 | 8,13 (8,10) | −53,9 (−53,8) | 42 % | ✗✗✓✓✓ | nein |
+
+Jährlich zurück auf 80/20 (mit Steuer auf Verkäufe) ändert den Sparplan um höchstens 0,08 PP. 10 % bzw. 30 %
+Beimischung verschieben die Ergebnisse nur proportional (bestes Ergebnis F1 mit 30 %: Sparplan 8,46 statt 8,09 %).
+
+Teil B, echte UCITS-ETFs in Euro seit Auflage, 20 % Beimischung:
+
+| Variante | ETF | seit | Faktor − Welt % p. a. (t) | Mix (Welt) % p. a. | Sparplan n. St. Mix (Welt) | Rückgang Mix (Welt) |
+|---|---|---|---|---|---|---|
+| F1_scv | ZPRV + ZPRX | 3/2015 | −0,38 (−0,1) | 10,09 (10,28) | 10,39 (10,49) | −22,6 (−19,1) |
+| F2_value | IS3S | 11/2014 | −0,44 (−0,2) | 11,27 (11,38) | 10,65 (10,45) | −20,3 (−19,1) |
+| F3_momentum | IS3R | 11/2014 | +0,19 (0,1) | 11,41 (11,38) | 10,58 (10,45) | −17,8 (−19,1) |
+| F4_quality | IS3Q | 11/2014 | −1,32 (−0,7) | 11,10 (11,38) | 10,47 (10,45) | −18,6 (−19,1) |
+| F5_minvol | IQQ0 | 12/2012 | −3,56 (−0,9) | 11,74 (12,45) | 10,00 (10,54) | −17,9 (−19,1) |
+| F6_multi | IBCZ | 10/2015 | −0,69 (−0,7) | 11,67 (11,83) | 10,61 (10,67) | −19,3 (−19,1) |
+
+Treffer der Stellvertreter (Überrendite gegen Welt, gleiche Monate): SCV, Value, Momentum gut (Korrelation 0,67–0,71,
+Abstand −0,02 bis +0,36 PP p. a.). Quality, Min-Vol und Multi schlecht (Korrelation 0,05–0,41, Stellvertreter
+1,6–3,5 PP p. a. besser als der echte ETF): Für diese drei sind die langen Reihen zu optimistisch.
+
+Nur berichtet: US-Small-Cap-Value ab 1963 +4,4 % p. a. über dem Markt (t 3,2), aber Rückgang −61 % statt −50 %;
+die echten US-SCV-ETFs seit 2004 lagen alle hinter dem S&P 500 (IJS −0,5, VBR −0,2, IWN −1,4 PP p. a.). Min-Vol
+USA ab 1963 ohne Mehrrendite (t −0,2), aber kleinerer Rückgang (−43 statt −50 %). US-ETFs seit 2013: MTUM +0,7,
+QUAL −0,2, VLUE −0,5, USMV −2,6, SPLV −3,2 PP p. a. gegen SPY, alle t < 1,4.
+
+**Urteil:** Keine Variante besteht. Am nächsten kommen Quality (Kriterien 2–5 erfüllt, aber t 1,4, und der
+Stellvertreter überschätzt den echten ETF um ~3 PP) und Small-Cap-Value (in der langen Reihe +0,25 PP im Sparplan,
+aber nur in der ersten Hälfte vorn und t 1,3). Die Prämien sind da, aber bei 20 % Beimischung bleibt nach Kosten
+höchstens ein Viertelprozentpunkt im Jahr übrig, und der ist statistisch nicht von Glück zu unterscheiden. Mit
+echten ETFs seit 2014/15 liegt der Unterschied je nach Faktor zwischen −0,5 und +0,2 PP im Sparplan. Min-Vol
+senkt den Rückgang, kostet aber Rendite. Momentum ist in beiden Datenquellen leicht vorn, aber t 0,7 bzw. 0,1.
+
+Folge (vorab festgelegt): Der Kern bleibt 100 % Welt-ETF, kein Faktor-Vorschlag in der App. Wer trotzdem einen
+Faktor beimischen will, verliert nach diesen Daten wenig (Rückgang praktisch gleich), gewinnt aber auch nichts
+Belegbares; dann am ehesten SCV (lange US-Historie t 3,2) mit Geduld für Jahrzehnte ohne Vorsprung.
+
+# Runde 18: ETF-Kern optimieren (9. 12. 2026)
+
+Keine Kaufregel, sondern Sparplan-Rhythmus, Freibetrag jährlich nutzen und Rebalancing (Screener-Grenze, Kern aus
+zwei ETFs) auf dem Welt-ETF in Euro 2004–2026. Ergebnis und Tabellen: [kern-optimierung.md](kern-optimierung.md).
+Kurz: monatlich am Monatsanfang ist am besten (einmal im Jahr −2 bis −5 %), Freibetrag im Dezember nutzen bringt
++1 bis +5 % Endvermögen, Rebalancing ist Risikokontrolle; mit Sparrate in den Kern hält sich die Screener-Grenze
+von selbst, sonst Dezember im Freibetrag umschichten. In der App als Kern-Check (Depot › Kern und Screener).
+
+```
+python -m find_stocks.runde18 --csv etf-kurse-20261205.csv.gz
+```
+
 
 # Runde 19: Findet Stock-Screener v2 früher, und taugt seine Auswahl mit anderem Ausstieg? (festgelegt 9. 12. 2026, vor dem ersten Lauf)
 

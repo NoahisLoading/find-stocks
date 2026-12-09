@@ -42,6 +42,7 @@ class DepotConfig:
     with_costs: bool = True
     whole_shares: bool = True
     max_fee_pct: float = 1.0      # wie im Scan: Position nur, wenn Kauf + Verkauf höchstens 1 % kosten
+    size_fn: object = None        # Experiment (Runde 13): Faktor auf die Platzgröße je Kauftag, None = 1
 
 
 def pick_trades(results: list[TradeResult], stats_map: dict | None = None) -> list[TradeResult]:
@@ -171,7 +172,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
                 skipped["kein_platz"] += 1
                 continue
             equity = cash + sum(p["basis"] for p in open_pos)
-            alloc = min(cash, equity / cfg.slots)
+            alloc = min(cash, equity / cfg.slots * (cfg.size_fn(d) if cfg.size_fn is not None else 1.0))
             if alloc < min_pos or alloc <= 0:
                 skipped["zu_klein"] += 1
                 continue

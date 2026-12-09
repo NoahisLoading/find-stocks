@@ -44,18 +44,74 @@ def test_alert_pushes_once_per_day(sconn, sent):
     assert len(sent) == 1
 
 
-def test_batch_groups_signals(sconn, sent):
+def test_batch_one_todo_message(sconn, sent):
     push.update(sconn, {"topic": "mein-geheimes-thema"})
     push.begin_batch()
     for tk in ("SAP.DE", "NVDA", "RHM.DE"):
         server.add_alert(sconn, "signal", f"Neues Signal: {tk} long", "Momentum · Mittel", "buy", "P", tk)
     server.add_alert(sconn, "verkauf", "MSFT: verkaufen", "Trendbruch", "sell", "P", "MSFT")
+    server.add_alert(sconn, "news", "SAP.DE: Gewinnwarnung", "", "warn", "P", "SAP.DE")   # nur App
+    server.add_alert(sconn, "signal", "Neues Signal: ADS.DE long", "", "buy", "P", "ADS.DE", quiet=True)
     assert sent == []
-    assert push.flush(sconn) == 2
-    titles = [p["title"] for _, p in sent]
-    assert "MSFT: verkaufen" in titles and "3 neue Signale" in titles
-    sig = next(p for _, p in sent if p["title"] == "3 neue Signale")
-    assert "SAP.DE long: Momentum" in sig["message"]
+    assert push.flush(sconn) == 1
+    p = sent[0][1]
+    assert p["title"] == "Heute zu tun: Verkaufen, 3× Kaufsignal" and p["priority"] == 4
+    lines = p["message"].split("\n")
+    assert lines[0] == "• MSFT: verkaufen: Trendbruch" and "• SAP.DE long: Momentum · Mittel" in lines
+    assert "Gewinnwarnung" not in p["message"] and "ADS.DE" not in p["message"]
+
+
+def test_old_choice_migrated_to_quiet_defaults(sconn, sent):
+    sconn.execute("INSERT INTO app_state VALUES ('push_kinds', 'signal,news,watch')")
+    sconn.commit()
+    push.update(sconn, {"topic": "mein-geheimes-thema"})
+    st = push.settings(sconn)
+    assert "news" not in st["kinds"] and "watch" not in st["kinds"] and "stop_nah" in st["kinds"]
+    push.update(sconn, {"kinds": ["news"]})   # danach zählt wieder die eigene Wahl
+    assert push.settings(sconn)["kinds"] == ["news"]
+
+
+def test_morning_delay():
+    late = datetime(2026, 12, 8, 22, 50)
+    t = push.morning_delay(late, "07:30")
+    assert datetime.fromtimestamp(t) == datetime(2026, 12, 9, 7, 30)
+    assert datetime.fromtimestamp(push.morning_delay(datetime(2026, 12, 9, 3, 0), "07:30")) == datetime(2026, 12, 9, 7, 30)
+    assert push.morning_delay(datetime(2026, 12, 8, 12, 0), "07:30") is None
+    assert push.morning_delay(late, "") is None
+
+
+def test_delay_falls_back_without_scheduling(sconn, monkeypatch):
+    push.update(sconn, {"topic": "mein-geheimes-thema"})
+    got = []
+
+    def srv(server_url, payload):
+        if "delay" in payload:
+            raise OSError("400 delay not allowed")
+        got.append(payload)
+    monkeypatch.setattr(push, "_sender", srv)
+    assert push.send(sconn, "x", "y", delay=2_000_000_000) is True and len(got) == 1
+
+
+def test_weekly_digest(sconn, sent):
+    from datetime import date
+    push.update(sconn, {"topic": "mein-geheimes-thema"})
+    server.add_alert(sconn, "news", "SAP.DE: News", "", "info", "P", "SAP.DE")
+    server.add_alert(sconn, "watch", "NVDA: Zahlen am 12.12.", "", "info", "P", "NVDA")
+    server.add_alert(sconn, "news", "NVDA: News", "", "info", "P", "NVDA")
+    assert sent == []
+    rep = {"profiles": [{"profile": "Haupt", "diff": -123.4, "week": {"pct": 1.26}}]}
+    fri, thu = date.today(), date.today()
+    while fri.weekday() != 4:
+        fri = fri.fromordinal(fri.toordinal() + 1)
+    while thu.weekday() != 3:
+        thu = thu.fromordinal(thu.toordinal() + 1)
+    assert push.weekly_digest(sconn, rep, today=thu) is False
+    assert push.weekly_digest(sconn, rep, today=fri) is True
+    p = sent[-1][1]
+    assert p["title"].startswith("Wochenzusammenfassung KW")
+    assert "Haupt: -123 € gegen den ETF, Woche +1,3 %" in p["message"]
+    assert "2 News, 1 Watchlist" in p["message"]
+    assert push.weekly_digest(sconn, rep, today=fri) is False   # nur einmal
 
 
 def test_kinds_and_validation(sconn, sent):
@@ -96,6 +152,15 @@ def test_check_levels_long_short():
     hits = push.check_levels(pos, q)
     assert [(k, t) for k, t, *_ in hits] == [("stop_hit", "A"), ("ziel", "B")]
     assert "94,50 USD" in hits[0][3]
+    near = push.check_levels([{"ticker": "E", "side": "long", "stop": 100, "currency": "EUR"},
+                              {"ticker": "F", "side": "short", "stop": 100, "currency": "EUR"},
+                              {"ticker": "G", "side": "long", "stop": 100, "currency": "EUR"}],
+                             {"E": {"low": 101, "high": 103, "last": 101.5}, "F": {"low": 97, "high": 99, "last": 98.5},
+                              "G": {"low": 104, "high": 106, "last": 105}}, near_pct=2)
+    assert [(k, t) for k, t, *_ in near] == [("stop_nah", "E"), ("stop_nah", "F")]
+    assert "noch 1,5 % Abstand" in near[0][3]
+    assert push.check_levels([{"ticker": "E", "side": "long", "stop": 100, "currency": "EUR"}],
+                             {"E": {"low": 101, "high": 103, "last": 101.5}}) == []   # ohne near_pct wie bisher
 
 
 def test_stop_watch_once(sconn, sent):
@@ -110,6 +175,22 @@ def test_stop_watch_once(sconn, sent):
     # außerhalb der Handelszeit wird nichts abgefragt
     assert push.stop_watch_once(sconn, server.add_alert, now=tue10.replace(hour=20),
                                 fetch=lambda t: pytest.fail("abgefragt")) == 0
+
+
+def test_signals_quiet_when_screener_over_cap(sconn, sent, monkeypatch):
+    from find_stocks.web import kernplan
+    push.update(sconn, {"topic": "mein-geheimes-thema"})
+    portfolio.create_profile(sconn, "P", 10_000, "tr", "bestpreis")
+    state = {"core": 9_000.0, "screener": 1_500.0, "total": 10_500.0, "screener_pct": 1_500 / 105}
+    monkeypatch.setattr(kernplan, "current_state", lambda conn, prof, plans: dict(state))
+    room = server.screener_room(sconn, "P")
+    assert room["ok"] is False and len(sent) == 1
+    assert sent[0][1]["title"].startswith("Screener bei 14,3 %, Obergrenze 10 %")
+    assert server.screener_room(sconn, "P")["ok"] is False and len(sent) == 1   # höchstens alle 30 Tage
+    state.update(screener=500.0, total=9_500.0, screener_pct=500 / 95)
+    assert server.screener_room(sconn, "P")["ok"] is True
+    state.update(core=0.0, screener=10_000.0, total=10_000.0, screener_pct=100.0)   # reines Screener-Depot
+    assert server.screener_room(sconn, "P")["ok"] is True
 
 
 def test_push_endpoints(home, sent):
