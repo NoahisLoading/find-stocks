@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .. import data, fees, markets, portfolio, universe
-from . import stock
+from . import kerncheck, stock
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS kern_plan (profile TEXT PRIMARY KEY, body TEXT NOT NULL, updated TEXT NOT NULL);"
 
@@ -453,10 +453,7 @@ def payload(conn: sqlite3.Connection, profile: str) -> dict:
     proj = projection(now["core"], now["screener"], core_m, scr_m, mu_core, mu_scr, cfg["max_pct"])
     hints = []
     if now["screener_pct"] is not None and now["screener_pct"] > cfg["max_pct"] + 0.05:
-        excess = now["screener"] - now["total"] * cfg["max_pct"] / 100
-        hints.append({"level": "gelb", "text": f"Der Screener-Teil liegt bei {_de(now['screener_pct'], 1)} % und damit über "
-                      f"deiner Grenze von {_de(cfg['max_pct'])} %. Rund {_de(excess)} € davon könntest du in den "
-                      "ETF-Kern umschichten, zum Beispiel Gewinne aus Verkäufen als Einmalzahlung."})
+        hints.append({"level": "gelb", "text": kerncheck.rebalance_hint(conn, prof, now, cfg["max_pct"])})
     if abs(plans["monthly"] - core_m) > 0.5 and total_m > 0:
         hints.append({"level": "info", "text": f"Deine Sparpläne summieren {_de(plans['monthly'])} € im Monat, geplant "
                       f"sind {_de(core_m)} € für den Kern. Passe den Sparplan beim Broker an und trage ihn hier ein."})
@@ -468,4 +465,5 @@ def payload(conn: sqlite3.Connection, profile: str) -> dict:
                                              "sigma_core": SIGMA_CORE * 100, "sigma_screener": SIGMA_SCREENER * 100},
             "now": now, "monthly": {"total": total_m, "core": core_m, "screener": scr_m, "plans": plans["monthly"]},
             "history": history(conn, prof), "projection": proj, "hints": hints,
+            "check": kerncheck.checks(conn, prof, plans, now, cfg),
             "deposit_positions": deposit_positions(conn, profile)}
