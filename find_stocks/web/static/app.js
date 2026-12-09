@@ -1876,7 +1876,7 @@ const big = (v, c = "") => {
 const REC = { strong_buy: "Starker Kauf", buy: "Kaufen", hold: "Halten", underperform: "Untergewichten", sell: "Verkaufen" };
 
 function stockBlock(ticker) {
-  return `<div class="sub" data-einstieg="${esc(ticker)}"></div><div class="sub" data-ampel="${esc(ticker)}"></div><div class="sub" data-einordnung="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+  return `<div class="sub" data-einstieg="${esc(ticker)}"></div><div class="sub" data-ampel="${esc(ticker)}"></div><div class="sub" data-einordnung="${esc(ticker)}"></div><div class="sub" data-buffett="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
 }
 
 /* Einstiegs-Check: Kurs jetzt gegen Signal (Limit, Grenze, Stop) oder, ohne Signal, gegen die Bedingungen der Regel */
@@ -1927,6 +1927,28 @@ async function renderEinordnung(box) {
     <div class="rows"><div class="row"><span class="k">Spricht dafür</span><span class="v">${list(d.dafuer)}</span></div><div class="row"><span class="k">Spricht dagegen</span><span class="v">${list(d.dagegen)}</span></div></div>
     <div class="rows ampel-rows">${rows}</div>
     <p class="foot-note" style="margin:8px 0 0">Rang 100 = beste Aktie im ${d.vergleich === "Sektor" ? "Sektor " + esc(d.sektor) : "Markt"} (${esc(d.markt.toUpperCase())}), ab 70 spricht das Thema dafür, bis 30 dagegen. ${esc(d.hinweis)} Stand ${esc((d.date || "").split("-").reverse().join("."))}.</p>`;
+}
+
+/* Buffett-Check: 13 Faustregeln aus den SEC-Zahlen (Runde 23), nur US-Aktien */
+async function renderBuffett(box) {
+  let d;
+  try { d = await api(`/api/buffett?ticker=${encodeURIComponent(box.dataset.buffett)}`); } catch (e) { box.remove(); return; }
+  if (!box.isConnected) return;
+  if (d.status === "keine_daten") { box.remove(); return; }
+  const title = `<div class="sub-title">Buffett-Check ${ICON.arrow}</div>`;
+  const foot = `<p class="foot-note" style="margin:8px 0 0">Faustregeln aus ${esc(d.quelle)}. ${esc(d.hinweis)}</p>`;
+  if (d.status === "nicht_geprueft") {
+    box.innerHTML = `${title}<div class="ampel-sum">${status("nicht geprüft", "grey")}</div><p class="foot-note" style="margin:6px 0 0">${esc(d.grund)}</p>${foot}`;
+    return;
+  }
+  const amp = (e) => (e === 1 ? "green" : e === 0 ? "red" : "grey");
+  const word = (e) => (e === 1 ? "erfüllt" : e === 0 ? "nicht erfüllt" : "nicht messbar");
+  const rows = d.zeilen.map((z) => `<div class="row"><span class="k"><i class="amp ${amp(z.erfuellt)}" aria-label="${word(z.erfuellt)}"></i>${esc(z.name)}${z.kern ? " <small class=\"mut\">· Kern</small>" : ""}<br><small class="mut">Regel: ${esc(z.regel)} · ${esc(z.hinweis)}</small></span><span class="v">${esc(z.wert)}</span></div>`).join("");
+  const de = (s) => (s || "").split("-").reverse().join(".");
+  box.innerHTML = `${title}
+    <div class="ampel-sum">${status(`${d.punkte} von ${d.messbar} Regeln erfüllt · Kern ${d.kern_punkte} von ${d.kern_messbar}`, "grey")}</div>
+    <div class="rows ampel-rows">${rows}</div>
+    <p class="foot-note" style="margin:8px 0 0">Zahlen der letzten 12 Monate bis ${esc(de(d.end))}, gemeldet bei der SEC am ${esc(de(d.known))}.</p>${foot}`;
 }
 
 async function renderStock(wrap) {
@@ -2816,6 +2838,7 @@ function openSheet(html) {
   $("#sheet-body").querySelectorAll("[data-einstieg]").forEach(renderEinstieg);
   $("#sheet-body").querySelectorAll("[data-ampel]").forEach(renderAmpel);
   $("#sheet-body").querySelectorAll("[data-einordnung]").forEach(renderEinordnung);
+  $("#sheet-body").querySelectorAll("[data-buffett]").forEach(renderBuffett);
   $("#sheet-body").querySelectorAll("[data-watch]").forEach((b) => b.addEventListener("click", async () => {
     try { await api("/api/watch/add", { body: { profil: S.profile, ticker: b.dataset.watch } }); toast("Zur Watchlist hinzugefügt"); b.disabled = true; S.search = null; }
     catch (e) { toast(e.message); }

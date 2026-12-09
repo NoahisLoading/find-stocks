@@ -246,8 +246,8 @@ def refresh(conn: sqlite3.Connection, log=print, force: bool = False) -> int:
     if not newest or (not force and have and have[0] == f"{newest}|{VERSION}"):
         return 0
     facts = edgar.load_facts(conn)
-    if facts.empty:
-        return 0
+    if facts.empty or "sga" not in set(facts["item"].unique()):
+        return 0          # SEC-Zahlen noch ohne die Buffett-Posten (kommen mit dem nächsten wöchentlichen Abruf)
     rows = []
     for tk, ev in all_events(facts, facts["ticker"].unique(), log=lambda *_: None).items():
         st = latest(ev)
@@ -297,4 +297,27 @@ def payload(conn: sqlite3.Connection, ticker: str) -> dict:
     if not r:
         return {**base, "status": "keine_daten",
                 "grund": "Nur für US-Aktien mit SEC-Meldungen (EDGAR) aus den letzten 15 Monaten."}
-    return {**base, "status": "ok", **json.loads(r[0])}
+    st = json.loads(r[0])
+    st["zeilen"] = [{"key": c.key, "name": c.name, "regel": c.rule, "kern": c.kern, "hinweis": c.note,
+                     "erfuellt": st["erfuellt"].get(c.key), "wert": fmt(c.key, st["werte"].get(c.key))}
+                    for c in CRITERIA]
+    return {**base, "status": "ok", **st}
+
+
+def _money(v: float) -> str:
+    a = abs(v)
+    s = f"{a / 1e9:.1f}".replace(".", ",") + " Mrd. $" if a >= 1e9 else f"{a / 1e6:.0f} Mio. $"
+    return ("+" if v > 0 else "−" if v < 0 else "") + s
+
+
+def fmt(key: str, v) -> str:
+    if v is None:
+        return "–"
+    if key in ("gm", "sga", "rnd", "dep", "int", "nm", "capex"):
+        return f"{v * 100:.0f} %".replace(".", ",")
+    if key == "de":
+        return f"{v:.2f}".replace(".", ",")
+    if key == "pref":
+        return "keine" if v <= 0 else _money(v).lstrip("+")
+    labels = {"gewinn": "zum Vorjahr", "cash": "Kasse minus Schulden", "re": "zum Vorjahr", "rueck": "netto"}
+    return f"{_money(v)} {labels.get(key, '')}".strip()

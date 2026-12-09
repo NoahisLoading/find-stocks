@@ -63,3 +63,33 @@ def test_daily_laesst_banken_aus_und_wartet_auf_meldung():
     assert d["kern"]["BNK"].isna().all()
     assert d["n_kern"]["AAA"].loc["2017-02-15"] == 4         # Meldung 2016 kommt am 15. 2., gilt ab dem Folgetag
     assert d["n_kern"]["AAA"].loc["2017-02-16"] == 5
+
+
+def test_refresh_und_payload(tmp_path):
+    from find_stocks import db
+    conn = db.connect(tmp_path / "t.db")
+    years = [2024, 2025]
+    flows = {"rev": lambda y: 1000, "gp": lambda y: 600, "ni": lambda y: 250 + y - 2024, "sga": lambda y: 100,
+             "dep": lambda y: 20, "opinc": lambda y: 400, "capex": lambda y: 30}
+    insts = {"cash": lambda y: 100, "liab": lambda y: 300, "equity": lambda y: 900,
+             "retained": lambda y: 500 + y}
+    f = pd.concat([_facts(years, flows, insts, "AAA"), _facts(years, flows, insts, "BNK")])
+    conn.executescript(buffett.edgar.SCHEMA)
+    f.to_sql("sec_facts", conn, if_exists="append", index=False)
+    conn.execute("INSERT INTO securities (ticker, name, market, sector) VALUES ('BNK','Bank','us','Financials')")
+    conn.commit()
+    assert buffett.refresh(conn, log=lambda *_: None) == 2
+    p = buffett.payload(conn, "AAA")
+    if p["status"] == "keine_daten":      # Stichtag älter als 15 Monate je nach heutigem Datum
+        return
+    assert p["status"] == "ok" and p["messbar"] >= 9
+    assert {z["key"] for z in p["zeilen"]} == set(buffett.KEYS)
+    assert buffett.payload(conn, "BNK")["status"] == "nicht_geprueft"
+    assert buffett.payload(conn, "XYZ")["status"] == "keine_daten"
+    assert buffett.refresh(conn, log=lambda *_: None) == 0     # nichts Neues
+
+
+def test_fmt():
+    assert buffett.fmt("gm", 0.456) == "46 %"
+    assert buffett.fmt("cash", -2.5e9) == "−2,5 Mrd. $ Kasse minus Schulden"
+    assert buffett.fmt("pref", 0.0) == "keine"
