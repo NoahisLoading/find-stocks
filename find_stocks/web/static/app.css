@@ -590,3 +590,4 @@ p.small { font-size: 12px; margin: 8px 2px 0; line-height: 1.45; }
 .sig-tools { flex-wrap: nowrap; }
 .sig-tools #rescan { margin-left: auto; flex: none; }
 @media (max-width: 460px) { .mini-sel { font-size: 13px; gap: 6px; } .mini-sel select { max-width: 110px; } }
+@media (min-width: 1100px) { .macapp .navwrap { top: 62px; } }

@@ -2974,7 +2974,14 @@ const PAGES = {
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
   suche: renderSuche, filter: renderFilter, profil: renderProfil,
 };
+// Mac-App (FindStocks.swift) rückt den Inhalt wegen der Fensterknöpfe 44 px nach unten; die Seitenleiste folgt
+function markMacApp() {
+  const app = $(".app");
+  if (app) document.body.classList.toggle("macapp", parseFloat(getComputedStyle(app).paddingTop) >= 40);
+}
+window.addEventListener("load", markMacApp);
 function go(tab) {
+  markMacApp();
   if (!PAGES[tab]) tab = TOP[tab] ? (S.last[tab] || TOP[tab].pages[0][0]) : "heute";
   const top = topOf(tab);
   if (top) S.last[top] = tab;
