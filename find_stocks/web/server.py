@@ -203,8 +203,9 @@ def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=N
 
 # ------------------------------------------------------------------ Aufbereitung
 
-def _cand(c) -> dict:
+def _cand(c, ctx=None) -> dict:
     d = clean(c)
+    d["vol_scale"] = scanner.vol_scale(ctx, c.ticker, c.horizon)
     d["horizon_label"] = config.horizon(c.horizon)["label"]
     d["robust"] = bool(c.stats and backtest.robust(c.stats))
     return d
@@ -221,7 +222,7 @@ def run_scan(profile: str, news: bool = False, horizon: str | None = None) -> di
         hz = horizon if horizon in HORIZON_CHOICES else None
         cands, info = scanner.scan(conn, profile, with_news=news, top=25, log=lambda *_: None,
                                    horizon=hz, include_negative=hz is not None)
-        res = {"time": datetime.now().isoformat(timespec="seconds"), "cands": [_cand(c) for c in cands],
+        res = {"time": datetime.now().isoformat(timespec="seconds"), "cands": [_cand(c, scanner.last_context(conn, markets_mod.signal_keys())) for c in cands],
                "info": _info(info), "horizon": hz}
         with STATE.lock:
             if hz is None:
@@ -322,6 +323,8 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
             "tp2": p["tp2"], "horizon": p["horizon"], "k": p.get("k"),
             "avg_win_pct": (stats_map.get((p["setup"], p["horizon"])) or {}).get("avg_win_pct"),
+            "vol_scale": scanner.vol_scale(scanner.last_context(conn, markets_mod.signal_keys()), p["ticker"],
+                                           p["horizon"]),
             "horizon_label": (rules.ROLE_TEXT.get(c.role) if c.role in ("kern", "restposten", "ohne_stop")
                               or p["stop"] is None else config.horizon(p["horizon"])["label"]),
             "currency": p["currency"], "setup": p["setup"],

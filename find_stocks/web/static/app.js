@@ -209,14 +209,14 @@ async function renderTV(wrap, days = 255) {
   lvl(wrap.dataset.limit, "Limit", "rgba(255,255,255,.55)", 2);
   lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
   lvl(wrap.dataset.stop, "Stop", "#e5544f", 2);
-  // Ziel mit Abstand in %: nur ein festes Ziel ist ein Ziel. Ohne festes Ziel (Mittel, Halteband) nur der
-  // Ø-Gewinner-Trade aus dem Backtest als Info: für alle Aktien derselben Regel gleich, kein Verkaufskurs.
+  // Ziel mit Abstand in %: nur ein festes Ziel ist ein Verkaufsziel. Ohne festes Ziel (Mittel, Halteband) eine
+  // Orientierung: Ø-Gewinner-Trade aus dem Backtest × Schwankung der Aktie gegen ihren Markt. Kein Verkaufskurs.
   const ref = +(ds.entry || ds.limit || ds.ref || 0), sgn = ds.side === "short" ? -1 : 1;
   const pctTo = (x) => (ref ? ` ${(x / ref - 1) * 100 >= 0 ? "+" : ""}${nf(1).format((x / ref - 1) * 100)} %` : "");
   if (ds.target) lvl(ds.target, "Ziel" + pctTo(+ds.target), "#86d3a6", 2);
   else if (ds.avgwin && ref) {
-    const t = ref * (1 + sgn * +ds.avgwin / 100);
-    lvl(t, "Ø Gewinner (kein Ziel)" + pctTo(t), "rgba(134,211,166,.6)", 3);
+    const sc = +ds.volscale || 1, t = ref * (1 + sgn * +ds.avgwin * sc / 100);
+    lvl(t, (ds.volscale ? "Orientierung" : "Ø Gewinner") + " (kein Ziel)" + pctTo(t), "rgba(134,211,166,.6)", 3);
   }
   // Trailing-Stop mit aktuellem Wert an der Preisachse
   const note = wrap.querySelector(".tv-note:not(.vp-note)");
@@ -583,7 +583,7 @@ function openSignal(c) {
         <div style="text-align:right">${bigNumber(c.comp_rank != null ? c.comp_rank * 100 : null, "%", 1)}<div class="big-label">Composite-Rang</div></div>
       </div>
       ${tvBlock(c.ticker, { limit: c.entry_limit, max: c.entry_max, stop: c.stop, target, ref: c.price, hz: c.horizon, k: c.k, side: c.side,
-        avgwin: c.stats?.avg_win_pct, cur: cur(c.currency) })}
+        avgwin: c.stats?.avg_win_pct, volscale: c.vol_scale, cur: cur(c.currency) })}
     </div>
     ${stockBlock(c.ticker)}
     ${compareBlock(c.ticker)}
@@ -1286,7 +1286,7 @@ function openPosition(p) {
            rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2)) ? `beim Einstieg ${rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2))}` : ""].filter(Boolean).join(" · "))}</div>
         <div style="text-align:right">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">Gewinn/Verlust</div></div>
       </div>
-      ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2, avgwin: p.avg_win_pct, cur: cur(p.currency),
+      ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2, avgwin: p.avg_win_pct, volscale: p.vol_scale, cur: cur(p.currency),
         ...(p.stop != null ? { hz: p.horizon, k: p.k, side: p.side, entrydate: p.entry_date, stop0: p.initial_stop ?? p.stop } : {}) })}
     </div>
     ${stockBlock(p.ticker)}
