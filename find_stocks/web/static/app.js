@@ -209,13 +209,14 @@ async function renderTV(wrap, days = 255) {
   lvl(wrap.dataset.limit, "Limit", "rgba(255,255,255,.55)", 2);
   lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
   lvl(wrap.dataset.stop, "Stop", "#e5544f", 2);
-  // Ziel wie im StockScreener mit Abstand in %: festes Ziel, sonst Ø-Gewinn-Trade aus dem Backtest (nur Info)
+  // Ziel mit Abstand in %: nur ein festes Ziel ist ein Ziel. Ohne festes Ziel (Mittel, Halteband) nur der
+  // Ø-Gewinner-Trade aus dem Backtest als Info: für alle Aktien derselben Regel gleich, kein Verkaufskurs.
   const ref = +(ds.entry || ds.limit || ds.ref || 0), sgn = ds.side === "short" ? -1 : 1;
   const pctTo = (x) => (ref ? ` ${(x / ref - 1) * 100 >= 0 ? "+" : ""}${nf(1).format((x / ref - 1) * 100)} %` : "");
   if (ds.target) lvl(ds.target, "Ziel" + pctTo(+ds.target), "#86d3a6", 2);
   else if (ds.avgwin && ref) {
     const t = ref * (1 + sgn * +ds.avgwin / 100);
-    lvl(t, "Ø-Ziel Backtest" + pctTo(t), "rgba(134,211,166,.6)", 3);
+    lvl(t, "Ø Gewinner (kein Ziel)" + pctTo(t), "rgba(134,211,166,.6)", 3);
   }
   // Trailing-Stop mit aktuellem Wert an der Preisachse
   const note = wrap.querySelector(".tv-note:not(.vp-note)");
