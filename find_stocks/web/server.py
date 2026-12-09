@@ -1018,6 +1018,11 @@ class Handler(BaseHTTPRequestHandler):
                             quote = None
                         _EINSTIEG_QUOTES[tk] = (time.monotonic(), quote)
                 return self._json(clean(einstieg.payload(conn, prof, tk, scan, quote)))
+            if u.path == "/api/kurz-vor-signal":   # Aktien, denen für die Standardregel eine Bedingung fehlt
+                from . import kurzvorsignal
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                return self._json(clean(kurzvorsignal.payload(conn, prof, scan)))
             if u.path == "/api/ampel":
                 from . import ampel
                 return self._json(ampel.payload(conn, q["ticker"]))
