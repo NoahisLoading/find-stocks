@@ -2039,3 +2039,31 @@ als Hinweis im Depot in Frage, und erst nach Noahs Entscheid. Sonst bleibt es be
 python -m find_stocks.runde20 --db KOPIE.db --aus runde20
 python -m find_stocks.runde20 --db KOPIE.db --zeitpunktgenau --aus runde20
 ```
+
+**Lauf Runde 20, 9. 12. 2026, echte Datenbank auf Noahs Mac (Kopie).** Heutige Listen: 691 Aktien, 4.106 Trades ab
+2012. Zeitpunktgenau: 759 Aktien (84 ausgeschiedene S&P-500-Firmen mit Kursen), 3.763 Trades.
+**Keine Variante besteht, weder bei der Rendite noch beim Risiko, in keinem Universum.**
+
+Je Trade gepaart gegen basis, Differenz in % des Budgets (t), heutige Listen / zeitpunktgenau:
+
+| Variante | Differenz | Ø investiert | Trades > 10 % Verlust | Depot % p. a. gesamt | Rückgang |
+|---|---|---|---|---|---|
+| basis | – | 100 % | 17 % / 17 % | 14,5 / 11,1 | −26 / −29 |
+| N1_verbilligen_05r | −2,34 (−8,1) / −2,01 (−7,7) | 63 % | 5 % / 5 % | 10,0 / 8,3 | −23 / −24 |
+| N2_verbilligen_10 | −2,83 (−8,5) / −2,62 (−8,4) | 52 % | 3 % / 2 % | 9,3 / 6,8 | −23 / −23 |
+| S1_gestaffelt_21t | −0,93 (−7,4) / −0,80 (−6,6) | 78 % | 15 % / 15 % | 13,1 / 10,2 | −26 / −26 |
+| P1_aufstocken_1r | −1,34 (−8,7) / −1,30 (−8,5) | 69 % | 12 % / 12 % | 12,1 / 8,3 | −25 / −29 |
+| P2_aufstocken_10 | −1,37 (−8,8) / −1,35 (−8,6) | 68 % | 12 % / 13 % | 11,9 / 8,0 | −26 / −29 |
+| H1_halbieren_05r | −0,72 (−6,9) / −0,82 (−7,0) | 87 % | 10 % / 10 % | 12,9 / 9,0 | −27 / −30 |
+| V1_vol_deckel | −0,48 (−4,1) / −0,32 (−3,6) | 94 % | 11 % / 13 % | 13,0 / 10,8 | −25 / −28 |
+
+ETF 11,5 % p. a., Rückgang −19 %. Alle Differenzen in beiden Hälften negativ.
+
+**Ergebnis:** Nachkaufen nach Verlust macht die einzelnen Verluste kleiner, aber nur, weil im Schnitt ein Drittel
+bis die Hälfte des Geldes ungenutzt liegt; die Rendite fällt um 4 bis 5 Punkte im Jahr, und der Depot-Rückgang
+wird kaum kleiner (−26 → −23). Gleiches Risiko bekäme man billiger mit kleinerer Position oder mehr ETF. Aufstocken
+bei Gewinn und gestaffelt kaufen kosten Rendite ohne Risiko-Vorteil. Halbieren bei −0,5 R und der
+Volatilitäts-Deckel senken weder den Rückgang um 5 Punkte noch halten sie die Rendite. Zeitpunktgenau liegt schon
+die Grundregel mit 11,1 % unter dem ETF (11,5 %, nur 43 % der Läufe vorn), wie in Runde 14/19. Nichts in die App,
+kein „Nachkaufen“-Hinweis. Was das Risiko wirklich senkt, bleibt der größere ETF-Anteil (Kern-Check).
+Logs/CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde20/.

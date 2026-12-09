@@ -40,7 +40,7 @@ def market_vol_median(prep: research.Prepared, col: str) -> dict[str, pd.Series]
     by_mkt: dict[str, list[pd.Series]] = {}
     for tk, f in prep.feats.items():
         by_mkt.setdefault(prep.markets.get(tk, "us"), []).append((f[col] / f["close"]).rename(tk))
-    return {m: pd.concat(v, axis=1).median(axis=1, skipna=True) for m, v in by_mkt.items()}
+    return {m: pd.concat(v, axis=1, sort=False).median(axis=1, skipna=True) for m, v in by_mkt.items()}
 
 
 def plan(name: str, r: TradeResult, df: pd.DataFrame, f: pd.DataFrame, k: float, col: str,
