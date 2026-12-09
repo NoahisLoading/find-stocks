@@ -1510,3 +1510,55 @@ Aktionäre / Bilanz wächst stark“) wäre nur als Erklärung mit dem Etikett �
 python -m find_stocks.edgar laden --db KOPIE.db --csv sec_facts_r15.csv.gz      # auf dem Mac (SEC)
 python -m find_stocks.runde15 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
 ```
+
+# Runde 19: Findet Stock-Screener v2 früher, und taugt seine Auswahl mit anderem Ausstieg? (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage (Noah):** „Das vom Stock-Screener findet Aktien schon sehr früh, vielleicht so etwas Ähnliches“, vor allem
+je Horizont. Im Vergleich vom 8. 12. 2026 verlor v2 (strict-medium-v5) je Trade −0,56 % gegen den Index, vor allem
+durch enge Stops (~11 Tage) und Gebühren. Hypothese, die hier ehrlich geprüft wird: Die **Auswahl** ist gut (früh),
+nur der **Ausstieg** schlecht.
+
+**Erwartung vorab:** eher kein Bestehen. Die v2-Auswahl ist ein klassischer Trend-Score (Golden Cross, EMA-Kreuz,
+ADX, RSI 45–65, Nähe zum Hoch); im Test vom 8. 12. lag das Kaufsignal vor Kosten nur +0,4 % je 20 Tage vorn. „Früh“
+wirkt oft so, weil man sich an die Treffer erinnert (Genmab, Moderna), nicht an die vielen Fehlstarts. Im Vergleich
+vom 8. 12. hatte find-stocks Genmab, Biogen und Takeda sogar früher als v2.
+
+**Auswahl v2:** Nachbau aus dem Quellcode wie am 8. 12. (Medium-Score technical-score-v2 ≥ 70, Kurs > SMA200,
+SMA50 > SMA200, EMA20 > EMA50, nicht überhitzt, Einstiegslage entry_quality v1, Kauf zur Eröffnung t+1 nur bis zum
+v2-Höchstkurs). Earnings-Sperre historisch nicht nachbildbar, fehlt. **Kontrolle:** find-stocks-Standardauswahl
+(Composite-Rang ≥ 90 %, Kurs > MA200, Limit-Regel 0,5 ATR).
+
+**Ausstiege, je Horizont (7 Versuche je Auswahl):** find-stocks-Ausstieg `kurz`, `swing`, `mittel` (backtest.simulate,
+wie in der App) und feste Haltedauer 21/63/126/252 Handelstage (≈ 1/3/6/12 Monate). Je Aktie höchstens eine Position.
+Zuordnung: kurz = kurz, 1 M; swing = swing; mittel = mittel, 3 M, 6 M; lang = 12 M.
+
+**„Früher?“:** Neuaufnahme = erster Signaltag nach ≥ 20 Handelstagen ohne Signal. Für jede find-stocks-Neuaufnahme:
+gab es in den 126 Handelstagen davor (inkl. desselben Tags) eine v2-Neuaufnahme derselben Aktie, wie viele Tage
+vorher (letzte davor), und welche Rendite gegen den eigenen Index lag zwischen v2-Kauf (Eröffnung nach v2-Tag) und
+find-stocks-Kauf („Vorlauf-Alpha“, t-Wert mit Monats-Clustern). Zufallserwartung: Anteil aller Aktien-Tage mit einer
+v2-Neuaufnahme in den 126 Tagen davor. Dazu Folgerendite 1/3/6/12 M nach jeder Neuaufnahme (v2 und find-stocks),
+getrennt nach „die andere Auswahl folgt binnen 126 T“ und „folgt nie“ (Fehlstarts).
+
+**Universen:** (1) heutige Indexlisten, alle 11 Märkte der DB-Kopie aus Runde 12/13; (2) Pflicht-Nachtest nach
+Runde 14: USA mit zeitpunktgenauer S&P-500-Liste (Signal nur an Tagen im Index, ausgeschiedene Firmen mit Kursen).
+
+**Kosten und Steuern:** TR 1 € je Order, Spread nach Umsatz/Markt, Depot 1.600 €, 3 Plätze, 200 Läufe, Abgeltungsteuer
+mit Pauschbetrag, Welt-ETF nach Steuern. Ausgewiesen: gegen ETF nach Steuern, Alpha je Trade gegen eigenen Markt,
+größter Rückgang, gesamt und 2012–2018 / 2019–2026.
+
+**Bestehen H1 (je Ausstieg, v2-Auswahl):** (a) heutige Listen, alle Märkte: Stufe „belastbar“ der Runde-9-Skala,
+(b) S&P 500 zeitpunktgenau: Alpha je Trade > 0 in beiden Hälften und t ≥ 2 gesamt, (c) Depot-Median 2012–2026 über
+der find-stocks-Auswahl mit demselben Ausstieg. 7 Versuche, also ist ein einzelnes knappes Bestehen mit Vorsicht zu
+lesen.
+
+**Bestehen H2 „früher“:** ≥ 50 % der find-stocks-Neuaufnahmen haben einen v2-Vorläufer, Median-Vorlauf ≥ 10
+Handelstage, Anteil ≥ 1,5 × Zufallserwartung. **H3 „Vorlauf lohnt“:** Vorlauf-Alpha > 0 in beiden Hälften und
+t ≥ 2 gesamt. H2 und H3 müssen in beiden Universen gelten.
+
+**Folgen:** H1 bestanden → Noah fragen, ob die v2-Auswahl mit diesem Ausstieg als Signal in die App kommt. Nur H2 und
+H3 bestanden → Noah eine Liste „Frühe Kandidaten“ (ohne Kaufsignal, nur Beobachtung) anbieten. Sonst nichts in die
+App.
+
+```
+python -m find_stocks.runde19 --db KOPIE.db [--laeufe 200]
+```
