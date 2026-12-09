@@ -186,7 +186,8 @@ def _kv_set(conn, key, value):
     conn.commit()
 
 
-def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=None):
+def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=None, quiet=False):
+    """Hinweis in der App (einmal je Tag). quiet: nur App, kein Push (z. B. Signal ohne Platz im Screener-Anteil)."""
     today = date.today().isoformat()
     dup = conn.execute("SELECT 1 FROM alerts WHERE kind=? AND title=? AND IFNULL(profile,'')=IFNULL(?, '') "
                        "AND substr(created,1,10)=?", (kind, title, profile, today)).fetchone()
@@ -195,7 +196,8 @@ def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=N
     conn.execute("INSERT INTO alerts (created, profile, kind, ticker, title, detail, level) VALUES (?,?,?,?,?,?,?)",
                  (datetime.now().isoformat(timespec="seconds"), profile, kind, ticker, title, detail, level))
     conn.commit()
-    push.notify(conn, kind, title, detail, profile, ticker)   # aufs Handy, falls eingerichtet
+    if not quiet:
+        push.notify(conn, kind, title, detail, profile, ticker)   # aufs Handy, falls eingerichtet
     return True
 
 
@@ -536,6 +538,36 @@ def refresh_profile_prices(tickers: list[str], *, automatic: bool = False) -> di
         STATE.set_job(running=False, finished=datetime.now().isoformat(timespec="seconds"))
 
 
+def screener_room(conn, name: str, today: date | None = None) -> dict:
+    """Liegt der Screener-Teil unter der eigenen Obergrenze (Depot › Kern und Screener)? Ohne ETF-Kern im Profil
+    gibt es keine Grenze. Liegt er darüber, höchstens alle 30 Tage ein Hinweis "Umschichten" (Push)."""
+    from . import kernplan
+    today = today or date.today()
+    try:
+        prof = portfolio.get_profile(conn, name)
+        now = kernplan.current_state(conn, prof, stock.plans_payload(conn, name))
+        cap = float(kernplan.load_settings(conn, name)["max_pct"])
+    except Exception:  # noqa: BLE001  (im Zweifel Signale wie bisher melden)
+        traceback.print_exc()
+        return {"ok": True, "pct": None, "cap": None}
+    pct = now["screener_pct"]
+    key = f"rebalancing_last:{name}"
+    if now["core"] <= 0 or pct is None or pct <= cap + 0.05:
+        if _kv_get(conn, key):
+            conn.execute("DELETE FROM app_state WHERE key=?", (key,))
+            conn.commit()
+        return {"ok": True, "pct": pct, "cap": cap}
+    last = _kv_get(conn, key)
+    if not last or last <= (today - timedelta(days=30)).isoformat():
+        excess = now["screener"] - now["total"] * cap / 100
+        de = lambda v, d=0: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
+        add_alert(conn, "rebalancing", f"Screener bei {de(pct, 1)} %, Obergrenze {de(cap)} %",
+                  f"Rund {de(excess)} € könntest du in den ETF-Kern umschichten, zum Beispiel Gewinne aus Verkäufen. "
+                  "Bis dahin kommen neue Kaufsignale nur in der App, nicht aufs Handy.", "warn", name)
+        _kv_set(conn, key, today.isoformat())
+    return {"ok": False, "pct": pct, "cap": cap}
+
+
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
     """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
     if not reserved and not STATE.start_job("daily", "Kurse laden"):
@@ -596,7 +628,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         if amp.get("available"):
             prev, now = _kv_get(conn, "makro_ampel"), "aus" if amp["risk_off"] else "an"
             if prev and prev != now:
-                add_alert(conn, "markt", f"Makro-Ampel: Risiko {now}", amp["text"] + ". " + makro_ampel.EVIDENCE,
+                add_alert(conn, "ampel", f"Makro-Ampel: Risiko {now}", amp["text"] + ". " + makro_ampel.EVIDENCE,
                           "warn" if now == "aus" else "info")
             _kv_set(conn, "makro_ampel", now)
         try:
@@ -628,14 +660,16 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             since5 = (date.today() - timedelta(days=5)).isoformat()
             before |= {r["ticker"] for r in conn.execute(
                 "SELECT ticker FROM alerts WHERE kind='signal' AND profile=? AND created>=?", (name, since5))}
+            room = screener_room(conn, name)
             res = run_scan(name, news=news)
             with STATE.lock:   # neue Kurse: Scans der einzelnen Horizonte beim nächsten Aufruf neu rechnen
                 for key in [k for k in STATE.hscans if k[0] == name]:
                     STATE.hscans.pop(key, None)
             for c in res["cands"]:
                 if c["sizing_ok"] and c["ticker"] not in before:
+                    # Push nur, wenn der Screener-Anteil noch unter der eigenen Obergrenze liegt
                     add_alert(conn, "signal", f"Neues Signal: {c['ticker']} {c['side']}",
-                              f"{c['setup_text']} · {c['horizon_label']}", "buy", name, c["ticker"])
+                              f"{c['setup_text']} · {c['horizon_label']}", "buy", name, c["ticker"], quiet=not room["ok"])
             STATE.set_job(step=f"Watchlist und Termine ({name})")
             watch = [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (name,))]
             own = [p["ticker"] for p in portfolio.open_positions(conn, name)]
@@ -687,6 +721,10 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             wochenbericht.record(conn, weekly)
             wochenbericht.write_file(weekly)
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
+            traceback.print_exc()
+        try:
+            push.weekly_digest(conn, weekly)   # freitags eine ruhige Nachricht statt vieler einzelner
+        except Exception:  # noqa: BLE001
             traceback.print_exc()
         STATE.set_job(step="Datenstand für den Chat")
         try:
@@ -1100,8 +1138,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/push":
                 return self._json(push.update(conn, b))
             if u.path == "/api/push/test":
-                ok = push.send(conn, "find-stocks: Test", "Push-Alarme kommen an. Neue Signale und erreichte Stops "
-                               "erscheinen ab jetzt hier.", "signal", force=True)
+                ok = push.send(conn, "find-stocks: Test", "Push-Alarme kommen an. Ab jetzt kommt hier nur, was "
+                               "etwas zu tun verlangt: Stops, Ziele, Ampel, Kaufsignale mit Platz, Sparplan, Umschichten.", "signal", force=True)
                 st = push.settings(conn)
                 if not ok:
                     return self._json({"error": "Nicht gesendet: " + (st["last_error"] or "kein Thema eingerichtet")}, 502)

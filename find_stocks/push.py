@@ -4,8 +4,15 @@ Einrichtung: ntfy-App installieren (iPhone/Android), in find-stocks unter Profil
 erzeugen lassen und dieses Thema in der App abonnieren. Wer das Thema kennt, kann mitlesen, deshalb ist es
 ein langer Zufallsname. Statt ntfy.sh geht auch ein eigener ntfy-Server (push_server).
 
-Welche Hinweise als Push kommen, steht in app_state (push_kinds). Im Tageslauf werden Meldungen gesammelt
-und gebündelt verschickt (alle neuen Signale eines Profils in einer Nachricht), sonst sofort.
+Ruhe-Modus: aufs Handy kommt nur, was eine Handlung verlangt.
+- Sofort (im Handel, Stop-Wächter): Stop erreicht, Kurs nahe am Stop, Ziel erreicht.
+- Eine Nachricht nach dem Tageslauf ("Heute zu tun"): Verkaufen, Stop nachziehen, Makro-Ampel springt,
+  neue Kaufsignale (nur wenn der Screener-Anteil unter der eigenen Obergrenze liegt), Sparplan morgen,
+  Umschichten (Screener über Obergrenze), eigene Kursalarme. Nach 21 Uhr kommt sie erst am Morgen
+  (push.morning in settings.yaml).
+- Alles andere (News, Watchlist-Termine, Marktnotizen, Dividenden ...) steht nur in der App und wird freitags in
+  der Wochenzusammenfassung gezählt, zusammen mit dem Wochenbericht gegen den Welt-ETF.
+Welche Arten einzeln kommen, steht in app_state (push_kinds).
 """
 from __future__ import annotations
 
@@ -16,26 +23,43 @@ import threading
 import traceback
 import urllib.request
 from collections import defaultdict
-from datetime import date, datetime, time as dtime
+from datetime import date, datetime, time as dtime, timedelta
 from typing import Callable
 
 import pandas as pd
 
 DEFAULT_SERVER = "https://ntfy.sh"
-# kind des Hinweises -> Beschriftung in der App
+# kind des Hinweises -> Beschriftung in der App (Reihenfolge = Reihenfolge der Knöpfe)
 KINDS = {
-    "signal": "Neue Signale aus dem Tageslauf",
-    "stop_hit": "Stop erreicht (im Handel)",
-    "ziel": "Ziel erreicht (im Handel)",
+    "stop_hit": "Stop erreicht (sofort)",
+    "stop_nah": "Kurs nahe am Stop (sofort)",
+    "ziel": "Ziel erreicht (sofort)",
     "verkauf": "Verkaufen laut Tageslauf",
     "stop": "Stop nachziehen",
-    "watch": "Watchlist-Marken",
-    "news": "Wichtige News zu Depot und Watchlist",
+    "ampel": "Makro-Ampel springt um",
+    "signal": "Kaufsignale im erlaubten Screener-Anteil",
+    "sparplan": "Sparplan morgen fällig",
+    "rebalancing": "Screener über Obergrenze",
+    "kursalarm": "Eigene Kursalarme",
+    "woche": "Wochenzusammenfassung (freitags)",
+    "watch": "Watchlist-Termine und -Signale",
+    "news": "Wichtige News",
+    "markt": "Markt- und Zinsnotizen",
 }
-DEFAULT_KINDS = ("signal", "stop_hit", "ziel", "verkauf", "stop")
-PRIORITY = {"stop_hit": 5, "verkauf": 4, "ziel": 4, "signal": 3, "stop": 3}
-TAGS = {"stop_hit": ["rotating_light"], "verkauf": ["red_circle"], "ziel": ["dart"], "signal": ["chart_with_upwards_trend"],
-        "stop": ["arrow_up"], "watch": ["eyes"], "news": ["newspaper"]}
+QUIET_KINDS = ("watch", "news", "markt")          # nur App und Wochenzusammenfassung
+DEFAULT_KINDS = tuple(k for k in KINDS if k not in QUIET_KINDS)
+RUHE_VERSION = "1"                               # einmalig auf die neuen Standard-Arten umstellen
+PRIORITY = {"stop_hit": 5, "stop_nah": 4, "verkauf": 4, "ziel": 4, "ampel": 4, "rebalancing": 3, "signal": 3,
+            "stop": 3, "sparplan": 3, "kursalarm": 3, "woche": 2}
+TAGS = {"stop_hit": ["rotating_light"], "stop_nah": ["warning"], "verkauf": ["red_circle"], "ziel": ["dart"],
+        "signal": ["chart_with_upwards_trend"], "stop": ["arrow_up"], "watch": ["eyes"], "news": ["newspaper"],
+        "ampel": ["vertical_traffic_light"], "sparplan": ["moneybag"], "rebalancing": ["scales"],
+        "kursalarm": ["bell"], "woche": ["calendar"], "todo": ["clipboard"]}
+# Kurzname je Art für die Sammelnachricht und die Wochenzusammenfassung
+SHORT = {"stop_hit": "Stop erreicht", "stop_nah": "nahe am Stop", "ziel": "Ziel erreicht", "verkauf": "Verkaufen",
+         "stop": "Stop nachziehen", "ampel": "Makro-Ampel", "signal": "Kaufsignal", "sparplan": "Sparplan",
+         "rebalancing": "Umschichten", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
+         "markt": "Markt", "warnung": "Hinweise zu Positionen", "dividende": "Dividenden", "split": "Splits"}
 
 _local = threading.local()
 Sender = Callable[[str, dict], None]
@@ -53,9 +77,17 @@ def _kv_set(conn, key, value) -> None:
     conn.commit()
 
 
+def _migrate(conn) -> None:
+    if _kv(conn, "push_ruhe") != RUHE_VERSION:
+        # Ruhe-Modus: alte Auswahl (News, Watchlist ...) einmalig auf die neuen Standard-Arten setzen
+        _kv_set(conn, "push_kinds", ",".join(DEFAULT_KINDS))
+        _kv_set(conn, "push_ruhe", RUHE_VERSION)
+
+
 def settings(conn) -> dict:
     env = os.environ.get("FIND_STOCKS_NTFY_TOPIC", "").strip()
     topic = env or _kv(conn, "push_topic", "") or ""
+    _migrate(conn)
     kinds = _kv(conn, "push_kinds")
     return {
         "topic": topic, "from_env": bool(env), "server": (_kv(conn, "push_server") or DEFAULT_SERVER).rstrip("/"),
@@ -65,7 +97,39 @@ def settings(conn) -> dict:
         "last_error": _kv(conn, "push_last_error", "") or "",
         "last_sent": _kv(conn, "push_last_sent", "") or "",
         "labels": KINDS,
+        "morning": morning_time(),
+        "weekly_last": _kv(conn, "push_weekly_last", "") or "",
     }
+
+
+def _cfg() -> dict:
+    try:
+        from . import config
+        return config.settings().get("push", {}) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def morning_time() -> str:
+    """Uhrzeit, zu der die Sammelnachricht kommt, wenn der Tageslauf nachts endet ("" = sofort)."""
+    return str(_cfg().get("morning", "07:30") or "")
+
+
+def stop_near_pct() -> float:
+    return float(_cfg().get("stop_near_pct", 2.0) or 0)
+
+
+def morning_delay(now: datetime | None = None, at: str | None = None) -> int | None:
+    """Zwischen 21 und 7 Uhr: Unix-Zeit des nächsten Morgens (ntfy liefert dann erst um diese Zeit), sonst None."""
+    now = now or datetime.now()
+    at = morning_time() if at is None else at
+    if not at or dtime(7, 0) <= now.time() < dtime(21, 0):
+        return None
+    hh, mm = (int(x) for x in at.split(":"))
+    target = datetime.combine(now.date(), dtime(hh, mm))
+    if target <= now:
+        target += timedelta(days=1)
+    return int(target.timestamp())
 
 
 def new_topic() -> str:
@@ -74,6 +138,7 @@ def new_topic() -> str:
 
 def update(conn, b: dict) -> dict:
     """Einstellungen aus der App speichern. Leeres Thema schaltet Push aus."""
+    _migrate(conn)
     if b.get("generate"):
         _kv_set(conn, "push_topic", new_topic())
     elif "topic" in b:
@@ -107,8 +172,10 @@ def _http_send(server: str, payload: dict) -> None:
 _sender: Sender = _http_send
 
 
-def send(conn, title: str, message: str, kind: str = "", priority: int | None = None, force: bool = False) -> bool:
-    """Eine Nachricht an das ntfy-Thema. Fehler (Netz weg) werden gemerkt, nicht geworfen."""
+def send(conn, title: str, message: str, kind: str = "", priority: int | None = None, force: bool = False,
+         delay: int | None = None) -> bool:
+    """Eine Nachricht an das ntfy-Thema. Fehler (Netz weg) werden gemerkt, nicht geworfen.
+    delay: Unix-Zeit, ab der ntfy zustellt (geplante Zustellung). Lehnt der Server das ab, sofort senden."""
     st = settings(conn)
     if not st["topic"] or (not st["on"] and not force):
         return False
@@ -117,7 +184,12 @@ def send(conn, title: str, message: str, kind: str = "", priority: int | None = 
     if st["app_url"]:
         payload["click"] = st["app_url"]
     try:
-        _sender(st["server"], payload)
+        try:
+            _sender(st["server"], {**payload, "delay": str(delay)} if delay else payload)
+        except Exception:  # noqa: BLE001  (eigener Server ohne geplante Zustellung: dann eben sofort)
+            if not delay:
+                raise
+            _sender(st["server"], payload)
         _kv_set(conn, "push_last_sent", datetime.now().isoformat(timespec="seconds"))
         _kv_set(conn, "push_last_error", "")
         return True
@@ -150,26 +222,77 @@ def flush(conn) -> int:
     return _send_items(conn, items)
 
 
-def _send_items(conn, items: list[dict]) -> int:
-    n = 0
+def _line(i: dict, multi: bool) -> str:
+    pre = f"[{i['profile']}] " if multi and i["profile"] else ""
+    title = i["title"].removeprefix("Neues Signal: ")
+    return f"• {pre}{title}" + (f": {i['detail']}" if i["detail"] else "")
+
+
+def _send_items(conn, items: list[dict], now: datetime | None = None) -> int:
+    """Einzelne Meldung sofort; mehrere (Tageslauf) als eine Nachricht "Heute zu tun", wichtigste zuerst.
+    Endet der Tageslauf nachts, stellt ntfy die Sammelnachricht erst am Morgen zu."""
+    if not items:
+        return 0
     multi = len({i["profile"] for i in items if i["profile"]}) > 1
-    grouped: dict[tuple, list[dict]] = defaultdict(list)
+    if len(items) == 1:
+        i = items[0]
+        pre = f"[{i['profile']}] " if multi and i["profile"] else ""
+        delay = None if i["kind"] in ("stop_hit", "stop_nah", "ziel") else morning_delay(now)
+        return int(send(conn, pre + i["title"], i["detail"], i["kind"], delay=delay))
+    order = list(KINDS)
+    items = sorted(items, key=lambda i: (-PRIORITY.get(i["kind"], 3), order.index(i["kind"]) if i["kind"] in order else 99))
+    counts: dict[str, int] = defaultdict(int)
     for i in items:
-        if i["kind"] in ("signal", "stop", "watch", "news") and len(items) > 1:
-            grouped[(i["kind"], i["profile"])].append(i)
-        else:
-            pre = f"[{i['profile']}] " if multi and i["profile"] else ""
-            n += send(conn, pre + i["title"], i["detail"], i["kind"])
-    head = {"signal": "neue Signale", "stop": "Stops nachziehen", "watch": "Watchlist-Hinweise", "news": "wichtige News"}
-    for (kind, prof), its in grouped.items():
-        pre = f"[{prof}] " if multi and prof else ""
-        if len(its) == 1:
-            n += send(conn, pre + its[0]["title"], its[0]["detail"], kind)
+        counts[i["kind"]] += 1
+    head = ", ".join(f"{n}× {SHORT.get(k, k)}" if n > 1 else SHORT.get(k, k) for k, n in counts.items())
+    prio = max(PRIORITY.get(i["kind"], 3) for i in items)
+    ok = send(conn, f"Heute zu tun: {head}"[:200], "\n".join(_line(i, multi) for i in items), "todo",
+              priority=prio, delay=morning_delay(now))
+    return int(ok)
+
+
+# ------------------------------------------------------------------ Wochenzusammenfassung
+
+def weekly_due(conn, today: date | None = None) -> bool:
+    """Freitags (oder wenn die letzte Zusammenfassung über eine Woche her ist) einmal."""
+    today = today or date.today()
+    last = _kv(conn, "push_weekly_last", "") or ""
+    if last == today.isoformat():
+        return False
+    if today.weekday() == 4:
+        return True
+    return bool(last) and last <= (today - timedelta(days=8)).isoformat()
+
+
+def weekly_digest(conn, report: dict | None = None, today: date | None = None, force: bool = False) -> bool:
+    """Eine ruhige Nachricht pro Woche: Depots gegen den Welt-ETF und was nur in der App steht."""
+    st = settings(conn)
+    today = today or date.today()
+    if not st["on"] or "woche" not in st["kinds"] or not (force or weekly_due(conn, today)):
+        return False
+    lines = []
+    for r in (report or {}).get("profiles", []):
+        if r.get("diff") is None:
             continue
-        lines = [f"• {i['title'].removeprefix('Neues Signal: ')}" + (f": {i['detail']}" if i["detail"] else "")
-                 for i in its]
-        n += send(conn, f"{pre}{len(its)} {head[kind]}", "\n".join(lines), kind)
-    return n
+        diff = f"{r['diff']:+,.0f} €".replace(",", ".")
+        week = (r.get("week") or {}).get("pct")
+        lines.append(f"• {r['profile']}: {diff} gegen den ETF" + (f", Woche {week:+.1f} %".replace(".", ",")
+                                                                    if week is not None else ""))
+    since = (today - timedelta(days=7)).isoformat()
+    counts = defaultdict(int)
+    for r in conn.execute("SELECT kind, COUNT(*) FROM alerts WHERE substr(created,1,10)>? GROUP BY kind", (since,)):
+        if r[0] not in st["kinds"]:
+            counts[r[0]] += r[1]
+    if counts:
+        lines.append("Nur in der App (nichts dringend): " + ", ".join(
+            f"{n} {SHORT.get(k, k)}" for k, n in sorted(counts.items(), key=lambda x: -x[1])))
+    if not lines:
+        lines.append("Keine Hinweise diese Woche.")
+    ok = send(conn, f"Wochenzusammenfassung KW {today.isocalendar()[1]}", "\n".join(lines), "woche",
+              delay=morning_delay())
+    if ok:
+        _kv_set(conn, "push_weekly_last", today.isoformat())
+    return ok
 
 
 # ------------------------------------------------------------------ Stop-Wächter im Handel
@@ -210,8 +333,9 @@ def _fmt(x: float) -> str:
     return f"{x:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 
 
-def check_levels(positions: list[dict], quotes: dict[str, dict]) -> list[tuple[str, str, str, str]]:
-    """Positionen gegen den heutigen Kursverlauf: (kind, ticker, title, detail) für Stop und Ziel 1."""
+def check_levels(positions: list[dict], quotes: dict[str, dict], near_pct: float = 0.0) -> list[tuple[str, str, str, str]]:
+    """Positionen gegen den heutigen Kursverlauf: (kind, ticker, title, detail) für Stop, Ziel 1 und, mit
+    near_pct > 0, "nahe am Stop" (letzter Kurs höchstens near_pct Prozent vom Stop entfernt)."""
     hits = []
     for p in positions:
         q = quotes.get(p["ticker"])
@@ -227,6 +351,13 @@ def check_levels(positions: list[dict], quotes: dict[str, dict]) -> list[tuple[s
                          f"Kurs heute bis {_fmt(touched)} {unit}, jetzt {_fmt(q['last'])} {unit}. "
                          "Prüfe beim Broker, ob die Stop-Order ausgeführt wurde, und trage den Verkauf ein."))
             continue
+        if stop and near_pct > 0:
+            gap = (q["last"] / stop - 1) * 100 if long else (1 - q["last"] / stop) * 100
+            if 0 <= gap <= near_pct:
+                hits.append(("stop_nah", p["ticker"], f"{p['ticker']}: Kurs nahe am Stop {_fmt(stop)} {unit}",
+                             f"Jetzt {_fmt(q['last'])} {unit}, noch {_fmt(gap)[:-1]} % Abstand. "
+                             + "Prüfe, ob die Stop-Order beim Broker liegt. Nicht nachträglich weiter weg setzen."))
+                continue
         tp1 = p.get("tp1")
         if tp1 and not p.get("tp1_done") and (q["high"] >= tp1 if long else q["low"] <= tp1):
             hits.append(("ziel", p["ticker"], f"{p['ticker']}: Ziel {_fmt(tp1)} {unit} erreicht",
@@ -245,7 +376,7 @@ def stop_watch_once(conn, add_alert, now: datetime | None = None, fetch=intraday
     quotes = fetch(sorted({r["ticker"] for r in rows}))
     n = 0
     for r in rows:
-        for kind, tk, title, detail in check_levels([r], quotes):
+        for kind, tk, title, detail in check_levels([r], quotes, stop_near_pct()):
             add_alert(conn, kind, title, detail, "sell" if kind == "stop_hit" else "warn", r["profile"], tk)
             n += 1
     return n
