@@ -199,6 +199,8 @@ takeover:
 # Push-Alarme aufs Handy (ntfy). Thema und Auswahl in der App unter Profil › Push-Alarme.
 push:
   stop_watch_minutes: 10   # im Handel so oft Stops und Ziele offener Positionen prüfen
+  stop_near_pct: 2         # sofort melden, wenn der Kurs im Handel so viele Prozent vor dem Stop steht (0 = aus)
+  morning: "07:30"         # endet der Tageslauf nach 21 Uhr, kommt die Sammelnachricht erst um diese Zeit ("" = sofort)
 
 web:
   auto: true
