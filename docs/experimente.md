@@ -2150,3 +2150,28 @@ einen Index-Short (Alpha negativ). Die Anomalien wirken in der Forschung vor all
 gleichgewichtet über tausende Titel; im S&P 500 mit Turbo-Kosten (~1,3 % je Trade) und Stop bleibt nichts übrig.
 Sechs von zehn Trades enden am Stop, weil Short-Kandidaten sehr schwankungsfreudig sind. **Folge laut Vorab-Karte:**
 Nichts in die App, Short bleibt „nicht belegt“ und ausgeblendet. Ergebnisse: Projektdateien find-stocks/runde22/.
+
+# Runde 22b: Short-Regeln nachgeprüft (festgelegt 9. 12. 2026, vor dem Lauf)
+
+**Anlass:** Noah: „sicher? recherchiere mal wie shorten funktioniert und dann schau nochmal“. Recherche
+(HSBC „Finanzierungskosten“, Hong/Li/Ni/Scheinkman/Yan zu Days-to-Cover, Finominal/CFA „Shorting lousy stocks“,
+Faber 10-Monats-Linie) ergab drei mögliche Schwächen von Runde 22:
+
+1. **Turbo-Finanzierung:** Beim Turbo Put sinkt der Basispreis täglich um Referenzzins minus Marge; bei hohen Zinsen
+   kostet der Put fast nichts oder bringt sogar Zins. Runde 22 rechnete pauschal 2,5 % p. a. Marge ohne Zins.
+   Jetzt: Kosten = max(Marge − Referenzzins, 0,5 % p. a.) wie in der App (USA ^IRX, DAX EZB-Einlagensatz).
+2. **Tägliche Index-Signale erzeugen Fehlsignale.** Profis prüfen Trendfolge meist nur am Monatsende (Faber).
+3. **Stops und Haltedauer:** Studien messen Shorts ohne Stop über einen Monat. Runde 22 stoppte bei 3 × ATR22
+   (60 % der Trades).
+
+| Variante | Regel |
+|---|---|
+| A5_faber_monat | Index-Short, nur am Monatsende geprüft: Schluss unter der 10-Monats-Linie (Monatsschlüsse) → Short bis zum ersten Monatsende darüber |
+| A6_faber_12m | A5 und 12-Monats-Rendite < 0 am Monatsende |
+| B5_verwaesserung_1m | B1, 21 Handelstage, kein Stop |
+| B6_gewinnschock_1m | B2, 21 Handelstage, kein Stop |
+| B7_lotterie_1m | B3, 21 Handelstage, kein Stop |
+
+Alle mit Kosten nach Punkt 1. Zusätzlich (nur Information): Runde-22-Varianten A1–A4 und B1–B4 neu mit Kosten nach
+Punkt 1, und für alle Varianten die Rendite **vor** Kosten. Kriterien wie Runde 22 (A je Markt, B zeitpunktgenau).
+**Versuchszähler:** 12 + 2 × 2 + 3 = 19 Prüfungen. Folge wie Runde 22.
