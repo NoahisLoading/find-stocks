@@ -368,8 +368,35 @@ def _per_market_trades(prep, sigs, fm, position_eur, res, key):
             res.setdefault(f"{rule}_{ex}", {})[key] = trades(prep, sigs, rule, ex, fm, position_eur)
 
 
+_CTX: dict = {}
+
+
+def _depot_job(job):
+    from . import db
+    uni, v, groups = job
+    c = _CTX
+    conn = db.connect(Path(c["db"]))
+    dep = runde4.depot(conn, c["dfs"], groups, c["fm"], PERIODS, 3, 1600.0, c["runs"], lambda *x: None, fx=c["fx"]
+                       ).rename(columns={"variante": "markt"})
+    dep.insert(0, "variante", v)
+    dep.insert(0, "universum", uni)
+    return dep
+
+
+def _depots(db_path, dfs_proxy, fx, fm, runs, jobs, workers, log) -> list[pd.DataFrame]:
+    """Depot-Simulation je Variante, parallel über Prozesse (fork, Daten geteilt)."""
+    import multiprocessing as mp
+    _CTX.update(db=db_path, dfs=dfs_proxy, fx=fx, fm=fm, runs=runs)
+    out = []
+    with mp.get_context("fork").Pool(workers) as pool:
+        for dep in pool.imap_unordered(_depot_job, jobs):
+            log(f"Depot fertig: {dep['universum'].iat[0]} {dep['variante'].iat[0]}")
+            out.append(dep)
+    return out
+
+
 def run(conn, fm: fees.FeeModel, keys: list[str], position_eur: float = 530.0, runs: int = 200, pit: bool = True,
-        heute: bool = True, log=print) -> dict:
+        heute: bool = True, log=print, db_path: str | None = None, workers: int = 4) -> dict:
     res_today: dict[str, dict[str, list[TradeResult]]] = {}
     res_pit: dict[str, dict[str, list[TradeResult]]] = {}
     evs, prs, closes_all = [], [], {}
@@ -408,7 +435,7 @@ def run(conn, fm: fees.FeeModel, keys: list[str], position_eur: float = 530.0, r
     br = base_rate(sigs_base)
     fx = data.fx_book(conn)
     dfs_proxy = {tk: pd.DataFrame({"Close": s}) for tk, s in closes_all.items()}
-    pt_rows, dep_frames = [], []
+    pt_rows, jobs = [], []
     for uni, res in (("heute", res_today), ("sp500_pit", res_pit)):
         for v, per in res.items():
             groups = dict(per)
@@ -418,12 +445,8 @@ def run(conn, fm: fees.FeeModel, keys: list[str], position_eur: float = 530.0, r
                 for row in runde7.per_trade(g, rr, PERIODS):
                     pt_rows.append({"universum": uni, "variante": v, **row})
             depot_groups = {g: groups[g] for g in (("alle",) if uni == "heute" else ("sp500_pit",)) if groups.get(g)}
-            log(f"Depot {uni} {v}")
-            dep = runde4.depot(conn, dfs_proxy, depot_groups, fm, PERIODS, 3, 1600.0, runs, log, fx=fx
-                               ).rename(columns={"variante": "markt"})
-            dep.insert(0, "variante", v)
-            dep.insert(0, "universum", uni)
-            dep_frames.append(dep)
+            jobs.append((uni, v, depot_groups))
+    dep_frames = _depots(db_path, dfs_proxy, fx, fm, runs, jobs, workers, log)
     return {"trades": pd.DataFrame(pt_rows), "depot": pd.concat(dep_frames, ignore_index=True), "events": ev,
             "pairs": pairs, "base": br}
 
@@ -512,6 +535,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--markt", nargs="+", choices=markets.all_keys())
     ap.add_argument("--laeufe", type=int, default=200)
     ap.add_argument("--nur-pit", action="store_true")
+    ap.add_argument("--prozesse", type=int, default=4, help="parallele Depot-Simulationen")
     a = ap.parse_args(argv)
     out = Path(a.aus)
     out.mkdir(parents=True, exist_ok=True)
@@ -521,7 +545,7 @@ def main(argv: list[str] | None = None) -> None:
     conn = db.connect(Path(a.db) if a.db else None)
     fm = fees.model("tr", "bestpreis")
     r = run(conn, fm, a.markt or markets.all_keys(), runs=a.laeufe, heute=not a.nur_pit,
-            log=lambda *x: print(*x, flush=True))
+            log=lambda *x: print(*x, flush=True), db_path=a.db, workers=a.prozesse)
     r["trades"].to_csv(out / "trades.csv", index=False)
     r["depot"].to_csv(out / "depot.csv", index=False)
     r["events"].to_csv(out / "neuaufnahmen.csv.gz", index=False)
