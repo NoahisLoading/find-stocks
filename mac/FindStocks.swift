@@ -12,7 +12,7 @@ import WebKit
 
 private let applicationURL = URL(string: "http://127.0.0.1:8765")!
 private let healthURL = URL(string: "http://127.0.0.1:8765/api/overview")!
-private let backgroundColor = NSColor(red: 0.051, green: 0.075, blue: 0.067, alpha: 1)
+private let backgroundColor = NSColor(red: 0.043, green: 0.047, blue: 0.055, alpha: 1)
 
 /// Unsichtbarer Streifen über der Web-Ansicht, damit sich das Fenster an der
 /// transparenten Titelleiste verschieben lässt (Doppelklick = Zoomen).

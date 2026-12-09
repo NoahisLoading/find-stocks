@@ -1,7 +1,7 @@
 :root {
-  --bg-0: #0d1311;
-  --bg-1: #18211e;
-  --bg-2: #2a3833;
+  --bg-0: #0b0c0e;
+  --bg-1: #15171a;
+  --bg-2: #25282d;
   --glass: rgba(255, 255, 255, 0.075);
   --glass-2: rgba(255, 255, 255, 0.045);
   --glass-hi: rgba(255, 255, 255, 0.13);
@@ -35,12 +35,12 @@ body {
   overflow-x: hidden;
 }
 
-/* Atmosphärischer Hintergrund: weiches grünes Licht, feine Linien wie ein Stadtplan */
+/* Atmosphärischer Hintergrund: neutrales Graphit, damit Grün und Rot nur für Gewinn und Verlust stehen; feine Linien wie ein Stadtplan */
 .backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden;
   background:
-    radial-gradient(60% 45% at 30% 18%, rgba(120, 160, 140, 0.35), transparent 70%),
-    radial-gradient(55% 40% at 80% 60%, rgba(70, 110, 95, 0.30), transparent 70%),
-    radial-gradient(80% 60% at 50% 110%, rgba(30, 45, 40, 0.9), transparent 70%),
+    radial-gradient(60% 45% at 30% 18%, rgba(150, 158, 170, 0.20), transparent 70%),
+    radial-gradient(55% 40% at 80% 60%, rgba(110, 118, 130, 0.16), transparent 70%),
+    radial-gradient(80% 60% at 50% 110%, rgba(20, 22, 25, 0.9), transparent 70%),
     linear-gradient(170deg, var(--bg-2) 0%, var(--bg-1) 45%, var(--bg-0) 100%);
 }
 .backdrop::before { content: ""; position: absolute; inset: -20%;
@@ -51,7 +51,7 @@ body {
   mask-image: radial-gradient(70% 60% at 50% 40%, black, transparent 80%);
 }
 .backdrop::after { content: ""; position: absolute; width: 70vmax; height: 70vmax; left: -15vmax; top: 20vh;
-  background: radial-gradient(circle, rgba(160, 200, 180, 0.14), transparent 60%); filter: blur(40px);
+  background: radial-gradient(circle, rgba(190, 200, 215, 0.08), transparent 60%); filter: blur(40px);
   animation: drift 28s ease-in-out infinite alternate; }
 @keyframes drift { to { transform: translate(30vw, -10vh) scale(1.2); } }
 
@@ -79,7 +79,7 @@ body {
 select.pill-btn { appearance: none; -webkit-appearance: none; padding-right: 34px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='white' stroke-opacity='.7' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M2 4l4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 14px center; }
-select.pill-btn option { background: #1b2421; }
+select.pill-btn option { background: #1c1e22; }
 
 h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing: 0; }
 .page-sub { color: var(--text-2); margin: 0 4px 20px; font-size: 14px; }
@@ -174,7 +174,7 @@ h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing
 /* Tab-Leiste (schwebende Pille) */
 .tabbar { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%);
   display: flex; gap: 6px; padding: 8px; border-radius: 999px; z-index: 20;
-  background: rgba(32, 38, 36, 0.62); border: 1px solid var(--line-2);
+  background: rgba(30, 32, 36, 0.62); border: 1px solid var(--line-2);
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: 0 20px 50px rgba(0,0,0,.45); }
 .tab { width: 62px; height: 54px; border-radius: 999px; display: grid; place-items: center; color: var(--text);
   background: transparent; border: 0; cursor: pointer; position: relative; transition: background .25s, width .25s; }
@@ -222,7 +222,7 @@ h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing
 .j-row { cursor: pointer; }
 tr.mut td { opacity: .55; }
 .field input:focus, .field select:focus { border-color: rgba(255,255,255,.3); }
-.btn { height: 50px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255,255,255,0.88); color: #111a17;
+.btn { height: 50px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255,255,255,0.88); color: #0b0c0e;
   font: inherit; font-size: 16px; font-weight: 400; cursor: pointer; padding: 0 22px; }
 .btn.ghost { background: var(--glass); color: var(--text); }
 .btn.danger { background: var(--red); color: #fff; border-color: transparent; }
@@ -340,7 +340,7 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .hm-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .hm-seg button { height: 30px; padding: 0 11px; font-size: 13px; }
 .hm-sel { height: 32px; padding: 0 10px; font-size: 13px; border-radius: 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); background: transparent; color: inherit; }
-.hm-sel option { background: #1b2421; }
+.hm-sel option { background: #1c1e22; }
 .hm { position: relative; width: 100%; border-radius: 14px; overflow: hidden; background: rgba(0,0,0,.18); }
 .hm-g { position: absolute; box-shadow: inset 0 0 0 1px rgba(0,0,0,.55); pointer-events: none; z-index: 2; }
 .hm-gh { font-size: 11.5px; line-height: 17px; padding: 0 6px; color: var(--text); background: rgba(0,0,0,.35);
@@ -459,7 +459,7 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .sbar { position: fixed; left: 50%; transform: translateX(-50%); z-index: 21; width: min(528px, calc(100vw - 24px));
   bottom: calc(max(18px, env(safe-area-inset-bottom)) + 82px); display: flex; gap: 10px; }
 .sfield { flex: 1; min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 8px 0 18px; border-radius: 999px; cursor: text;
-  background: rgba(34, 42, 39, 0.94); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0,0,0,.4);
+  background: rgba(32, 34, 38, 0.94); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0,0,0,.4);
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); }
 .sfield svg { width: 21px; height: 21px; color: var(--text-2); flex: none; }
 .sfield input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 16px; }
@@ -469,7 +469,7 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .sclear { background: none; border: 0; color: var(--text-3); cursor: pointer; padding: 6px; display: grid; }
 .sclear svg { width: 18px; height: 18px; }
 .sfilter { flex: none; box-sizing: border-box; width: 54px; height: 54px; border-radius: 999px; display: grid; place-items: center; cursor: pointer; color: var(--text);
-  background: rgba(34, 42, 39, 0.94); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0,0,0,.4);
+  background: rgba(32, 34, 38, 0.94); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0,0,0,.4);
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); }
 .sfilter svg { width: 22px; height: 22px; }
 @media (max-width: 460px) { .sbar { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 74px); } .sfield, .sfilter { height: 50px; } .sfilter { width: 50px; } }
@@ -543,7 +543,7 @@ p.small { font-size: 12px; margin: 8px 2px 0; line-height: 1.45; }
 .navwrap .tl { font-size: 11px; letter-spacing: .02em; line-height: 1; }
 .navwrap .tab .tdot { top: 8px; bottom: auto; right: 20px; }
 .searchbtn { width: 68px; height: 68px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: var(--text);
-  background: rgba(32, 38, 36, 0.62); border: 1px solid var(--line-2); box-shadow: 0 20px 50px rgba(0,0,0,.45);
+  background: rgba(30, 32, 36, 0.62); border: 1px solid var(--line-2); box-shadow: 0 20px 50px rgba(0,0,0,.45);
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); }
 .searchbtn svg { width: 24px; height: 24px; }
 .searchbtn .tl { display: none; }
