@@ -582,6 +582,7 @@ function drawSignals() {
     (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
       : `<div class="empty"><b>Heute nichts kaufen.</b><br>${cs.length ? "Es gibt Signale, aber jedes reißt ein Limit oder wäre zu klein (siehe unten)." : "Keine passenden Signale."}</div>`) +
+    (S.filter === "short" && !cs.length ? shortEmptyNote(scan) : "") +
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
@@ -590,6 +591,19 @@ function drawSignals() {
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(buy[+el.dataset.i])));
   list.querySelectorAll("[data-b]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.b])));
   hydrateCharts(list);
+}
+
+// Warum der Short-Filter leer ist: Profil-Schalter, Marktlage (nur US/DE unter MA200) und negativer Backtest
+function shortEmptyNote(scan) {
+  const p = S.overview?.profile || {}, mk = scan.info?.markets || S.overview?.markets || {};
+  const nb = scan.info?.dropped?.dropped_backtest_short || 0;
+  const bear = ["us", "de"].filter((m) => mk[m] && !mk[m].bull).map((m) => m.toUpperCase());
+  const why = [];
+  if (!p.allow_short) why.push(`Shorts sind im Profil „${esc(p.name || S.profile || "")}“ ausgeschaltet (einschalten nur im Terminal: find-stocks profil aendern ${esc(p.name || "NAME")} --short).`);
+  why.push(bear.length ? `Shorts sucht die App nur bei US- und deutschen Aktien, wenn der Index unter seiner 200-Tage-Linie liegt. Das ist jetzt bei ${bear.join(" und ")} der Fall.`
+    : "Shorts sucht die App nur bei US- und deutschen Aktien, wenn der Index unter seiner 200-Tage-Linie liegt. Im Moment liegen beide darüber.");
+  why.push(`Alle Short-Setups haben im Backtest nach Kosten (inkl. Knock-out-Finanzierung) in jedem Horizont Geld verloren und werden deshalb ausgeblendet${nb ? ` (heute ${nb} Short-Signale)` : ""}. Die Short-Regeln gelten als nicht belegt.`);
+  return `<article class="card" style="margin-top:14px"><h3 class="card-title">Warum hier keine Shorts stehen</h3><div class="rows">${why.map((w) => `<div class="row"><span class="k" style="white-space:normal">${w}</span></div>`).join("")}</div></article>`;
 }
 
 // Mittel steigt über das Halteband aus (Rang fällt), nicht über einen Trailing-Stop. Kurz/Swing ziehen den Stop nach.
