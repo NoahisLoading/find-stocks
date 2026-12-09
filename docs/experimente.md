@@ -1572,3 +1572,46 @@ v2-Neuaufnahmen gegen den eigenen Index, je Horizont 1/3/6/12 M getrennt: > 0 in
 Cluster) ≥ 2 gesamt, in beiden Universen. Eine „Frühe Kandidaten“-Liste käme nur für einen Horizont in Frage, der
 H2 und H3b besteht. Außerdem behoben: Trades trugen alle den Depot-Horizont „mittel“, sodass die Depot-Simulation
 kurz/swing/lang-Trades teils verwarf; jetzt trägt jeder Trade seinen Horizont.
+
+**Lauf Runde 19, 9. 12. 2026.** DB-Kopie aus Runde 12/13 (11 Märkte, heutige Indexlisten) und S&P 500
+zeitpunktgenau (583 US-Werte, davon 84 ausgeschiedene mit Kursen). Depot 1.600 €, 3 Plätze, 200 Läufe, nach Kosten
+und Steuern; Welt-ETF nach Steuern 11,6 % p. a., größter Rückgang −19 %. CSVs: Projektdateien find-stocks/runde19/.
+
+*H2 „früher“: bestanden.* 89,5 % der find-stocks-Neuaufnahmen (zeitpunktgenau 91,6 %) hatte v2 schon vorher auf der
+Liste, im Median 35 Handelstage (≈ 7 Wochen) vorher; Zufall wäre 56 % bzw. 52 %.
+
+*Aber:* v2 meldet etwa viermal so viele Neuaufnahmen wie find-stocks (69.905 zu 18.514). Nur ein Drittel davon wird
+später auch find-stocks-Signal. Die Hälfte wird es nie, und genau die liegen hinter dem Index (S&P 500
+zeitpunktgenau −2,4 % nach 3 M, t −7,9). Am v2-Tag ist nicht erkennbar, welche Gruppe es wird.
+
+*H3 (nur beschreibend, siehe Nachtrag):* Vorlauf-Alpha +4,4 % (zeitpunktgenau +2,7 %), mechanisch, weil nur Fälle
+gezählt werden, in denen find-stocks später folgte.
+
+*H3b „früh lohnt“: durchgefallen, alle Horizonte.* Folge-Alpha aller v2-Neuaufnahmen gleicht der von find-stocks
+(heutige Listen 3 M +1,19 % vs +1,15 %, 12 M +5,0 % vs +4,3 %). Zeitpunktgenau beide negativ (3 M −0,38 % vs −0,37 %,
+12 M −1,45 % vs −2,19 %).
+
+*H1 je Ausstieg: keiner besteht.* Alpha je Trade gesamt 2012–2026 (heutige Listen / S&P 500 zeitpunktgenau):
+
+| Horizont | Ausstieg | v2 | find-stocks |
+|---|---|---|---|
+| kurz | kurz | −0,56 / −0,52 | −0,55 / −0,47 |
+| kurz | 1 M fest | −0,27 / −0,60 | −0,32 / −0,55 |
+| swing | swing | −0,55 / −0,61 | −0,51 / −0,48 |
+| mittel | mittel | +0,44 / −0,55 | +1,31 / −0,97 |
+| mittel | 3 M fest | +0,54 / −0,84 | +0,43 / −0,71 |
+| mittel | 6 M fest | +1,82 / −1,12 | +1,76 / −1,04 |
+| lang | 12 M fest | +4,52 / −1,63 | +3,89 / −2,15 |
+
+Depot-Median nach Steuern (heutige Listen, gesamt): v2 kurz −6,5, swing −6,5, mittel 5,7, 1 M 6,6, 3 M 11,0,
+6 M 12,4, 12 M 9,1 % p. a.; find-stocks mittel 9,8, 3 M 11,9, 6 M 15,5, 12 M 11,1. Rückgang bei allen v2-Varianten
+−36 bis −67 % (ETF −19 %). Zeitpunktgenau liegt nur v2 3 M gesamt mit 14,1 % über dem ETF, aber 2019–2026 bei −0,3 %
+und je Trade −0,84 % (t −7,1): Zufall der Depotauswahl, keine Stärke.
+
+**Ergebnis:** Der Eindruck „v2 findet früh“ stimmt, er bringt aber nichts. v2 hat die späteren Gewinner früh auf
+der Liste, nur zusammen mit doppelt so vielen Fehlstarts, und im Schnitt ist eine v2-Auswahl genauso gut wie eine
+find-stocks-Auswahl. Die positiven Zahlen mit heutigen Indexlisten verschwinden mit zeitpunktgenauer Liste bei
+beiden Regeln (wie Runde 14). Kurz und swing verlieren bei beiden schon an den Kosten. Nichts in die App, auch keine
+„Frühe Kandidaten“-Liste (H3b nicht bestanden). Neben der Hauptfrage: Auch die find-stocks-Auswahl hat
+zeitpunktgenau gegen den S&P 500 je Trade kein positives Alpha, passend zu Runde 14 und dazu, dass der Welt-ETF
+der Kern bleibt.
