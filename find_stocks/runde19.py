@@ -27,7 +27,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config, data, fees, markets, research, runde4, runde7, runde9, survivorship
+from . import (
+    config,
+    data,
+    fees,
+    markets,
+    research,
+    runde4,
+    runde7,
+    runde9,
+    survivorship,
+)
 from .backtest import TradeResult, simulate
 
 FIRST_TEST, SPLIT = 2012, 2019
@@ -322,7 +332,7 @@ def summarize_events(ev: pd.DataFrame) -> pd.DataFrame:
                        "andere_vorher_pct": round(100 * gp["andere_vorher"].mean(), 1) if len(gp) else np.nan,
                        "andere_nachher_pct": round(100 * gp["andere_nachher"].mean(), 1) if len(gp) else np.nan}
                 for h in FWD:
-                    m, t, n = _tclust(gp, f"a{h}", "datum")
+                    m, t, _n = _tclust(gp, f"a{h}", "datum")
                     row[f"alpha{h}"], row[f"t{h}"] = round(m, 2), round(t, 1)
                     row[f"netto{h}"] = round(gp[f"r{h}"].mean(), 2) if len(gp) else np.nan
                 rows.append(row)
@@ -490,7 +500,7 @@ def judge(pt: pd.DataFrame, dep: pd.DataFrame) -> pd.DataFrame:
     (c) Depot-Median (heute, alle, 2012–2026) über der find-stocks-Auswahl mit demselben Ausstieg."""
     full = runde7._label(*PERIODS[0])
     halves = [runde7._label(*p) for p in PERIODS[1:]]
-    num = lambda v: float(v) if v is not None and pd.notna(v) else float("-inf")  # noqa: E731
+    num = lambda v: float(v) if v is not None and pd.notna(v) else float("-inf")
     out = []
     for ex in EXITS:
         row = {"ausstieg": ex, "horizont": HORIZON_OF[ex]}
