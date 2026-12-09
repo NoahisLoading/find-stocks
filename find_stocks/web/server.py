@@ -977,6 +977,18 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/einordnung":   # Analysten-Einordnung (Runde 15: nicht belegt, nur Erklärung)
                 from .. import einordnung
                 return self._json(einordnung.payload(conn, q["ticker"]))
+            if u.path == "/api/einstieg":   # Einstiegs-Check: Kurs jetzt gegen Signal und Regel
+                from . import einstieg
+                tk = universe.ensure_security(conn, q["ticker"])["ticker"]
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                    quote = STATE.live_quotes.get(tk)
+                if quote is None or str(quote.get("time", ""))[:10] != date.today().isoformat():
+                    try:
+                        quote = push.intraday([tk]).get(tk)
+                    except Exception:  # noqa: BLE001  ohne Live-Kurs gilt der letzte Schluss
+                        quote = None
+                return self._json(clean(einstieg.payload(conn, prof, tk, scan, quote)))
             if u.path == "/api/ampel":
                 from . import ampel
                 return self._json(ampel.payload(conn, q["ticker"]))

@@ -1667,7 +1667,26 @@ const big = (v, c = "") => {
 const REC = { strong_buy: "Starker Kauf", buy: "Kaufen", hold: "Halten", underperform: "Untergewichten", sell: "Verkaufen" };
 
 function stockBlock(ticker) {
-  return `<div class="sub" data-ampel="${esc(ticker)}"></div><div class="sub" data-einordnung="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+  return `<div class="sub" data-einstieg="${esc(ticker)}"></div><div class="sub" data-ampel="${esc(ticker)}"></div><div class="sub" data-einordnung="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+}
+
+/* Einstiegs-Check: Kurs jetzt gegen Signal (Limit, Grenze, Stop) oder, ohne Signal, gegen die Bedingungen der Regel */
+async function renderEinstieg(box) {
+  let d;
+  try { d = await api(`/api/einstieg?${q()}&ticker=${encodeURIComponent(box.dataset.einstieg)}`); } catch (e) { box.remove(); return; }
+  if (!box.isConnected) return;
+  const cu = cur(d.currency);
+  const when = d.live && d.price_time ? `live ${new Date(d.price_time).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr`
+    : d.price_date ? `Schluss ${d.price_date.split("-").reverse().join(".")}` : "letzter Schluss";
+  const rows = [];
+  if (d.price != null) rows.push(`<div class="row"><span class="k">Kurs (${when})</span><span class="v">${num(d.price)} ${cu}</span></div>`);
+  if (d.limit != null) rows.push(`<div class="row"><span class="k">Limit · Grenze · Stop</span><span class="v">${num(d.limit)} · ${num(d.max)} · ${num(d.stop)} ${cu}</span></div>`);
+  (d.checks || []).forEach((c) => rows.push(`<div class="row"><span class="k"><i class="amp ${c.ok ? "green" : "red"}"></i>${esc(c.label)}</span><span class="v">${esc(c.value)}</span></div>`));
+  box.innerHTML = `<div class="sub-title">Einstiegs-Check ${ICON.arrow}</div>
+    <div class="ampel-sum">${status(d.title, d.color)}</div>
+    <p class="reason" style="padding:0">${esc(d.text)}</p>
+    ${rows.length ? `<div class="rows ampel-rows">${rows.join("")}</div>` : ""}
+    <p class="foot-note" style="margin:8px 0 0">Geprüft wird nur, was im Backtest steckt: Signal der Standardregel und Kauf höchstens 0,5 ATR über dem Signal-Schluss. Die Regel schlägt den Welt-ETF bisher nicht verlässlich.</p>`;
 }
 
 /* Technik-Ampel: Kurszustand in sieben Lampen, aus echten Tageskursen (kein Kaufsignal) */
@@ -2577,6 +2596,7 @@ function openSheet(html) {
   hydrateTV($("#sheet-body"));
   $("#sheet-body").querySelectorAll("[data-cmp]").forEach(renderCompare);
   $("#sheet-body").querySelectorAll("[data-stock]").forEach(renderStock);
+  $("#sheet-body").querySelectorAll("[data-einstieg]").forEach(renderEinstieg);
   $("#sheet-body").querySelectorAll("[data-ampel]").forEach(renderAmpel);
   $("#sheet-body").querySelectorAll("[data-einordnung]").forEach(renderEinordnung);
   $("#sheet-body").querySelectorAll("[data-watch]").forEach((b) => b.addEventListener("click", async () => {
