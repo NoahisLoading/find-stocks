@@ -307,7 +307,12 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
     out = []
     prof = portfolio.get_profile(conn, profile)
     stats_map = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}") if prof else {}
-    for c in scanner.check(conn, profile, apply_stops=apply_stops):
+    checks = scanner.check(conn, profile, apply_stops=apply_stops)
+    # Kontext für die Orientierungs-Linie: der volle aus dem Scan, sonst der, den check gerade für die Märkte
+    # der Positionen gebaut hat (direkt nach einem Neustart gibt es noch keinen Scan)
+    pmk = sorted({universe.ensure_security(conn, c.position["ticker"])["market"] for c in checks})
+    vctx = scanner.last_context(conn, markets_mod.signal_keys()) or (scanner.last_context(conn, pmk) if pmk else None)
+    for c in checks:
         p = c.position
         main = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
         trail = next((a for a in c.actions if a.action == "stop_nachziehen"), None)
@@ -323,8 +328,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
             "tp2": p["tp2"], "horizon": p["horizon"], "k": p.get("k"),
             "avg_win_pct": (stats_map.get((p["setup"], p["horizon"])) or {}).get("avg_win_pct"),
-            "vol_scale": scanner.vol_scale(scanner.last_context(conn, markets_mod.signal_keys()), p["ticker"],
-                                           p["horizon"]),
+            "vol_scale": scanner.vol_scale(vctx, p["ticker"], p["horizon"]),
             "horizon_label": (rules.ROLE_TEXT.get(c.role) if c.role in ("kern", "restposten", "ohne_stop")
                               or p["stop"] is None else config.horizon(p["horizon"])["label"]),
             "currency": p["currency"], "setup": p["setup"],
