@@ -360,12 +360,14 @@ def plans_payload(conn: sqlite3.Connection, profile: str) -> dict:
         close = df["Close"] if not df.empty else pd.Series(dtype=float)
         fx_now = data.fx_rate(conn, universe.ensure_security(conn, r["ticker"])["currency"])
         shares = paid = 0.0
+        runs = []   # einzelne Ausführungen für die Zeitleiste unter Depot › Aktivität
         for d in done:
             px = close.asof(pd.Timestamp(d)) if len(close) else np.nan
             if px == px and px > 0:
                 fx = data.fx_rate(conn, universe.ensure_security(conn, r["ticker"])["currency"], pd.Timestamp(d))
                 shares += r["amount"] / (px * fx)
                 paid += r["amount"]
+                runs.append({"date": d.isoformat(), "amount": r["amount"], "shares": r["amount"] / (px * fx)})
         value = shares * float(close.iloc[-1]) * fx_now if len(close) and shares else 0.0
         per_month = r["amount"] * {"woechentlich": 52 / 12, "zweiwoechentlich": 26 / 12, "monatlich": 1,
                                    "vierteljaehrlich": 1 / 3}[r["rhythm"]]
@@ -374,7 +376,7 @@ def plans_payload(conn: sqlite3.Connection, profile: str) -> dict:
         total_value += value
         plans.append({**r, "rhythm_label": RHYTHMS[r["rhythm"]], "executions": len(done), "paid": paid,
                       "value": value, "shares": shares, "gain_pct": (value / paid - 1) * 100 if paid else None,
-                      "next": nxt[0].isoformat() if nxt else None, "per_month": per_month,
+                      "next": nxt[0].isoformat() if nxt else None, "per_month": per_month, "runs": runs[-24:],
                       "price": float(close.iloc[-1]) if len(close) else None})
     # Vorabpauschale grob (thesaurierende Aktien-ETFs): Wert Jahresanfang × Basiszins × 0,7, davon 70 % steuerpflichtig
     basis = float(s.get("basiszins_pct", 2.53)) / 100

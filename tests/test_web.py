@@ -620,3 +620,23 @@ def test_allocation_by_asset_class_and_country():
     assert extras.country_of(fund, {"ticker": "EUNL.DE", "market": "de"}, "ETFs") == "Fonds (breit gestreut)"
     rows = [{"country": "USA", "weight_pct": 30.0}, {"country": "Japan", "weight_pct": 10.0}, {"country": "USA", "weight_pct": 5.0}]
     assert extras._shares(rows, "country") == [{"label": "USA", "pct": 35.0}, {"label": "Japan", "pct": 10.0}]
+
+
+def test_navigation_has_five_labelled_areas_and_every_page_is_routed():
+    """Tableiste: 5 beschriftete Bereiche, jede Unterseite hat einen Renderer, keine Emojis in der Oberfläche."""
+    import re
+    from pathlib import Path
+    static = Path(server.__file__).parent / "static"
+    html, js = (static / "index.html").read_text(), (static / "app.js").read_text()
+    tabs = re.findall(r'class="tab" data-tab="(\w+)"', html)
+    labels = re.findall(r'<span class="tl">([^<]+)</span>', html)
+    assert tabs == ["heute", "kern", "depot", "screener", "markt"]
+    assert labels[:5] == ["Heute", "Kern", "Depot", "Screener", "Markt"] and "Suche" in labels
+    top = js[js.index("const TOP = {"):js.index("const OLD_PAGES")]
+    pages = js[js.index("const PAGES = {"):js.index("function go(tab)")]
+    for page in re.findall(r'\["(\w+)", "[^"]*"\]', top):
+        assert re.search(rf"\b{page}:", pages), page
+    for name in ("suche", "filter", "profil"):
+        assert re.search(rf"\b{name}:", pages)
+    emoji = re.compile("[\U0001F000-\U0001FAFF\uFE0F]")
+    assert not emoji.search(html) and not emoji.search(js)
