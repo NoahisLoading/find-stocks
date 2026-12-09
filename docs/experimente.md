@@ -1831,3 +1831,31 @@ von selbst, sonst Dezember im Freibetrag umschichten. In der App als Kern-Check 
 python -m find_stocks.runde18 --csv etf-kurse-20261205.csv.gz
 ```
 
+
+# Runde 17b: Analysten-Score-Depot S&P 400 als Vorwärtstest (festgelegt 9. 12. 2026, vor dem Start)
+
+**Anlass:** In Runde 17 war B3 (eigenes Score-Depot) im S&P 400 je Trade auffällig (zeitpunktgenau +3,1 PP gegen die
+Basis, t 2,7), bestand aber das Depot-Kriterium nicht. Noah wollte es anpassen; auf denselben Daten wäre das
+Überanpassung (Lehre aus Runde 14). Stattdessen läuft die Regel **unverändert** ab 9. 12. 2026 als Beobachtung mit
+(`find_stocks/analystendepot.py`, Tageslauf-Schritt „Analysten-Depot Mittelwerte beobachten“, Karte im Heatmap-Tab).
+Kein Kaufsignal, Scan und Signale unverändert.
+
+**Regel:** wie B3 in Runde 15/17. Heutige S&P-400-Werte (vorwärts ist die heutige Liste zeitpunktgenau), Score aus
+V, Q, I, R, E, M, L mit gleichem Gewicht, am Monatsende oberstes Zehntel kaufen, unter dem obersten Fünftel am
+Monatsende verkaufen, jeweils zur Eröffnung am nächsten Handelstag; wer aus dem Index fällt, wird am nächsten
+Monatsende verkauft. SEC-Zahlen der Mittelwerte lädt der Tageslauf höchstens wöchentlich. Einstieg wird beim ersten
+Eintrag eingefroren (Tabelle `ad_trades`).
+
+**Prüfung (vorab):** erste Auswertung 7. 12. 2027, zweite 5. 12. 2028, jeweils ab 30 Trades (offene zum Tageskurs).
+Der Vorsprung **hält**, wenn alle vier Punkte erfüllt sind:
+1. Depot 1.600 €, 3 Plätze, nach Kosten und Steuern über dem Welt-ETF.
+2. Je Trade in Euro im Schnitt vor dem Welt-ETF im selben Zeitraum.
+3. Je Trade im Schnitt vor dem S&P 400 (Alpha gegen den eigenen Markt).
+4. Größter Rückgang des Depots höchstens 10 Prozentpunkte schlechter als der des ETF.
+
+Ein Kaufsignal kommt nur in Frage, wenn beide Auswertungen halten, und dann erst nach Noahs Entscheid. Hält die
+erste nicht, ist das Analysten-Scoring endgültig erledigt.
+
+Probelauf auf der DB-Kopie aus Runde 17 mit Start 1. 1. 2026 (nur Technik, liegt im Testzeitraum von Runde 17 und
+zählt nicht): 131 Trades, Ø +9,9 % je Trade, +3,6 PP vor dem ETF, +3,5 PP vor dem S&P 400, Laufzeit rund 2,5 Minuten,
+zweiter Lauf ohne doppelte Einträge.
