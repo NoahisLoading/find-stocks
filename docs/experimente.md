@@ -1859,3 +1859,142 @@ erste nicht, ist das Analysten-Scoring endgültig erledigt.
 Probelauf auf der DB-Kopie aus Runde 17 mit Start 1. 1. 2026 (nur Technik, liegt im Testzeitraum von Runde 17 und
 zählt nicht): 131 Trades, Ø +9,9 % je Trade, +3,6 PP vor dem ETF, +3,5 PP vor dem S&P 400, Laufzeit rund 2,5 Minuten,
 zweiter Lauf ohne doppelte Einträge.
+
+# Runde 19: Findet Stock-Screener v2 früher, und taugt seine Auswahl mit anderem Ausstieg? (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage (Noah):** „Das vom Stock-Screener findet Aktien schon sehr früh, vielleicht so etwas Ähnliches“, vor allem
+je Horizont. Im Vergleich vom 8. 12. 2026 verlor v2 (strict-medium-v5) je Trade −0,56 % gegen den Index, vor allem
+durch enge Stops (~11 Tage) und Gebühren. Hypothese, die hier ehrlich geprüft wird: Die **Auswahl** ist gut (früh),
+nur der **Ausstieg** schlecht.
+
+**Erwartung vorab:** eher kein Bestehen. Die v2-Auswahl ist ein klassischer Trend-Score (Golden Cross, EMA-Kreuz,
+ADX, RSI 45–65, Nähe zum Hoch); im Test vom 8. 12. lag das Kaufsignal vor Kosten nur +0,4 % je 20 Tage vorn. „Früh“
+wirkt oft so, weil man sich an die Treffer erinnert (Genmab, Moderna), nicht an die vielen Fehlstarts. Im Vergleich
+vom 8. 12. hatte find-stocks Genmab, Biogen und Takeda sogar früher als v2.
+
+**Auswahl v2:** Nachbau aus dem Quellcode wie am 8. 12. (Medium-Score technical-score-v2 ≥ 70, Kurs > SMA200,
+SMA50 > SMA200, EMA20 > EMA50, nicht überhitzt, Einstiegslage entry_quality v1, Kauf zur Eröffnung t+1 nur bis zum
+v2-Höchstkurs). Earnings-Sperre historisch nicht nachbildbar, fehlt. **Kontrolle:** find-stocks-Standardauswahl
+(Composite-Rang ≥ 90 %, Kurs > MA200, Limit-Regel 0,5 ATR).
+
+**Ausstiege, je Horizont (7 Versuche je Auswahl):** find-stocks-Ausstieg `kurz`, `swing`, `mittel` (backtest.simulate,
+wie in der App) und feste Haltedauer 21/63/126/252 Handelstage (≈ 1/3/6/12 Monate). Je Aktie höchstens eine Position.
+Zuordnung: kurz = kurz, 1 M; swing = swing; mittel = mittel, 3 M, 6 M; lang = 12 M.
+
+**„Früher?“:** Neuaufnahme = erster Signaltag nach ≥ 20 Handelstagen ohne Signal. Für jede find-stocks-Neuaufnahme:
+gab es in den 126 Handelstagen davor (inkl. desselben Tags) eine v2-Neuaufnahme derselben Aktie, wie viele Tage
+vorher (letzte davor), und welche Rendite gegen den eigenen Index lag zwischen v2-Kauf (Eröffnung nach v2-Tag) und
+find-stocks-Kauf („Vorlauf-Alpha“, t-Wert mit Monats-Clustern). Zufallserwartung: Anteil aller Aktien-Tage mit einer
+v2-Neuaufnahme in den 126 Tagen davor. Dazu Folgerendite 1/3/6/12 M nach jeder Neuaufnahme (v2 und find-stocks),
+getrennt nach „die andere Auswahl folgt binnen 126 T“ und „folgt nie“ (Fehlstarts).
+
+**Universen:** (1) heutige Indexlisten, alle 11 Märkte der DB-Kopie aus Runde 12/13; (2) Pflicht-Nachtest nach
+Runde 14: USA mit zeitpunktgenauer S&P-500-Liste (Signal nur an Tagen im Index, ausgeschiedene Firmen mit Kursen).
+
+**Kosten und Steuern:** TR 1 € je Order, Spread nach Umsatz/Markt, Depot 1.600 €, 3 Plätze, 200 Läufe, Abgeltungsteuer
+mit Pauschbetrag, Welt-ETF nach Steuern. Ausgewiesen: gegen ETF nach Steuern, Alpha je Trade gegen eigenen Markt,
+größter Rückgang, gesamt und 2012–2018 / 2019–2026.
+
+**Bestehen H1 (je Ausstieg, v2-Auswahl):** (a) heutige Listen, alle Märkte: Stufe „belastbar“ der Runde-9-Skala,
+(b) S&P 500 zeitpunktgenau: Alpha je Trade > 0 in beiden Hälften und t ≥ 2 gesamt, (c) Depot-Median 2012–2026 über
+der find-stocks-Auswahl mit demselben Ausstieg. 7 Versuche, also ist ein einzelnes knappes Bestehen mit Vorsicht zu
+lesen.
+
+**Bestehen H2 „früher“:** ≥ 50 % der find-stocks-Neuaufnahmen haben einen v2-Vorläufer, Median-Vorlauf ≥ 10
+Handelstage, Anteil ≥ 1,5 × Zufallserwartung. **H3 „Vorlauf lohnt“:** Vorlauf-Alpha > 0 in beiden Hälften und
+t ≥ 2 gesamt. H2 und H3 müssen in beiden Universen gelten.
+
+**Folgen:** H1 bestanden → Noah fragen, ob die v2-Auswahl mit diesem Ausstieg als Signal in die App kommt. Nur H2 und
+H3 bestanden → Noah eine Liste „Frühe Kandidaten“ (ohne Kaufsignal, nur Beobachtung) anbieten. Sonst nichts in die
+App.
+
+```
+python -m find_stocks.runde19 --db KOPIE.db [--laeufe 200]
+```
+
+**Nachtrag 9. 12. 2026, nach einem Probelauf (nur Kanada + S&P 500 zeitpunktgenau, 5 Depot-Läufe), vor dem
+Hauptlauf:** H3 („Vorlauf lohnt“) ist falsch gebaut. Ob find-stocks später ein Signal gibt, hängt davon ab, dass
+der Kurs zwischendurch gestiegen ist (das Signal braucht einen hohen Momentum-Rang). Die Vorlauf-Rendite vom v2-Tag
+zum find-stocks-Tag ist deshalb mechanisch positiv; am v2-Tag weiß man aber nicht, ob find-stocks folgt. H3 wird
+nur noch zur Beschreibung ausgewiesen, nicht als Kriterium. **Ersatz H3b:** Folge-Alpha **aller**
+v2-Neuaufnahmen gegen den eigenen Index, je Horizont 1/3/6/12 M getrennt: > 0 in beiden Hälften und t (Monats-
+Cluster) ≥ 2 gesamt, in beiden Universen. Eine „Frühe Kandidaten“-Liste käme nur für einen Horizont in Frage, der
+H2 und H3b besteht. Außerdem behoben: Trades trugen alle den Depot-Horizont „mittel“, sodass die Depot-Simulation
+kurz/swing/lang-Trades teils verwarf; jetzt trägt jeder Trade seinen Horizont.
+
+**Lauf Runde 19, 9. 12. 2026.** DB-Kopie aus Runde 12/13 (11 Märkte, heutige Indexlisten) und S&P 500
+zeitpunktgenau (583 US-Werte, davon 84 ausgeschiedene mit Kursen). Depot 1.600 €, 3 Plätze, 200 Läufe, nach Kosten
+und Steuern; Welt-ETF nach Steuern 11,6 % p. a., größter Rückgang −19 %. CSVs: Projektdateien find-stocks/runde19/.
+
+*H2 „früher“: bestanden.* 89,5 % der find-stocks-Neuaufnahmen (zeitpunktgenau 91,6 %) hatte v2 schon vorher auf der
+Liste, im Median 35 Handelstage (≈ 7 Wochen) vorher; Zufall wäre 56 % bzw. 52 %.
+
+*Aber:* v2 meldet etwa viermal so viele Neuaufnahmen wie find-stocks (69.905 zu 18.514). Nur ein Drittel davon wird
+später auch find-stocks-Signal. Die Hälfte wird es nie, und genau die liegen hinter dem Index (S&P 500
+zeitpunktgenau −2,4 % nach 3 M, t −7,9). Am v2-Tag ist nicht erkennbar, welche Gruppe es wird.
+
+*H3 (nur beschreibend, siehe Nachtrag):* Vorlauf-Alpha +4,4 % (zeitpunktgenau +2,7 %), mechanisch, weil nur Fälle
+gezählt werden, in denen find-stocks später folgte.
+
+*H3b „früh lohnt“: durchgefallen, alle Horizonte.* Folge-Alpha aller v2-Neuaufnahmen gleicht der von find-stocks
+(heutige Listen 3 M +1,19 % vs +1,15 %, 12 M +5,0 % vs +4,3 %). Zeitpunktgenau beide negativ (3 M −0,38 % vs −0,37 %,
+12 M −1,45 % vs −2,19 %).
+
+*H1 je Ausstieg: keiner besteht.* Alpha je Trade gesamt 2012–2026 (heutige Listen / S&P 500 zeitpunktgenau):
+
+| Horizont | Ausstieg | v2 | find-stocks |
+|---|---|---|---|
+| kurz | kurz | −0,56 / −0,52 | −0,55 / −0,47 |
+| kurz | 1 M fest | −0,27 / −0,60 | −0,32 / −0,55 |
+| swing | swing | −0,55 / −0,61 | −0,51 / −0,48 |
+| mittel | mittel | +0,44 / −0,55 | +1,31 / −0,97 |
+| mittel | 3 M fest | +0,54 / −0,84 | +0,43 / −0,71 |
+| mittel | 6 M fest | +1,82 / −1,12 | +1,76 / −1,04 |
+| lang | 12 M fest | +4,52 / −1,63 | +3,89 / −2,15 |
+
+Depot-Median nach Steuern (heutige Listen, gesamt): v2 kurz −6,5, swing −6,5, mittel 5,7, 1 M 6,6, 3 M 11,0,
+6 M 12,4, 12 M 9,1 % p. a.; find-stocks mittel 9,8, 3 M 11,9, 6 M 15,5, 12 M 11,1. Rückgang bei allen v2-Varianten
+−36 bis −67 % (ETF −19 %). Zeitpunktgenau liegt nur v2 3 M gesamt mit 14,1 % über dem ETF, aber 2019–2026 bei −0,3 %
+und je Trade −0,84 % (t −7,1): Zufall der Depotauswahl, keine Stärke.
+
+**Ergebnis:** Der Eindruck „v2 findet früh“ stimmt, er bringt aber nichts. v2 hat die späteren Gewinner früh auf
+der Liste, nur zusammen mit doppelt so vielen Fehlstarts, und im Schnitt ist eine v2-Auswahl genauso gut wie eine
+find-stocks-Auswahl. Die positiven Zahlen mit heutigen Indexlisten verschwinden mit zeitpunktgenauer Liste bei
+beiden Regeln (wie Runde 14). Kurz und swing verlieren bei beiden schon an den Kosten. Nichts in die App, auch keine
+„Frühe Kandidaten“-Liste (H3b nicht bestanden). Neben der Hauptfrage: Auch die find-stocks-Auswahl hat
+zeitpunktgenau gegen den S&P 500 je Trade kein positives Alpha, passend zu Runde 14 und dazu, dass der Welt-ETF
+der Kern bleibt.
+
+# Runde 19b: Lassen sich die frühen v2-Kandidaten filtern? (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage (Noah):** „Kann man das irgendwie noch filtern oder verbessern?“ Runde 19 zeigte, dass v2 die späteren
+Gewinner früh auf der Liste hat, aber zusammen mit doppelt so vielen Fehlstarts.
+
+**Erwartung vorab:** eher kein Bestehen. Die naheliegenden Filter (Rang, Momentum, Markt, Ruhe, Hoch) stecken schon
+in der find-stocks-Regel, und die zeigte zeitpunktgenau selbst kein positives Alpha. Ein Filter, der die Fehlstarts
+aussortiert, macht die Auswahl vermutlich einfach wieder zur find-stocks-Auswahl, nur ohne den Zeitvorsprung.
+
+**Grundmenge:** alle v2-Neuaufnahmen aus Runde 19 (gleiche Definition, gleiche Daten). **Filter (8, fest):**
+F1 Composite-Rang am v2-Tag ≥ 70 %; F2 Residual-Momentum-Rang ≥ 70 %; F3 eigener Index über MA200; F4 Volatilität
+60 T unter dem Markt-Median des Tages; F5 Kurs ≥ 95 % des 52W-Hochs; F6 v2-Score ≥ 85; F7 = F1 + F3; F8 = F1 + F4.
+
+**Messung:** Folge-Alpha gegen den eigenen Index 3/6/12 M ab Eröffnung t+1, t mit Monats-Clustern, gesamt und je
+Hälfte; heutige Listen aller Märkte und S&P 500 zeitpunktgenau. Kurz/swing nicht mehr, sie scheiterten an den Kosten.
+
+**Bestehen (je Filter und Haltedauer):** in beiden Universen Alpha > 0 in beiden Hälften, t ≥ 3 gesamt (strenger
+als sonst, weil 24 Versuche), ≥ 300 Neuaufnahmen; und zeitpunktgenau gesamt über v2 ohne Filter und über den
+find-stocks-Neuaufnahmen. **Folge:** Erst ein bestandener Filter bekommt einen Trade- und Depottest wie Runde 19
+(H1, nach Steuern gegen ETF, Rückgang); nur wenn auch der besteht, wird Noah gefragt, ob er in die App kommt.
+
+```
+python -m find_stocks.runde19b --db KOPIE.db
+```
+
+**Lauf Runde 19b, 9. 12. 2026.** Gleiche Daten wie Runde 19. 69.905 v2-Neuaufnahmen (heutige Listen), 14.026 im
+S&P 500 zeitpunktgenau. **Kein Filter besteht, bei keiner Haltedauer.** Zeitpunktgenau ist jeder Filter gesamt
+negativ (6 M: ohne Filter −0,74 %, F1 −0,74, F2 −0,58, F3 −0,59, F4 −1,51, F5 −0,84, F6 −0,95, F7 −0,51,
+F8 −1,59; find-stocks −0,93). Muster: 2012–2018 leicht positiv, 2019–2026 klar negativ, bei allen Filtern gleich.
+Die Trefferquote (Anteil über Index nach 6 M) bleibt mit jedem Filter bei 43–46 %; kein Filter trennt Gewinner von
+Fehlstarts. Ruhige Aktien (F4, F8) sind am schlechtesten. Mit heutigen Listen sehen F2 (Momentum) und F3 (Markt)
+am besten aus, das ist aber dieselbe Überlebens-Verzerrung wie in Runde 14. Kein Folgetest, nichts in die App.
+CSVs: Projektdateien find-stocks/runde19b/.
