@@ -23,6 +23,41 @@ HOLD = 63
 STOP_ATR = 3.0
 VARIANTS_A = ["A1_unter_ma200", "A2_ma200_nervoes", "A3_ma200_12m", "A4_ma200_breite"]
 VARIANTS_B = ["B1_verwaesserung", "B2_gewinnschock", "B3_lotterie", "B4_belegt_im_baer"]
+VARIANTS_A2 = ["A5_faber_monat", "A6_faber_12m"]
+VARIANTS_B2 = {"B5_verwaesserung_1m": "B1_verwaesserung", "B6_gewinnschock_1m": "B2_gewinnschock",
+               "B7_lotterie_1m": "B3_lotterie"}
+
+# EZB-Einlagensatz (Änderungsdatum, % p. a.), Runde 22b: Referenzzins der Turbo Puts auf den DAX
+ECB_DEPOSIT = [("2006-12-13", 2.50), ("2007-03-14", 2.75), ("2007-06-13", 3.00), ("2008-07-09", 3.25),
+               ("2008-10-08", 2.75), ("2008-11-12", 2.25), ("2008-12-10", 2.00), ("2009-01-21", 1.00),
+               ("2009-03-11", 0.50), ("2009-04-08", 0.25), ("2011-04-13", 0.50), ("2011-07-13", 0.75),
+               ("2011-11-09", 0.50), ("2011-12-14", 0.25), ("2012-07-11", 0.00), ("2014-06-11", -0.10),
+               ("2014-09-10", -0.20), ("2015-12-09", -0.30), ("2016-03-16", -0.40), ("2019-09-18", -0.50),
+               ("2022-07-27", 0.00), ("2022-09-14", 0.75), ("2022-11-02", 1.50), ("2022-12-21", 2.00),
+               ("2023-02-08", 2.50), ("2023-03-22", 3.00), ("2023-05-10", 3.25), ("2023-06-21", 3.50),
+               ("2023-08-02", 3.75), ("2023-09-20", 4.00), ("2024-06-12", 3.75), ("2024-09-18", 3.50),
+               ("2024-10-23", 3.25), ("2024-12-18", 3.00), ("2025-02-05", 2.75), ("2025-03-12", 2.50),
+               ("2025-04-23", 2.25), ("2025-06-11", 2.00)]
+
+
+def ref_rates(conn) -> dict[str, pd.Series]:
+    """Referenzzins je Markt als Tagesreihe in % p. a. (USA: 3-Monats-T-Bill ^IRX, DAX: EZB-Einlagensatz)."""
+    from . import data
+    irx = data.load_prices(conn, "^IRX")["Close"].dropna()
+    ecb = pd.Series([v for _, v in ECB_DEPOSIT], index=pd.to_datetime([d for d, _ in ECB_DEPOSIT]))
+    return {"us": irx, "de": ecb}
+
+
+def ko_cost(fm, position_eur, turnover, mkt, days, d0, d1, rates: dict | None) -> float:
+    """Kosten wie backtest.cost_pct, Finanzierung aber mit dem mittleren Referenzzins der Haltezeit (Runde 22b)."""
+    if rates is None:
+        return cost_pct(fm, position_eur, turnover, mkt, "short", days, False)
+    r = rates.get(mkt)
+    ref = None
+    if r is not None and len(r):
+        w = r[(r.index >= d0) & (r.index <= d1)]
+        ref = float(w.mean()) if len(w) else float(r.asof(d0)) if d0 >= r.index[0] else None
+    return cost_pct(fm, position_eur, turnover, mkt, "short", days, False, ref_rate_pa=ref)
 
 
 def _label(a: str, b: str | None) -> str:
@@ -55,8 +90,20 @@ def index_flags(b: pd.DataFrame, breadth: pd.Series | None) -> dict[str, pd.Seri
             "A4_ma200_breite": below & (br < 0.40)}
 
 
+def faber_flags(b: pd.DataFrame) -> dict[str, pd.Series]:
+    """Runde 22b: nur am Monatsende geprüft, Zustand gilt bis zum nächsten Monatsende."""
+    c = b["Close"]
+    me = c.groupby(c.index.to_period("M")).tail(1)
+    sma10 = me.rolling(10, min_periods=10).mean()
+    r12 = me / me.shift(12) - 1
+    out = {}
+    for name, st in (("A5_faber_monat", me < sma10), ("A6_faber_12m", (me < sma10) & (r12 < 0))):
+        out[name] = st.astype(float).reindex(c.index).ffill().fillna(0).astype(bool)
+    return out
+
+
 def index_trades(b: pd.DataFrame, flag: pd.Series, fm: fees.FeeModel, position_eur: float, mkt: str,
-                 name: str) -> list[TradeResult]:
+                 name: str, rates: dict | None = None) -> list[TradeResult]:
     """Short ab Eröffnung nach dem ersten Signal-Schluss bis Eröffnung nach dem ersten Schluss ohne Signal."""
     o, c = b["Open"].to_numpy(float), b["Close"].to_numpy(float)
     f = flag.reindex(b.index).fillna(False).to_numpy(bool)
@@ -72,7 +119,7 @@ def index_trades(b: pd.DataFrame, flag: pd.Series, fm: fees.FeeModel, position_e
         e, x = o[i + 1], o[min(j + 1, n - 1)] if j < n - 1 else c[-1]
         days = max(1, j - i)
         gross = -(x / e - 1) * 100
-        cost = cost_pct(fm, position_eur, 1e12, mkt, "short", days, False)
+        cost = ko_cost(fm, position_eur, 1e12, mkt, days, idx[i + 1], idx[min(j + 1, n - 1)], rates)
         out.append(TradeResult(name, name, "short", "index", idx[i], days, gross, gross - cost, "Signal aus",
                                cost, gross, float("nan"), mkt, float("nan"), idx[i + 1], idx[min(j + 1, n - 1)],
                                float(e), "index"))
@@ -99,8 +146,9 @@ def hedge_stats(b: pd.DataFrame, flag: pd.Series, a: str, bnd: str | None, hedge
             "tage_short_pct": round(float(on[m].mean()) * 100, 0)}
 
 
-def run_a(conn, fm, position_eur, log=print) -> tuple[pd.DataFrame, pd.DataFrame]:
+def run_a(conn, fm, position_eur, log=print, nachtest: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows, hedge_rows = [], []
+    rates = ref_rates(conn) if nachtest else None
     for mkt in ("us", "de"):
         dfs, mk, sc, bench, shares = research.load(conn, [mkt], scan_only=False)
         b = bench[mkt].dropna(subset=["Open", "Close"])
@@ -108,8 +156,11 @@ def run_a(conn, fm, position_eur, log=print) -> tuple[pd.DataFrame, pd.DataFrame
         ma = close.rolling(200, min_periods=200).mean()
         breadth = (close > ma).sum(axis=1) / ma.notna().sum(axis=1).replace(0, np.nan)
         log(f"Teil A {mkt}: Index {len(b)} Tage ab {b.index[0].date()}, Breite aus {len(dfs)} Aktien")
-        for v, flag in index_flags(b, breadth).items():
-            res = index_trades(b, flag, fm, position_eur, mkt, v)
+        flags = index_flags(b, breadth)
+        if nachtest:
+            flags.update(faber_flags(b))
+        for v, flag in flags.items():
+            res = index_trades(b, flag, fm, position_eur, mkt, v, rates)
             for a, bnd in [INFO_PERIOD, *PERIODS]:
                 sel = _sel(res, a, bnd)
                 net = np.array([r.net_pct for r in sel])
@@ -117,6 +168,7 @@ def run_a(conn, fm, position_eur, log=print) -> tuple[pd.DataFrame, pd.DataFrame
                              "netto_pct": round(float(net.mean()), 2) if len(sel) else None,
                              "summe_pct": round(float(net.sum()), 1) if len(sel) else 0.0,
                              "t": round(_t(net), 1), "treffer": round(float((net > 0).mean()) * 100, 0) if len(sel) else None,
+                             "vor_kosten_pct": round(float(np.mean([r.gross_pct for r in sel])), 2) if len(sel) else None,
                              "haltetage": round(float(np.mean([r.days for r in sel])), 0) if len(sel) else None})
                 hedge_rows.append({"variante": v, "markt": mkt, "zeitraum": _label(a, bnd),
                                    **hedge_stats(b, flag, a, bnd)})
@@ -181,7 +233,8 @@ def stock_signals(prep: research.Prepared, facts: pd.DataFrame, members: dict[st
 
 
 def stock_trades(prep: research.Prepared, sig: pd.DataFrame, fm: fees.FeeModel, position_eur: float,
-                 name: str) -> list[TradeResult]:
+                 name: str, hold: int = HOLD, stop_atr: float | None = STOP_ATR,
+                 rates: dict | None = None) -> list[TradeResult]:
     bm = prep.market.get("us")
     bclose = bm["close"] if bm is not None else None
     out = []
@@ -199,8 +252,8 @@ def stock_trades(prep: research.Prepared, sig: pd.DataFrame, fm: fees.FeeModel, 
             if i <= busy or not s[i] or not (np.isfinite(atr[i]) and c[i] >= 2.0 and np.isfinite(o[i + 1])):
                 continue
             e = o[i + 1]
-            stop = e + STOP_ATR * atr[i]
-            end = min(n - 1, i + HOLD)
+            stop = e + stop_atr * atr[i] if stop_atr else np.inf
+            end = min(n - 1, i + hold)
             x, reason, j = c[end], "Zeit", end
             for k in range(i + 1, end + 1):
                 if o[k] >= stop and k > i + 1:
@@ -211,7 +264,8 @@ def stock_trades(prep: research.Prepared, sig: pd.DataFrame, fm: fees.FeeModel, 
                     break
             days = j - i
             gross = -(x / e - 1) * 100
-            cost = cost_pct(fm, position_eur, turn[i] if np.isfinite(turn[i]) else None, "us", "short", days, False)
+            cost = ko_cost(fm, position_eur, turn[i] if np.isfinite(turn[i]) else None, "us", days, idx[i + 1], idx[j],
+                           rates)
             bench = 0.0
             if bclose is not None:
                 b0, b1 = bclose.asof(idx[i + 1]), bclose.asof(idx[j])
@@ -223,7 +277,7 @@ def stock_trades(prep: research.Prepared, sig: pd.DataFrame, fm: fees.FeeModel, 
     return out
 
 
-def run_b(conn, fm, position_eur, point_in_time=True, log=print) -> tuple[pd.DataFrame, dict]:
+def run_b(conn, fm, position_eur, point_in_time=True, log=print, nachtest: bool = False) -> tuple[pd.DataFrame, dict]:
     dfs, mk, sc, bench, shares = research.load(conn, ["us"], scan_only=False)
     members = None
     if point_in_time:
@@ -234,8 +288,12 @@ def run_b(conn, fm, position_eur, point_in_time=True, log=print) -> tuple[pd.Dat
     facts = edgar.load_facts(conn)
     sigs = stock_signals(prep, facts, members, log)
     rows, nets = [], {}
-    for v in VARIANTS_B:
-        res = stock_trades(prep, sigs[v], fm, position_eur, v)
+    rates = ref_rates(conn) if nachtest else None
+    plan = [(v, v, HOLD, STOP_ATR) for v in VARIANTS_B]
+    if nachtest:
+        plan += [(v, src, 21, None) for v, src in VARIANTS_B2.items()]
+    for v, src, hold, stop in plan:
+        res = stock_trades(prep, sigs[src], fm, position_eur, v, hold, stop, rates)
         nets[v] = res
         for a, bnd in [INFO_PERIOD, *PERIODS]:
             sel = _sel(res, a, bnd)
@@ -244,6 +302,7 @@ def run_b(conn, fm, position_eur, point_in_time=True, log=print) -> tuple[pd.Dat
             rows.append({"variante": v, "zeitraum": _label(a, bnd), "trades": len(sel),
                          "aktien": len({r.ticker for r in sel}),
                          "netto_pct": round(float(net.mean()), 2) if len(sel) else None, "t": round(_t(net), 1),
+                         "vor_kosten_pct": round(float(np.mean([r.gross_pct for r in sel])), 2) if len(sel) else None,
                          "alpha_pct": round(float(alpha.mean()), 2) if len(sel) else None,
                          "treffer": round(float((net > 0).mean()) * 100, 0) if len(sel) else None,
                          "stop_pct": round(float(np.mean([r.reason.startswith("Stop") for r in sel])) * 100, 0)
@@ -276,6 +335,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--positionsgroesse", type=float, default=530.0)
     ap.add_argument("--heutige-listen", action="store_true", help="Teil B nur zur Information mit heutigen Listen")
     ap.add_argument("--nur", choices=["a", "b"])
+    ap.add_argument("--nachtest", action="store_true", help="Runde 22b: Zins-Finanzierung, Monats-Signale, 1 Monat ohne Stop")
     ap.add_argument("--aus", help="Ordner für CSV-Ausgaben")
     a = ap.parse_args(argv)
     conn = db.connect(Path(a.db) if a.db else None)
@@ -283,20 +343,21 @@ def main(argv: list[str] | None = None) -> None:
     outdir = Path(a.aus) if a.aus else None
     if outdir:
         outdir.mkdir(parents=True, exist_ok=True)
-    tag = "heute" if a.heutige_listen else "pit"
+    tag = ("heute" if a.heutige_listen else "pit") + ("_22b" if a.nachtest else "")
     with pd.option_context("display.width", 250, "display.max_columns", 40, "display.max_rows", 200):
         if a.nur != "b":
-            ta, hd = run_a(conn, fm, a.positionsgroesse)
+            ta, hd = run_a(conn, fm, a.positionsgroesse, nachtest=a.nachtest)
             ja = judge_a(ta)
             print("\nTeil A, Index-Shorts je Trade nach Kosten:\n" + ta.to_string(index=False))
             print("\nTeil A, Absicherung (Index + 50 % Short während Signal):\n" + hd.to_string(index=False))
             print("\nUrteil Teil A:\n" + ja.to_string(index=False))
             if outdir:
-                ta.to_csv(outdir / "a_trades.csv", index=False)
-                hd.to_csv(outdir / "a_absicherung.csv", index=False)
-                ja.to_csv(outdir / "a_urteil.csv", index=False)
+                sfx = "_22b" if a.nachtest else ""
+                ta.to_csv(outdir / f"a_trades{sfx}.csv", index=False)
+                hd.to_csv(outdir / f"a_absicherung{sfx}.csv", index=False)
+                ja.to_csv(outdir / f"a_urteil{sfx}.csv", index=False)
         if a.nur != "a":
-            tb, _ = run_b(conn, fm, a.positionsgroesse, point_in_time=not a.heutige_listen)
+            tb, _ = run_b(conn, fm, a.positionsgroesse, point_in_time=not a.heutige_listen, nachtest=a.nachtest)
             jb = judge_b(tb)
             print(f"\nTeil B ({tag}), Einzelaktien-Shorts je Trade nach Kosten:\n" + tb.to_string(index=False))
             print(f"\nUrteil Teil B ({tag}):\n" + jb.to_string(index=False))

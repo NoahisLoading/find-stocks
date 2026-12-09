@@ -2175,3 +2175,30 @@ Faber 10-Monats-Linie) ergab drei mögliche Schwächen von Runde 22:
 Alle mit Kosten nach Punkt 1. Zusätzlich (nur Information): Runde-22-Varianten A1–A4 und B1–B4 neu mit Kosten nach
 Punkt 1, und für alle Varianten die Rendite **vor** Kosten. Kriterien wie Runde 22 (A je Markt, B zeitpunktgenau).
 **Versuchszähler:** 12 + 2 × 2 + 3 = 19 Prüfungen. Folge wie Runde 22.
+
+```
+python -m find_stocks.runde22 --db KOPIE.db --nachtest --aus runde22
+```
+
+**Lauf Runde 22b, 9. 12. 2026.** **Keine der 7 neuen Prüfungen besteht; die alten 12 bleiben auch mit richtiger
+Zins-Finanzierung durch.** Die Zinsen ändern je Trade nur 0,05 bis 0,2 Punkte. Entscheidend: **Schon vor Kosten
+verlieren alle Short-Regeln.**
+
+| Variante | 2012–2018 netto | 2019–2026 netto | vor Kosten 2012–2026 | Treffer |
+|---|---|---|---|---|
+| A5_faber_monat USA (12 Trades) | −9,2 % | −6,7 % | −6,5 % | 0 % |
+| A6_faber_12m USA (6) | −10,8 % | −7,6 % | −8,2 % | 0 % |
+| A5_faber_monat DAX (13) | −6,0 % | −5,6 % | −4,3 % | 15 % |
+| A6_faber_12m DAX (9) | −4,9 % | −16,5 % | −7,3 % | 0 % |
+| B5_verwaesserung_1m (1.134) | −2,8 % | −2,9 % | −1,9 % | 37 % |
+| B6_gewinnschock_1m (424) | −2,6 % | −2,8 % | −1,7 % | 37 % |
+| B7_lotterie_1m (4.031) | −2,1 % | −2,6 % | −1,4 % | 42 % |
+
+Die Monats-Regel schützt beim Halten von Cash (Faber), als Short aber verliert sie: Der Index steht am Monatsende
+unter der Linie meist schon nach dem Rückgang und erholt sich danach (z. B. Short ab 1. 9. 2015, März 2020, Januar
+2023). Ohne Stop und mit einem Monat Haltedauer verlieren die Einzelaktien-Shorts weniger, aber auch vor Kosten und
+gegen den Index (Alpha −1,2 bis −1,4 % je Monat). Das passt zu Finominal (CFA Institute 2023): Im S&P 500 brachte das
+Shorten von teuren, schwachen, schwankenden oder schrumpfenden Aktien 2005–2022 nichts oder Verlust; die Belege für
+Short-Anomalien kommen vor allem aus kleinen, teuren-zu-shortenden Aktien (Hong u. a., Days-to-Cover:
+gleichgewichtet 1,2 % je Monat, wertgewichtet nur 0,6 %, vor Kosten). Grenze bleibt: 195 ausgeschiedene Firmen ohne
+Yahoo-Kurse (Pleiten fehlen), das benachteiligt Shorts. **Folge:** unverändert nichts in die App.
