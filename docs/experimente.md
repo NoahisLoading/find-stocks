@@ -2067,3 +2067,33 @@ Volatilitäts-Deckel senken weder den Rückgang um 5 Punkte noch halten sie die 
 die Grundregel mit 11,1 % unter dem ETF (11,5 %, nur 43 % der Läufe vorn), wie in Runde 14/19. Nichts in die App,
 kein „Nachkaufen“-Hinweis. Was das Risiko wirklich senkt, bleibt der größere ETF-Anteil (Kern-Check).
 Logs/CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde20/.
+
+# Runde 21: Unternehmensmeldungen (SEC 8-K) als News im Signal
+
+**Anlass (9. 12. 2026):** Micron meldete den Neustart von 35 Mrd. $ Rückkäufen, Kurs +10 %, Composite-Rang 97 %,
+aber noch 7 % unter der 200-Tage-Linie, also kein Signal. Noah möchte, dass News die Signale beeinflussen.
+
+**Daten:** Yahoo liefert nur News der letzten Tage, für einen Rückblick unbrauchbar. Zeitpunktgenau und kostenlos
+gibt es nur die SEC-Pflichtmeldungen 8-K (data.sec.gov/submissions) mit Meldedatum und Ereignis-Nummern, nur US.
+Die Nummer sagt, was gemeldet wurde, nicht ob es gut ist. Die Richtung kommt aus der Kursreaktion gegen den S&P 500
+vom Schluss vor dem Meldetag bis zum Schluss des ersten Handelstags danach. Bekannt erst an diesem Schluss.
+
+**Vorab-Karte (fest vor dem Lauf):**
+
+| Variante | Regel |
+|---|---|
+| basis | Standardregel momentum_trend, Mittel |
+| L1_lockern_gut | nach guter Meldung (Item 2.02, Reaktion ≥ +2 %) reicht 10 Handelstage lang Kurs > 0,90 × MA200 |
+| R1_news_rang | Saldo gute − schlechte Meldungen in 63 Handelstagen, z-Wert im Sektor, Gewicht 0,15 im Composite |
+| V1_veto_schlecht | kein Einstieg 21 Handelstage nach schlechter Meldung (2.02 mit ≤ −2 % oder hartes Ereignis) |
+| V2_veto_hart | kein Einstieg 63 Handelstage nach 1.03, 2.06, 3.01, 4.01 oder 4.02 |
+
+Kriterium wie Runde 15: Depot nach Kosten und Steuern über ETF und Basis, ≥ 60 % der Läufe, beide Hälften über
+dem ETF, je Trade gegen basis t > 2. Gewertet wird zeitpunktgenau (S&P-500-Mitglieder am Tag), heutige Listen nur
+zur Information. Grenzen: nur US; Rückkauf-Meldungen stehen meist unter Item 8.01 ohne eindeutige Richtung und
+sind daher nur über Quartalszahlen-Reaktionen erfasst (Kapitalrückfluss selbst trug in Runde 15 nicht, t 0,1).
+
+```
+python -m find_stocks.runde21 laden --db KOPIE.db
+python -m find_stocks.runde21 test --db KOPIE.db --zeitpunktgenau --csv runde21
+```
