@@ -2114,3 +2114,39 @@ belegt“ und ausgeblendet.
 **Bekannte Grenzen:** Yahoo hat Kurse pleitegegangener Firmen meist nicht (gerade die besten Shorts fehlen, das
 benachteiligt Teil B). SEC-Zahlen nur für US-Firmen. Turbo-Kosten geschätzt, Leihe/Hard-to-borrow nicht modelliert.
 Index-Short gegen SPY (Total Return), also Dividenden gegen den Short gerechnet.
+
+```
+python -m find_stocks.runde22 --db KOPIE.db --aus runde22
+```
+
+**Lauf Runde 22, 9. 12. 2026, Datenbank-Kopie (Stand 6. 12.) mit SEC-Zahlen aus Runde 15.** Zeitpunktgenau: 583
+S&P-500-Werte, davon 84 ausgeschiedene Firmen mit Kursen. **Keine der 12 Prüfungen besteht.**
+
+Teil A, Index-Shorts je Trade nach Kosten (2012–2018 / 2019–2026), Summe 2012–2026:
+
+| Variante | USA | DAX |
+|---|---|---|
+| A1_unter_ma200 | −2,7 / −2,6 %, Summe −89 % | −1,9 / −1,8 %, Summe −97 % |
+| A2_ma200_nervoes | −3,1 / −2,0 %, −70 % | −2,6 / −1,6 %, −100 % |
+| A3_ma200_12m | −2,4 / −3,6 %, −75 % | −2,5 / −2,9 %, −93 % |
+| A4_ma200_breite | −1,9 / −3,4 %, −70 % | −1,7 / −1,3 %, −50 % |
+
+Trefferquote 6 bis 27 %: Der Index fällt meist nur kurz unter die 200-Tage-Linie und dreht dann wieder, der Short
+wird mit Verlust geschlossen. Nur 2007–2011 (Finanzkrise) waren einzelne Varianten im Plus (Info, nicht gewertet).
+Als Absicherung (Index + 50 % Short) wird der größte Rückgang um 4 bis 13 Punkte kleiner, kostet aber 0,4 bis
+3,5 Punkte Rendite im Jahr, gesamt 2012–2026 immer mehr als 1 Punkt außer A2 USA (−1,2).
+
+Teil B, Einzelaktien-Shorts zeitpunktgenau, je Trade nach Kosten:
+
+| Variante | Trades ab 2012 | 2012–2018 | 2019–2026 | t | Alpha | Treffer | Stop |
+|---|---|---|---|---|---|---|---|
+| B1_verwaesserung | 641 | −4,7 % | −4,1 % | −8,5 | −1,8 % | 28 % | 60 % |
+| B2_gewinnschock | 421 | −4,4 % | −5,4 % | −8,1 | −2,2 % | 28 % | 63 % |
+| B3_lotterie | 2.401 | −3,5 % | −4,2 % | −11,6 | −1,3 % | 31 % | 60 % |
+| B4_belegt_im_baer | 346 | −7,4 % | −6,3 % | −9,6 | −2,7 % | 22 % | 66 % |
+
+**Ergebnis:** Auch Short-Regeln aus belegten Anomalien verlieren nach Kosten klar, in beiden Hälften und sogar gegen
+einen Index-Short (Alpha negativ). Die Anomalien wirken in der Forschung vor allem bei kleinen, illiquiden Aktien und
+gleichgewichtet über tausende Titel; im S&P 500 mit Turbo-Kosten (~1,3 % je Trade) und Stop bleibt nichts übrig.
+Sechs von zehn Trades enden am Stop, weil Short-Kandidaten sehr schwankungsfreudig sind. **Folge laut Vorab-Karte:**
+Nichts in die App, Short bleibt „nicht belegt“ und ausgeblendet. Ergebnisse: Projektdateien find-stocks/runde22/.
