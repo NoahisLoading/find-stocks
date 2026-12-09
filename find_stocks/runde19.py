@@ -383,20 +383,47 @@ def _depot_job(job):
     return dep
 
 
-def _depots(db_path, dfs_proxy, fx, fm, runs, jobs, workers, log) -> list[pd.DataFrame]:
-    """Depot-Simulation je Variante, parallel über Prozesse (fork, Daten geteilt)."""
+def _depots(db_path, dfs_proxy, fx, fm, runs, jobs, workers, log, cache=None) -> list[pd.DataFrame]:
+    """Depot-Simulation je Variante, parallel über Prozesse (fork, Daten geteilt). Fertige Varianten werden in
+    `cache` abgelegt und beim nächsten Lauf übernommen."""
     import multiprocessing as mp
     _CTX.update(db=db_path, dfs=dfs_proxy, fx=fx, fm=fm, runs=runs)
-    out = []
-    with mp.get_context("fork").Pool(workers) as pool:
-        for dep in pool.imap_unordered(_depot_job, jobs):
-            log(f"Depot fertig: {dep['universum'].iat[0]} {dep['variante'].iat[0]}")
+    out, todo = [], []
+    for j in jobs:
+        f = cache / f"depot-{j[0]}-{j[1]}.csv" if cache else None
+        if f is not None and f.exists():
+            out.append(pd.read_csv(f))
+        else:
+            todo.append(j)
+    log(f"Depot: {len(out)} aus Zwischenspeicher, {len(todo)} zu rechnen")
+    with mp.get_context("fork").Pool(workers, maxtasksperchild=1) as pool:
+        for dep in pool.imap_unordered(_depot_job, todo):
+            uni, v = dep["universum"].iat[0], dep["variante"].iat[0]
+            if cache is not None:
+                dep.to_csv(cache / f"depot-{uni}-{v}.csv", index=False)
+            log(f"Depot fertig: {uni} {v}")
             out.append(dep)
     return out
 
 
 def run(conn, fm: fees.FeeModel, keys: list[str], position_eur: float = 530.0, runs: int = 200, pit: bool = True,
-        heute: bool = True, log=print, db_path: str | None = None, workers: int = 4) -> dict:
+        heute: bool = True, log=print, db_path: str | None = None, workers: int = 4, cache: Path | None = None) -> dict:
+    import pickle
+    ck = cache / "phase1.pkl" if cache else None
+    if ck is not None and ck.exists():
+        with open(ck, "rb") as fh:
+            res_today, res_pit, ev, pairs, br, closes_all = pickle.load(fh)
+        log("Signale/Trades aus Zwischenspeicher")
+    else:
+        res_today, res_pit, ev, pairs, br, closes_all = _phase1(conn, fm, keys, position_eur, pit, heute, log)
+        if ck is not None:
+            ck.parent.mkdir(parents=True, exist_ok=True)
+            with open(ck, "wb") as fh:
+                pickle.dump((res_today, res_pit, ev, pairs, br, closes_all), fh)
+    return _phase2(conn, fm, runs, log, db_path, workers, cache, res_today, res_pit, ev, pairs, br, closes_all)
+
+
+def _phase1(conn, fm, keys, position_eur, pit, heute, log):
     res_today: dict[str, dict[str, list[TradeResult]]] = {}
     res_pit: dict[str, dict[str, list[TradeResult]]] = {}
     evs, prs, closes_all = [], [], {}
@@ -433,6 +460,10 @@ def run(conn, fm: fees.FeeModel, keys: list[str], position_eur: float = 530.0, r
     ev = pd.concat(evs, ignore_index=True)
     pairs = pd.concat(prs, ignore_index=True) if any(len(p) for p in prs) else pd.DataFrame()
     br = base_rate(sigs_base)
+    return res_today, res_pit, ev, pairs, br, closes_all
+
+
+def _phase2(conn, fm, runs, log, db_path, workers, cache, res_today, res_pit, ev, pairs, br, closes_all):
     fx = data.fx_book(conn)
     dfs_proxy = {tk: pd.DataFrame({"Close": s}) for tk, s in closes_all.items()}
     pt_rows, jobs = [], []
@@ -446,7 +477,7 @@ def run(conn, fm: fees.FeeModel, keys: list[str], position_eur: float = 530.0, r
                     pt_rows.append({"universum": uni, "variante": v, **row})
             depot_groups = {g: groups[g] for g in (("alle",) if uni == "heute" else ("sp500_pit",)) if groups.get(g)}
             jobs.append((uni, v, depot_groups))
-    dep_frames = _depots(db_path, dfs_proxy, fx, fm, runs, jobs, workers, log)
+    dep_frames = _depots(db_path, dfs_proxy, fx, fm, runs, jobs, workers, log, cache)
     return {"trades": pd.DataFrame(pt_rows), "depot": pd.concat(dep_frames, ignore_index=True), "events": ev,
             "pairs": pairs, "base": br}
 
@@ -545,7 +576,7 @@ def main(argv: list[str] | None = None) -> None:
     conn = db.connect(Path(a.db) if a.db else None)
     fm = fees.model("tr", "bestpreis")
     r = run(conn, fm, a.markt or markets.all_keys(), runs=a.laeufe, heute=not a.nur_pit,
-            log=lambda *x: print(*x, flush=True), db_path=a.db, workers=a.prozesse)
+            log=lambda *x: print(*x, flush=True), db_path=a.db, workers=a.prozesse, cache=out / "cache")
     r["trades"].to_csv(out / "trades.csv", index=False)
     r["depot"].to_csv(out / "depot.csv", index=False)
     r["events"].to_csv(out / "neuaufnahmen.csv.gz", index=False)
