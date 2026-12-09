@@ -2268,3 +2268,47 @@ als „belegt“ nennen.
 python -m find_stocks.runde23 --db KOPIE.db --laden --sec-csv sec_facts_r23.csv.gz   # auf dem Mac (SEC)
 python -m find_stocks.runde23 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
 ```
+
+**Lauf Runde 23, 9. 12. 2026.** SEC-Daten neu geladen mit den Buffett-Posten (513 US-Aktien, alle mit CIK,
+2,2 Mio. Zahlen), Kurse vom Mac. Nicht geprüft (Finanzen, Versorger, Immobilien): 132 Aktien (zeitpunktgenau 140).
+Mit Wert am Jahresanfang 2012: 187, 2026: 291 Aktien; Median 58 % der Regeln erfüllt, 2026 erfüllen 106 Aktien den
+Kern zu mindestens 60 %.
+
+Teil A, IC mit der Rendite des Folgemonats (t), heutige Listen / zeitpunktgenau:
+
+| Baustein | IC (t) heute | 1. / 2. Hälfte | bestes Fünftel % p. a. | schlechtestes Fünftel % p. a. (t) | IC (t) zeitpunktgenau | trägt |
+|---|---|---|---|---|---|---|
+| voller Check | −0,007 (−0,8) | −0,010 / −0,004 | −0,8 | **+5,4 (3,4)** | 0,000 (0,0) | nein |
+| Kern | +0,004 (0,5) | +0,001 / +0,007 | −0,1 | +1,3 (1,2) | +0,007 (0,7) | nein |
+| Vertrieb/Verwaltung < 30 % | +0,015 (1,5) | +/+ | +2,7 | −1,8 (−2,1) | +0,015 (1,4) | nein |
+| Forschung < 30 % | −0,023 (−2,3) | −/− | −2,0 | – | −0,016 (−1,9) | nein (eher schädlich) |
+| Zinslast < 15 % | −0,021 (−2,6) | −/− | −3,0 | +4,9 (4,0) | −0,014 (−1,6) | nein (eher schädlich) |
+| Kasse > Schulden | +0,013 (1,6) | +/+ | +3,3 | −1,3 (−2,2) | +0,007 (0,9) | nein |
+| keine Vorzugsaktien | +0,014 (2,5) | +/+ | +0,1 | – | +0,018 (2,8) | formal ja (fast alle erfüllen es, kaum Spreizung) |
+| Netto-Rückkäufe | −0,005 (−0,8) | −/− | −1,5 | +4,5 (3,3) | +0,016 (2,5) | nur zeitpunktgenau |
+| übrige (Bruttomarge, Abschreibungen, Nettomarge, Gewinn, Verschuldung, Rücklagen, Investitionen) | \|t\| ≤ 1,7 | | | | \|t\| ≤ 1,7 | nein |
+
+Teil B, je Trade und Depot nach Steuern, Median % p. a. (Anteil der Läufe über dem ETF):
+
+| Variante | Trades | gepaart vs Basis (t) | Alpha je Trade (t) | heute 2012–2026 (ETF 11,6) | 2012–18 / 2019–26 | zeitpunktgenau 2012–2026 | Alpha zeitpunktgenau (t) | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| basis | 3.256 | – | +0,88 (2,0) | 14,3 (80 %) | 13,8 / 18,7 | 8,9 (10 %) | −1,01 (−1,2) | |
+| B1_filter_kern | 2.038 | −0,64 (−1,2) | +0,01 (0,8) | 13,2 (74 %) | 14,3 / 16,9 | 10,9 (38 %) | −1,31 (−1,3) | nein |
+| B2_filter_voll | 2.839 | −0,45 (−1,0) | +0,37 (1,0) | 14,9 (85 %) | 13,2 / 18,7 | 8,7 (13 %) | −1,24 (−2,0) | nein |
+| B3_gewicht | 3.107 | −0,56 (−1,0) | +0,14 (0,5) | 15,2 (87 %) | 14,8 / 15,3 | 14,6 (82 %) | −0,96 (−1,8) | nein |
+| B4_buffett_depot | 265 | – | +15,75 (2,0) | 16,0 (92 %) | 14,0 / 13,1 | 15,4 (94 %) | +12,55 (1,5) | nein, t 2,0 / 1,5 |
+
+**Urteil:** Keine Variante besteht. Als Filter (B1, B2) und als Baustein (B3) macht der Check die einzelnen Trades
+in beiden Läufen schlechter (gepaart t −0,5 bis −1,3). Die Schutz-Idee hält nicht: Das schlechteste Fünftel nach
+dem vollen Check lief mit heutigen Listen sogar besser als der Durchschnitt (+5,4 % p. a., t 3,4), zeitpunktgenau
+ohne Unterschied. Vor allem Zinslast und Netto-Rückkäufe zeigen verkehrt herum: Firmen mit Schulden und ohne
+Rückkäufe liefen 2012–2026 nicht schlechter. Einzige Auffälligkeit ist B4 (eigenes Depot aus den Firmen mit den
+meisten erfüllten Regeln, Haltedauer oft Jahre): im Depot in beiden Läufen klar über dem ETF, je Trade aber nur
+t 2,0 bzw. 1,5 bei nur 265 Trades, 2019–2026 mit heutigen Listen unter der Basis, und der Median-Trade liegt unter
+dem Index (−0,7 %). Das ist eher Glück einzelner langer Gewinner (Apple, Microsoft & Co. erfüllen fast alle Regeln)
+als ein belegter Vorteil. Nebenbefund: zeitpunktgenau fällt die Basis 2019–2026 auf 6,1 % p. a. (heute 18,7 %),
+die Überlebens-Verzerrung der heutigen Listen ist dort groß.
+
+**Folge (vorab festgelegt):** Nichts in Regeln, Filter oder Screener-Rangliste. Der Check steht im Steckbrief nur als
+Einordnung (`/api/buffett`, Karte „Buffett-Check“, US-Aktien) mit dem Etikett „nicht belegt, kein Kaufsignal“.
+Logs und CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde23/.

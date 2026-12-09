@@ -9,8 +9,8 @@ Rückkäufe, bereinigte Verschuldung (bei Firmen mit vielen Rückkäufen verzerr
 Banken, Versicherer, Versorger und Immobilienfirmen werden nicht geprüft, ihre Bilanzen passen nicht zu den Schwellen.
 
 Nur US-Aktien (SEC EDGAR). Jede Zahl gilt erst ab dem Tag nach ihrer Veröffentlichung (zeitpunktgenau, wie Runde 6
-und 15). Ergebnis in Runde 23 (docs/experimente.md): siehe dort. Ohne bestandenen Test ist der Check nur eine
-Einordnung, **kein Kaufsignal**.
+und 15). Runde 23 (docs/experimente.md): keine Variante besteht, der Check ist deshalb nur eine Einordnung,
+**kein Kaufsignal**.
 """
 from __future__ import annotations
 
@@ -279,8 +279,9 @@ def _sector(conn: sqlite3.Connection, ticker: str) -> str | None:
     return sectors_mod.normalize(raw) if raw else None
 
 
-VERDICT_NOTE = ("Nicht belegt, kein Kaufsignal. Runde 23 (docs/experimente.md) hat den Check zeitpunktgenau "
-                "getestet, Ergebnis siehe dort.")
+VERDICT_NOTE = ("Nicht belegt, kein Kaufsignal: Im Test (Runde 23, US-Aktien 2012–2026, zeitpunktgenau) brachte der "
+                "Check als Filter oder Rangliste keine gesicherte Mehrrendite, und Aktien mit wenigen erfüllten Regeln "
+                "liefen nicht schlechter.")
 
 
 def payload(conn: sqlite3.Connection, ticker: str) -> dict:
