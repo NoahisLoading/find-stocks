@@ -411,7 +411,8 @@ def overview(conn, profile: str | None) -> dict:
         "alerts": alerts, "unseen": sum(1 for a in alerts if not a["seen"]), "job": job,
         "scan_time": scan["time"] if scan else None, "last_price_date": last_price,
         "auto_time": config.settings().get("web", {}).get("auto_time", "22:45"), "build": BUILD,
-        "last_auto": _kv_get(conn, "last_auto"), "disclaimer": DISCLAIMER,
+        "last_auto": _kv_get(conn, "last_auto"), "last_auto_start": _kv_get(conn, "last_auto_start"),
+        "last_auto_seconds": _kv_get(conn, "last_auto_seconds"), "disclaimer": DISCLAIMER,
     })
 
 
@@ -756,7 +757,13 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             snapshot.write_public(conn, scans)   # Ansicht zum Teilen, ohne Depot
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
-        _kv_set(conn, "last_auto", datetime.now().isoformat(timespec="seconds"))
+        end = datetime.now()
+        _kv_set(conn, "last_auto", end.isoformat(timespec="seconds"))
+        with STATE.lock:
+            started = STATE.job.get("started")
+        if started:   # Start und Dauer merken, damit die App zeigen kann, wie lange der Lauf gebraucht hat
+            _kv_set(conn, "last_auto_start", started)
+            _kv_set(conn, "last_auto_seconds", int((end - datetime.fromisoformat(started)).total_seconds()))
         STATE.set_job(step="fertig")
         threading.Thread(target=warm_up, daemon=True).start()   # neue Kurse: Ansichten gleich vorrechnen
     except Exception as exc:  # noqa: BLE001
