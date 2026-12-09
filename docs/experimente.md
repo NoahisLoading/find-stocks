@@ -2305,7 +2305,7 @@ ohne Unterschied. Vor allem Zinslast und Netto-Rückkäufe zeigen verkehrt herum
 Rückkäufe liefen 2012–2026 nicht schlechter. Einzige Auffälligkeit ist B4 (eigenes Depot aus den Firmen mit den
 meisten erfüllten Regeln, Haltedauer oft Jahre): im Depot in beiden Läufen klar über dem ETF, je Trade aber nur
 t 2,0 bzw. 1,5 bei nur 265 Trades, 2019–2026 mit heutigen Listen unter der Basis, und der Median-Trade liegt unter
-dem Index (−0,7 %). Das ist eher Glück einzelner langer Gewinner (Apple, Microsoft & Co. erfüllen fast alle Regeln)
+dem Index (−0,7 %). Das ist eher Glück einzelner langer Gewinner
 als ein belegter Vorteil. Nebenbefund: zeitpunktgenau fällt die Basis 2019–2026 auf 6,1 % p. a. (heute 18,7 %),
 die Überlebens-Verzerrung der heutigen Listen ist dort groß.
 
