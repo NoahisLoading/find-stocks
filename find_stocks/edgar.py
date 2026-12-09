@@ -192,23 +192,43 @@ def extract(facts: dict, extra: bool = True) -> list[dict]:
 
 
 def fetch(conn: sqlite3.Connection, ua: str | None = None, csv_out: str | None = None, only: list[str] | None = None,
-          pause: float = 0.12, log=print) -> dict:
+          pause: float = 0.12, log=print, hints: dict[str, dict] | None = None) -> dict:
+    """hints (Runde 17): je Ticker {"name", "cik", "removed"}. Für ausgeschiedene Firmen zuerst die CIK aus der
+    Indexliste, dann der Name, erst dann der heutige Ticker (Ticker werden neu vergeben)."""
     ua = ua or os.environ.get("SEC_USER_AGENT") or _local_ua() or DEFAULT_UA
     conn.executescript(SCHEMA)
     tickers = us_tickers(conn)
+    hints = hints or {}
     if only:
-        tickers = {t: tickers.get(t, "") for t in only}
+        tickers = {t: tickers.get(t, "") or (hints.get(t) or {}).get("name", "") for t in only}
     tmap = ticker_map(ua)
     nmap: dict[str, int] | None = None
-    stats = {"tickers": len(tickers), "cik_ticker": 0, "cik_name": 0, "ohne_cik": 0, "ohne_daten": 0, "facts": 0}
+    stats = {"tickers": len(tickers), "cik_ticker": 0, "cik_name": 0, "cik_liste": 0, "ohne_cik": 0,
+             "ohne_daten": 0, "facts": 0}
     by_cik: dict[int, dict] = {}
+
+    def by_name(nm):
+        nonlocal nmap
+        if not nm:
+            return None
+        if nmap is None:
+            log("Lade SEC-Namensliste für ausgeschiedene Firmen ...")
+            nmap = name_map(ua)
+        return nmap.get(norm_name(nm))
+
     for i, (tk, nm) in enumerate(sorted(tickers.items()), 1):
-        cik, how = tmap.get(tk.upper()), "ticker"
-        if cik is None and nm:
-            if nmap is None:
-                log("Lade SEC-Namensliste für ausgeschiedene Firmen ...")
-                nmap = name_map(ua)
-            cik, how = nmap.get(norm_name(nm)), "name"
+        h = hints.get(tk) or {}
+        cik, how = None, "ticker"
+        if h.get("cik"):
+            cik, how = int(h["cik"]), "liste"
+        elif h.get("removed"):
+            cik, how = by_name(nm), "name"
+            if cik is None:
+                cik, how = tmap.get(tk.upper()), "ticker"
+        else:
+            cik = tmap.get(tk.upper())
+            if cik is None:
+                cik, how = by_name(nm), "name"
         if cik is None:
             stats["ohne_cik"] += 1
             continue

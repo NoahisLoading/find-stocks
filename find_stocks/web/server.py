@@ -707,6 +707,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             trendfolge.tageslauf(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        STATE.set_job(step="Analysten-Depot Mittelwerte beobachten (nur Vorwärtstest)")
+        try:
+            from .. import analystendepot
+            analystendepot.tageslauf(conn, log=lambda *_: None)
+        except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         STATE.set_job(step="Analysten-Einordnung (nur Erklärung)")
         try:
             from .. import einordnung
@@ -937,6 +943,12 @@ class Handler(BaseHTTPRequestHandler):
                 report = trendfolge.gespeichert(conn) or {
                     "leer": True, "start": trendfolge.START, "pruefung": trendfolge.CHECK, "regel": trendfolge.REGEL}
                 return self._json({"version": trendfolge.VERSION, **report})
+            if u.path == "/api/analystendepot":   # Beobachtung Analysten-Score S&P 400 (Kandidat aus Runde 17)
+                from .. import analystendepot
+                report = analystendepot.gespeichert(conn) or {
+                    "leer": True, "start": analystendepot.START, "pruefung": analystendepot.CHECK,
+                    "regel": analystendepot.REGEL}
+                return self._json({"version": analystendepot.VERSION, **report})
             if u.path == "/api/scan":
                 hz = q.get("horizont") if q.get("horizont") in HORIZON_CHOICES else None
                 with STATE.lock:
