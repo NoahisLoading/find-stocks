@@ -1567,7 +1567,7 @@ function pushCard(ps) {
       <div style="display:flex;gap:8px;flex-wrap:wrap">${kinds.map(([k, l]) => `<button class="fchip${ps.kinds.includes(k) ? " on" : ""}" data-push-kind="${esc(k)}">${esc(l)}</button>`).join("")}</div></div>
     <div class="form" style="margin-top:12px"><div class="field"><label>App-Adresse zum Antippen (optional)</label><input id="push-url" placeholder="http://192.168.178.20:8765" value="${esc(ps.app_url || "")}"></div></div>
     <div class="btn-row"><button class="btn" id="push-test">Test senden</button><button class="btn ghost" id="push-url-save">Adresse speichern</button><button class="btn ghost" id="push-gen">Neues Thema</button></div>
-    <p class="foot-note" style="margin:10px 0 0">Neue Signale kommen gebündelt nach dem Tageslauf. Stop und Ziel prüft der Server im Handel alle 10 Minuten (Xetra 9–17:45, USA 15:30–22:15 Uhr), solange er läuft. Er ersetzt keine Stop-Order beim Broker.</p>`}
+    <p class="foot-note" style="margin:10px 0 0">Ruhe-Modus: Aufs Handy kommt nur, was etwas zu tun verlangt. Sofort im Handel: Stop erreicht, Kurs nahe am Stop, Ziel erreicht (Prüfung alle 10 Minuten, Xetra 9–17:45, USA 15:30–22:15 Uhr, solange der Server läuft; ersetzt keine Stop-Order beim Broker). Alles aus dem Tageslauf kommt als eine Nachricht „Heute zu tun“${ps.morning ? `, nach 21 Uhr erst um ${esc(ps.morning)} Uhr am Morgen` : ""}. Kaufsignale nur, solange der Screener unter deiner Obergrenze liegt. Nicht gewählte Arten stehen nur in der App und werden freitags in der Wochenzusammenfassung gezählt.</p>`}
   </article>`;
 }
 

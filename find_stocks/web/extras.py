@@ -261,7 +261,7 @@ def watch_alerts(conn: sqlite3.Connection, profile: str, scan: dict | None, add_
             lvl = w["above"] if (w["above"] and w["price"] >= w["above"]) else w["below"]
             key = f"kurs:{lvl}"
             if w["last_alert"] != key:
-                add_alert(conn, "watch", f"{tk}: Kursalarm {str(round(lvl, 2)).replace('.', ',')} erreicht",
+                add_alert(conn, "kursalarm", f"{tk}: Kursalarm {str(round(lvl, 2)).replace('.', ',')} erreicht",
                           f"Kurs {str(round(w['price'], 2)).replace('.', ',')} {w['currency']}", "warn", profile, tk)
                 conn.execute("UPDATE watchlist SET last_alert=? WHERE profile=? AND ticker=?", (key, profile, tk))
                 n += 1

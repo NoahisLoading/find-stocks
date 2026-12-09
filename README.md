@@ -84,7 +84,12 @@ Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntf
 2. In find-stocks unter **Profil › Push-Alarme** auf „Thema erzeugen“ tippen.
 3. In ntfy auf + tippen, das angezeigte Thema eintragen (Server ntfy.sh) und abonnieren. Dann „Test senden“.
 
-Standardmäßig kommen: **neue Signale** (nach dem Tageslauf in einer Nachricht gebündelt), **Stop erreicht** und **Ziel erreicht** (im Handel alle 10 Minuten geprüft: Xetra 9–17:45 Uhr, USA 15:30–22:15 Uhr, anhand des Tagestiefs bzw. -hochs aus 5-Minuten-Kursen), **verkaufen** und **Stop nachziehen** aus dem Tageslauf. Watchlist-Marken und News lassen sich zuschalten. Jede Meldung kommt höchstens einmal am Tag.
+**Ruhe-Modus:** Aufs Handy kommt nur, was etwas zu tun verlangt. Jede Meldung höchstens einmal am Tag.
+
+- **Sofort, im Handel** (alle 10 Minuten: Xetra 9–17:45 Uhr, USA 15:30–22:15 Uhr, Tagestief/-hoch aus 5-Minuten-Kursen): **Stop erreicht**, **Kurs nahe am Stop** (höchstens `push.stop_near_pct` = 2 % entfernt) und **Ziel erreicht**.
+- **Eine Nachricht nach dem Tageslauf** („Heute zu tun“, wichtigste Punkte zuerst): verkaufen, Stop nachziehen, Makro-Ampel springt um, neue Kaufsignale, Sparplan morgen fällig, Screener über der Obergrenze (Umschichten, höchstens alle 30 Tage), eigene Kursalarme der Watchlist. Endet der Tageslauf nach 21 Uhr, stellt ntfy sie erst um `push.morning` (07:30) zu.
+- **Kaufsignale nur mit Platz:** Liegt der Screener-Teil über deiner Obergrenze (Depot › Kern und Screener), stehen neue Signale nur in der App. Profile ohne ETF-Kern haben keine Grenze.
+- **Freitags eine Wochenzusammenfassung:** jedes Depot gegen den Welt-ETF und wie viele Hinweise nur in der App stehen (News, Watchlist-Termine, Marktnotizen, Dividenden ...). News, Watchlist und Marktnotizen lassen sich als Einzel-Push wieder zuschalten.
 
 - Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit. „Neues Thema“ erzeugt ein anderes.
 - Optional eine App-Adresse (z. B. `http://192.168.178.20:8765`) eintragen, dann öffnet ein Tipp auf die Nachricht die App.
