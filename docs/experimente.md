@@ -2345,3 +2345,27 @@ deutlichem Risiko-Hinweis. Sonst bleibt der Kern ungehebelt.
 ```
 python -m find_stocks.runde26 --ordner DATEN_RUNDE16 [--csv ORDNER]
 ```
+
+**Lauf Runde 26, 10. 12. 2026.** 50 €/Monat, Endwerte nach Steuern in USD. **Nach der vorab festgelegten Rechnung
+besteht keine Variante.**
+
+| Variante | A: Median vs K0 | A: 5-%-Quantil vs K0 | A: schlechtester Rückgang | B (1993–2026, täglich): Median / 5 % vs K0 | Kriterien | Urteil |
+|---|---|---|---|---|---|---|
+| H1_voll | +16,7 % | −27,5 % | −96 % | +62 % / +5,5 % | ✓✗✓ | nein |
+| H2_lebenszyklus | +6,7 % | −14,0 % | −96 % | +37 % / −2,9 % | ✗✗✓ | nein |
+| H3_haelfte | +2,7 % | −9,9 % | −85 % | +31 % / +1,9 % | ✗✗✓ | nein |
+
+K0 (30 Jahre, 18.000 € eingezahlt): Median 106.000 $, 5 % 69.000 $, Depot-Rückgang im Median −45 %, schlimmster −66 %.
+
+**Wichtig, nachträglich geprüft (nur berichtet):** Die vorab gewählte Näherung für den täglichen Hebel (Abschlag r²)
+ist zu streng. Am S&P 500 1993–2026 liefert sie 13,0 % p. a., der echte tägliche 2x-Nachbau 14,3 %. Mit dem daran
+geeichten Abschlag 0,5·r² (14,3 %) sieht A so aus: H1 Median +52 %, 5 % −7 % (nein); **H2 Median +34 %, 5 % +2 %;
+H3 Median +19 %, 5 % +0,2 %**, beide würden alle drei Kriterien erfüllen. Ob die Eichung für die 1930er stimmt
+(viel höhere Tagesschwankung), ist offen. Schlimmster Depot-Rückgang bleibt −85 bis −96 % (1929–32), im Median −64
+bis −77 %. Ein UCITS-Produkt gibt es: Amundi MSCI World (2x) Leveraged (FR0014010HV4).
+
+**Einordnung:** Ob Hebel in jungen Jahren hilft, hängt an einer Annahme, die sich mit Monatsdaten nicht sauber prüfen
+lässt. Sicher ist der Preis: Zwischendurch fällt das Depot fast sicher einmal um zwei Drittel oder mehr, und wer dann
+verkauft, verliert alles, was der Hebel bringen sollte. **Folge:** nicht bestanden nach Vorab-Regel, Kandidat nach
+geeichter Rechnung. Nichts in die App ohne Noahs Entscheid. Ein sauberer Test bräuchte Tagesdaten ab 1926
+(Ken French Daily, auf dem Mac ladbar).
