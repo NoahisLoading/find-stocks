@@ -672,3 +672,19 @@ def test_delete_profile_needs_name_and_removes_everything(home):
     finally:
         httpd.shutdown()
         conn.close()
+
+
+def test_shortcuts_follow_the_five_areas():
+    """Tastenkürzel ⌘1–5 folgen der Reihenfolge der Tableiste, die Mac-App nutzt denselben Einstieg fsKey."""
+    import re
+    from pathlib import Path
+    static = Path(server.__file__).parent / "static"
+    html, js = (static / "index.html").read_text(), (static / "app.js").read_text()
+    swift = (Path(server.__file__).parents[2] / "mac" / "FindStocks.swift").read_text()
+    tabs = re.findall(r'class="tab" data-tab="(\w+)"', html)
+    areas = re.search(r"const AREAS = \[([^\]]+)\]", js).group(1)
+    assert re.findall(r'"(\w+)"', areas) == tabs
+    assert all(f'title="{t.capitalize()} (⌘{i})"' in html for i, t in enumerate(tabs, 1))
+    for cmd in re.findall(r'representedObject = "(\w+)"', swift) + ["area1", "next", "prev", "search", "settings", "help"]:
+        assert cmd.startswith("area") or f'cmd === "{cmd}"' in js, cmd
+    assert "window.fsKey" in swift
