@@ -2369,3 +2369,58 @@ lässt. Sicher ist der Preis: Zwischendurch fällt das Depot fast sicher einmal 
 verkauft, verliert alles, was der Hebel bringen sollte. **Folge:** nicht bestanden nach Vorab-Regel, Kandidat nach
 geeichter Rechnung. Nichts in die App ohne Noahs Entscheid. Ein sauberer Test bräuchte Tagesdaten ab 1926
 (Ken French Daily, auf dem Mac ladbar).
+
+# Runde 27: Insider-Käufe (SEC Form 4), festgelegt 10. 12. 2026, vor dem ersten Lauf
+
+**Frage:** Lohnt es, US-Aktien zu kaufen, kurz nachdem Vorstände oder Aufsichtsräte selbst Aktien am Markt gekauft
+haben? Bisher ungetestet (Runde 9 nennt Insider als „ungetestet“).
+
+**Hypothese (Literatur):** Lakonishok/Lee 2001, Cohen/Malloy/Pomorski 2012 („opportunistische“ Insider), Alldredge/
+Blank 2019 (Käufe mehrerer Insider): Insider-Käufe sagen Überrendite voraus, vor allem gemeinsame Käufe und kleine
+Firmen. **Dagegen:** Der Effekt ist seit 2002 (Meldung binnen 2 Tagen) kleiner, sitzt in Nebenwerten, und neuere
+Arbeiten finden nach Veröffentlichung kaum noch etwas für Nachkäufer.
+
+**Daten:** SEC „Insider Transactions Data Sets“ (alle Form-4-Meldungen ab 2006), nur Käufe am Markt (Code P) von
+Direktoren oder Officers, Meldetag = Signaltag. Kurse wie Runde 17/19 (S&P 500/400/600). Kauf zur Eröffnung am
+Handelstag nach der Meldung, Verkauf nach 126 Handelstagen (rund 6 Monate). Höchstens ein Signal je Aktie in 6 Monaten.
+
+**Varianten** (Versuchszähler 3):
+
+| Kürzel | Signal |
+|---|---|
+| I1_kauf | mindestens 25.000 $ Käufe von Organen an einem Meldetag |
+| I2_gruppe | mindestens 3 verschiedene Organe kaufen binnen 30 Tagen (je mindestens 10.000 $) |
+| I3_chef | CEO, CFO oder President kauft mindestens 100.000 $ |
+
+**Erfolgskriterium** (alle drei, S&P 500 zeitpunktgenau wie Runde 14/19): 1. Alpha je Trade gegen den S&P 500
+(SPY, gleicher Zeitraum) nach Kosten, t (Monats-Cluster) ≥ 2 über 2012–2026. 2. Alpha in beiden Hälften (2012–18,
+2019–26) positiv. 3. Depot (1.600 €, 3 Plätze, TR-Kosten, Steuer, Median von 200 Läufen) 2012–2026 über dem
+Welt-ETF nach Steuern. Nur berichtet: heutige Indexlisten S&P 500/400/600 (Überlebens-Verzerrung).
+
+**Folge:** Nur eine bestandene Variante darf als Vorwärtstest oder Signal vorgeschlagen werden, nach Noahs Entscheid.
+
+# Runde 28: Superinvestoren nachkaufen (SEC 13F), festgelegt 10. 12. 2026, vor dem ersten Lauf
+
+**Frage:** Bringt es etwas, Käufe bekannter Value-Investoren aus ihren 13F-Meldungen nachzubilden, die erst bis zu
+45 Tage nach Quartalsende öffentlich werden?
+
+**Hypothese:** Martin/Puthenpurackal 2008 (Berkshire nachkaufen schlug den Markt), Cohen/Polk/Silli 2010 („Best
+ideas“: größte Positionen schlagen den Markt). **Dagegen:** 45 Tage Verzug, nur Long-Bestände zum Quartalsende,
+und die Liste der Manager ist heute bekannt, **weil** sie gut waren (Verzerrung zugunsten der Regel).
+
+**Daten:** SEC „Form 13F Data Sets“ (ab 2013), 18 Manager (Liste in `runde27.MANAGER`: Berkshire, Pershing Square,
+Baupost, Appaloosa, Greenlight, Akre, Himalaya, Third Point, ValueAct, Duquesne, Lone Pine, Viking, Fairholme,
+Southeastern, Tweedy Browne, Pabrai, Gardner Russo, Tiger Global). Nur Aktien ohne Optionen, erste Originalmeldung
+je Quartal, Meldetag = Signaltag. Zuordnung Name → Ticker über SEC-Namensliste und Kurs-DB (Anteil wird berichtet).
+
+**Varianten** (Versuchszähler 3): S1_neu = neue Position mit ≥ 1 % Gewicht, 12 Monate halten. S2_mehrere = Aktie
+liegt neu bei mindestens 3 der Manager, 12 Monate halten. S3_top3 = die 3 größten Positionen je Manager, bis zur
+nächsten Meldung halten.
+
+**Erfolgskriterium und Folge:** wie Runde 27.
+
+```
+python -m find_stocks.runde27 laden-insider --ordner DATEN     # Mac
+python -m find_stocks.runde27 laden-13f --ordner DATEN         # Mac
+python -m find_stocks.runde27 rechnen --db KOPIE.db --ordner DATEN --aus ERGEBNIS
+```
