@@ -434,7 +434,8 @@ def resolve_ticker(conn: sqlite3.Connection, isin: str | None, lookup=None) -> t
 
 def _fx_at(conn: sqlite3.Connection, currency: str, on: str) -> float:
     fx = data.fx_rate(conn, currency, pd.Timestamp(on))
-    if not 0.3 < fx < 3:
+    from . import markets
+    if not markets.fx_plausible(currency, fx):
         raise ImportError_(f"Wechselkurs {currency}→EUR unplausibel ({fx:.4f})")
     return fx
 

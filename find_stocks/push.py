@@ -225,11 +225,21 @@ def notify(conn, kind: str, title: str, detail: str = "", profile: str | None = 
     st = settings(conn)
     if not st["on"] or kind not in st["kinds"]:
         return
+    if profile and _managed(conn, profile):   # Papier-Profil, das die App selbst verwaltet: nur in der App
+        return
     item = {"kind": kind, "title": title, "detail": detail or "", "profile": profile, "ticker": ticker}
     if getattr(_local, "batch", None) is not None:
         _local.batch.append(item)
     else:
         _send_items(conn, [item])
+
+
+def _managed(conn, profile: str) -> bool:
+    try:
+        row = conn.execute("SELECT autopilot FROM profiles WHERE name=?", (profile,)).fetchone()
+    except Exception:  # noqa: BLE001  (alte Datenbank ohne Spalte)
+        return False
+    return bool(row and row[0])
 
 
 def begin_batch() -> None:
