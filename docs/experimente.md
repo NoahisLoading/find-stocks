@@ -2304,3 +2304,44 @@ Steuer der Wechsel kostete in Runde 25 rund 0,1 PP p. a. im Sparplan.
 Rotationsteil vor dem Welt-ETF **und** vor der festen Mischung. Sonst ist Faktor-Timing erledigt und der Kern bleibt
 100 % Welt. Auch wenn es hält, geht nichts ohne Noahs Entscheid in den Kern-Plan (24 Monate reichen statistisch nicht
 für einen Beleg, nur gegen einen klaren Widerspruch).
+
+# Runde 26: Hebel in jungen Jahren (Lebenszyklus), festgelegt 10. 12. 2026, vor dem ersten Lauf
+
+**Frage:** Noah spart klein (50 €/Monat) und lange. Bringt es nach Steuern mehr Endvermögen, in den ersten Jahren
+ganz oder teilweise einen täglich gehebelten 2x-Aktien-ETF zu besparen, ohne dass die schlechtesten Verläufe
+schlechter werden? Keine Aktienauswahl, sondern Risiko über die Lebenszeit verteilen.
+
+**Hypothese (Literatur):** Ayres/Nalebuff („Lifecycle Investing“, 2008/2010): Junge Anleger haben fast ihr ganzes
+Vermögen noch in künftigen Sparraten und sind deshalb über die Zeit schlecht gestreut; anfangs 2:1 gehebelt und
+später ohne Hebel bringt mehr Erwartungswert bei gleichen oder besseren schlechtesten Fällen. **Dagegen:** täglicher
+Hebel verliert bei hoher Schwankung (Volatilitätsabschlag), Finanzierungskosten, 1929–32 und 2000–09 hätten einen
+2x-Fonds fast ausgelöscht; die Studie nutzte Kredit/Optionen, keine täglich gehebelten ETFs.
+
+**Daten:** (A) USA monatlich 7/1926–10/2026 (Ken French Markt + risikofreier Zins), 30-Jahres-Sparpläne mit Start
+in jedem Monat (rund 840 Fenster, überlappend). Täglicher 2x wird monatlich angenähert:
+R2 = 2·r − r² − (rf + 0,3 %/12) − TER, also Volatilitätsabschlag (L²−L)/2·σ² mit σ² ≈ r² des Monats.
+(B) S&P 500 täglich 2/1993–12/2026 (SPY inkl. Dividenden), echter täglicher 2x-Nachbau mit Finanzierung zum
+risikofreien Zins + 0,3 % p. a., 20-Jahres-Fenster. Kosten: Welt-ETF TER 0,20 %, 2x-ETF TER 0,60 %. Steuer wie
+Runde 16 (Vorabpauschale ab 2018, 30 % Teilfreistellung auch für den 2x-ETF, 1.000 € Freibetrag, Verkauf am Ende).
+Währung USD, beide Seiten gleich betroffen.
+
+**Varianten** (500 € ist egal, gerechnet wird je Sparrate; Kontrolle K0 = 100 % 1x):
+
+| Kürzel | Sparplan |
+|---|---|
+| H1_voll | alle Raten in den 2x-ETF, nie verkaufen |
+| H2_lebenszyklus | in den ersten 10 Jahren alle Raten in den 2x-ETF, danach alle in den 1x-ETF, nichts verkaufen |
+| H3_haelfte | jede Rate halb 2x, halb 1x |
+
+**Erfolgskriterium** (alle drei, je Variante, in A; B muss die Richtung bestätigen):
+1. Median-Endvermögen nach Steuern mindestens 10 % über K0.
+2. 5-%-Quantil des Endvermögens (schlechte Fenster) nicht unter dem von K0.
+3. In B (20 Jahre, täglich echt) Median über K0 und 5-%-Quantil höchstens 10 % unter K0.
+Nur berichtet: größter Rückgang des Depots, schlechtestes Fenster, Anteil Fenster vor K0.
+
+**Folge:** Nur eine bestandene Variante darf als Idee für den Kern-Plan erscheinen, nach Noahs Entscheid und mit
+deutlichem Risiko-Hinweis. Sonst bleibt der Kern ungehebelt.
+
+```
+python -m find_stocks.runde26 --ordner DATEN_RUNDE16 [--csv ORDNER]
+```
