@@ -12,6 +12,12 @@ Ablauf je Tageslauf (Profil mit autopilot=1):
 3. Nach dem Scan: Kaufaufträge für die Signale, die die App als passend markiert (sizing_ok), nur Long, ohne
    News-Veto und ohne Warnhinweis (z. B. „Markt nicht belegt“). Größe und Stop genau wie in der App.
 
+0. Kern und Screener (Depot › Kern und Screener, docs/kern-optimierung.md): Der Großteil liegt im Welt-ETF, der
+   Screener-Teil (Cash plus Aktien) höchstens bei der eigenen Obergrenze (Standard 10 %). Liegt er darüber, geht
+   zuerst das Cash in einer Order in den Kern. Liegt er danach noch mehr als 5 Punkte drüber (Notbremse), wird die
+   Aktie mit dem größten Gewinn verkauft und das Geld beim nächsten Lauf in den Kern gelegt. Kaufsignale nur,
+   soweit sie unter die Grenze passen.
+
 Jede Buchung bekommt im Trade-Journal Grund, Gefühl „ruhig“, „nach Plan: ja“ und eine Notiz mit der Regel.
 """
 from __future__ import annotations
@@ -25,6 +31,10 @@ import pandas as pd
 from . import data, portfolio
 
 GRUND_KAUF = "Signal der App"
+GRUND_KERN = "Langfristig (Kern, Sparplan)"
+CORE_DEFAULT = "VWCE.DE"   # Welt-ETF, mit dem auch der Wochenbericht vergleicht (TER 0,14 %)
+MIN_CORE_ORDER = 50.0      # kleinere Beträge bleiben als Cash liegen (1 € Gebühr wären über 2 %)
+HARD_BRAKE = 5.0           # Punkte über der Grenze: dann auch Aktien verkaufen (Runde 18)
 EXPIRE_DAYS = 7   # Auftrag ohne neuen Kursbalken nach so vielen Tagen verwerfen (z. B. Kursdaten fehlen)
 
 SCHEMA = """
@@ -104,8 +114,8 @@ def fill_orders(conn: sqlite3.Connection, name: str, today: date | None = None, 
     today = today or date.today()
     done = []
     rows = [dict(r) for r in conn.execute(
-        "SELECT * FROM autopilot_orders WHERE profile=? AND status='offen' ORDER BY action DESC, id", (name,))]
-    # action DESC: erst verkaufen (macht Cash und Plätze frei), dann kaufen
+        "SELECT * FROM autopilot_orders WHERE profile=? AND status='offen' ORDER BY CASE action WHEN 'verkauf' THEN 0 WHEN 'kern' THEN 1 ELSE 2 END, id", (name,))]
+    # erst verkaufen (macht Cash und Plätze frei), dann Kern, dann Aktien
     for o in rows:
         try:
             bars = _bars_after(conn, o["ticker"], o["bar_date"])
@@ -130,6 +140,19 @@ def fill_orders(conn: sqlite3.Connection, name: str, today: date | None = None, 
                                      empfehlung=empf, position_id=o["position_id"], commit=False)
                 _close(conn, o["id"], "ausgefuehrt", f"verkauft zu {_de(opn)}, netto {_de(res['net'])} €", day)
                 done.append({"ticker": o["ticker"], "action": "verkauf", "price": opn, "net": res["net"]})
+                continue
+            if o["action"] == "kern":
+                amount = min(float(o["shares"]), float(portfolio.get_profile(conn, name)["cash"]) - 1.0)
+                if amount < MIN_CORE_ORDER:
+                    _close(conn, o["id"], "verfallen", "zu wenig Cash", day)
+                    continue
+                shares = round(amount / (opn * fx), 4)
+                portfolio.buy(conn, name, o["ticker"], shares, opn, side="long", instrument="etf", horizon="mittel",
+                              setup="kern", stop=None, currency=universe_currency(conn, o["ticker"]), fx=fx, on=day,
+                              commit=False, journal=_journal(GRUND_KERN, f"{o['reason']}. {_de(amount)} € in den Welt-ETF, "
+                                                                         f"zur Eröffnung am {day} zu {_de(opn)}."))
+                _close(conn, o["id"], "ausgefuehrt", f"{_de(amount)} € zu {_de(opn)}", day)
+                done.append({"ticker": o["ticker"], "action": "kern", "price": opn, "amount": amount})
                 continue
             # Kauf
             if opn > float(o["entry_max"]):
@@ -220,9 +243,15 @@ def queue_buys(conn: sqlite3.Connection, name: str, cands: list[dict], log=print
     pending = {r[0] for r in conn.execute(
         "SELECT ticker FROM autopilot_orders WHERE profile=? AND status='offen'", (name,))}
     out = []
+    budget = screener_budget(conn, name)
     for c in cands:
         if not eligible(c) or c["ticker"] in held | pending:
             continue
+        need = float(c.get("position_eur") or 0) + 1.0
+        if budget is not None and need > budget:
+            continue   # passt nicht mehr unter die Screener-Grenze
+        if budget is not None:
+            budget -= need
         note = (f"Signal {c.get('setup_text') or c['setup']} vom {c.get('bar_date')}, Höchstkurs "
                 f"{_de(c['entry_max'])}, Größe nach App-Regel ({_de(c.get('position_eur') or 0, 0)} €"
                 + (f", {c['sizing_note']}" if c.get("sizing_note") else "") + ").")
@@ -241,3 +270,102 @@ def orders(conn: sqlite3.Connection, name: str, limit: int = 50) -> list[dict]:
     ensure(conn)
     return [dict(r) for r in conn.execute(
         "SELECT * FROM autopilot_orders WHERE profile=? ORDER BY id DESC LIMIT ?", (name, limit))]
+
+
+# ------------------------------------------------------------------ Kern und Screener
+
+def _state(conn: sqlite3.Connection, name: str) -> tuple[dict, dict, float]:
+    from .web import kernplan, stock
+    prof = portfolio.get_profile(conn, name)
+    now = kernplan.current_state(conn, prof, stock.plans_payload(conn, name))
+    cap = float(kernplan.load_settings(conn, name)["max_pct"])
+    return prof, now, cap
+
+
+def _pending_sum(conn, name: str, action: str) -> float:
+    if action == "kern":
+        q = "SELECT COALESCE(SUM(shares),0) FROM autopilot_orders WHERE profile=? AND status='offen' AND action='kern'"
+    else:
+        q = ("SELECT COALESCE(SUM(shares*entry_max),0) FROM autopilot_orders WHERE profile=? AND status='offen' "
+             "AND action='kauf'")
+    return float(conn.execute(q, (name,)).fetchone()[0] or 0)
+
+
+def screener_budget(conn: sqlite3.Connection, name: str) -> float | None:
+    """Wie viel Euro an Aktien noch unter die Screener-Grenze passen (Kern-Aufträge schon abgezogen).
+    Offene Kaufaufträge zählen mit Höchstkurs × Stück."""
+    try:
+        prof, now, cap = _state(conn, name)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        return None
+    stocks = now["screener"] - float(prof["cash"])
+    return now["total"] * cap / 100 - stocks - _pending_buys_eur(conn, name)
+
+
+def _pending_buys_eur(conn, name: str) -> float:
+    tot = 0.0
+    for r in conn.execute("SELECT ticker, shares, entry_max FROM autopilot_orders WHERE profile=? AND status='offen' "
+                          "AND action='kauf'", (name,)):
+        try:
+            tot += float(r[1]) * float(r[2]) * data.fx_rate(conn, universe_currency(conn, r[0]))
+        except Exception:  # noqa: BLE001
+            continue
+    return tot
+
+
+def core_ticker(conn: sqlite3.Connection, name: str) -> str:
+    for p in portfolio.open_positions(conn, name):
+        if p["instrument"] == "etf" and p["side"] == "long" and p.get("stop") is None:
+            return p["ticker"]
+    return CORE_DEFAULT
+
+
+def rebalance(conn: sqlite3.Connection, name: str, log=print) -> list[dict]:
+    """Schritt 0: Screener-Teil auf die eigene Grenze bringen. Erst Cash in den Kern (keine Steuer),
+    bei mehr als 5 Punkten darüber auch die Aktie mit dem größten Gewinn verkaufen."""
+    ensure(conn)
+    prof, now, cap = _state(conn, name)
+    if not now["total"] or now["screener_pct"] is None:
+        return []
+    out = []
+    target = now["total"] * cap / 100
+    cash = float(prof["cash"]) - _pending_sum(conn, name, "kern") - _pending_buys_eur(conn, name)
+    stocks = now["screener"] - float(prof["cash"])
+    keep = max(0.0, target - stocks)                 # so viel Cash darf im Screener bleiben
+    move = cash - keep
+    if move >= MIN_CORE_ORDER:
+        tk = core_ticker(conn, name)
+        df = data.load_prices(conn, tk)
+        if not df.empty:
+            day = df.index[-1].strftime("%Y-%m-%d")
+            reason = (f"Screener bei {_de(now['screener_pct'], 1)} %, Grenze {_de(cap, 0)} %: Cash in den Kern")
+            conn.execute("INSERT INTO autopilot_orders (profile, ticker, action, created, bar_date, shares, reason) "
+                         "VALUES (?,?,?,?,?,?,?)", (name, tk, "kern", datetime.now().isoformat(timespec="seconds"),
+                                                     day, round(move, 2), reason))
+            out.append({"ticker": tk, "action": "kern_geplant", "reason": reason})
+    # Notbremse: auch ohne Cash noch mehr als 5 Punkte über der Grenze
+    pct_stocks = stocks / now["total"] * 100
+    pending_sell = {r[0] for r in conn.execute(
+        "SELECT position_id FROM autopilot_orders WHERE profile=? AND status='offen' AND action='verkauf'", (name,))}
+    if pct_stocks > cap + HARD_BRAKE and not pending_sell:
+        best, gain = None, None
+        for p in portfolio.open_positions(conn, name):
+            if p["instrument"] != "aktie" or p["side"] != "long":
+                continue
+            df = data.load_prices(conn, p["ticker"])
+            if df.empty:
+                continue
+            g = float(df["Close"].iloc[-1]) / float(p["entry_price"]) - 1
+            if gain is None or g > gain:
+                best, gain, day = p, g, df.index[-1].strftime("%Y-%m-%d")
+        if best:
+            reason = (f"Screener-Aktien bei {_de(pct_stocks, 1)} %, mehr als {HARD_BRAKE:.0f} Punkte über der Grenze "
+                      f"von {_de(cap, 0)} %: umschichten in den Kern (größter Gewinn zuerst)")
+            conn.execute("INSERT INTO autopilot_orders (profile, ticker, action, created, bar_date, shares, "
+                         "position_id, reason) VALUES (?,?,?,?,?,?,?,?)",
+                         (name, best["ticker"], "verkauf", datetime.now().isoformat(timespec="seconds"), day,
+                          best["shares"], best["id"], reason))
+            out.append({"ticker": best["ticker"], "action": "verkauf_geplant", "reason": reason})
+    conn.commit()
+    return out

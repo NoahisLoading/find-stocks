@@ -594,6 +594,12 @@ def _autopilot_alerts(conn, name: str, events: list[dict]) -> None:
         elif a == "verkauf":
             add_alert(conn, "autopilot", f"{name}: {tk} verkauft",
                       (e.get("reason") or "Auftrag ausgeführt") + f", {de(e['price'])}", "sell", name, tk)
+        elif a == "kern":
+            add_alert(conn, "autopilot", f"{name}: {de(e['amount'])} € in den Kern ({tk})",
+                      f"Papierkauf zur Eröffnung, {de(e['price'])}", "buy", name, tk)
+        elif a == "kern_geplant":
+            add_alert(conn, "autopilot", f"{name}: Cash in den Kern zur nächsten Eröffnung", e.get("reason") or "",
+                      "info", name, tk, quiet=True)
         elif a == "kauf_verworfen":
             add_alert(conn, "autopilot", f"{name}: {tk} nicht gekauft", "Eröffnung über dem Höchstkurs oder Limit voll",
                       "info", name, tk, quiet=True)
@@ -679,7 +685,8 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             if autopilot.enabled(prof):
                 STATE.set_job(step=f"Verwaltetes Profil: Aufträge und Stops ({name})")
                 try:
-                    _autopilot_alerts(conn, name, autopilot.fill_orders(conn, name) + autopilot.check_exits(conn, name))
+                    _autopilot_alerts(conn, name, autopilot.fill_orders(conn, name) + autopilot.check_exits(conn, name)
+                                      + autopilot.rebalance(conn, name))
                 except Exception:  # noqa: BLE001  (Papier-Profil, Tageslauf nicht abbrechen)
                     traceback.print_exc()
             STATE.set_job(step=f"Positionen prüfen ({name})")
