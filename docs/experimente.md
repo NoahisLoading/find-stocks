@@ -858,6 +858,78 @@ Schlechteste. Einziger Beobachtungs-Kandidat ist T8 (ab +2 R mit 4 × ATR22): im
 Hälften, je Trade aber klar schlechter (t −4,5) und 2019–2026 unter der Basis. Keine Änderung an den
 Standardregeln, die App zieht im Mittel-Horizont weiter nicht nach.
 
+# Runde 8c: Faktor je Aktie statt fest (festgelegt 10. 12. 2026 nach einem Probelauf mit 25 Aktien, vor dem ersten vollen Lauf)
+
+**Anlass:** Noah fragt, ob ein nachgezogener Stop besser wird, wenn der ATR-Faktor zur Aktie passt statt fest 2, 3
+oder 4 zu sein. Die ATR selbst passt sich schon an jede Aktie an; fest war in Runde 8/8b nur der Faktor. Außerdem
+rechnet der Live-Scan den Notfall-Stop schon mit einem Faktor je Aktie (exits.calibrate_k, MAE-Methode, 85. Perzentil
+der Rücksetzer in früheren Gewinner-Phasen, geschrumpft zu 4, Grenzen 2–5), alle Backtests aber mit festem 4 × ATR22.
+Das wird hier erstmals mitgeprüft.
+
+**Hypothese:** Ein Faktor, der zur normalen Schwankung der Aktie passt, wirft seltener bei gewöhnlichen Rücksetzern
+raus und sichert trotzdem Gewinne. **Gegenargument:** Runde 8/8b: Jedes Nachziehen kostete je Trade, weil die großen
+Gewinner abgeschnitten werden; ein anderer Faktor ändert daran womöglich nichts.
+
+**Varianten** (Versuchszähler +5, mit Runde 8/8b zusammen 15; Halteband, Zeitstop laufen überall weiter; 1 R bleibt
+4 × ATR22 außer bei K0):
+
+| Variante | Regel |
+|---|---|
+| T8_trail_ab_2r_k4 | Referenz aus Runde 8b: ab +2 R Chandelier fest 4 × ATR22 (wird nicht neu gezählt) |
+| K0_kalib_stop | Notfall-Stop mit Faktor je Aktie wie live (calibrate_k nur mit Daten bis zum Signaltag), kein Nachziehen |
+| A1_kalib_trail_ab_2r | ab +2 R Chandelier mit Faktor je Aktie (calibrate_k bis Signaltag) |
+| A2_kalib_trail_start | Chandelier mit Faktor je Aktie ab dem ersten Tag |
+| A3_volklasse_ab_2r | ab +2 R Chandelier, Faktor nach Schwankungsklasse: ATR22/Kurs ÷ Median aller Aktien im Test am Signaltag; < 0,8 ruhig k 5, > 1,25 wild k 3, sonst k 4 |
+
+**Rahmen und Erfolgskriterium:** wie Runde 8 (US + Deutschland, gescannte Aktien, momentum_trend long Mittel,
+3 Plätze, 1.600 €, Position 530 €, TR Bestpreis, Spread, Abgeltungsteuer, 200 Läufe, Test ab 2012, Hälften 2012–2018
+und 2019–2026). Alle Punkte: Depot-Median über ETF **und** Basis, ETF in ≥ 60 % der Läufe geschlagen, beide Hälften
+über dem ETF, je Trade gepaart besser als die Basis mit t > 2. Zusätzlich berichtet: größter Rückgang. Besteht eine
+Variante, folgt vor jeder Änderung an der App ein Nachtest mit zeitpunktgenauer S&P-500-Liste. Besteht K0 deutlich
+**nicht** (je Trade t < −2), wird das als offene Frage zum Live-Stop gemeldet, ohne Änderung ohne Noahs Entscheid.
+
+Daten: DB-Kopie .find_stocks_demo/runde7/home (Kurse bis 6. 12. 2026), daher Basis nicht zahlengleich mit Runde 8.
+
+```
+python -m find_stocks.runde8 --teil c --testjahre-ab 2012
+python -m find_stocks.runde8 --teil c --testjahre-ab 2012 --zeitpunktgenau
+```
+
+**Lauf Runde 8c, 10. 12. 2026, DB-Kopie runde7/home (Kurse bis 6. 12.), 690 Aktien us + de, Test ab 2012.**
+Je Trade gepaart gegen die Basis (t in Klammern), Depot nach Kosten und Steuern % p. a. (Anteil Läufe über ETF):
+
+| Variante | Trades | Ø netto je Trade | Diff. 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 11,7) | 2012–2018 (10,6) | 2019–2026 (13,5) | Rückgang |
+|---|---|---|---|---|---|---|---|---|---|
+| basis | 4.105 | 5,97 % | – | – | – | 11,9 (54 %) | 6,7 | 18,1 | −39 % |
+| T8_trail_ab_2r_k4 | 5.764 | 3,32 % | −2,02 (−4,5) | −2,37 (−4,2) | −1,72 (−2,5) | 15,2 (84 %) | 15,9 | 16,3 | −32 % |
+| K0_kalib_stop | 3.801 | 6,76 % | +0,71 (3,2) | +0,93 (3,7) | +0,51 (1,5) | 14,8 (89 %) | 11,6 | 15,3 | −27 % |
+| A1_kalib_trail_ab_2r | 5.437 | 3,68 % | −1,77 (−4,2) | −2,06 (−3,7) | −1,52 (−2,4) | 12,9 (70 %) | 14,5 | 17,4 | −28 % |
+| A2_kalib_trail_start | 7.168 | 2,28 % | −3,13 (−6,4) | −3,35 (−5,1) | −2,94 (−4,1) | 14,8 (78 %) | 15,1 | 16,3 | −31 % |
+| A3_volklasse_ab_2r | 5.691 | 3,30 % | −2,10 (−4,7) | −2,27 (−3,9) | −1,95 (−2,9) | 12,5 (59 %) | 12,5 | 14,4 | −33 % |
+
+Nach dem Vorab-Kriterium besteht nur K0. Darum wie festgelegt der Nachtest zeitpunktgenau (S&P 500 mit
+Mitgliedszeiten, `--zeitpunktgenau`, gleiche Daten; nur 10 von 346 ausgeschiedenen Firmen haben Kurse, der Nachtest
+mildert die Überlebens-Verzerrung also nur teilweise):
+
+| Variante | Trades | Diff. je Trade 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 11,7) | 2012–2018 (10,6) | 2019–2026 (13,5) | Rückgang |
+|---|---|---|---|---|---|---|---|---|
+| basis | 3.552 | – | – | – | 13,3 (76 %) | 11,9 | 12,2 | −31 % |
+| T8_trail_ab_2r_k4 | 4.958 | −1,99 (−5,2) | −2,49 (−4,8) | −1,55 (−2,8) | 11,9 (52 %) | 9,8 | 13,6 | −31 % |
+| K0_kalib_stop | 3.285 | +0,60 (2,8) | +0,54 (2,3) | +0,66 (1,9) | 12,1 (57 %) | 12,6 | 11,7 | −34 % |
+| A1_kalib_trail_ab_2r | 4.676 | −1,85 (−5,0) | −2,27 (−4,7) | −1,48 (−2,7) | 10,7 (33 %) | 9,1 | 14,0 | −31 % |
+| A2_kalib_trail_start | 6.245 | −3,15 (−6,8) | −3,41 (−5,6) | −2,93 (−4,3) | 9,0 (22 %) | 9,9 | 9,7 | −34 % |
+| A3_volklasse_ab_2r | 4.875 | −2,01 (−5,3) | −2,41 (−4,7) | −1,66 (−3,0) | 10,6 (33 %) | 10,4 | 11,8 | −33 % |
+
+**Urteil:** Ein Faktor je Aktie macht das Nachziehen nicht besser. A1 (je Aktie) ist je Trade etwas weniger schlecht
+als der feste Faktor (−1,77 statt −2,02), aber weiter klar schlechter als gar nicht nachzuziehen, in beiden Hälften
+und zeitpunktgenau (t −4 bis −7). Ab dem ersten Tag (A2) bleibt das Schlechteste. Die Schwankungsklasse (A3) hilft
+nicht. Keine Änderung: Der Mittel-Horizont zieht weiter nicht nach.
+K0 (Notfall-Stop je Aktie, so wie der Live-Scan ihn schon setzt) ist je Trade in beiden Läufen besser (+0,6 bis
++0,7 %, t 2,8 bis 3,2), besteht zeitpunktgenau im Depot aber nicht (12,1 gegen Basis 13,3 %, 57 % der Läufe, 2019–2026
+unter dem ETF). Die App behält den kalibrierten Stop (live seit jeher so); Lücke: Alle Backtests rechnen den Stop fest
+mit 4 × ATR22 und bilden den Live-Stop damit nicht genau ab. Versuchszähler jetzt 15.
+Logs: .find_stocks_demo/runde8c/ (lauf-heute.log, lauf-pit.log), DB slim.db.gz (nur us/de-Kurse).
+
 # Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah möchte Kaufsignale für alle Aktien der App (rund 1.830 in Screener und Suche), nicht nur für die
@@ -2256,6 +2328,115 @@ Short-Anomalien kommen vor allem aus kleinen, teuren-zu-shortenden Aktien (Hong 
 gleichgewichtet 1,2 % je Monat, wertgewichtet nur 0,6 %, vor Kosten). Grenze bleibt: 195 ausgeschiedene Firmen ohne
 Yahoo-Kurse (Pleiten fehlen), das benachteiligt Shorts. **Folge:** unverändert nichts in die App.
 
+# Runde 23: Buffett-Check (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Hilft der „Buffett-Check“ (Faustregeln aus Mary Buffett/David Clark, „Warren Buffett and the
+Interpretation of Financial Statements“, 2008, verbreitet als Tabelle von Brian Feroldi) als Filter für die
+Signale oder als eigene Rangliste im Screener, wenn jede Zahl erst ab ihrer Veröffentlichung bekannt ist?
+
+**Was neu ist gegenüber Runde 6 und 15:** Dort wurden Qualitätskennzahlen (ROA, Bruttogewinn je Bilanzsumme,
+Gewinnwachstum, Verschuldung, Cashflow-Qualität) als z-Werte **im Sektorvergleich** getestet. Der Buffett-Check
+nutzt dagegen **feste Schwellen** und zählt erfüllte Regeln, und er prüft Dinge, die bisher fehlten:
+Kostenstruktur (Vertriebs-/Verwaltungs-, Forschungs- und Abschreibungskosten je Bruttogewinn), Zinslast je
+operatives Ergebnis, Kasse gegen Finanzschulden, Investitionen je Gewinn, wachsende Gewinnrücklagen. Banken,
+Versicherer, Versorger und Immobilienfirmen werden nicht geprüft.
+
+**Regeln** (`find_stocks/buffett.py`, 12-Monats-Werte zum letzten Stichtag, Kern = ★):
+
+| Regel | Schwelle |
+|---|---|
+| ★ Bruttomarge | > 40 % |
+| Vertriebs- und Verwaltungskosten / Bruttogewinn | < 30 % |
+| Forschungskosten / Bruttogewinn (keine Angabe = 0) | < 30 % |
+| Abschreibungen / Bruttogewinn | < 10 % |
+| Zinsaufwand / operatives Ergebnis (Verlust = nicht erfüllt) | < 15 % |
+| ★ Nettomarge | > 20 % |
+| ★ Gewinn positiv und über Vorjahr (statt EPS, Splits verzerren) | ja |
+| ★ Kasse > lang- und kurzfristige Finanzschulden | ja |
+| Verbindlichkeiten / (Eigenkapital + eigene Aktien) | < 0,8 |
+| keine Vorzugsaktien | ja |
+| Gewinnrücklagen über Vorjahr | ja |
+| Netto-Aktienrückkäufe 12 Monate (Rückkauf − Ausgabe) | > 0 |
+| ★ Investitionen / Gewinn (Verlust = nicht erfüllt) | < 25 % |
+
+Weggelassen: Steuerquote. Voller Check = Anteil erfüllter Regeln (mindestens 9 messbar), Kern = Anteil der 5
+Kern-Regeln (mindestens 4 messbar). Neue SEC-Posten in `edgar.EXTRA`: sga, rnd, dep, interest, stdebt, retained,
+treasury, pref.
+
+**Teil A (Labor, nur Information für die App):** IC mit der Rendite des Folgemonats für voll, Kern und jede Regel
+einzeln, dazu Mehrrendite des besten und des schlechtesten Fünftels (Schutz vor schlechten Aktien). „Trägt“ = t > 2
+und IC in beiden Hälften positiv.
+
+**Teil B, Varianten (Versuchszähler 4):**
+
+| Variante | Regel |
+|---|---|
+| B1_filter_kern | Kauf nur, wenn mindestens 60 % des Kerns erfüllt (oder nicht prüfbar) |
+| B2_filter_voll | Kauf nur, wenn mindestens 50 % des vollen Checks erfüllt (oder nicht prüfbar) |
+| B3_gewicht | Punkte (voll) als Sektor-z-Wert mit Gewicht 0,25 im Composite |
+| B4_buffett_depot | eigenes Depot: am Monatsende oberstes Zehntel nach Punkten kaufen, unter dem obersten Fünftel verkaufen |
+
+**Rahmen:** wie Runde 15 (513 US-Aktien der heutigen Indexlisten, 3 Plätze, 1.600 € Start, Position 530 €, TR,
+Steuern, 200 Läufe, Test ab 2012, Hälften 2012–2018 und 2019–2026), zweiter Lauf zeitpunktgenau mit
+S&P-500-Mitgliedszeiten.
+
+**Erfolgskriterium:** wie Runde 15 (Median nach Steuern über ETF und Basis, ≥ 60 % der Läufe über dem ETF, beide
+Hälften über dem ETF, je Trade gepaart gegen die Basis t > 2, bei B4 Alpha je Trade t > 2) **und** im
+zeitpunktgenauen Lauf Depot-Median über dem ETF und Alpha je Trade > 0.
+
+**Folge (vorab festgelegt):** Besteht eine Variante, kommt sie als Filter bzw. Rangliste in die App (Noah
+entscheidet). Besteht keine, zeigt die App den Check nur als Einordnung im Steckbrief mit dem Etikett „nicht belegt,
+kein Kaufsignal“. Trägt die Schutz-Seite (schlechtestes Fünftel in beiden Läufen mit t < −2), darf die Karte das
+als „belegt“ nennen.
+
+```
+python -m find_stocks.runde23 --db KOPIE.db --laden --sec-csv sec_facts_r23.csv.gz   # auf dem Mac (SEC)
+python -m find_stocks.runde23 --db KOPIE.db [--zeitpunktgenau] [--nur-labor] [--csv ORDNER]
+```
+
+**Lauf Runde 23, 9. 12. 2026.** SEC-Daten neu geladen mit den Buffett-Posten (513 US-Aktien, alle mit CIK,
+2,2 Mio. Zahlen), Kurse vom Mac. Nicht geprüft (Finanzen, Versorger, Immobilien): 132 Aktien (zeitpunktgenau 140).
+Mit Wert am Jahresanfang 2012: 187, 2026: 291 Aktien; Median 58 % der Regeln erfüllt, 2026 erfüllen 106 Aktien den
+Kern zu mindestens 60 %.
+
+Teil A, IC mit der Rendite des Folgemonats (t), heutige Listen / zeitpunktgenau:
+
+| Baustein | IC (t) heute | 1. / 2. Hälfte | bestes Fünftel % p. a. | schlechtestes Fünftel % p. a. (t) | IC (t) zeitpunktgenau | trägt |
+|---|---|---|---|---|---|---|
+| voller Check | −0,007 (−0,8) | −0,010 / −0,004 | −0,8 | **+5,4 (3,4)** | 0,000 (0,0) | nein |
+| Kern | +0,004 (0,5) | +0,001 / +0,007 | −0,1 | +1,3 (1,2) | +0,007 (0,7) | nein |
+| Vertrieb/Verwaltung < 30 % | +0,015 (1,5) | +/+ | +2,7 | −1,8 (−2,1) | +0,015 (1,4) | nein |
+| Forschung < 30 % | −0,023 (−2,3) | −/− | −2,0 | – | −0,016 (−1,9) | nein (eher schädlich) |
+| Zinslast < 15 % | −0,021 (−2,6) | −/− | −3,0 | +4,9 (4,0) | −0,014 (−1,6) | nein (eher schädlich) |
+| Kasse > Schulden | +0,013 (1,6) | +/+ | +3,3 | −1,3 (−2,2) | +0,007 (0,9) | nein |
+| keine Vorzugsaktien | +0,014 (2,5) | +/+ | +0,1 | – | +0,018 (2,8) | formal ja (fast alle erfüllen es, kaum Spreizung) |
+| Netto-Rückkäufe | −0,005 (−0,8) | −/− | −1,5 | +4,5 (3,3) | +0,016 (2,5) | nur zeitpunktgenau |
+| übrige (Bruttomarge, Abschreibungen, Nettomarge, Gewinn, Verschuldung, Rücklagen, Investitionen) | \|t\| ≤ 1,7 | | | | \|t\| ≤ 1,7 | nein |
+
+Teil B, je Trade und Depot nach Steuern, Median % p. a. (Anteil der Läufe über dem ETF):
+
+| Variante | Trades | gepaart vs Basis (t) | Alpha je Trade (t) | heute 2012–2026 (ETF 11,6) | 2012–18 / 2019–26 | zeitpunktgenau 2012–2026 | Alpha zeitpunktgenau (t) | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| basis | 3.256 | – | +0,88 (2,0) | 14,3 (80 %) | 13,8 / 18,7 | 8,9 (10 %) | −1,01 (−1,2) | |
+| B1_filter_kern | 2.038 | −0,64 (−1,2) | +0,01 (0,8) | 13,2 (74 %) | 14,3 / 16,9 | 10,9 (38 %) | −1,31 (−1,3) | nein |
+| B2_filter_voll | 2.839 | −0,45 (−1,0) | +0,37 (1,0) | 14,9 (85 %) | 13,2 / 18,7 | 8,7 (13 %) | −1,24 (−2,0) | nein |
+| B3_gewicht | 3.107 | −0,56 (−1,0) | +0,14 (0,5) | 15,2 (87 %) | 14,8 / 15,3 | 14,6 (82 %) | −0,96 (−1,8) | nein |
+| B4_buffett_depot | 265 | – | +15,75 (2,0) | 16,0 (92 %) | 14,0 / 13,1 | 15,4 (94 %) | +12,55 (1,5) | nein, t 2,0 / 1,5 |
+
+**Urteil:** Keine Variante besteht. Als Filter (B1, B2) und als Baustein (B3) macht der Check die einzelnen Trades
+in beiden Läufen schlechter (gepaart t −0,5 bis −1,3). Die Schutz-Idee hält nicht: Das schlechteste Fünftel nach
+dem vollen Check lief mit heutigen Listen sogar besser als der Durchschnitt (+5,4 % p. a., t 3,4), zeitpunktgenau
+ohne Unterschied. Vor allem Zinslast und Netto-Rückkäufe zeigen verkehrt herum: Firmen mit Schulden und ohne
+Rückkäufe liefen 2012–2026 nicht schlechter. Einzige Auffälligkeit ist B4 (eigenes Depot aus den Firmen mit den
+meisten erfüllten Regeln, Haltedauer oft Jahre): im Depot in beiden Läufen klar über dem ETF, je Trade aber nur
+t 2,0 bzw. 1,5 bei nur 265 Trades, 2019–2026 mit heutigen Listen unter der Basis, und der Median-Trade liegt unter
+dem Index (−0,7 %). Das ist eher Glück einzelner langer Gewinner
+als ein belegter Vorteil. Nebenbefund: zeitpunktgenau fällt die Basis 2019–2026 auf 6,1 % p. a. (heute 18,7 %),
+die Überlebens-Verzerrung der heutigen Listen ist dort groß.
+
+**Folge (vorab festgelegt):** Nichts in Regeln, Filter oder Screener-Rangliste. Der Check steht im Steckbrief nur als
+Einordnung (`/api/buffett`, Karte „Buffett-Check“, US-Aktien) mit dem Etikett „nicht belegt, kein Kaufsignal“.
+Logs und CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde23/.
 # Runde 25: Faktor-Momentum, also den gerade starken Faktor halten (festgelegt 10. 12. 2026, vor dem ersten Lauf)
 
 **Frage:** Runde 16 hat feste Faktor-Beimischungen geprüft (keine besteht). Hilft es, den Faktor zu **wechseln**,
@@ -2534,6 +2715,99 @@ Bei den Superinvestoren kommt S1_neu (neue Positionen) am nächsten: +4,5 % je T
 t 1,6, 2012–18 nur +1,6 % und das Depot schlägt den ETF 2019–26 nur in 8 % der Läufe. Dazu kommt die vorab
 genannte Verzerrung, dass die 18 Manager heute ausgewählt sind, weil sie gut waren. **Folge:** nicht bestanden,
 nichts in die App. Kein Vorwärtstest vorgeschlagen.
+
+# Runde 29: Depot gegen Marktrückgänge schützen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Am 10. 12. 2026 fällt der US-Markt um ~2 % (CPI 3,7 %, Zinsangst, Unruhe um KI-Rechenzentren). Noahs
+Hauptdepot (CSX, IEX, NDSN, nur Industriewerte, Mittel-Horizont) fällt mit. Noah: „es muss da doch eine Lösung
+geben“. Schon durchgefallen: Marktampel/Breite/Index-Momentum (Runde 4), Bullen/Bären- und Makro-Sperren (11),
+VIX-Sperre/-Skala (13), ML-Timing (14), Trailing-Stops (8/8b/8c), Nachkaufen/Halbieren/Vol-Deckel je Trade (20),
+Index-Shorts als eigene Regel (22/22b). Offen sind Regeln auf **Depotebene**: Streuung der Positionen und eine
+Absicherung, die die Aktien nicht anfasst (keine Verkäufe, also keine Steuer auf die Aktiengewinne).
+
+**Basis:** Standardregel (momentum_trend, Mittel), USA + Deutschland, 3 Plätze, 1.600 €, TR-Kosten, Steuer,
+zeitpunktgenau (S&P 500 mit Mitgliedszeiten). Heutige Indexlisten laufen nur zur Information mit.
+
+**Teil A, Auswahl streuen** (gleiche Trades, nur andere Auswahl, wenn ein Platz frei ist):
+
+| Variante | Regel |
+|---|---|
+| K1_sektor_max1 | höchstens eine Position je Sektor |
+| K2_korr_06 | Kandidat fällt weg, wenn seine Tagesrenditen der letzten 126 Handelstage mit einer gehaltenen Position zu mehr als 0,6 korrelieren |
+| B1_beta_12 | Kandidat fällt weg, wenn das Ø-Beta des Depots (252 T gegen den eigenen Index) mit ihm über 1,2 läge |
+
+**Teil B, Absicherung auf Depotebene** (Aktien bleiben unverändert, dazu ein Absicherungs-Konto auf den S&P 500,
+Nennwert = Absicherungsquote × Depotwert, täglich bewertet, Gewinn/Verlust monatlich abgerechnet und als
+Termingeschäft versteuert, allgemeiner Verlusttopf):
+
+| Variante | Regel |
+|---|---|
+| H1_put_dauer | immer gekauft: Put auf den S&P 500, 3 Monate, 10 % aus dem Geld, alle 63 Handelstage gerollt. Preis nach Black-Scholes mit Vola = VIX + 6 Punkte (Schiefe), Zins ^IRX, 3 % Spread auf die Prämie |
+| H2_ma200_absichern | Short S&P 500 (Turbo Put) über 100 % des Depots, sobald der S&P 500 unter 98 % seiner 200-Tage-Linie schließt, bis zum ersten Schluss über der Linie |
+| V1_vol_ziel | Volatility Targeting: Absicherungsquote = 1 − 15 % / Vola des S&P 500 (21 T, p. a.), zwischen 0 und 1, freitags angepasst, nur bei Änderung ≥ 0,1 |
+
+Short-Kosten wie Runde 22b: Finanzierung max(2,5 % − Referenzzins, 0,5 %) p. a., 0,4 % Spread je Umschichtung,
+1 € je Order. Entscheidung am Schluss, wirksam ab dem nächsten Tag.
+
+**Ereignis-Filter um CPI/FOMC (nicht gerechnet, Begründung vorab):** Die Datenbank hat keine historischen Termine,
+der Cloud-Container erreicht weder Fed noch BLS. Inhaltlich: Im Mittel-Horizont (Monate) verschiebt eine Kaufpause
+von zwei Tagen nur den Einstieg; eine Absicherung über die Termine verliert laut Lucca/Moench (2015, „The
+Pre-FOMC Announcement Drift“) eher, weil der Markt vor Fed-Terminen im Schnitt steigt. Nachholen nur, wenn Noah es will.
+
+**Erfolgskriterium (je Variante, vorab):** „Schutz“ wie Runde 20, gemessen am Depot (Median von 200 Läufen, nach
+Kosten und Steuern): größter Rückgang mindestens **5 Punkte kleiner als basis**, gesamt 2012–2026 **und** in beiden
+Hälften (2012–2018, 2019–2026), bei höchstens **0,5 Punkten weniger Rendite p. a.** gesamt. **Bestanden** nur, wenn
+zusätzlich das abgesicherte Depot gesamt **über dem Welt-ETF** liegt. Zeitpunktgenau zählt.
+**Versuchszähler:** 6 Prüfungen.
+
+**Folge (vorab):** Was besteht, wird Noah als Depot-Regel bzw. Absicherungshinweis vorgeschlagen und kommt nur mit
+seiner Zustimmung in die App. Was nicht besteht, kommt nicht in die App. Ein reiner Warnhinweis „Klumpen in einem
+Sektor“ ist auch ohne Renditebeleg vertretbar (Risiko, nicht Rendite), aber nur nach Rückfrage bei Noah.
+
+**Bekannte Grenzen:** Put-Preise sind geschätzt (keine historischen Optionskurse); die Absicherung läuft in Dollar-
+Punkten, Währung wie bei einem Quanto-Produkt ignoriert. Rückgang wird mit Monatsschlüssen gemessen, Tagestiefs
+fehlen. Mit 3 Plätzen ist das Depot ohnehin stark gebündelt; Teil A kann deshalb wenig ändern.
+
+```
+python -m find_stocks.runde29 --db KOPIE.db --zeitpunktgenau --aus runde29
+```
+
+**Lauf Runde 29, 10. 12. 2026** (DB-Kopie runde8c/slim, US + DE, zeitpunktgenau, 200 Läufe, 3 Plätze, 1.600 €).
+**Keine der 6 Prüfungen besteht.**
+
+Depot nach Kosten und Steuern, Median % p. a. / größter Rückgang (Monatsschlüsse, Median der Läufe):
+
+| Variante | 2012–2026 | 2012–2018 | 2019–2026 | schlägt ETF (Läufe) | heutige Listen 2012–2026 (Info) |
+|---|---|---|---|---|---|
+| basis | 13,3 % / −31 | 11,9 % / −18 | 12,2 % / −27 | 76 % | 11,9 % / −39 |
+| K1_sektor_max1 | 12,4 % / −28 | 12,2 % / −16 | 12,9 % / −25 | 61 % | 14,6 % / −34 |
+| K2_korr_06 | 12,9 % / −29 | 11,3 % / −19 | 13,1 % / −26 | 70 % | 12,3 % / −39 |
+| B1_beta_12 | 11,6 % / −28 | 11,5 % / −17 | 10,3 % / −26 | 50 % | 11,3 % / −31 |
+| H1_put_dauer | 9,1 % / −33 | 8,4 % / −18 | 6,1 % / −33 | 11 % | 7,4 % / −41 |
+| H2_ma200_absichern | 7,6 % / −39 | 9,5 % / −21 | 2,2 % / −37 | 6 % | 6,1 % / −46 |
+| V1_vol_ziel | 10,4 % / −33 | 10,2 % / −20 | 7,2 % / −30 | 30 % | 9,0 % / −41 |
+| Welt-ETF | 11,7 % / −19 | 10,6 % / −13 | 13,5 % / −19 | | |
+
+Nur auf den S&P 500 selbst (Info, vor Steuern, Tagesschlüsse 2012–2026): ohne Absicherung 14,5 % p. a. / −34 %,
+Dauer-Put 9,9 % / −25 %, 200-Tage-Linie 8,8 % / −26 %, Vola-Ziel 11,7 % / −20 %.
+
+**Einordnung:**
+- Die Absicherungen tun beim **Index** genau das Erwartete: Rückgang −34 → −20 bis −26 %, Preis 3 bis 6 Punkte
+  Rendite im Jahr. Beim **3-Aktien-Depot** machen sie den Rückgang sogar größer. Grund: Die großen Rückgänge des
+  Depots kommen meist nicht vom Markt. Tiefpunkt des Depots (deterministischer Lauf 2019–2026) war Mai 2023, als der
+  S&P 500 schon stieg (Momentum-Aktien drehten); der Markt-Tiefpunkt Sept. 2022 traf das Depot kaum (−15 % gegen −24 %).
+  2020 sicherten Vola-Ziel und 200-Tage-Linie erst nach dem Absturz ab und verloren in der Erholung.
+- Der Dauer-Put kostet ~4,7 % des Depots im Jahr und schützt nur bei schnellen Abstürzen (2020). 2022 fiel der
+  Markt langsam, kein Quartal erreichte den Basispreis 10 % unter Kurs.
+- **K1 Sektor-Grenze** ist die einzige Regel, die in **beiden Hälften** Rendite und Rückgang leicht verbessert
+  (+0,3/+0,7 Punkte, Rückgang 2 Punkte kleiner) und mit heutigen Listen klar besteht (14,6 vs 11,9 %, −34 vs −39).
+  Zeitpunktgenau gesamt aber −0,9 Punkte und nur 3 Punkte weniger Rückgang → nach Vorab-Kriterium nicht bestanden.
+  Die App hat bereits ein Sektor-Limit für Kaufsignale (`limits.py`, bei 3 Positionen höchstens eine je Sektor) und
+  die Klumpen-Ampel; dieses Limit ist damit nicht belegt, schadet aber auch nicht verlässlich.
+
+**Folge laut Vorab-Karte:** Nichts davon kommt als Regel oder Absicherungshinweis in die App. Ein Warnhinweis
+„Klumpen in einem Sektor“ für gekaufte Positionen nur nach Rückfrage bei Noah. Ergebnisse: Projektdateien
+find-stocks/runde29/.
 
 # Runde 24: Oliver Kells Regeln und „Bad stocks“-Warnzeichen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
 

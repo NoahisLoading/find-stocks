@@ -72,9 +72,21 @@ EXTRA: dict[str, tuple[str, str, list[str]]] = {
     "cash": ("us-gaap", "USD", ["CashAndCashEquivalentsAtCarryingValue",
                                 "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]),
     "ltdebt": ("us-gaap", "USD", ["LongTermDebtNoncurrent", "LongTermDebt"]),
+    # Buffett-Check (Runde 23): Kostenstruktur, Zinslast, Bilanzposten
+    "sga": ("us-gaap", "USD", ["SellingGeneralAndAdministrativeExpense", "GeneralAndAdministrativeExpense"]),
+    "rnd": ("us-gaap", "USD", ["ResearchAndDevelopmentExpense",
+                               "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"]),
+    "dep": ("us-gaap", "USD", ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+                               "DepreciationAmortizationAndAccretionNet", "Depreciation"]),
+    "interest": ("us-gaap", "USD", ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt",
+                                    "InterestAndDebtExpense"]),
+    "stdebt": ("us-gaap", "USD", ["DebtCurrent", "LongTermDebtCurrent", "ShortTermBorrowings"]),
+    "retained": ("us-gaap", "USD", ["RetainedEarningsAccumulatedDeficit"]),
+    "treasury": ("us-gaap", "USD", ["TreasuryStockValue", "TreasuryStockCommonValue"]),
+    "pref": ("us-gaap", "USD", ["PreferredStockValue", "PreferredStockValueOutstanding"]),
 }
-EXTRA_FLOWS = ("eps", "div", "buyback", "issue", "capex", "opinc", "shares_dil")
-EXTRA_INSTANTS = ("shares", "shares_bs", "cash", "ltdebt")
+EXTRA_FLOWS = ("eps", "div", "buyback", "issue", "capex", "opinc", "shares_dil", "sga", "rnd", "dep", "interest")
+EXTRA_INSTANTS = ("shares", "shares_bs", "cash", "ltdebt", "stdebt", "retained", "treasury", "pref")
 
 
 def concept_names(item: str) -> list[str]:

@@ -44,6 +44,8 @@ class DepotConfig:
     max_fee_pct: float = 1.0      # wie im Scan: Position nur, wenn Kauf + Verkauf höchstens 1 % kosten
     size_fn: object = None        # Experiment (Runde 13): Faktor auf die Platzgröße je Kauftag, None = 1
     trade_size_fn: object = None  # Experiment (Runde 24): Anteil am Depot je Trade (statt 1 / slots), None = aus
+    allow_fn: object = None       # Experiment (Runde 29): allow_fn(trade, gehaltene Ticker, Tag) -> bool
+    hedge: object = None          # Experiment (Runde 29): Absicherungs-Konto, siehe runde29.Hedge
 
 
 def pick_trades(results: list[TradeResult], stats_map: dict | None = None) -> list[TradeResult]:
@@ -102,6 +104,12 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
     end = max(pd.Timestamp(r.exit_day) for r in trades)
     month_ends = list(pd.date_range(start, end, freq="BME"))
     days = sorted(set(by_day) | {pd.Timestamp(r.exit_day) for r in trades} | set(month_ends) | {end})
+    hg = cfg.hedge
+    if hg is not None:   # Absicherung braucht jeden Handelstag
+        days = sorted(set(days) | {d for d in hg.x.index if start <= d <= end})
+    hedge_open = 0.0      # aufgelaufener, noch nicht abgerechneter Gewinn/Verlust der Absicherung
+    hedge_h, hedge_v = 0.0, None
+    hedge_log = {"kosten": 0.0, "ergebnis": 0.0, "steuer": 0.0, "tage_aktiv": 0, "tage": 0}
     min_pos = fm.min_position(cfg.max_fee_pct) if cfg.with_costs else 0.0
 
     cash = cfg.capital
@@ -110,7 +118,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
     pots = {"stock_loss_pot": 0.0, "general_loss_pot": 0.0}
     yearly: dict[int, dict] = {}
     monthly: dict[pd.Timestamp, float] = {}
-    skipped = {"kein_platz": 0, "zu_teuer": 0, "zu_klein": 0}
+    skipped = {"kein_platz": 0, "zu_teuer": 0, "zu_klein": 0, "regel": 0}
     taken = 0
 
     def year_row(y):
@@ -145,7 +153,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
         return pnl
 
     def mark(day: pd.Timestamp) -> float:
-        v = cash
+        v = cash + hedge_open
         for p in open_pos:
             s = closes.get(p["ticker"])
             px = s.asof(day) if s is not None and len(s) else np.nan
@@ -171,6 +179,9 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
                 continue
             if len(open_pos) >= cfg.slots:
                 skipped["kein_platz"] += 1
+                continue
+            if cfg.allow_fn is not None and not cfg.allow_fn(r, [p["ticker"] for p in open_pos], d):
+                skipped["regel"] += 1
                 continue
             equity = cash + sum(p["basis"] for p in open_pos)
             if cfg.trade_size_fn is not None:
@@ -205,6 +216,31 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
                              "basis": basis, "spread": sp_pct})
             held.add(r.ticker)
             taken += 1
+        if hg is not None:
+            # Ergebnis des Tages auf die gestern festgelegte Quote, dann neue Quote für morgen
+            if hedge_v is not None and hedge_h > 0:
+                hedge_open += hedge_h * hedge_v * float(hg.x.get(d, 0.0))
+                hedge_log["tage_aktiv"] += 1
+            hedge_log["tage"] += 1
+            v_now = mark(d)
+            h_new = float(hg.h.asof(d)) if len(hg.h) else 0.0
+            h_new = h_new if np.isfinite(h_new) else 0.0
+            if abs(h_new - hedge_h) > 1e-9 and cfg.with_costs:
+                c = abs(h_new - hedge_h) * v_now * hg.trade_cost_pct / 100 + fm.order_fee(abs(h_new - hedge_h) * v_now)
+                hedge_open -= c
+                hedge_log["kosten"] += c
+            hedge_h, hedge_v = h_new, mark(d)
+            if d in month_ends or d == end:   # monatlich abrechnen, als Termingeschäft versteuern
+                t = 0.0
+                if cfg.with_tax and abs(hedge_open) > 1e-9:
+                    st = tstate(d.year)
+                    t = tax.apply(st, hedge_open, False, cfg.allowance, cfg.church_tax).tax
+                    pots.update(stock_loss_pot=st["stock_loss_pot"], general_loss_pot=st["general_loss_pot"])
+                    year_row(d.year)["tax"] += t
+                hedge_log["ergebnis"] += hedge_open
+                hedge_log["steuer"] += t
+                cash += hedge_open - t
+                hedge_open = 0.0
         if d in month_ends or d == end:
             monthly[d] = mark(d)
     pre_tax_end = mark(end)
@@ -225,6 +261,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
         "max_drawdown_pct": _max_dd(m),
         "tax_total": sum(r["tax"] for r in yearly.values()), "fees_total": sum(r["fees"] for r in yearly.values()),
         "spread_total": sum(r["spread"] for r in yearly.values()),
+        "hedge": hedge_log if hg is not None else None,
         "win_rate": (sum(r["wins"] for r in yearly.values()) / max(sum(r["trades"] for r in yearly.values()), 1) * 100),
     }
     ye = m.groupby(m.index.year).last() if len(m) else pd.Series(dtype=float)
