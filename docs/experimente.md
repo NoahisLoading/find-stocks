@@ -2424,3 +2424,27 @@ python -m find_stocks.runde27 laden-insider --ordner DATEN     # Mac
 python -m find_stocks.runde27 laden-13f --ordner DATEN         # Mac
 python -m find_stocks.runde27 rechnen --db KOPIE.db --ordner DATEN --aus ERGEBNIS
 ```
+
+**Lauf Runde 27 und 28, 10. 12. 2026 (Mac).** Daten: 833.099 Insider-Käufe (Form 4, 81 Quartalsdateien), 906
+13F-Meldungen der 18 Manager (2013Q2 bis Mai 2026, die neueste SEC-Datei liegt unter einem anderen Pfad und fehlt),
+im Schnitt 60 % des Depotwerts einem Ticker zugeordnet (39 % Pershing bis 77 % Akre). DB-Kopie aus Runde 17
+(917 S&P-500-Änderungen, Kurse 2006 bis Dez. 2026). **Keine der 6 Varianten besteht.**
+
+| Variante | Trades (zeitpunktgenau) | Alpha je Trade, t | Alpha 2012–18 / 2019–26 | Depot 2012–26 vs ETF | Kriterien | nur berichtet: heutige Listen, Alpha (t) |
+|---|---|---|---|---|---|---|
+| I1_kauf | 2.276 | −0,95 %, t −0,4 | +0,21 / −1,93 | 11,7 vs 11,8 % | ✗✗✗ | +2,49 % (4,9) |
+| I2_gruppe | 268 | −2,55 %, t −0,8 | −2,16 / −2,84 | 11,0 vs 11,4 % | ✗✗✗ | +3,42 % (2,5) |
+| I3_chef | 576 | −1,23 %, t −0,8 | −0,11 / −1,88 | 8,0 vs 11,5 % | ✗✗✗ | +2,38 % (3,2) |
+| S1_neu | 710 | +4,46 %, t 1,6 | +1,59 / +6,30 | 13,6 vs 11,0 % | ✗✓✓ | +7,00 % (2,8) |
+| S2_mehrere | 163 | +2,22 %, t 0,8 | +0,31 / +4,10 | 10,6 vs 11,3 % | ✗✓✗ | +4,46 % (1,6) |
+| S3_top3 | 1.859 | +0,05 %, t 0,8 | +0,25 / −0,10 | 13,1 vs 11,2 % | ✗✗✓ | +0,08 % (0,9) |
+
+Depot = Median von 200 Läufen, % p. a. nach Steuern. Haltedauer Insider 6 Monate, S1/S2 12 Monate.
+
+**Einordnung:** Insider-Käufe sehen nur mit den heutigen Indexlisten gut aus (t bis 4,9). Das ist
+Überlebens-Verzerrung: Firmen, deren Vorstände kauften und die danach abstürzten, sind heute nicht mehr im Index.
+Zeitpunktgenau ist das Alpha in allen drei Varianten negativ, im S&P 500 lohnt Nachkaufen nach Meldung nicht.
+Bei den Superinvestoren kommt S1_neu (neue Positionen) am nächsten: +4,5 % je Trade, Depot über dem ETF, aber
+t 1,6, 2012–18 nur +1,6 % und das Depot schlägt den ETF 2019–26 nur in 8 % der Läufe. Dazu kommt die vorab
+genannte Verzerrung, dass die 18 Manager heute ausgewählt sind, weil sie gut waren. **Folge:** nicht bestanden,
+nichts in die App. Kein Vorwärtstest vorgeschlagen.
