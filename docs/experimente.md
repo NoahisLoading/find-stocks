@@ -2248,3 +2248,43 @@ bleibt der Kern 100 % Welt und das Thema Faktor-Timing ist abgeschlossen.
 ```
 python -m find_stocks.runde25 --ordner DATEN_RUNDE16 [--csv ORDNER]
 ```
+
+**Lauf Runde 25, 10. 12. 2026** (Daten aus Runde 16: Ken French Stand Oktober 2026, Xetra-Kurse 9. 12. 2026).
+Spread gerechnet als 0,10 % **je Seite** (Verkauf und Kauf). Welt 11/1991–10/2026: 8,54 % p. a., Sparplan nach
+Steuern 8,11 %.
+
+| Variante | Rotation − Welt % p. a. (t) | Mix − Welt 1. / 2. Hälfte | Sparplan n. St. Mix (Welt) | Rückgang Mix (Welt) | Wechsel/Jahr | Echte ETFs ab 3/2016: Sparplan Mix (Welt) | Kriterien | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| R1_top1 | +3,43 (2,86) | +1,08 / +0,47 | 8,70 (8,11) | −53,0 (−53,8) | 2,0 | 11,46 (10,74), t 1,0 | ✓✓✓✓✓ | besteht |
+| R2_top1_welt | = R1 (der beste Faktor lag nie unter der Welt) | | | | | 11,38 (10,74) | ✓✓✓✓✓ | besteht (= R1) |
+| R3_positiv | +1,73 (2,06) | +0,77 / +0,06 | 8,53 (8,11) | −53,2 (−53,8) | 3,7 | 11,04 (10,74), t −0,5 | ✓✓✓✓✓ | besteht knapp |
+| R4_top1_quartal | +1,14 (0,97) | +0,46 / +0,08 | 8,20 (8,11) | −53,4 (−53,8) | 1,4 | 11,33 (10,74) | ✗✓✓✓✓ | nein |
+
+R1 hielt SCV 34 %, Qualität 27 %, Momentum 23 %, Value 16 % der Monate. Feste 20-%-Beimischung im selben Zeitraum
+zum Vergleich: Sparplan 8,03–8,32 %. 100 % Rotation (nur berichtet): R1 12,2 % p. a., Sparplan 10,23 % statt 8,11 %,
+Rückgang −49,7 statt −53,8 %.
+
+**Robustheit (nachträglich, nur berichtet, nicht Teil der Kriterien):**
+
+| Prüfung (R1, Rotationsteil − Welt) | % p. a. | t | 1. / 2. Hälfte |
+|---|---|---|---|
+| Basis (12 Monate) | +3,43 | 2,86 | +4,99 / +2,02 |
+| Signal einen Monat älter | +1,22 | 1,02 | +2,54 / +0,02 |
+| Signal zwei Monate älter | +1,14 | 0,96 | +3,26 / −0,77 |
+| Rückblick 1 / 3 / 6 / 9 / 18 Monate | +2,1 bis +2,8 | 1,9 bis 2,4 | 2. Hälfte −0,9 bis +0,8 |
+| ohne SCV | +2,31 | 2,09 | +3,56 / +1,17 |
+| ohne Momentum-Faktor | +3,80 | 3,85 | +5,51 / +2,25 |
+| 1991–99 / 2000–08 / 2009–16 / 2017–26 | +3,2 / +6,1 / +2,3 / +2,1 | 1,4 / 1,9 / 1,5 / 1,0 | |
+| Zufälliger Faktor je Monat (500 Läufe) | Mittel −0,94, 95 % ≤ +0,64, Bestwert +2,82 | | |
+
+**Einordnung:** Formal bestehen R1 (= R2) und knapp R3, und mit den echten ETFs seit 2016 liegt R1 im Sparplan
+0,7 PP p. a. vorn (t nur 1,0). Der Vorsprung hängt aber fast ganz am **letzten Monat**: Ist das Signal einen Monat
+älter, bleiben +1,2 % (t 1,0) und in der zweiten Hälfte nichts. Die Überrenditen von SCV, Value und Qualität
+gegenüber der Welt sind von Monat zu Monat positiv korreliert (0,12–0,15), das ist der eigentliche Effekt (passt zu
+Ehsani/Linnainmaa: Faktor-Momentum ist am stärksten über einen Monat). Andere Rückblicke liegen in der zweiten Hälfte
+um null, die Wirkung nimmt über die Jahrzehnte ab (seit 2017 t 1,0). Die Stellvertreter sind Papier-Portfolios
+(oberstes Drittel, halbjährlich neu gebildet), die echten MSCI-Faktor-ETFs bilden sie für Qualität schlecht ab
+(Runde 16).
+
+**Folge:** Kandidat, aber kein Beleg, der für den Kern reicht. Nicht in die App ohne Noahs Entscheid. Vorschlag:
+als Vorwärtstest mit den echten ETFs beobachten (wie Runde 9b), Auswertung nach 12 und 24 Monaten.
