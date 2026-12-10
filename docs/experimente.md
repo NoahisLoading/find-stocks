@@ -2370,6 +2370,24 @@ verkauft, verliert alles, was der Hebel bringen sollte. **Folge:** nicht bestand
 geeichter Rechnung. Nichts in die App ohne Noahs Entscheid. Ein sauberer Test bräuchte Tagesdaten ab 1926
 (Ken French Daily, auf dem Mac ladbar).
 
+**Nachtest mit Tagesdaten ab 1926, 10. 12. 2026 (Mac, Ken French Daily, Stand CRSP 202610).** Echter täglicher
+2x-Nachbau (2·r − (rf + 0,30 %) − 0,60 % TER, täglich), gleiche 845 Fenster à 30 Jahre. K0 kommt auf fast dasselbe
+wie mit Monatsdaten (Median 104.800 $ statt 106.200 $), die Daten passen also zusammen.
+
+| Variante | A täglich: Median vs K0 | 5-%-Quantil vs K0 | vor K0 in % der Fenster | Rückgang Median / schlimmster | Kriterien | Urteil |
+|---|---|---|---|---|---|---|
+| H1_voll | +89 % | +34 % | 99,8 % | −76 % / −95 % | ✓✓✓ | besteht |
+| H2_lebenszyklus | +62 % | +35 % | 99,6 % | −73 % / −95 % | ✓✓✓ | besteht |
+| H3_haelfte | +41 % | +20 % | 99,8 % | −64 % / −84 % | ✓✓✓ | besteht |
+
+**Einordnung:** Mit den sauberen Tagesdaten bestehen alle drei Varianten, und zwar deutlich. Die Monats-Näherung r²
+war viel zu streng. Drei Vorbehalte: 1. Bis etwa 1970 hingen Tagesrenditen positiv zusammen (ein guter Tag folgte
+eher einem guten Tag). Davon profitiert ein täglich neu gehebelter ETF, heute ist dieser Zusammenhang weg. Im
+modernen Teil B (SPY 1993–2026) liegt H2 im 5-%-Quantil knapp unter K0 (−2,9 %), H1 und H3 knapp darüber. 2. Der
+Rückgang zwischendurch ist riesig, im Median zwei Drittel bis drei Viertel. Wer dann verkauft, hat den Vorteil weg.
+3. Der Effekt hängt stark an der Datenfrequenz, das allein ist ein Warnsignal. **Folge:** besteht nach Vorab-Kriterien
+im Nachtest, Kandidat. Nichts in die App und kein Sparplan-Vorschlag ohne Noahs Entscheid.
+
 # Runde 27: Insider-Käufe (SEC Form 4), festgelegt 10. 12. 2026, vor dem ersten Lauf
 
 **Frage:** Lohnt es, US-Aktien zu kaufen, kurz nachdem Vorstände oder Aufsichtsräte selbst Aktien am Markt gekauft
