@@ -591,11 +591,29 @@ function drawSignals() {
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
+    `<div id="near"></div>` +
     `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
+  drawNearSignals();
   bindSortBar("ssort", sf, (k) => (SIGNAL_SORT.find((c) => c[0] === k) || SIGNAL_SORT[0])[3], drawSignals);
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(buy[+el.dataset.i])));
   list.querySelectorAll("[data-b]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.b])));
   hydrateCharts(list);
+}
+
+// Kurz vor Signal: Aktien, denen für die Standardregel genau eine Bedingung fehlt. Nur Beobachtung, kein Kauf.
+// Wird die Bedingung erfüllt, meldet der Tageslauf das normale Kaufsignal samt Push.
+async function drawNearSignals() {
+  const box = $("#near"); if (!box) return;
+  let d;
+  try { d = await api(`/api/kurz-vor-signal?${q()}`); } catch (e) { box.remove(); return; }
+  if (!$("#near")) return;
+  const items = d.items || [];
+  if (!items.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<h3 class="sub-title" style="margin:26px 0 8px">Kurz vor Signal (${items.length}) · beobachten, nicht kaufen</h3>
+    <p class="page-sub">Diesen Aktien fehlt für die Regel genau eine Bedingung. Die App beobachtet sie selbst: Ist die Bedingung zum Tagesschluss erfüllt, kommt das normale Kaufsignal mit Push. Vorher kaufen ist nicht belegt.</p>
+    <article class="card"><div class="rows">${items.map((x, i) => `<div class="row tap" data-near="${i}"><span class="k"><b>${esc(x.ticker)}</b> ${esc((x.name || "").slice(0, 26))}<br><span style="font-size:12px;color:var(--text-2)">Fehlt: ${esc(x.label)}</span></span>
+      <span class="v" style="text-align:right;white-space:normal">${esc(x.gap_text)}</span></div>`).join("")}</div></article>`;
+  box.querySelectorAll("[data-near]").forEach((el) => el.addEventListener("click", () => { const x = items[+el.dataset.near]; openStock(x.ticker, x.name); }));
 }
 
 /* Bullenfilter (wie im Stock-Screener v2): Kaufsignale nur, wenn Land und/oder Sektor im Aufwärtstrend sind.

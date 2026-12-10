@@ -85,3 +85,31 @@ def test_verkaufsziel_aus_dem_profil(home):
     acts = scanner.check(conn, "P", apply_stops=False)[0].actions
     assert any(a.action == "verkaufen" and "Ziel" in a.reason for a in acts)
     conn.close()
+
+
+def test_kurz_vor_signal_genau_eine_bedingung_fehlt(home, monkeypatch):
+    from find_stocks import scanner
+    from find_stocks import markets as markets_mod
+    from find_stocks.web import kurzvorsignal
+    conn = db.connect()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    ctx = scanner.build_context(conn, markets_mod.signal_keys())
+    tks = list(ctx.loaded)[:4]
+    # Ränge und Kurse gezielt setzen: A fehlt MA200 knapp, B fehlt Rang knapp, C zu weit weg, D erfüllt beides
+    setup = {tks[0]: (0.95, 95.0, 100.0), tks[1]: (0.87, 110.0, 100.0), tks[2]: (0.95, 80.0, 100.0),
+             tks[3]: (0.95, 110.0, 100.0)}
+    monkeypatch.setattr(ctx.panel, "last", lambda tk: {"comp": setup.get(tk, (0.1,))[0], "mom": 0.5})
+    for tk, (_r, close, ma) in setup.items():
+        sec, df, f = ctx.loaded[tk]
+        f = f.copy()
+        f.loc[f.index[-1], ["close", "ma200", "turnover20"]] = [close, ma, 1e9]
+        ctx.loaded[tk] = (sec, df, f)
+    monkeypatch.setattr(ctx, "data_issue", lambda m, df: None)
+    got = {x["ticker"]: x for x in kurzvorsignal.candidates(conn, ctx, "P")}
+    assert set(got) == {tks[0], tks[1]}
+    assert got[tks[0]]["missing"] == "ma200" and abs(got[tks[0]]["trigger_price"] - 100.0) < 1e-9
+    assert got[tks[1]]["missing"] == "rang"
+    portfolio.buy(conn, "P", tks[0], 1, 95.0, horizon="mittel", stop=85.0)
+    assert tks[0] not in {x["ticker"] for x in kurzvorsignal.candidates(conn, ctx, "P")}   # im Depot: nicht zeigen
+    conn.close()

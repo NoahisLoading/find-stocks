@@ -44,6 +44,9 @@ class Variant:
     pullback_entry: bool = False      # Runde 2: nur an Tagen kaufen, an denen das Tief die MA20 berührt
     score_by: str = "standard"        # Runde 2: Auswahl bei knappen Plätzen: "standard", "near_high", "comp"
     entry_rank: float | None = None   # Runde 3: eigener Einstiegs-Rang statt settings.entry_rank
+    relax_on: str | None = None       # Runde 21: Merker (extra_z), der die 200-Tage-Bedingung lockert
+    relax_ma200: float = 0.0          # Runde 21: so weit (Anteil) darf der Kurs dann unter der Linie liegen
+    veto_on: str | None = None        # Runde 21: kein Einstieg, solange dieser Merker > 0 ist
 
 
 def variants() -> list[Variant]:
@@ -272,6 +275,12 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
             if comp is None or mom is None:
                 continue
             fz = p.extra_z[v.filter_on] if v.filter_on else None
+            rz = p.extra_z.get(v.relax_on) if v.relax_on else None
+            relax = (rz[tk].reindex(idx).fillna(0).to_numpy() if rz is not None and tk in rz.columns
+                     else np.zeros(len(idx)))
+            vz = p.extra_z.get(v.veto_on) if v.veto_on else None
+            veto = (vz[tk].reindex(idx).fillna(0).to_numpy() if vz is not None and tk in vz.columns
+                    else np.zeros(len(idx)))
             filt = (fz[tk].reindex(idx).to_numpy() if fz is not None and tk in fz.columns
                     else np.full(len(idx), np.nan))
             close = f["close"].to_numpy()
@@ -308,7 +317,11 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                     continue
                 if close[i] < min_px or not (turn[i] >= min_turn):
                     continue
-                if not (cr >= entry_rank and np.isfinite(ma200[i]) and close[i] > ma200[i]):
+                above = np.isfinite(ma200[i]) and (close[i] > ma200[i] or (
+                    relax[i] > 0 and close[i] > ma200[i] * (1 - v.relax_ma200)))
+                if not (cr >= entry_rank and above):
+                    continue
+                if veto[i] > 0:
                     continue
                 if v.filter_on == "fip" and not (np.isfinite(filt[i]) and filt[i] > 0):
                     continue
