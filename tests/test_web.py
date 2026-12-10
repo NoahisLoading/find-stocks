@@ -688,3 +688,38 @@ def test_shortcuts_follow_the_five_areas():
     for cmd in re.findall(r'representedObject = "(\w+)"', swift) + ["area1", "next", "prev", "search", "settings", "help"]:
         assert cmd.startswith("area") or f'cmd === "{cmd}"' in js, cmd
     assert "window.fsKey" in swift
+
+
+def test_fremde_webseiten_werden_abgewiesen(home):
+    """CSRF/DNS-Rebinding: ohne Passwort darf nur die App selbst buchen, nicht jede Webseite im Browser."""
+    import urllib.error
+    db.connect().close()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def call(path, data=None, headers=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    body = json.dumps({"topic": "angreifer-thema"}).encode()
+    try:
+        # Formular einer fremden Seite (text/plain, ohne Preflight) und fremde Herkunft
+        assert call("/api/push", body, {"Content-Type": "text/plain"}) == 403
+        assert call("/api/push", body, {"Content-Type": "application/json", "Origin": "https://evil.example"}) == 403
+        assert call("/api/push", body, {"Content-Type": "application/json", "Origin": "null"}) == 403
+        # DNS-Rebinding: fremder Name im Host
+        assert call("/api/push", None, {"Host": "rebind.evil.example:8765"}) == 403
+        assert call("/", None, {"Host": "rebind.evil.example"}) == 403
+        # Die App selbst: localhost, Tailscale, Mac-App
+        assert call("/api/push", None, {"Host": "macbook-pro-von-noah.tailc756d6.ts.net"}) == 200
+        assert call("/api/push", body, {"Content-Type": "application/json",
+                                        "Origin": f"http://127.0.0.1:{port}"}) == 200
+        assert call("/api/push", body, {"Content-Type": "application/json; charset=utf-8",
+                                        "Origin": "https://macbook-pro-von-noah.tailc756d6.ts.net"}) == 200
+    finally:
+        httpd.shutdown()

@@ -783,20 +783,27 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
 def scheduler(stop: threading.Event) -> None:
     """Startet den Tageslauf werktags ab der eingestellten Uhrzeit (einmal pro Tag)."""
     while not stop.wait(60):
-        cfg = config.settings().get("web", {})
-        if not cfg.get("auto", True):
-            continue
-        now = datetime.now()
-        hh, mm = (int(x) for x in str(cfg.get("auto_time", "22:45")).split(":"))
-        if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
-            continue
-        conn = _conn()
         try:
-            last = _kv_get(conn, "last_auto") or ""
-        finally:
-            conn.close()
-        if due(last, now, hh, mm) and not STATE.job.get("running"):
-            daily_job()
+            _scheduler_tick()
+        except Exception:  # noqa: BLE001  (z. B. Datenbank kurz gesperrt: sonst endete der Thread und kein Tageslauf mehr bis zum Neustart)
+            traceback.print_exc()
+
+
+def _scheduler_tick() -> None:
+    cfg = config.settings().get("web", {})
+    if not cfg.get("auto", True):
+        return
+    now = datetime.now()
+    hh, mm = (int(x) for x in str(cfg.get("auto_time", "22:45")).split(":"))
+    if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
+        return
+    conn = _conn()
+    try:
+        last = _kv_get(conn, "last_auto") or ""
+    finally:
+        conn.close()
+    if due(last, now, hh, mm) and not STATE.job.get("running"):
+        daily_job()
 
 
 class _Skip(Exception):
@@ -903,6 +910,54 @@ def _memo_store(key: tuple, body: bytes) -> None:
             _MEMO.pop(k)          # je Ansicht nur die letzten vier Antworten behalten (Speicher)
 
 
+# ------------------------------------------------------------------ Schutz vor fremden Webseiten
+# Die App hat kein Passwort. Damit eine beliebige Webseite im selben Browser nichts über 127.0.0.1:8765 buchen,
+# löschen oder das Push-Thema umbiegen kann (CSRF) und keine fremde Domain per DNS-Rebinding Depotdaten liest:
+# - Host muss lokal/privat sein (Tailscale Serve reicht den .ts.net-Namen durch): IP, Name ohne Punkt, .local,
+#   .ts.net usw.; weitere Namen über FIND_STOCKS_ALLOWED_HOSTS (kommagetrennt).
+# - POST nur als application/json (fremde Seiten bräuchten dafür eine CORS-Freigabe, die es nicht gibt) und,
+#   falls der Browser ein Origin mitschickt, nur von einem ebenso erlaubten Namen.
+_LOCAL_SUFFIXES = (".localhost", ".local", ".ts.net", ".internal", ".lan", ".home.arpa")
+
+
+def _host_name(value: str | None) -> str:
+    v = (value or "").split(",")[0].strip().lower()
+    if "://" in v:
+        v = urlparse(v).netloc
+    if v.startswith("["):                       # [::1]:8765
+        return v[1:v.find("]")] if "]" in v else v
+    return v.rsplit(":", 1)[0] if v.count(":") == 1 else v
+
+
+def host_allowed(value: str | None) -> bool:
+    import ipaddress
+    import os
+    name = _host_name(value).rstrip(".")
+    if not name:
+        return False
+    extra = {h.strip().lower() for h in os.environ.get("FIND_STOCKS_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    if name in extra or name == "localhost" or "." not in name or name.endswith(_LOCAL_SUFFIXES):
+        return True
+    try:
+        ipaddress.ip_address(name)              # direkte IP-Adresse: kein DNS-Rebinding möglich
+        return True
+    except ValueError:
+        return False
+
+
+def request_allowed(method: str, headers) -> str | None:
+    """None = in Ordnung, sonst Grund für die Ablehnung (403)."""
+    if not host_allowed(headers.get("Host")):
+        return "Unbekannter Host-Name. Weitere Namen über FIND_STOCKS_ALLOWED_HOSTS erlauben."
+    if method == "POST":
+        if (headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            return "Nur JSON-Anfragen der App erlaubt."
+        origin = headers.get("Origin")
+        if origin is not None and (origin.strip().lower() == "null" or not host_allowed(origin)):
+            return "Anfrage von fremder Webseite abgelehnt."
+    return None
+
+
 # ------------------------------------------------------------------ HTTP
 
 class Handler(BaseHTTPRequestHandler):
@@ -932,6 +987,8 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
     def do_GET(self):  # noqa: N802
+        if (why := request_allowed("GET", self.headers)):
+            return self._json({"error": why}, 403)
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if not u.path.startswith("/api/"):
@@ -1088,6 +1145,8 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def do_POST(self):  # noqa: N802
+        if (why := request_allowed("POST", self.headers)):
+            return self._json({"error": why}, 403)
         u = urlparse(self.path)
         if u.path not in _POST_READ_ONLY:
             memo_clear()   # Kauf, Watchlist, Profil usw. ändern, was Screener und Suche zeigen
