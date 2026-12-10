@@ -51,6 +51,52 @@ def variants_b_mittel() -> list[Variant]:
     ]
 
 
+# Runde 8c: Faktor je Aktie statt fest (Vorab-Karte in docs/experimente.md, festgelegt 10. 12. 2026)
+_KCACHE: dict = {}
+
+
+def kalib_k(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int) -> float:
+    """MAE-kalibrierter Faktor wie im Live-Scan (exits.calibrate_k), aber nur mit Daten bis zum Signaltag."""
+    key = (id(df), i_signal)
+    if key not in _KCACHE:
+        from .exits import calibrate_k
+        _KCACHE[key] = calibrate_k(df.iloc[:i_signal + 1], feats.iloc[:i_signal + 1], "mittel")[0]
+    return _KCACHE[key]
+
+
+def vol_klasse_fn(prep: research.Prepared):
+    """k nach Schwankungsklasse: ATR22/Kurs der Aktie geteilt durch den Median aller Aktien im Test am Signaltag.
+    ruhig (< 0,8) k 5, normal k 4, wild (> 1,25) k 3."""
+    ratio = pd.DataFrame({tk: f["atr22"] / f["close"] for tk, f in prep.feats.items()})
+    med = ratio.median(axis=1, skipna=True)
+
+    def fn(df, feats, i_signal):
+        d = feats.index[i_signal]
+        a, c, m = feats["atr22"].iat[i_signal], feats["close"].iat[i_signal], med.get(d, np.nan)
+        if not (np.isfinite(a) and np.isfinite(c) and np.isfinite(m) and c > 0 and m > 0):
+            return 4.0
+        v = a / c / m
+        return 5.0 if v < 0.8 else (3.0 if v > 1.25 else 4.0)
+    return fn
+
+
+def variants_c(prep: research.Prepared) -> list[Variant]:
+    vk = vol_klasse_fn(prep)
+    return [
+        Variant("basis", "-", "aktuelle Regel im Backtest (Notfall-Stop fest 4 ATR, kein Nachziehen)"),
+        Variant("T8_trail_ab_2r_k4", "T", "Referenz aus Runde 8b: ab +2 R Chandelier fest 4 × ATR22",
+                hz_override={"tp_trail_r": 2.0, "tp_trail_k": 4.0}),
+        Variant("K0_kalib_stop", "K", "Notfall-Stop mit Faktor je Aktie (MAE, wie live), kein Nachziehen",
+                hz_override={"k_fn": kalib_k}),
+        Variant("A1_kalib_trail_ab_2r", "A", "ab +2 R Chandelier mit Faktor je Aktie (MAE)",
+                hz_override={"tp_trail_r": 2.0, "tp_trail_k_fn": kalib_k}),
+        Variant("A2_kalib_trail_start", "A", "ab dem ersten Tag Chandelier mit Faktor je Aktie (MAE)",
+                hz_override={"tp_trail_r": 0.0, "tp_trail_k_fn": kalib_k}),
+        Variant("A3_volklasse_ab_2r", "A", "ab +2 R Chandelier, Faktor nach Schwankungsklasse 5/4/3",
+                hz_override={"tp_trail_r": 2.0, "tp_trail_k_fn": vk}),
+    ]
+
+
 # Runde 8b, Teil B: (Name, Setup, Horizont, Änderungen am Horizont)
 VARIANTS_B_KURZ_SWING = [
     ("K1_kurz_trail_statt_ziel", "breakout", "kurz", {"tp2_r": None, "tp_trail_r": 2.0, "tp_trail_k": 1.5}),
@@ -113,16 +159,23 @@ def exit_mix(res: list[TradeResult]) -> dict:
 
 
 def run_all(conn, markets, fm, position_eur=530.0, first_test_year=2012, split_year=2019, slots=3, capital=1600.0,
-            runs=200, max_n=None, log=print, variant_list: list[Variant] | None = None) -> dict:
+            runs=200, max_n=None, log=print, variant_list=None, point_in_time=False) -> dict:
     dfs, mk, sc, bench, shares = research.load(conn, markets, max_n)
+    members = None
+    if point_in_time:   # Runde 8c Nachtest: S&P 500 mit Mitgliedszeiten (survivorship.prepare)
+        from . import survivorship
+        members, _, note = survivorship.prepare(conn, dfs, mk, sc)
+        log(note)
     log(f"Runde 8 über {len(dfs)} Aktien, Position {position_eur:.0f} €, {fm.name}, Test ab {first_test_year}.")
     prep = research.prepare(dfs, mk, sc, bench, shares)
+    if callable(variant_list):
+        variant_list = variant_list(prep)
     from . import config
     cut0 = pd.Timestamp(f"{first_test_year}-01-01")
     results, depot_in, info = {}, {}, {}
     for v in variant_list or variants():
         log(f"  rechne {v.name}: {v.note}")
-        res = research.run_variant(prep, v, fm, position_eur)
+        res = research.run_variant(prep, v, fm, position_eur, members=members)
         assert "tp_trail_r" not in config.horizon("mittel"), "Variante hat die Einstellungen verändert"
         _mark_partial(res, prep, v)
         results[v.name], depot_in[v.name] = charge_partial(res, fm, position_eur)
@@ -227,8 +280,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--teilung", type=int, default=2019)
     ap.add_argument("--laeufe", type=int, default=200)
     ap.add_argument("--max-aktien", type=int)
-    ap.add_argument("--teil", choices=["a", "b-mittel", "b-kurz-swing"], default="a",
-                    help="a = Runde 8, b-mittel / b-kurz-swing = Runde 8b")
+    ap.add_argument("--zeitpunktgenau", action="store_true", help="S&P 500 mit Mitgliedszeiten (nur --teil c)")
+    ap.add_argument("--teil", choices=["a", "b-mittel", "b-kurz-swing", "c"], default="a",
+                    help="a = Runde 8, b-mittel / b-kurz-swing = Runde 8b, c = Runde 8c")
     a = ap.parse_args(argv)
     conn = db.connect(Path(a.db) if a.db else None)
     fm = fees.model(a.broker, a.tarif)
@@ -240,7 +294,8 @@ def main(argv: list[str] | None = None) -> None:
                 _print(v)
             return
         out = run_all(conn, a.markt, fm, a.positionsgroesse, a.testjahre_ab, a.teilung, a.plaetze, a.kapital,
-                      a.laeufe, a.max_aktien, variant_list=variants_b_mittel() if a.teil == "b-mittel" else None)
+                      a.laeufe, a.max_aktien, variant_list={"b-mittel": variants_b_mittel(), "c": variants_c}.get(a.teil),
+                      point_in_time=a.zeitpunktgenau)
         _print(out)
 
 

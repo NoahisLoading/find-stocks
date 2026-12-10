@@ -858,6 +858,78 @@ Schlechteste. Einziger Beobachtungs-Kandidat ist T8 (ab +2 R mit 4 × ATR22): im
 Hälften, je Trade aber klar schlechter (t −4,5) und 2019–2026 unter der Basis. Keine Änderung an den
 Standardregeln, die App zieht im Mittel-Horizont weiter nicht nach.
 
+# Runde 8c: Faktor je Aktie statt fest (festgelegt 10. 12. 2026 nach einem Probelauf mit 25 Aktien, vor dem ersten vollen Lauf)
+
+**Anlass:** Noah fragt, ob ein nachgezogener Stop besser wird, wenn der ATR-Faktor zur Aktie passt statt fest 2, 3
+oder 4 zu sein. Die ATR selbst passt sich schon an jede Aktie an; fest war in Runde 8/8b nur der Faktor. Außerdem
+rechnet der Live-Scan den Notfall-Stop schon mit einem Faktor je Aktie (exits.calibrate_k, MAE-Methode, 85. Perzentil
+der Rücksetzer in früheren Gewinner-Phasen, geschrumpft zu 4, Grenzen 2–5), alle Backtests aber mit festem 4 × ATR22.
+Das wird hier erstmals mitgeprüft.
+
+**Hypothese:** Ein Faktor, der zur normalen Schwankung der Aktie passt, wirft seltener bei gewöhnlichen Rücksetzern
+raus und sichert trotzdem Gewinne. **Gegenargument:** Runde 8/8b: Jedes Nachziehen kostete je Trade, weil die großen
+Gewinner abgeschnitten werden; ein anderer Faktor ändert daran womöglich nichts.
+
+**Varianten** (Versuchszähler +5, mit Runde 8/8b zusammen 15; Halteband, Zeitstop laufen überall weiter; 1 R bleibt
+4 × ATR22 außer bei K0):
+
+| Variante | Regel |
+|---|---|
+| T8_trail_ab_2r_k4 | Referenz aus Runde 8b: ab +2 R Chandelier fest 4 × ATR22 (wird nicht neu gezählt) |
+| K0_kalib_stop | Notfall-Stop mit Faktor je Aktie wie live (calibrate_k nur mit Daten bis zum Signaltag), kein Nachziehen |
+| A1_kalib_trail_ab_2r | ab +2 R Chandelier mit Faktor je Aktie (calibrate_k bis Signaltag) |
+| A2_kalib_trail_start | Chandelier mit Faktor je Aktie ab dem ersten Tag |
+| A3_volklasse_ab_2r | ab +2 R Chandelier, Faktor nach Schwankungsklasse: ATR22/Kurs ÷ Median aller Aktien im Test am Signaltag; < 0,8 ruhig k 5, > 1,25 wild k 3, sonst k 4 |
+
+**Rahmen und Erfolgskriterium:** wie Runde 8 (US + Deutschland, gescannte Aktien, momentum_trend long Mittel,
+3 Plätze, 1.600 €, Position 530 €, TR Bestpreis, Spread, Abgeltungsteuer, 200 Läufe, Test ab 2012, Hälften 2012–2018
+und 2019–2026). Alle Punkte: Depot-Median über ETF **und** Basis, ETF in ≥ 60 % der Läufe geschlagen, beide Hälften
+über dem ETF, je Trade gepaart besser als die Basis mit t > 2. Zusätzlich berichtet: größter Rückgang. Besteht eine
+Variante, folgt vor jeder Änderung an der App ein Nachtest mit zeitpunktgenauer S&P-500-Liste. Besteht K0 deutlich
+**nicht** (je Trade t < −2), wird das als offene Frage zum Live-Stop gemeldet, ohne Änderung ohne Noahs Entscheid.
+
+Daten: DB-Kopie .find_stocks_demo/runde7/home (Kurse bis 6. 12. 2026), daher Basis nicht zahlengleich mit Runde 8.
+
+```
+python -m find_stocks.runde8 --teil c --testjahre-ab 2012
+python -m find_stocks.runde8 --teil c --testjahre-ab 2012 --zeitpunktgenau
+```
+
+**Lauf Runde 8c, 10. 12. 2026, DB-Kopie runde7/home (Kurse bis 6. 12.), 690 Aktien us + de, Test ab 2012.**
+Je Trade gepaart gegen die Basis (t in Klammern), Depot nach Kosten und Steuern % p. a. (Anteil Läufe über ETF):
+
+| Variante | Trades | Ø netto je Trade | Diff. 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 11,7) | 2012–2018 (10,6) | 2019–2026 (13,5) | Rückgang |
+|---|---|---|---|---|---|---|---|---|---|
+| basis | 4.105 | 5,97 % | – | – | – | 11,9 (54 %) | 6,7 | 18,1 | −39 % |
+| T8_trail_ab_2r_k4 | 5.764 | 3,32 % | −2,02 (−4,5) | −2,37 (−4,2) | −1,72 (−2,5) | 15,2 (84 %) | 15,9 | 16,3 | −32 % |
+| K0_kalib_stop | 3.801 | 6,76 % | +0,71 (3,2) | +0,93 (3,7) | +0,51 (1,5) | 14,8 (89 %) | 11,6 | 15,3 | −27 % |
+| A1_kalib_trail_ab_2r | 5.437 | 3,68 % | −1,77 (−4,2) | −2,06 (−3,7) | −1,52 (−2,4) | 12,9 (70 %) | 14,5 | 17,4 | −28 % |
+| A2_kalib_trail_start | 7.168 | 2,28 % | −3,13 (−6,4) | −3,35 (−5,1) | −2,94 (−4,1) | 14,8 (78 %) | 15,1 | 16,3 | −31 % |
+| A3_volklasse_ab_2r | 5.691 | 3,30 % | −2,10 (−4,7) | −2,27 (−3,9) | −1,95 (−2,9) | 12,5 (59 %) | 12,5 | 14,4 | −33 % |
+
+Nach dem Vorab-Kriterium besteht nur K0. Darum wie festgelegt der Nachtest zeitpunktgenau (S&P 500 mit
+Mitgliedszeiten, `--zeitpunktgenau`, gleiche Daten; nur 10 von 346 ausgeschiedenen Firmen haben Kurse, der Nachtest
+mildert die Überlebens-Verzerrung also nur teilweise):
+
+| Variante | Trades | Diff. je Trade 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 11,7) | 2012–2018 (10,6) | 2019–2026 (13,5) | Rückgang |
+|---|---|---|---|---|---|---|---|---|
+| basis | 3.552 | – | – | – | 13,3 (76 %) | 11,9 | 12,2 | −31 % |
+| T8_trail_ab_2r_k4 | 4.958 | −1,99 (−5,2) | −2,49 (−4,8) | −1,55 (−2,8) | 11,9 (52 %) | 9,8 | 13,6 | −31 % |
+| K0_kalib_stop | 3.285 | +0,60 (2,8) | +0,54 (2,3) | +0,66 (1,9) | 12,1 (57 %) | 12,6 | 11,7 | −34 % |
+| A1_kalib_trail_ab_2r | 4.676 | −1,85 (−5,0) | −2,27 (−4,7) | −1,48 (−2,7) | 10,7 (33 %) | 9,1 | 14,0 | −31 % |
+| A2_kalib_trail_start | 6.245 | −3,15 (−6,8) | −3,41 (−5,6) | −2,93 (−4,3) | 9,0 (22 %) | 9,9 | 9,7 | −34 % |
+| A3_volklasse_ab_2r | 4.875 | −2,01 (−5,3) | −2,41 (−4,7) | −1,66 (−3,0) | 10,6 (33 %) | 10,4 | 11,8 | −33 % |
+
+**Urteil:** Ein Faktor je Aktie macht das Nachziehen nicht besser. A1 (je Aktie) ist je Trade etwas weniger schlecht
+als der feste Faktor (−1,77 statt −2,02), aber weiter klar schlechter als gar nicht nachzuziehen, in beiden Hälften
+und zeitpunktgenau (t −4 bis −7). Ab dem ersten Tag (A2) bleibt das Schlechteste. Die Schwankungsklasse (A3) hilft
+nicht. Keine Änderung: Der Mittel-Horizont zieht weiter nicht nach.
+K0 (Notfall-Stop je Aktie, so wie der Live-Scan ihn schon setzt) ist je Trade in beiden Läufen besser (+0,6 bis
++0,7 %, t 2,8 bis 3,2), besteht zeitpunktgenau im Depot aber nicht (12,1 gegen Basis 13,3 %, 57 % der Läufe, 2019–2026
+unter dem ETF). Die App behält den kalibrierten Stop (live seit jeher so); Lücke: Alle Backtests rechnen den Stop fest
+mit 4 × ATR22 und bilden den Live-Stop damit nicht genau ab. Versuchszähler jetzt 15.
+Logs: .find_stocks_demo/runde8c/ (lauf-heute.log, lauf-pit.log), DB slim.db.gz (nur us/de-Kurse).
+
 # Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah möchte Kaufsignale für alle Aktien der App (rund 1.830 in Screener und Suche), nicht nur für die
