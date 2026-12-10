@@ -478,7 +478,7 @@ function alertRow(a) {
     <div><div class="t">${esc(a.title)}</div>${a.detail ? `<div class="d">${esc(a.detail)}</div>` : ""}</div>
     <span class="time">${when(a.created)}</span></div>`;
 }
-async function markSeen() { if (S.overview?.unseen) { await api("/api/alerts/seen", { body: {} }); await refreshOverview(); } }
+async function markSeen() { if (S.overview?.unseen) { await api("/api/alerts/seen", { body: { profil: S.profile } }); await refreshOverview(); } }
 
 let jobTimer = null;
 async function refreshDepotPrices(event) {
@@ -532,8 +532,10 @@ async function renderSignale(force = false) {
       <label class="mini-sel">Horizont <select id="hzsel" class="pill-btn">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<option value="${h}" ${(S.hz || "") === h ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="mini-sel">Zeigen <select id="fsel" class="pill-btn">${[["alle", "Alle"], ["kaufbar", "Kaufbar"], ["long", "Long"], ["short", "Short"]].map(([f, l]) => `<option value="${f}" ${S.filter === f ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
+    <div class="nfilter bull-f" id="bullf" role="group" aria-label="Bullenfilter"></div>
     <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
   $("#fsel").addEventListener("change", (e) => { S.filter = e.target.value; drawSignals(); });
+  drawBullChips();
   $("#rescan").addEventListener("click", () => renderSignale(true));
   $("#hzsel").addEventListener("change", (e) => { S.hz = e.target.value; S.hscan = null; renderSignale(); });
   try {
@@ -566,6 +568,9 @@ function drawSignals() {
   const list = $("#list"); if (!list || !scan) return;
   let cs = scan.cands || [];
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
+  const bf = bullPref(), before = cs.length;
+  cs = cs.filter((c) => bullOk(c, bf));
+  const bullHidden = before - cs.length;
   const sf = sortPref("signale", { k: "score", dir: 1 });
   const scol = SIGNAL_SORT.find((c) => c[0] === sf.k) || SIGNAL_SORT[0];
   const ok = cs.filter((c) => c.sizing_ok);
@@ -573,7 +578,7 @@ function drawSignals() {
   const lim = scan.info?.limits, dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0,
     db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
-  list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") +
+  list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
     (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben. Nur mit Absicht und kleinem Geld handeln.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
@@ -582,6 +587,7 @@ function drawSignals() {
     (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
       : `<div class="empty"><b>Heute nichts kaufen.</b><br>${cs.length ? "Es gibt Signale, aber jedes reißt ein Limit oder wäre zu klein (siehe unten)." : "Keine passenden Signale."}</div>`) +
+    (S.filter === "short" && !cs.length ? shortEmptyNote(scan) : "") +
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
@@ -608,6 +614,57 @@ async function drawNearSignals() {
     <article class="card"><div class="rows">${items.map((x, i) => `<div class="row tap" data-near="${i}"><span class="k"><b>${esc(x.ticker)}</b> ${esc((x.name || "").slice(0, 26))}<br><span style="font-size:12px;color:var(--text-2)">Fehlt: ${esc(x.label)}</span></span>
       <span class="v" style="text-align:right;white-space:normal">${esc(x.gap_text)}</span></div>`).join("")}</div></article>`;
   box.querySelectorAll("[data-near]").forEach((el) => el.addEventListener("click", () => { const x = items[+el.dataset.near]; openStock(x.ticker, x.name); }));
+}
+
+/* Bullenfilter (wie im Stock-Screener v2): Kaufsignale nur, wenn Land und/oder Sektor im Aufwärtstrend sind.
+   Reiner Anzeige-Filter, Standard aus, Wahl bleibt im Browser. Ändert keine Regel, keinen Tageslauf, kein Papier-Profil.
+   Gleiche Bedingungen wie in Runde 11 getestet (B1 Sektor, B2 Land, B4 beide): keine Variante bestand. */
+const BULL_F = [["land", "Land im Aufwärtstrend"], ["sektor", "Sektor im Aufwärtstrend"]];
+const BULL_TEST = { land: "10,3 %", sektor: "10,2 %", beide: "7,4 %", basis: "11,2 %" };
+function bullPref() { try { return { land: false, sektor: false, ...JSON.parse(localStorage.getItem("fs.bull") || "{}") }; } catch (e) { return { land: false, sektor: false }; } }
+// Short-Signale lässt der Filter in Ruhe; nicht beurteilbar (keine Index- oder Sektordaten) bleibt sichtbar, wie im Test
+function bullOk(c, bf) {
+  if (c.side !== "long") return true;
+  if (bf.land && c.land_trend === false) return false;
+  if (bf.sektor && c.sektor_trend === false) return false;
+  return true;
+}
+function drawBullChips() {
+  const box = $("#bullf"); if (!box) return;
+  const bf = bullPref();
+  box.innerHTML = BULL_F.map(([k, l]) => `<button class="fchip ${bf[k] ? "on" : ""}" data-bull="${k}" aria-pressed="${bf[k]}">${esc(l)}</button>`).join("") +
+    `<button class="fchip ghost" id="bull-info" aria-expanded="false">Was ist das?</button>`;
+  box.querySelectorAll("[data-bull]").forEach((b) => b.addEventListener("click", () => {
+    const p = bullPref(); p[b.dataset.bull] = !p[b.dataset.bull];
+    try { localStorage.setItem("fs.bull", JSON.stringify(p)); } catch (e) {}
+    drawBullChips(); drawSignals();
+  }));
+  $("#bull-info").addEventListener("click", () => { S.bullInfo = !S.bullInfo; drawSignals(); });
+}
+function bullLine(bf, hidden) {
+  const on = BULL_F.filter(([k]) => bf[k]);
+  const test = bf.land && bf.sektor ? BULL_TEST.beide : bf.land ? BULL_TEST.land : BULL_TEST.sektor;
+  const info = S.bullInfo ? `<article class="card bull-card"><h3 class="card-title">Bullenfilter</h3><div class="rows">
+    <div class="row"><span class="k" style="white-space:normal"><b>Land im Aufwärtstrend:</b> Kaufsignale nur, wenn der Index des Markts der Aktie über seiner 200-Tage-Linie liegt.</span></div>
+    <div class="row"><span class="k" style="white-space:normal"><b>Sektor im Aufwärtstrend:</b> Kaufsignale nur, wenn die Aktien derselben Branche im selben Markt zusammen über ihrer 200-Tage-Linie liegen (mindestens 5 Aktien, sonst kein Urteil).</span></div>
+    <div class="row"><span class="k" style="white-space:normal">Beide an: beides muss stimmen. Ohne Index- oder Branchendaten bleibt ein Signal sichtbar. Shorts, Tageslauf, Push und das Claude-Profil bleiben unberührt.</span></div>
+    <div class="row"><span class="k" style="white-space:normal"><b class="neg">Nicht belegt.</b> Im Test mit allen Märkten seit 2012 (nach Kosten und Steuern) war jeder Filter schlechter als ohne: Land ${BULL_TEST.land}, Sektor ${BULL_TEST.sektor}, beide ${BULL_TEST.beide} pro Jahr statt ${BULL_TEST.basis}. Der größte Rückgang wurde nur wenig kleiner, und in der ersten Hälfte gar nicht.</span></div>
+    </div></article>` : "";
+  if (!on.length) return info;
+  return `<div class="warn-line">Bullenfilter an (${on.map(([, l]) => l).join(" und ")}): ${hidden ? `${hidden} Kaufsignal${hidden === 1 ? "" : "e"} ausgeblendet` : "nichts ausgeblendet"}. Nicht belegt: im Test ${test} statt ${BULL_TEST.basis} pro Jahr.</div>` + info;
+}
+
+// Warum der Short-Filter leer ist: Profil-Schalter, Marktlage (nur US/DE unter MA200) und negativer Backtest
+function shortEmptyNote(scan) {
+  const p = S.overview?.profile || {}, mk = scan.info?.markets || S.overview?.markets || {};
+  const nb = scan.info?.dropped?.dropped_backtest_short || 0;
+  const bear = ["us", "de"].filter((m) => mk[m] && !mk[m].bull).map((m) => m.toUpperCase());
+  const why = [];
+  if (!p.allow_short) why.push(`Shorts sind im Profil „${esc(p.name || S.profile || "")}“ ausgeschaltet (einschalten nur im Terminal: find-stocks profil aendern ${esc(p.name || "NAME")} --short).`);
+  why.push(bear.length ? `Shorts sucht die App nur bei US- und deutschen Aktien, wenn der Index unter seiner 200-Tage-Linie liegt. Das ist jetzt bei ${bear.join(" und ")} der Fall.`
+    : "Shorts sucht die App nur bei US- und deutschen Aktien, wenn der Index unter seiner 200-Tage-Linie liegt. Im Moment liegen beide darüber.");
+  why.push(`Alle Short-Setups haben im Backtest nach Kosten (inkl. Knock-out-Finanzierung) in jedem Horizont Geld verloren und werden deshalb ausgeblendet${nb ? ` (heute ${nb} Short-Signale)` : ""}. Die Short-Regeln gelten als nicht belegt.`);
+  return `<article class="card" style="margin-top:14px"><h3 class="card-title">Warum hier keine Shorts stehen</h3><div class="rows">${why.map((w) => `<div class="row"><span class="k" style="white-space:normal">${w}</span></div>`).join("")}</div></article>`;
 }
 
 // Mittel steigt über das Halteband aus (Rang fällt), nicht über einen Trailing-Stop. Kurz/Swing ziehen den Stop nach.
@@ -1804,6 +1861,7 @@ function pushCard(ps) {
     <div class="rows">
       <div class="row"><span class="k">Thema<br><small class="mut">in der ntfy-App abonnieren</small></span><span class="v" style="font-family:ui-monospace,monospace;font-size:13px;user-select:all;word-break:break-all">${esc(ps.topic)}</span></div>
       <div class="row"><span class="k">Push</span><span class="v"><button class="btn ghost" id="push-on" style="height:36px;padding:0 14px">${ps.on ? "an" : "aus"}</button></span></div>
+      <div class="row"><span class="k">Zugangsschlüssel<br><small class="mut">schützt das Thema zusätzlich</small></span><span class="v">${ps.token ? "hinterlegt" : "keiner (Datei ntfy_token)"}</span></div>
       ${ps.last_sent ? `<div class="row"><span class="k">Zuletzt gesendet</span><span class="v">${esc(ps.last_sent.replace("T", " ").slice(0, 16))}</span></div>` : ""}
     </div>
     ${ps.last_error ? `<div class="warn-line">Letzter Fehler: ${esc(ps.last_error)}</div>` : ""}
@@ -1839,6 +1897,7 @@ function bindPushCard(ps) {
 async function renderProfil() {
   const o = S.overview, p = o?.profile;
   const ps = await api("/api/push").catch(() => null);
+  const ap = p?.autopilot ? await api(`/api/autopilot?${q()}`).catch(() => null) : null;
   view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
@@ -1848,12 +1907,19 @@ async function renderProfil() {
         <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
         <div class="row"><span class="k">Marktampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Verkaufen“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Signalen und Halten/Verkaufen-Regeln. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
+    ${p.autopilot ? autopilotCard(ap) : ""}
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
-    ${profileForm()}</div>
+    ${profileForm()}
+    <article class="card keys-card"><div class="card-head"><div><h3 class="card-title">Tastenkürzel</h3><div class="card-sub">am Mac und am PC mit Tastatur</div></div>${ICON.arrow}</div>
+      <div class="rows">${SHORTCUTS.slice(0, 4).map(([k, t]) => `<div class="row"><span class="k">${esc(t)}</span><span class="v"><kbd>${esc(k)}</kbd></span></div>`).join("")}</div>
+      <button class="btn ghost" id="keys-go" style="margin-top:12px">Alle Kürzel zeigen</button></article>
+    ${p ? deleteProfileCard(p) : ""}</div>
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
+  $("#keys-go")?.addEventListener("click", showShortcuts);
   bindTageslauf();
   const ml = $("#ml-go");
   if (ml) ml.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
@@ -1864,8 +1930,62 @@ async function renderProfil() {
       S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
     } catch (e) { toast(e.message); }
   });
+  $("#ap-go")?.addEventListener("click", async () => {
+    try {
+      await api("/api/autopilot", { body: { profil: S.profile, on: !p.autopilot } });
+      S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
+    } catch (e) { toast(e.message); }
+  });
   bindPushCard(ps);
   bindProfileForm();
+  bindDeleteProfile(p);
+}
+
+/* Verwaltetes Papier-Profil: letzte Aufträge des Tageslaufs */
+const AP_STATUS = { offen: "offen", ausgefuehrt: "ausgeführt", nicht_ausgefuehrt: "nicht ausgeführt", verfallen: "verfallen" };
+function autopilotCard(ap) {
+  const rows = (ap?.orders || []).slice(0, 12);
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Aufträge der Verwaltung</h3><div class="card-sub">Kauf und Verkauf zur nächsten Eröffnung, Stops sofort</div></div></div>
+    <div class="rows">${rows.length ? rows.map((r) => `<div class="row"><span class="k">${esc(r.ticker)} · ${r.action === "kauf" ? "Kauf" : "Verkauf"}<br><small class="mut">${esc(r.reason || "")}${r.result ? " · " + esc(r.result) : ""}</small></span><span class="v">${esc(AP_STATUS[r.status] || r.status)}</span></div>`).join("")
+      : `<p class="mut">Noch keine Aufträge. Der Tageslauf legt sie nach dem Scan an.</p>`}</div>
+    <p class="foot-note" style="margin:14px 0 0">Gründe stehen auch im Trade-Journal unter Depot › Aktivität.</p></article>`;
+}
+
+/* Profil löschen: erst zeigen, was wegfällt, dann den Namen eintippen lassen */
+function deleteProfileCard(p) {
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Profil löschen</h3><div class="card-sub">${esc(p.name)} mit Depot, Trades, Watchlist und Sparplänen</div></div></div>
+    <div id="pd-box"><div class="btn-row"><button class="btn ghost" id="pd-open">Profil löschen …</button></div></div></article>`;
+}
+function bindDeleteProfile(p) {
+  const open = $("#pd-open"); if (!open || !p) return;
+  open.addEventListener("click", async () => {
+    let u;
+    try { u = await api(`/api/profile/usage?profil=${encodeURIComponent(p.name)}`); } catch (e) { return toast(e.message); }
+    const others = (S.overview?.profiles || []).filter((n) => n !== p.name);
+    $("#pd-box").innerHTML = `<div class="rows">
+        <div class="row"><span class="k">Offene Positionen</span><span class="v">${u.open_positions}</span></div>
+        <div class="row"><span class="k">Trades</span><span class="v">${u.trades}</span></div>
+        <div class="row"><span class="k">Watchlist</span><span class="v">${u.watchlist}</span></div>
+        <div class="row"><span class="k">Sparpläne</span><span class="v">${u.savings_plans}</span></div>
+      </div>
+      ${u.open_positions ? `<div class="warn-line">Das Profil hat noch offene Positionen. Beim Broker bleiben sie bestehen, nur die App vergisst sie.</div>` : ""}
+      <p class="foot-note" style="margin:12px 0">Das lässt sich in der App nicht rückgängig machen. Eine Sicherungskopie landet im Datenordner unter geloeschte_profile.${others.length ? ` Danach zeigt die App ${esc(others[0])}.` : " Danach gibt es kein Profil mehr, du legst oben ein neues an."}</p>
+      <div class="form"><div class="field"><label>Zum Bestätigen „${esc(p.name)}“ eintippen</label><input id="pd-name" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
+      <div class="btn-row"><button class="btn ghost" id="pd-cancel">Abbrechen</button><button class="btn danger" id="pd-go" disabled>Endgültig löschen</button></div>`;
+    const inp = $("#pd-name"), go_ = $("#pd-go");
+    inp.addEventListener("input", () => { go_.disabled = inp.value.trim() !== p.name; });
+    inp.focus();
+    $("#pd-cancel").addEventListener("click", () => renderProfil());
+    go_.addEventListener("click", async () => {
+      go_.disabled = true;
+      try {
+        await api("/api/profile/delete", { body: { profil: p.name, confirm: inp.value.trim() } });
+        S.profile = others[0] || null; S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null; save();
+        toast(`Profil ${p.name} gelöscht`);
+        await refreshOverview(); renderProfil();
+      } catch (e) { toast(e.message); go_.disabled = false; }
+    });
+  });
 }
 
 
@@ -2011,7 +2131,7 @@ async function renderFin(box, per) {
 function newsRow(n, showTicker = true) {
   const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey") }[n.group] || "";
   const tone = n.strength >= 2 ? (n.direction > 0 ? "var(--green)" : n.direction < 0 ? "var(--red)" : "rgba(255,255,255,.35)") : "rgba(255,255,255,.2)";
-  return `<a class="news${n.fresh ? " fresh" : ""}" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">
+  return `<a class="news${n.fresh ? " fresh" : ""}" href="${/^https?:\/\//i.test(n.link || "") ? esc(n.link) : "#"}" target="_blank" rel="noopener noreferrer">
     <span class="dot" style="background:${tone}"></span>
     <div><div class="t">${n.fresh ? '<b class="new-tag">neu</b>' : ""}${esc(n.title)}</div>
       <div class="d">${esc(n.source || "")} · ${when(n.published)}${showTicker && n.ticker ? ` · ${esc(n.name || n.ticker)}` : ""}${n.topic ? ` · ${esc(n.topic)}` : ""}</div></div>
@@ -3045,11 +3165,73 @@ document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState !== "visible") return;
   try { const v = await api("/api/version"); if (S.build && v.build !== S.build) location.reload(); } catch (e) {}
 });
+/* ---------- Tastenkürzel (Mac-App und Browser; ⌘ am Mac, Strg sonst) ----------
+   Die Mac-App zeigt dieselben Kürzel im Menü „Gehe zu“ und ruft dafür fsKey() auf. */
+const AREAS = ["heute", "kern", "depot", "screener", "markt"];
+const SHORTCUTS = [
+  ["⌘ 1 bis 5", "Heute, Kern, Depot, Screener, Markt"],
+  ["⌥ ⌘ → / ←", "nächster / voriger Unterteil, z. B. Bestand → Aktivität"],
+  ["⌘ K  oder  /", "Suche"],
+  ["⌘ ,", "Einstellungen"],
+  ["↑ / ↓", "durch die Zeilen einer Liste gehen"],
+  ["Enter", "markierte Zeile öffnen"],
+  ["Esc", "Fenster schließen"],
+  ["?", "diese Übersicht"],
+];
+function showShortcuts() {
+  openSheet(`<div class="sheet-head"><div><h2>Tastenkürzel</h2><p>Am Windows-PC Strg statt ⌘, Alt statt ⌥</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="keys">${SHORTCUTS.map(([k, t]) => `<div class="key-row"><kbd>${esc(k)}</kbd><span>${esc(t)}</span></div>`).join("")}</div>`);
+}
+// Nächster/voriger Unterteil im offenen Bereich, am Ende wieder von vorn
+function stepPage(dir) {
+  const top = topOf(S.tab);
+  if (!top) return;
+  const pages = TOP[top].pages.map(([p]) => p);
+  go(pages[(pages.indexOf(S.tab) + dir + pages.length) % pages.length]);
+}
+function focusSearch() {
+  closeSheet();
+  if (S.tab === "suche" && $("#sq")) { $("#sq").focus(); $("#sq").select(); } else { S.sqFocus = true; go("suche"); }
+}
+// Pfeiltasten: sichtbare antippbare Zeilen der Seite (oder des offenen Fensters) der Reihe nach markieren
+function stepRow(dir) {
+  const root = $("#sheet").classList.contains("open") ? $("#sheet-body") : view;
+  const rows = [...root.querySelectorAll("[data-t], .tap, .j-row")].filter((el) => el.offsetParent && !el.classList.contains("hm-t"));
+  if (!rows.length) return false;
+  const cur = rows.indexOf(document.activeElement);
+  const next = rows[cur < 0 ? (dir > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, cur + dir))];
+  if (!next.hasAttribute("tabindex") && !/^(BUTTON|A)$/.test(next.tagName)) next.tabIndex = -1;
+  next.classList.add("kbd-focus");
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  next.addEventListener("blur", () => next.classList.remove("kbd-focus"), { once: true });
+  return true;
+}
+// Gemeinsamer Einstieg für Tastatur und Mac-Menü
+window.fsKey = (cmd) => {
+  if (/^area[1-5]$/.test(cmd)) { closeSheet(); go(AREAS[+cmd.slice(4) - 1]); }
+  else if (cmd === "next") { closeSheet(); stepPage(1); }
+  else if (cmd === "prev") { closeSheet(); stepPage(-1); }
+  else if (cmd === "search") focusSearch();
+  else if (cmd === "settings") { closeSheet(); go("profil"); }
+  else if (cmd === "help") showShortcuts();
+};
 document.addEventListener("keydown", (e) => {
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
-  if ((e.key === "/" && !typing) || (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey))) {
-    e.preventDefault(); closeSheet();
-    if (S.tab === "suche" && $("#sq")) { $("#sq").focus(); $("#sq").select(); } else { S.sqFocus = true; go("suche"); }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "") || document.activeElement?.isContentEditable;
+  const mod = e.metaKey || e.ctrlKey;
+  const k = e.key.toLowerCase();
+  let cmd = null;
+  if (mod && !e.altKey && !e.shiftKey && /^[1-5]$/.test(e.key)) cmd = "area" + e.key;
+  else if (mod && e.altKey && e.key === "ArrowRight") cmd = "next";
+  else if (mod && e.altKey && e.key === "ArrowLeft") cmd = "prev";
+  else if ((mod && k === "k") || (e.key === "/" && !typing && !mod)) cmd = "search";
+  else if (mod && e.key === ",") cmd = "settings";
+  else if (e.key === "?" && !typing && !mod) cmd = "help";
+  if (cmd) { e.preventDefault(); window.fsKey(cmd); return; }
+  if (typing || mod || e.altKey) return;
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && stepRow(e.key === "ArrowDown" ? 1 : -1)) e.preventDefault();
+  else if (e.key === "Enter" && document.activeElement?.classList.contains("kbd-focus") && !/^(BUTTON|A)$/.test(document.activeElement.tagName)) {
+    e.preventDefault(); document.activeElement.click();
   }
 });
 

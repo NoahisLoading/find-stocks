@@ -73,6 +73,9 @@ class Candidate:
     fx: float = 1.0                    # EUR je Einheit Handelswährung (Euro-Dollar vom selben Tag)
     bar_date: str = ""                 # Datum des Kursbalkens, auf dem das Signal beruht
     market_evidence: str = ""          # Belastbarkeit der Regel in diesem Markt (Runde 9): belastbar/schwach/...
+    # Bullenfilter (nur Anzeige/Filter in der App, Standard aus; Runde 11 B1/B2: im Test schlechter als ohne Filter)
+    land_trend: bool | None = None     # Index des Markts über seiner 200-Tage-Linie, None = unbekannt
+    sektor_trend: bool | None = None   # Sektorindex des Markts über seiner 200-Tage-Linie, None = unbekannt
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
@@ -279,7 +282,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     ev_table = markets_mod.evidence_table()
     ctx = build_context(conn, markets, tickers)
     info: dict = {"regime": {m: (st.bull, st.text) for m, st in ctx.states.items() if m in markets},
-                  "states": ctx.states, "macro": ctx.macro, "dropped_backtest": 0, "dropped_risk": 0,
+                  "states": ctx.states, "macro": ctx.macro, "dropped_backtest": 0, "dropped_backtest_short": 0,
+                  "dropped_risk": 0,
                   "dropped_size": 0, "dropped_takeover": 0, "dropped_earnings": 0, "scanned": 0,
                   "backtest_available": bool(stats_map), "sector_table": ctx.panel.sector_table,
                   "rate_betas": ctx.rate_betas, "dropped_data": 0, "data_issues": {},
@@ -351,6 +355,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
             usable = backtest.setup_usable(stats_map, sig.setup, hz)
             if usable is False and not show_all and not include_negative:
                 info["dropped_backtest"] += 1
+                if sig.side == "short":
+                    info["dropped_backtest_short"] += 1   # für den Hinweis im leeren Short-Filter der App
                 continue
             cand = build_candidate(conn, prof, fm, sec, df, f, sig, hz, stats_map.get((sig.setup, hz)), ctx, held_pos,
                                    trade_equity=trade_equity)
@@ -625,8 +631,26 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
                                          else "USA"),
         evidence=SETUPS[sig.setup][3], comp_rank=comp, mom_rank=mom, factors=fz, sector_note=sector_note,
         warnings=warnings, expected_note=expected, entry_limit=round(entry_limit, 4), entry_max=round(entry_max, 4),
-        entry_note=entry_note, tech=tech,
+        entry_note=entry_note, tech=tech, **bull_flags(ctx, sec["ticker"], sec["market"]),
     )
+
+
+BULL_MIN_MEMBERS = 5   # wie Runde 11 B1: Sektorindex erst ab 5 Aktien, sonst kein Urteil (Filter lässt durch)
+
+
+def bull_flags(ctx: "Context | None", ticker: str, market: str) -> dict:
+    """Land und Sektor im Aufwärtstrend (über der 200-Tage-Linie), so wie in Runde 11 (B1/B2) getestet.
+    Ändert kein Signal; die App kann damit auf Wunsch filtern. None = nicht beurteilbar."""
+    if ctx is None:
+        return {"land_trend": None, "sektor_trend": None}
+    st = ctx.states.get(market)
+    land = bool(st.bull) if st is not None and np.isfinite(st.vol20) else None
+    si = ctx.panel.sector_info(ticker, market)
+    sek = None
+    above = (si or {}).get("above_ma200")
+    if isinstance(above, (bool, np.bool_)) and (si.get("members") or 0) >= BULL_MIN_MEMBERS:
+        sek = bool(above)
+    return {"land_trend": land, "sektor_trend": sek}
 
 
 def technicals(last: pd.Series) -> dict:

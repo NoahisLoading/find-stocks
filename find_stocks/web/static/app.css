@@ -317,6 +317,8 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .nfilter { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
 .fchip { border: 1px solid var(--line); background: var(--glass-2); color: var(--text-2); border-radius: 999px; padding: 6px 12px;
   font: inherit; font-size: 13px; cursor: pointer; }
+.bull-f { margin-top: 10px; } .bull-f .fchip.ghost { border-color: transparent; background: none; }
+.bull-card { margin: 10px 0 14px; }
 .fchip.on { color: var(--text); border-color: rgba(134,211,166,.5); background: rgba(134,211,166,.14); }
 .news-list { display: flex; flex-direction: column; }
 .news { display: grid; grid-template-columns: 10px 1fr auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line);
@@ -591,3 +593,14 @@ p.small { font-size: 12px; margin: 8px 2px 0; line-height: 1.45; }
 .sig-tools #rescan { margin-left: auto; flex: none; }
 @media (max-width: 460px) { .mini-sel { font-size: 13px; gap: 6px; } .mini-sel select { max-width: 110px; } }
 @media (min-width: 1100px) { .macapp .navwrap { top: 62px; } }
+
+/* Tastenkürzel: Übersicht und markierte Zeile */
+.keys { padding: 4px 18px 18px; display: grid; gap: 2px; }
+.key-row { display: grid; grid-template-columns: 9.5em 1fr; gap: 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+.key-row:last-child { border-bottom: 0; }
+.key-row span { color: var(--text-2); font-size: 14px; }
+kbd { font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; letter-spacing: .02em; color: var(--text); white-space: pre; }
+.kbd-focus { outline: 1px solid rgba(255,255,255,.35); outline-offset: -1px; border-radius: 10px; }
+tr.kbd-focus { outline-offset: -2px; }
+tr.kbd-focus td { background: rgba(255,255,255,.05); }
+@media (hover: none) and (pointer: coarse) { .keys-card { display: none; } }

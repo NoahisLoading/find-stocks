@@ -99,6 +99,24 @@ APPROX_EUR = {"EUR": 1.0, "USD": 0.9, "GBp": 0.0115, "GBP": 1.15, "CHF": 1.05, "
               "NOK": 0.085, "JPY": 0.006, "AUD": 0.6, "CAD": 0.66, "HKD": 0.115, "SGD": 0.68,
               "INR": 0.0105, "KRW": 0.00068, "TWD": 0.028, "CNY": 0.13}
 
+
+
+def fx_plausible(currency: str, fx: float) -> bool:
+    """EUR je Einheit `currency` in der Spanne seit 2000? Früher galt pauschal 0,3–3: das sperrte Käufe in
+    HK$, Yen, Kronen und britischen Pence (z. B. 0,117 für HKD), obwohl der Kurs stimmte."""
+    import math
+    if not math.isfinite(fx) or fx <= 0:
+        return False
+    if currency in ("EUR", "", None):
+        return abs(fx - 1) < 1e-9
+    pence = currency == "GBp"
+    lo_hi = FX_RANGE.get("GBP" if pence else currency)
+    if not lo_hi:
+        return 0 < fx < 1e6
+    per_eur = 1 / (fx * 100 if pence else fx)   # Einheiten je Euro
+    return lo_hi[0] * 0.8 <= per_eur <= lo_hi[1] * 1.25
+
+
 # Kurz-Zeichen für Anzeigen (Kurs "123,45 HK$")
 SYMBOL = {"EUR": "€", "USD": "$", "GBp": "p", "GBP": "£", "JPY": "¥", "HKD": "HK$", "SGD": "S$", "AUD": "A$",
           "CAD": "C$", "CHF": "CHF", "SEK": "skr", "DKK": "dkr", "NOK": "nkr", "INR": "₹", "KRW": "₩", "TWD": "NT$",

@@ -2120,3 +2120,138 @@ Meldungs-Saldo im Rang hilft nur 2012–18 und kippt 2019–26 (Depot heutige Li
 nirgends t > 1,2. Wie Runde 2 (Kurssprünge) und Runde 15 (Gewinnüberraschung, Rückfluss): Was in Meldungen steckt,
 ist im Kurs und damit im Momentum-Rang schon drin. News bleiben in der App Hinweis und Veto für sehr schlechte
 Schlagzeilen, kein Teil der Kaufregel. Logs/CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde21/.
+
+# Runde 22: Neue Short-Regeln (festgelegt 9. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah sieht nie Short-Signale. Grund: Alle heutigen Short-Setups verlieren im Backtest nach Kosten
+(Runde 11 Teil C: momentum_down −8,3 % je Trade), die App blendet sie aus. Noah: „dann entwickle neue Regeln“.
+Umsetzung bei Trade Republic nur über Knock-out-Puts/Faktor-Shorts, daher immer mit Turbo-Kosten
+(`fees.knockout_cost_pct`: Finanzierung + Spread) und 1 € je Order.
+
+**Teil A, Index-Shorts** (Turbo Put auf S&P 500 bzw. DAX; Daten: SPY, ^GDAXI). Signal am Tagesschluss, Einstieg
+zur nächsten Eröffnung, Ausstieg zur Eröffnung nach dem ersten Schluss ohne Signal.
+
+| Variante | Short, solange |
+|---|---|
+| A1_unter_ma200 | Index unter seiner 200-Tage-Linie |
+| A2_ma200_nervoes | A1 und 20-Tage-Volatilität nervös (≥ 1,25 × Median des Vorjahres oder ≥ 25 % p. a.) |
+| A3_ma200_12m | A1 und 12-Monats-Rendite des Index < 0 |
+| A4_ma200_breite | A1 und weniger als 40 % der Indexaktien über ihrer 200-Tage-Linie |
+
+**Teil B, Einzelaktien-Shorts**, zeitpunktgenau S&P 500 (nur Tage echter Mitgliedschaft, ausgeschiedene Firmen mit
+Kursen dabei, `survivorship.prepare`). Einstieg zur nächsten Eröffnung, Ausstieg nach 63 Handelstagen oder am Stop
+Einstieg + 3 × ATR22 (wie eine Knock-out-Barriere, Prüfung am Tageshoch, Lücke zum Eröffnungskurs). Je Aktie nur ein
+offener Trade. Kennzahlen aus SEC EDGAR, nur was am Signaltag veröffentlicht war.
+
+| Variante | Short, wenn |
+|---|---|
+| B1_verwaesserung | Aktienzahl ≥ 10 % über Vorjahr (Pontiff/Woodgate) und Kurs unter MA200 |
+| B2_gewinnschock | Gewinnüberraschung SUE ≤ −1 und Kursreaktion auf die Zahlen ≤ −5 % gegen den Markt (Post-Earnings-Drift), erste 5 Handelstage, Kurs unter MA50 |
+| B3_lotterie | Idiosynkratische Volatilität (60 T gegen Index) im obersten Zehntel und 12-1-Momentum im untersten Drittel des Index, Kurs unter MA200 |
+| B4_belegt_im_baer | B1 oder B2, aber nur wenn der S&P 500 unter seiner 200-Tage-Linie liegt |
+
+**Erfolgskriterium (je Variante, Trades ab 2012):**
+- Teil A, je Markt: Ø netto je Trade > 0 in **beiden** Hälften (2012–2018, 2019–2026) **und** Summe aller Short-Renditen
+  nach Kosten 2012–2026 > 0. Zusätzlich als Absicherung geprüft (nur Hinweis, kein eigenes Bestehen): Index + 50 % Short
+  während des Signals gegen Index allein, Rendite p. a. und größter Rückgang.
+- Teil B: Ø netto je Trade > 0 in **beiden** Hälften, 2012–2026 mit t ≥ 2, und Ø Alpha gegen einen Index-Short im
+  selben Zeitraum > 0. Heutige Indexlisten laufen nur zur Information mit; es zählt zeitpunktgenau.
+
+**Versuchszähler:** 4 Varianten A × 2 Märkte + 4 Varianten B = 12 Prüfungen. Bei 12 Prüfungen kann ein knappes
+Bestehen Zufall sein; das wird im Urteil berücksichtigt.
+
+**Folge (vorab):** Was besteht, wird Noah als Short-Regel vorgeschlagen und kommt nur mit seiner Zustimmung in die App
+(Signal mit Turbo-Put-Plan). Was nicht besteht, kommt nicht in die App; die heutigen Short-Setups bleiben „nicht
+belegt“ und ausgeblendet.
+
+**Bekannte Grenzen:** Yahoo hat Kurse pleitegegangener Firmen meist nicht (gerade die besten Shorts fehlen, das
+benachteiligt Teil B). SEC-Zahlen nur für US-Firmen. Turbo-Kosten geschätzt, Leihe/Hard-to-borrow nicht modelliert.
+Index-Short gegen SPY (Total Return), also Dividenden gegen den Short gerechnet.
+
+```
+python -m find_stocks.runde22 --db KOPIE.db --aus runde22
+```
+
+**Lauf Runde 22, 9. 12. 2026, Datenbank-Kopie (Stand 6. 12.) mit SEC-Zahlen aus Runde 15.** Zeitpunktgenau: 583
+S&P-500-Werte, davon 84 ausgeschiedene Firmen mit Kursen. **Keine der 12 Prüfungen besteht.**
+
+Teil A, Index-Shorts je Trade nach Kosten (2012–2018 / 2019–2026), Summe 2012–2026:
+
+| Variante | USA | DAX |
+|---|---|---|
+| A1_unter_ma200 | −2,7 / −2,6 %, Summe −89 % | −1,9 / −1,8 %, Summe −97 % |
+| A2_ma200_nervoes | −3,1 / −2,0 %, −70 % | −2,6 / −1,6 %, −100 % |
+| A3_ma200_12m | −2,4 / −3,6 %, −75 % | −2,5 / −2,9 %, −93 % |
+| A4_ma200_breite | −1,9 / −3,4 %, −70 % | −1,7 / −1,3 %, −50 % |
+
+Trefferquote 6 bis 27 %: Der Index fällt meist nur kurz unter die 200-Tage-Linie und dreht dann wieder, der Short
+wird mit Verlust geschlossen. Nur 2007–2011 (Finanzkrise) waren einzelne Varianten im Plus (Info, nicht gewertet).
+Als Absicherung (Index + 50 % Short) wird der größte Rückgang um 4 bis 13 Punkte kleiner, kostet aber 0,4 bis
+3,5 Punkte Rendite im Jahr (2012–2026 gesamt 1,2 bis 2,8 Punkte).
+
+Teil B, Einzelaktien-Shorts zeitpunktgenau, je Trade nach Kosten:
+
+| Variante | Trades ab 2012 | 2012–2018 | 2019–2026 | t | Alpha | Treffer | Stop |
+|---|---|---|---|---|---|---|---|
+| B1_verwaesserung | 641 | −4,7 % | −4,1 % | −8,5 | −1,8 % | 28 % | 60 % |
+| B2_gewinnschock | 421 | −4,4 % | −5,4 % | −8,1 | −2,2 % | 28 % | 63 % |
+| B3_lotterie | 2.401 | −3,5 % | −4,2 % | −11,6 | −1,3 % | 31 % | 60 % |
+| B4_belegt_im_baer | 346 | −7,4 % | −6,3 % | −9,6 | −2,7 % | 22 % | 66 % |
+
+**Ergebnis:** Auch Short-Regeln aus belegten Anomalien verlieren nach Kosten klar, in beiden Hälften und sogar gegen
+einen Index-Short (Alpha negativ). Die Anomalien wirken in der Forschung vor allem bei kleinen, illiquiden Aktien und
+gleichgewichtet über tausende Titel; im S&P 500 mit Turbo-Kosten (~1,3 % je Trade) und Stop bleibt nichts übrig.
+Sechs von zehn Trades enden am Stop, weil Short-Kandidaten sehr schwankungsfreudig sind. **Folge laut Vorab-Karte:**
+Nichts in die App, Short bleibt „nicht belegt“ und ausgeblendet. Ergebnisse: Projektdateien find-stocks/runde22/.
+
+# Runde 22b: Short-Regeln nachgeprüft (festgelegt 9. 12. 2026, vor dem Lauf)
+
+**Anlass:** Noah: „sicher? recherchiere mal wie shorten funktioniert und dann schau nochmal“. Recherche
+(HSBC „Finanzierungskosten“, Hong/Li/Ni/Scheinkman/Yan zu Days-to-Cover, Finominal/CFA „Shorting lousy stocks“,
+Faber 10-Monats-Linie) ergab drei mögliche Schwächen von Runde 22:
+
+1. **Turbo-Finanzierung:** Beim Turbo Put sinkt der Basispreis täglich um Referenzzins minus Marge; bei hohen Zinsen
+   kostet der Put fast nichts oder bringt sogar Zins. Runde 22 rechnete pauschal 2,5 % p. a. Marge ohne Zins.
+   Jetzt: Kosten = max(Marge − Referenzzins, 0,5 % p. a.) wie in der App (USA ^IRX, DAX EZB-Einlagensatz).
+2. **Tägliche Index-Signale erzeugen Fehlsignale.** Profis prüfen Trendfolge meist nur am Monatsende (Faber).
+3. **Stops und Haltedauer:** Studien messen Shorts ohne Stop über einen Monat. Runde 22 stoppte bei 3 × ATR22
+   (60 % der Trades).
+
+| Variante | Regel |
+|---|---|
+| A5_faber_monat | Index-Short, nur am Monatsende geprüft: Schluss unter der 10-Monats-Linie (Monatsschlüsse) → Short bis zum ersten Monatsende darüber |
+| A6_faber_12m | A5 und 12-Monats-Rendite < 0 am Monatsende |
+| B5_verwaesserung_1m | B1, 21 Handelstage, kein Stop |
+| B6_gewinnschock_1m | B2, 21 Handelstage, kein Stop |
+| B7_lotterie_1m | B3, 21 Handelstage, kein Stop |
+
+Alle mit Kosten nach Punkt 1. Zusätzlich (nur Information): Runde-22-Varianten A1–A4 und B1–B4 neu mit Kosten nach
+Punkt 1, und für alle Varianten die Rendite **vor** Kosten. Kriterien wie Runde 22 (A je Markt, B zeitpunktgenau).
+**Versuchszähler:** 12 + 2 × 2 + 3 = 19 Prüfungen. Folge wie Runde 22.
+
+```
+python -m find_stocks.runde22 --db KOPIE.db --nachtest --aus runde22
+```
+
+**Lauf Runde 22b, 9. 12. 2026.** **Keine der 7 neuen Prüfungen besteht; die alten 12 bleiben auch mit richtiger
+Zins-Finanzierung durch.** Die Zinsen ändern je Trade nur 0,05 bis 0,2 Punkte. Entscheidend: **Schon vor Kosten
+verlieren alle Short-Regeln.**
+
+| Variante | 2012–2018 netto | 2019–2026 netto | vor Kosten 2012–2026 | Treffer |
+|---|---|---|---|---|
+| A5_faber_monat USA (12 Trades) | −9,2 % | −6,7 % | −6,5 % | 0 % |
+| A6_faber_12m USA (6) | −10,8 % | −7,6 % | −8,2 % | 0 % |
+| A5_faber_monat DAX (13) | −6,0 % | −5,6 % | −4,3 % | 15 % |
+| A6_faber_12m DAX (9) | −4,9 % | −16,5 % | −7,3 % | 0 % |
+| B5_verwaesserung_1m (1.134) | −2,8 % | −2,9 % | −1,9 % | 37 % |
+| B6_gewinnschock_1m (424) | −2,6 % | −2,8 % | −1,7 % | 37 % |
+| B7_lotterie_1m (4.031) | −2,1 % | −2,6 % | −1,4 % | 42 % |
+
+Die Monats-Regel schützt beim Halten von Cash (Faber), als Short aber verliert sie: Der Index steht am Monatsende
+unter der Linie meist schon nach dem Rückgang und erholt sich danach (z. B. Short ab 1. 9. 2015, März 2020, Januar
+2023). Ohne Stop und mit einem Monat Haltedauer verlieren die Einzelaktien-Shorts weniger, aber auch vor Kosten und
+gegen den Index (Alpha −1,2 bis −1,4 % je Monat). Das passt zu Finominal (CFA Institute 2023): Im S&P 500 brachte das
+Shorten von teuren, schwachen, schwankenden oder schrumpfenden Aktien 2005–2022 nichts oder Verlust; die Belege für
+Short-Anomalien kommen vor allem aus kleinen, teuren-zu-shortenden Aktien (Hong u. a., Days-to-Cover:
+gleichgewichtet 1,2 % je Monat, wertgewichtet nur 0,6 %, vor Kosten). Grenze bleibt: 195 ausgeschiedene Firmen ohne
+Yahoo-Kurse (Pleiten fehlen), das benachteiligt Shorts. **Folge:** unverändert nichts in die App.

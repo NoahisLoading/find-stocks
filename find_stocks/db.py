@@ -89,7 +89,9 @@ CREATE TABLE IF NOT EXISTS signal_journal (
 
 def connect(path: Path | None = None) -> sqlite3.Connection:
     path = path or home_dir() / "find_stocks.db"
-    conn = sqlite3.connect(path)
+    # 30 s statt 5 s warten, wenn gerade geschrieben wird (Tageslauf, News, Stop-Wächter und App greifen parallel zu).
+    # Bewusst kein WAL: Mac-Terminal und Docker-Container teilen die Datei über den Bind-Mount.
+    conn = sqlite3.connect(path, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     conn.executescript(FUNDAMENTALS_SCHEMA)
@@ -114,6 +116,8 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
     # Verkaufsziel je Profil (Noahs Wunsch 9. 12. 2026): Vielfaches von R über Einstieg, 0/NULL = aus.
     # Runde 8 (T1, +3 R): je Trade −1,8 Punkte (t −4,6), im Depot nur 2012–2018 besser.
     ("profiles", "sell_target_r", "REAL"),
+    # Verwaltetes Papier-Profil (Claude): Tageslauf kauft/verkauft streng nach den Regeln (autopilot.py)
+    ("profiles", "autopilot", "INTEGER NOT NULL DEFAULT 0"),
 ] + [
     # Trade-Journal: Grund, Gefühl, Notiz, eigene Angabe "nach Plan", Empfehlung der App, erkannte Abweichungen
     ("trades", c, t) for c, t in (
