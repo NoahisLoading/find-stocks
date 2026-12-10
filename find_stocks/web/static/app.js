@@ -1836,6 +1836,7 @@ function bindPushCard(ps) {
 async function renderProfil() {
   const o = S.overview, p = o?.profile;
   const ps = await api("/api/push").catch(() => null);
+  const ap = p?.autopilot ? await api(`/api/autopilot?${q()}`).catch(() => null) : null;
   view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
@@ -1845,8 +1846,10 @@ async function renderProfil() {
         <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
         <div class="row"><span class="k">Marktampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Verkaufen“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Signalen und Halten/Verkaufen-Regeln. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
+    ${p.autopilot ? autopilotCard(ap) : ""}
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
     ${profileForm()}
@@ -1866,9 +1869,25 @@ async function renderProfil() {
       S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
     } catch (e) { toast(e.message); }
   });
+  $("#ap-go")?.addEventListener("click", async () => {
+    try {
+      await api("/api/autopilot", { body: { profil: S.profile, on: !p.autopilot } });
+      S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
+    } catch (e) { toast(e.message); }
+  });
   bindPushCard(ps);
   bindProfileForm();
   bindDeleteProfile(p);
+}
+
+/* Verwaltetes Papier-Profil: letzte Aufträge des Tageslaufs */
+const AP_STATUS = { offen: "offen", ausgefuehrt: "ausgeführt", nicht_ausgefuehrt: "nicht ausgeführt", verfallen: "verfallen" };
+function autopilotCard(ap) {
+  const rows = (ap?.orders || []).slice(0, 12);
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Aufträge der Verwaltung</h3><div class="card-sub">Kauf und Verkauf zur nächsten Eröffnung, Stops sofort</div></div></div>
+    <div class="rows">${rows.length ? rows.map((r) => `<div class="row"><span class="k">${esc(r.ticker)} · ${r.action === "kauf" ? "Kauf" : "Verkauf"}<br><small class="mut">${esc(r.reason || "")}${r.result ? " · " + esc(r.result) : ""}</small></span><span class="v">${esc(AP_STATUS[r.status] || r.status)}</span></div>`).join("")
+      : `<p class="mut">Noch keine Aufträge. Der Tageslauf legt sie nach dem Scan an.</p>`}</div>
+    <p class="foot-note" style="margin:14px 0 0">Gründe stehen auch im Trade-Journal unter Depot › Aktivität.</p></article>`;
 }
 
 /* Profil löschen: erst zeigen, was wegfällt, dann den Namen eintippen lassen */

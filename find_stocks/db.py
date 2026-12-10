@@ -116,6 +116,8 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
     # Verkaufsziel je Profil (Noahs Wunsch 9. 12. 2026): Vielfaches von R über Einstieg, 0/NULL = aus.
     # Runde 8 (T1, +3 R): je Trade −1,8 Punkte (t −4,6), im Depot nur 2012–2018 besser.
     ("profiles", "sell_target_r", "REAL"),
+    # Verwaltetes Papier-Profil (Claude): Tageslauf kauft/verkauft streng nach den Regeln (autopilot.py)
+    ("profiles", "autopilot", "INTEGER NOT NULL DEFAULT 0"),
 ] + [
     # Trade-Journal: Grund, Gefühl, Notiz, eigene Angabe "nach Plan", Empfehlung der App, erkannte Abweichungen
     ("trades", c, t) for c, t in (

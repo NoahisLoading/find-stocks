@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
+from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
 
 STATIC = Path(__file__).parent / "static"
@@ -584,6 +584,24 @@ def screener_room(conn, name: str, today: date | None = None) -> dict:
     return {"ok": False, "pct": pct, "cap": cap}
 
 
+def _autopilot_alerts(conn, name: str, events: list[dict]) -> None:
+    """Meldungen zum verwalteten Papier-Profil: was gekauft/verkauft wurde und was für morgen geplant ist."""
+    de = lambda v: f"{v:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
+    for e in events:
+        a, tk = e["action"], e["ticker"]
+        if a == "kauf":
+            add_alert(conn, "autopilot", f"{name}: {tk} gekauft", f"Papierkauf zur Eröffnung, {de(e['price'])}", "buy", name, tk)
+        elif a == "verkauf":
+            add_alert(conn, "autopilot", f"{name}: {tk} verkauft",
+                      (e.get("reason") or "Auftrag ausgeführt") + f", {de(e['price'])}", "sell", name, tk)
+        elif a == "kauf_verworfen":
+            add_alert(conn, "autopilot", f"{name}: {tk} nicht gekauft", "Eröffnung über dem Höchstkurs oder Limit voll",
+                      "info", name, tk, quiet=True)
+        elif a in ("kauf_geplant", "verkauf_geplant"):
+            add_alert(conn, "autopilot", f"{name}: {tk} {'Kauf' if a == 'kauf_geplant' else 'Verkauf'} zur nächsten Eröffnung",
+                      e.get("reason") or "neues Signal", "info", name, tk, quiet=True)
+
+
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
     """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
     if not reserved and not STATE.start_job("daily", "Kurse laden"):
@@ -658,6 +676,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
                 corporate.process(conn, name, add_alert)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
+            if autopilot.enabled(prof):
+                STATE.set_job(step=f"Verwaltetes Profil: Aufträge und Stops ({name})")
+                try:
+                    _autopilot_alerts(conn, name, autopilot.fill_orders(conn, name) + autopilot.check_exits(conn, name))
+                except Exception:  # noqa: BLE001  (Papier-Profil, Tageslauf nicht abbrechen)
+                    traceback.print_exc()
             STATE.set_job(step=f"Positionen prüfen ({name})")
             for p in positions_payload(conn, name, apply_stops=True):
                 if p["action"] in ("verkaufen", "teilverkauf"):
@@ -681,6 +705,11 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             with STATE.lock:   # neue Kurse: Scans der einzelnen Horizonte beim nächsten Aufruf neu rechnen
                 for key in [k for k in STATE.hscans if k[0] == name]:
                     STATE.hscans.pop(key, None)
+            if autopilot.enabled(prof):
+                try:
+                    _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
             for c in res["cands"]:
                 if c["sizing_ok"] and c["ticker"] not in before:
                     # Push nur, wenn der Screener-Anteil noch unter der eigenen Obergrenze liegt
@@ -1062,6 +1091,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(run_scan(prof, news=q.get("news") == "1", horizon=hz))
             if u.path == "/api/positions":
                 return self._json(positions_payload(conn, prof))
+            if u.path == "/api/autopilot":   # verwaltetes Papier-Profil: Aufträge und Ergebnis
+                p = portfolio.get_profile(conn, prof)
+                return self._json(clean({"on": autopilot.enabled(p), "orders": autopilot.orders(conn, prof, 30)}))
             if u.path == "/api/chart":
                 tr = {key: q.get(key) for key in ("hz", "k", "side", "entry_date", "entry", "stop")} if q.get("hz") else None
                 return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1", trail=tr))
@@ -1196,7 +1228,7 @@ class Handler(BaseHTTPRequestHandler):
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"], b["stop"] = float(b["price"]) / fx, float(b["stop"]) / fx   # Broker-Kurs in Euro
-                if not 0.3 < fx < 3:
+                if not markets_mod.fx_plausible(sec["currency"], fx):
                     raise ValueError(f"Wechselkurs {sec['currency']}→EUR unplausibel ({fx:.4f}). Bitte 'find-stocks daten update' laufen lassen.")
                 shares, price = float(b["shares"]), float(b["price"])
                 portfolio.purchase_value(shares, price, fx)
@@ -1273,6 +1305,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/verkaufsziel":   # festes Verkaufsziel +3 R je Profil an/aus (Runde 8: kostet Rendite)
                 p = portfolio.update_profile(conn, b["profil"], sell_target_r=3.0 if b.get("on") else 0.0)
                 return self._json({"ok": True, "sell_target_r": p.get("sell_target_r") or 0})
+            if u.path == "/api/autopilot":   # Verwaltung an/aus (an = getestete Grundeinstellungen)
+                p = autopilot.enable(conn, b["profil"], bool(b.get("on")))
+                with STATE.lock:
+                    STATE.scans.pop(b["profil"], None)
+                return self._json({"ok": True, "autopilot": bool(p.get("autopilot"))})
             if u.path == "/api/marktampel":
                 p = portfolio.update_profile(conn, b["profil"], market_light=1 if b.get("on") else 0)
                 with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft (alle Horizonte)
