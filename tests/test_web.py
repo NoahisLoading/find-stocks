@@ -46,6 +46,7 @@ def test_web_endpoints(home):
         sc = _get(port, "/api/scan?profil=P")
         assert "cands" in sc and sc["info"]["limits"]
         c = sc["cands"][0]
+        assert "land_trend" in c and "sektor_trend" in c   # Bullenfilter der App (nur Anzeige)
         purchase = {"profil": "P", "ticker": c["ticker"], "shares": 1, "price": c["price"],
                     "stop": c["stop"], "horizon": c["horizon"]}
         code, error = _post_raw(port, "/api/buy", {**purchase, "shares": -1, "bereits_ausgefuehrt": True})
@@ -747,3 +748,19 @@ def test_tageslauf_wartet_nach_fehler(home, monkeypatch):
         conn.close()
     finally:
         server.STATE.set_job(error=None, running=False)
+
+
+def test_bull_flags_follow_index_and_sector_trend():
+    """Bullenfilter: Land = Index über MA200, Sektor = Sektorindex über MA200 ab 5 Aktien, sonst unbekannt."""
+    import numpy as np
+    from types import SimpleNamespace
+    from find_stocks import scanner
+    from find_stocks.factors import MarketState
+    info = {("us", "AAA"): {"above_ma200": np.bool_(False), "members": 7}, ("us", "BBB"): {"above_ma200": True, "members": 3}}
+    ctx = SimpleNamespace(
+        states={"us": MarketState(True, False, False, 0.15, ""), "jp": MarketState(True, False, False, float("nan"), "")},
+        panel=SimpleNamespace(sector_info=lambda tk, m: info.get((m, tk))))
+    assert scanner.bull_flags(ctx, "AAA", "us") == {"land_trend": True, "sektor_trend": False}
+    assert scanner.bull_flags(ctx, "BBB", "us") == {"land_trend": True, "sektor_trend": None}
+    assert scanner.bull_flags(ctx, "CCC", "jp") == {"land_trend": None, "sektor_trend": None}
+    assert scanner.bull_flags(None, "AAA", "us") == {"land_trend": None, "sektor_trend": None}

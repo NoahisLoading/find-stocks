@@ -317,6 +317,8 @@ h2.section { font-size: 21px; font-weight: 300; margin: 26px 4px 12px; color: va
 .nfilter { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
 .fchip { border: 1px solid var(--line); background: var(--glass-2); color: var(--text-2); border-radius: 999px; padding: 6px 12px;
   font: inherit; font-size: 13px; cursor: pointer; }
+.bull-f { margin-top: 10px; } .bull-f .fchip.ghost { border-color: transparent; background: none; }
+.bull-card { margin: 10px 0 14px; }
 .fchip.on { color: var(--text); border-color: rgba(134,211,166,.5); background: rgba(134,211,166,.14); }
 .news-list { display: flex; flex-direction: column; }
 .news { display: grid; grid-template-columns: 10px 1fr auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line);
