@@ -1849,8 +1849,12 @@ async function renderProfil() {
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
     ${profileForm()}
+    <article class="card keys-card"><div class="card-head"><div><h3 class="card-title">Tastenkürzel</h3><div class="card-sub">am Mac und am PC mit Tastatur</div></div>${ICON.arrow}</div>
+      <div class="rows">${SHORTCUTS.slice(0, 4).map(([k, t]) => `<div class="row"><span class="k">${esc(t)}</span><span class="v"><kbd>${esc(k)}</kbd></span></div>`).join("")}</div>
+      <button class="btn ghost" id="keys-go" style="margin-top:12px">Alle Kürzel zeigen</button></article>
     ${p ? deleteProfileCard(p) : ""}</div>
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
+  $("#keys-go")?.addEventListener("click", showShortcuts);
   bindTageslauf();
   const ml = $("#ml-go");
   if (ml) ml.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
@@ -3080,11 +3084,73 @@ document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState !== "visible") return;
   try { const v = await api("/api/version"); if (S.build && v.build !== S.build) location.reload(); } catch (e) {}
 });
+/* ---------- Tastenkürzel (Mac-App und Browser; ⌘ am Mac, Strg sonst) ----------
+   Die Mac-App zeigt dieselben Kürzel im Menü „Gehe zu“ und ruft dafür fsKey() auf. */
+const AREAS = ["heute", "kern", "depot", "screener", "markt"];
+const SHORTCUTS = [
+  ["⌘ 1 bis 5", "Heute, Kern, Depot, Screener, Markt"],
+  ["⌥ ⌘ → / ←", "nächster / voriger Unterteil, z. B. Bestand → Aktivität"],
+  ["⌘ K  oder  /", "Suche"],
+  ["⌘ ,", "Einstellungen"],
+  ["↑ / ↓", "durch die Zeilen einer Liste gehen"],
+  ["Enter", "markierte Zeile öffnen"],
+  ["Esc", "Fenster schließen"],
+  ["?", "diese Übersicht"],
+];
+function showShortcuts() {
+  openSheet(`<div class="sheet-head"><div><h2>Tastenkürzel</h2><p>Am Windows-PC Strg statt ⌘, Alt statt ⌥</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="keys">${SHORTCUTS.map(([k, t]) => `<div class="key-row"><kbd>${esc(k)}</kbd><span>${esc(t)}</span></div>`).join("")}</div>`);
+}
+// Nächster/voriger Unterteil im offenen Bereich, am Ende wieder von vorn
+function stepPage(dir) {
+  const top = topOf(S.tab);
+  if (!top) return;
+  const pages = TOP[top].pages.map(([p]) => p);
+  go(pages[(pages.indexOf(S.tab) + dir + pages.length) % pages.length]);
+}
+function focusSearch() {
+  closeSheet();
+  if (S.tab === "suche" && $("#sq")) { $("#sq").focus(); $("#sq").select(); } else { S.sqFocus = true; go("suche"); }
+}
+// Pfeiltasten: sichtbare antippbare Zeilen der Seite (oder des offenen Fensters) der Reihe nach markieren
+function stepRow(dir) {
+  const root = $("#sheet").classList.contains("open") ? $("#sheet-body") : view;
+  const rows = [...root.querySelectorAll("[data-t], .tap, .j-row")].filter((el) => el.offsetParent && !el.classList.contains("hm-t"));
+  if (!rows.length) return false;
+  const cur = rows.indexOf(document.activeElement);
+  const next = rows[cur < 0 ? (dir > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, cur + dir))];
+  if (!next.hasAttribute("tabindex") && !/^(BUTTON|A)$/.test(next.tagName)) next.tabIndex = -1;
+  next.classList.add("kbd-focus");
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  next.addEventListener("blur", () => next.classList.remove("kbd-focus"), { once: true });
+  return true;
+}
+// Gemeinsamer Einstieg für Tastatur und Mac-Menü
+window.fsKey = (cmd) => {
+  if (/^area[1-5]$/.test(cmd)) { closeSheet(); go(AREAS[+cmd.slice(4) - 1]); }
+  else if (cmd === "next") { closeSheet(); stepPage(1); }
+  else if (cmd === "prev") { closeSheet(); stepPage(-1); }
+  else if (cmd === "search") focusSearch();
+  else if (cmd === "settings") { closeSheet(); go("profil"); }
+  else if (cmd === "help") showShortcuts();
+};
 document.addEventListener("keydown", (e) => {
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
-  if ((e.key === "/" && !typing) || (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey))) {
-    e.preventDefault(); closeSheet();
-    if (S.tab === "suche" && $("#sq")) { $("#sq").focus(); $("#sq").select(); } else { S.sqFocus = true; go("suche"); }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "") || document.activeElement?.isContentEditable;
+  const mod = e.metaKey || e.ctrlKey;
+  const k = e.key.toLowerCase();
+  let cmd = null;
+  if (mod && !e.altKey && !e.shiftKey && /^[1-5]$/.test(e.key)) cmd = "area" + e.key;
+  else if (mod && e.altKey && e.key === "ArrowRight") cmd = "next";
+  else if (mod && e.altKey && e.key === "ArrowLeft") cmd = "prev";
+  else if ((mod && k === "k") || (e.key === "/" && !typing && !mod)) cmd = "search";
+  else if (mod && e.key === ",") cmd = "settings";
+  else if (e.key === "?" && !typing && !mod) cmd = "help";
+  if (cmd) { e.preventDefault(); window.fsKey(cmd); return; }
+  if (typing || mod || e.altKey) return;
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && stepRow(e.key === "ArrowDown" ? 1 : -1)) e.preventDefault();
+  else if (e.key === "Enter" && document.activeElement?.classList.contains("kbd-focus") && !/^(BUTTON|A)$/.test(document.activeElement.tagName)) {
+    e.preventDefault(); document.activeElement.click();
   }
 });
 

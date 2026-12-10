@@ -110,6 +110,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         viewItem.submenu = viewMenu
         menu.addItem(viewItem)
 
+        // Gehe zu: dieselben Kürzel wie in der Web-App (app.js, fsKey). Die Seite fängt die Tasten meist selbst ab,
+        // das Menü macht sie sichtbar und springt ein, falls die Seite sie nicht bekommt.
+        let goItem = NSMenuItem()
+        let goMenu = NSMenu(title: "Gehe zu")
+        for (i, title) in ["Heute", "Kern", "Depot", "Screener", "Markt"].enumerated() {
+            let item = goMenu.addItem(withTitle: title, action: #selector(runShortcut(_:)), keyEquivalent: "\(i + 1)")
+            item.representedObject = "area\(i + 1)"
+        }
+        goMenu.addItem(.separator())
+        for (title, cmd, key, mods) in [
+            ("Nächster Unterteil", "next", String(UnicodeScalar(NSRightArrowFunctionKey)!), NSEvent.ModifierFlags([.command, .option])),
+            ("Voriger Unterteil", "prev", String(UnicodeScalar(NSLeftArrowFunctionKey)!), NSEvent.ModifierFlags([.command, .option])),
+            ("Suche", "search", "k", NSEvent.ModifierFlags.command),
+            ("Einstellungen", "settings", ",", NSEvent.ModifierFlags.command),
+            ("Alle Tastenkürzel", "help", "?", NSEvent.ModifierFlags.command)
+        ] {
+            let item = goMenu.addItem(withTitle: title, action: #selector(runShortcut(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = mods
+            item.representedObject = cmd
+        }
+        goItem.submenu = goMenu
+        menu.addItem(goItem)
+
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Fenster")
         windowMenu.addItem(withTitle: "Minimieren", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -393,6 +416,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     @objc private func retry() { start() }
     @objc private func reload() {
         if !starting && !overlay.isHidden { start() } else if overlay.isHidden { webView.reloadFromOrigin() }
+    }
+    @objc private func runShortcut(_ sender: NSMenuItem) {
+        guard let cmd = sender.representedObject as? String else { return }
+        webView.evaluateJavaScript("window.fsKey && window.fsKey('\(cmd)')", completionHandler: nil)
     }
     @objc private func openBrowser() { NSWorkspace.shared.open(applicationURL) }
     @objc private func openLog() {
