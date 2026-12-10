@@ -71,7 +71,7 @@ def candidates(conn: sqlite3.Connection, ctx: scanner.Context, profile: str | No
         else:
             gap = need - rank
             item = {"missing": "rang", "label": "Composite-Rang im obersten Zehntel",
-                    "gap": gap, "gap_text": f"Rang {rank * 100:.0f} %, nötig {need * 100:.0f} %",
+                    "gap": gap, "gap_text": f"Rang {_de(rank * 100)} %, nötig {need * 100:.0f} %",
                     "trigger_price": None, "order": gap / MAX_RANK_GAP}
         out.append({"ticker": tk, "name": sec.get("name") or tk, "currency": cur, "market": sec["market"],
                     "price": close, "ma200": ma200, "comp_rank": rank,
