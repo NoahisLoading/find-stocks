@@ -532,8 +532,10 @@ async function renderSignale(force = false) {
       <label class="mini-sel">Horizont <select id="hzsel" class="pill-btn">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<option value="${h}" ${(S.hz || "") === h ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="mini-sel">Zeigen <select id="fsel" class="pill-btn">${[["alle", "Alle"], ["kaufbar", "Kaufbar"], ["long", "Long"], ["short", "Short"]].map(([f, l]) => `<option value="${f}" ${S.filter === f ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
+    <div class="nfilter bull-f" id="bullf" role="group" aria-label="Bullenfilter"></div>
     <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
   $("#fsel").addEventListener("change", (e) => { S.filter = e.target.value; drawSignals(); });
+  drawBullChips();
   $("#rescan").addEventListener("click", () => renderSignale(true));
   $("#hzsel").addEventListener("change", (e) => { S.hz = e.target.value; S.hscan = null; renderSignale(); });
   try {
@@ -566,6 +568,9 @@ function drawSignals() {
   const list = $("#list"); if (!list || !scan) return;
   let cs = scan.cands || [];
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
+  const bf = bullPref(), before = cs.length;
+  cs = cs.filter((c) => bullOk(c, bf));
+  const bullHidden = before - cs.length;
   const sf = sortPref("signale", { k: "score", dir: 1 });
   const scol = SIGNAL_SORT.find((c) => c[0] === sf.k) || SIGNAL_SORT[0];
   const ok = cs.filter((c) => c.sizing_ok);
@@ -573,7 +578,7 @@ function drawSignals() {
   const lim = scan.info?.limits, dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0,
     db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
-  list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") +
+  list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
     (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben. Nur mit Absicht und kleinem Geld handeln.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
@@ -591,6 +596,44 @@ function drawSignals() {
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(buy[+el.dataset.i])));
   list.querySelectorAll("[data-b]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.b])));
   hydrateCharts(list);
+}
+
+/* Bullenfilter (wie im Stock-Screener v2): Kaufsignale nur, wenn Land und/oder Sektor im Aufwärtstrend sind.
+   Reiner Anzeige-Filter, Standard aus, Wahl bleibt im Browser. Ändert keine Regel, keinen Tageslauf, kein Papier-Profil.
+   Gleiche Bedingungen wie in Runde 11 getestet (B1 Sektor, B2 Land, B4 beide): keine Variante bestand. */
+const BULL_F = [["land", "Land im Aufwärtstrend"], ["sektor", "Sektor im Aufwärtstrend"]];
+const BULL_TEST = { land: "10,3 %", sektor: "10,2 %", beide: "7,4 %", basis: "11,2 %" };
+function bullPref() { try { return { land: false, sektor: false, ...JSON.parse(localStorage.getItem("fs.bull") || "{}") }; } catch (e) { return { land: false, sektor: false }; } }
+// Short-Signale lässt der Filter in Ruhe; nicht beurteilbar (keine Index- oder Sektordaten) bleibt sichtbar, wie im Test
+function bullOk(c, bf) {
+  if (c.side !== "long") return true;
+  if (bf.land && c.land_trend === false) return false;
+  if (bf.sektor && c.sektor_trend === false) return false;
+  return true;
+}
+function drawBullChips() {
+  const box = $("#bullf"); if (!box) return;
+  const bf = bullPref();
+  box.innerHTML = BULL_F.map(([k, l]) => `<button class="fchip ${bf[k] ? "on" : ""}" data-bull="${k}" aria-pressed="${bf[k]}">${esc(l)}</button>`).join("") +
+    `<button class="fchip ghost" id="bull-info" aria-expanded="false">Was ist das?</button>`;
+  box.querySelectorAll("[data-bull]").forEach((b) => b.addEventListener("click", () => {
+    const p = bullPref(); p[b.dataset.bull] = !p[b.dataset.bull];
+    try { localStorage.setItem("fs.bull", JSON.stringify(p)); } catch (e) {}
+    drawBullChips(); drawSignals();
+  }));
+  $("#bull-info").addEventListener("click", () => { S.bullInfo = !S.bullInfo; drawSignals(); });
+}
+function bullLine(bf, hidden) {
+  const on = BULL_F.filter(([k]) => bf[k]);
+  const test = bf.land && bf.sektor ? BULL_TEST.beide : bf.land ? BULL_TEST.land : BULL_TEST.sektor;
+  const info = S.bullInfo ? `<article class="card bull-card"><h3 class="card-title">Bullenfilter</h3><div class="rows">
+    <div class="row"><span class="k" style="white-space:normal"><b>Land im Aufwärtstrend:</b> Kaufsignale nur, wenn der Index des Markts der Aktie über seiner 200-Tage-Linie liegt.</span></div>
+    <div class="row"><span class="k" style="white-space:normal"><b>Sektor im Aufwärtstrend:</b> Kaufsignale nur, wenn die Aktien derselben Branche im selben Markt zusammen über ihrer 200-Tage-Linie liegen (mindestens 5 Aktien, sonst kein Urteil).</span></div>
+    <div class="row"><span class="k" style="white-space:normal">Beide an: beides muss stimmen. Ohne Index- oder Branchendaten bleibt ein Signal sichtbar. Shorts, Tageslauf, Push und das Claude-Profil bleiben unberührt.</span></div>
+    <div class="row"><span class="k" style="white-space:normal"><b class="neg">Nicht belegt.</b> Im Test mit allen Märkten seit 2012 (nach Kosten und Steuern) war jeder Filter schlechter als ohne: Land ${BULL_TEST.land}, Sektor ${BULL_TEST.sektor}, beide ${BULL_TEST.beide} pro Jahr statt ${BULL_TEST.basis}. Der größte Rückgang wurde nur wenig kleiner, und in der ersten Hälfte gar nicht.</span></div>
+    </div></article>` : "";
+  if (!on.length) return info;
+  return `<div class="warn-line">Bullenfilter an (${on.map(([, l]) => l).join(" und ")}): ${hidden ? `${hidden} Kaufsignal${hidden === 1 ? "" : "e"} ausgeblendet` : "nichts ausgeblendet"}. Nicht belegt: im Test ${test} statt ${BULL_TEST.basis} pro Jahr.</div>` + info;
 }
 
 // Warum der Short-Filter leer ist: Profil-Schalter, Marktlage (nur US/DE unter MA200) und negativer Backtest

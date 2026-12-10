@@ -73,6 +73,9 @@ class Candidate:
     fx: float = 1.0                    # EUR je Einheit Handelswährung (Euro-Dollar vom selben Tag)
     bar_date: str = ""                 # Datum des Kursbalkens, auf dem das Signal beruht
     market_evidence: str = ""          # Belastbarkeit der Regel in diesem Markt (Runde 9): belastbar/schwach/...
+    # Bullenfilter (nur Anzeige/Filter in der App, Standard aus; Runde 11 B1/B2: im Test schlechter als ohne Filter)
+    land_trend: bool | None = None     # Index des Markts über seiner 200-Tage-Linie, None = unbekannt
+    sektor_trend: bool | None = None   # Sektorindex des Markts über seiner 200-Tage-Linie, None = unbekannt
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
@@ -628,8 +631,26 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
                                          else "USA"),
         evidence=SETUPS[sig.setup][3], comp_rank=comp, mom_rank=mom, factors=fz, sector_note=sector_note,
         warnings=warnings, expected_note=expected, entry_limit=round(entry_limit, 4), entry_max=round(entry_max, 4),
-        entry_note=entry_note, tech=tech,
+        entry_note=entry_note, tech=tech, **bull_flags(ctx, sec["ticker"], sec["market"]),
     )
+
+
+BULL_MIN_MEMBERS = 5   # wie Runde 11 B1: Sektorindex erst ab 5 Aktien, sonst kein Urteil (Filter lässt durch)
+
+
+def bull_flags(ctx: "Context | None", ticker: str, market: str) -> dict:
+    """Land und Sektor im Aufwärtstrend (über der 200-Tage-Linie), so wie in Runde 11 (B1/B2) getestet.
+    Ändert kein Signal; die App kann damit auf Wunsch filtern. None = nicht beurteilbar."""
+    if ctx is None:
+        return {"land_trend": None, "sektor_trend": None}
+    st = ctx.states.get(market)
+    land = bool(st.bull) if st is not None and np.isfinite(st.vol20) else None
+    si = ctx.panel.sector_info(ticker, market)
+    sek = None
+    above = (si or {}).get("above_ma200")
+    if isinstance(above, (bool, np.bool_)) and (si.get("members") or 0) >= BULL_MIN_MEMBERS:
+        sek = bool(above)
+    return {"land_trend": land, "sektor_trend": sek}
 
 
 def technicals(last: pd.Series) -> dict:
