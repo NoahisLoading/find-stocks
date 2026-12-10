@@ -1032,4 +1032,32 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
             sh = pos["shares"] / 2 if sell.action == "teilverkauf" else None
             preview = portfolio.preview_sell(conn, pos, sell.price or price, fx, sh)
         out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview, role.role))
+    add_cluster_warnings(conn, out)
     return out
+
+
+CLUSTER_PREFIX = "Sektor-Klumpen"
+
+
+def add_cluster_warnings(conn: sqlite3.Connection, checks: list[PositionCheck]) -> None:
+    """Hinweis, wenn zwei oder mehr Trading-Positionen (Long) im selben Sektor liegen. Noahs Wunsch nach Runde 29:
+    Streuung über Sektoren war nicht belegt (zeitpunktgenau gesamt −0,9 Punkte, nur in beiden Hälften leicht
+    besser), der Hinweis ist reine Risiko-Information ohne Renditeversprechen und geht nicht per Push."""
+    funda = sectors.load(conn)
+    groups: dict[str, list[PositionCheck]] = {}
+    for c in checks:
+        p = c.position
+        if c.role != "trade" or p.get("side") != "long":
+            continue
+        sec = universe.ensure_security(conn, p["ticker"])
+        name = sectors.normalize((funda.get(p["ticker"]) or {}).get("sector") or sec.get("sector"))
+        if name:
+            groups.setdefault(name, []).append(c)
+    for name, cs in groups.items():
+        if len(cs) < 2:
+            continue
+        tks = ", ".join(c.position["ticker"] for c in cs)
+        for c in cs:
+            c.warnings.append(f"{CLUSTER_PREFIX}: {len(cs)} Positionen in {name} ({tks}). Fällt die Branche, fallen "
+                              f"alle zusammen. Nächsten Kauf möglichst aus einem anderen Sektor (Runde 29: nur "
+                              f"Risiko-Hinweis, Rendite nicht belegt)")
