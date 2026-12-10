@@ -478,7 +478,7 @@ function alertRow(a) {
     <div><div class="t">${esc(a.title)}</div>${a.detail ? `<div class="d">${esc(a.detail)}</div>` : ""}</div>
     <span class="time">${when(a.created)}</span></div>`;
 }
-async function markSeen() { if (S.overview?.unseen) { await api("/api/alerts/seen", { body: {} }); await refreshOverview(); } }
+async function markSeen() { if (S.overview?.unseen) { await api("/api/alerts/seen", { body: { profil: S.profile } }); await refreshOverview(); } }
 
 let jobTimer = null;
 async function refreshDepotPrices(event) {
@@ -1800,6 +1800,7 @@ function pushCard(ps) {
     <div class="rows">
       <div class="row"><span class="k">Thema<br><small class="mut">in der ntfy-App abonnieren</small></span><span class="v" style="font-family:ui-monospace,monospace;font-size:13px;user-select:all;word-break:break-all">${esc(ps.topic)}</span></div>
       <div class="row"><span class="k">Push</span><span class="v"><button class="btn ghost" id="push-on" style="height:36px;padding:0 14px">${ps.on ? "an" : "aus"}</button></span></div>
+      <div class="row"><span class="k">Zugangsschlüssel<br><small class="mut">schützt das Thema zusätzlich</small></span><span class="v">${ps.token ? "hinterlegt" : "keiner (Datei ntfy_token)"}</span></div>
       ${ps.last_sent ? `<div class="row"><span class="k">Zuletzt gesendet</span><span class="v">${esc(ps.last_sent.replace("T", " ").slice(0, 16))}</span></div>` : ""}
     </div>
     ${ps.last_error ? `<div class="warn-line">Letzter Fehler: ${esc(ps.last_error)}</div>` : ""}
@@ -2050,7 +2051,7 @@ async function renderFin(box, per) {
 function newsRow(n, showTicker = true) {
   const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey") }[n.group] || "";
   const tone = n.strength >= 2 ? (n.direction > 0 ? "var(--green)" : n.direction < 0 ? "var(--red)" : "rgba(255,255,255,.35)") : "rgba(255,255,255,.2)";
-  return `<a class="news${n.fresh ? " fresh" : ""}" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">
+  return `<a class="news${n.fresh ? " fresh" : ""}" href="${/^https?:\/\//i.test(n.link || "") ? esc(n.link) : "#"}" target="_blank" rel="noopener noreferrer">
     <span class="dot" style="background:${tone}"></span>
     <div><div class="t">${n.fresh ? '<b class="new-tag">neu</b>' : ""}${esc(n.title)}</div>
       <div class="d">${esc(n.source || "")} · ${when(n.published)}${showTicker && n.ticker ? ` · ${esc(n.name || n.ticker)}` : ""}${n.topic ? ` · ${esc(n.topic)}` : ""}</div></div>

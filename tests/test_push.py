@@ -209,3 +209,27 @@ def test_push_endpoints(home, sent):
         assert _post(port, "/api/push", {"kinds": ["signal"]})["kinds"] == ["signal"]
     finally:
         httpd.shutdown()
+
+
+def test_zugangsschluessel_wird_gesendet_aber_nie_angezeigt(home, monkeypatch):
+    import urllib.request
+    seen = {}
+
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b""
+
+    def fake(req, timeout=10):
+        seen["auth"] = req.get_header("Authorization")
+        return R()
+
+    monkeypatch.setenv("FIND_STOCKS_NTFY_TOKEN", "tk_geheim")
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    push._http_send("https://ntfy.sh", {"topic": "x"})
+    assert seen["auth"] == "Bearer tk_geheim"
+    c = server._conn()
+    st = push.settings(c)
+    c.close()
+    assert st["token"] is True and "tk_geheim" not in str(st)
+    assert len(push.new_topic()) == len("find-stocks-") + 32

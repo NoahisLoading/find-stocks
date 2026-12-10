@@ -1,6 +1,7 @@
 """Runde 14: Walk-forward ohne Blick in die Zukunft."""
 import numpy as np
 import pandas as pd
+import pytest
 
 from find_stocks import runde14
 
@@ -63,6 +64,7 @@ def test_training_ends_before_test_year_with_embargo(monkeypatch):
 
 
 def test_real_model_learns_a_planted_signal():
+    pytest.importorskip("sklearn", reason="scikit-learn nur für das Forschungsexperiment Runde 14")
     df = _frame(1)
     df["label"] = (0.7 * df["mom_12_1"] + 0.3 * np.random.default_rng(2).random(len(df))).astype(np.float32)
     out, ic = runde14.walk_forward(df[df["date"] < "2013-01-01"].reset_index(drop=True), log=lambda *a: None)

@@ -68,6 +68,8 @@ find-stocks web --lan    # zusätzlich im WLAN, Adresse wird angezeigt
 
 Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Positionen mit Empfehlung (halten, Stop nachziehen, verkaufen), Sektoren, Klumpenlimits und Backtest. Käufe und Verkäufe kannst du direkt eintragen. Auf dem iPhone die angezeigte Adresse in Safari öffnen und „Teilen › Zum Home-Bildschirm“ wählen, dann startet sie wie eine App.
 
+Schutz ohne Passwort: Die App nimmt nur Anfragen an, deren Adresse lokal ist (localhost, IP-Adresse, Name ohne Punkt, `.local`, `.ts.net` für Tailscale). Änderungen (Kauf, Verkauf, Push, Profil löschen) gehen nur als JSON von der App selbst, damit keine fremde Webseite im selben Browser etwas über `127.0.0.1:8765` buchen kann. Eine andere Adresse (z. B. eigener DNS-Name) mit `FIND_STOCKS_ALLOWED_HOSTS=name1,name2` erlauben.
+
 Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = verkaufen, orange = Stop nachziehen oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
 
 **Depotkurse aktualisieren** auf Start oder im Depot ruft die Kurse des ausgewählten Profils ab, einschließlich
@@ -95,6 +97,8 @@ Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntf
 - Optional eine App-Adresse (z. B. `http://192.168.178.20:8765`) eintragen, dann öffnet ein Tipp auf die Nachricht die App.
 - Alternativ per Umgebungsvariable `FIND_STOCKS_NTFY_TOPIC` (z. B. in `.env` und `docker-compose.yml`).
 - Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml.
+
+Zusätzlicher Schutz: Wer das Thema kennt, kann mitlesen. Mit einem reservierten Thema (ntfy.sh-Konto) oder eigenem ntfy-Server mit Anmeldung den Zugangsschlüssel in `~/.find_stocks/ntfy_token` (eine Zeile) oder `FIND_STOCKS_NTFY_TOKEN` hinterlegen. Die App sendet ihn mit und zeigt nur an, ob einer hinterlegt ist.
 
 ## Abrechnungen von Trade Republic einlesen
 
