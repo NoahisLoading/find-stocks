@@ -98,6 +98,8 @@ Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntf
 - Alternativ per Umgebungsvariable `FIND_STOCKS_NTFY_TOPIC` (z. B. in `.env` und `docker-compose.yml`).
 - Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml.
 
+Zusätzlicher Schutz: Wer das Thema kennt, kann mitlesen. Mit einem reservierten Thema (ntfy.sh-Konto) oder eigenem ntfy-Server mit Anmeldung den Zugangsschlüssel in `~/.find_stocks/ntfy_token` (eine Zeile) oder `FIND_STOCKS_NTFY_TOKEN` hinterlegen. Die App sendet ihn mit und zeigt nur an, ob einer hinterlegt ist.
+
 ## Abrechnungen von Trade Republic einlesen
 
 Depot › „Abrechnungen von Trade Republic einlesen“: PDFs oder den CSV-Transaktionsexport auswählen, Vorschau prüfen, „Ausgewählte buchen“.

@@ -789,11 +789,17 @@ def scheduler(stop: threading.Event) -> None:
             traceback.print_exc()
 
 
-def _scheduler_tick() -> None:
+AUTO_RETRY_MINUTES = 30   # nach einem gescheiterten Tageslauf: 30, 60, 90 Min. warten, höchstens 4 Versuche je Tag
+AUTO_MAX_TRIES = 4
+_AUTO_FAILS: dict = {"day": None, "count": 0, "at": 0.0}
+
+
+def _scheduler_tick(now: datetime | None = None, run=None) -> None:
+    run = run or daily_job
     cfg = config.settings().get("web", {})
     if not cfg.get("auto", True):
         return
-    now = datetime.now()
+    now = now or datetime.now()
     hh, mm = (int(x) for x in str(cfg.get("auto_time", "22:45")).split(":"))
     if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
         return
@@ -802,8 +808,27 @@ def _scheduler_tick() -> None:
         last = _kv_get(conn, "last_auto") or ""
     finally:
         conn.close()
-    if due(last, now, hh, mm) and not STATE.job.get("running"):
-        daily_job()
+    if not due(last, now, hh, mm) or STATE.job.get("running"):
+        return
+    # Scheitert der Lauf (z. B. Yahoo nicht erreichbar), nicht jede Minute neu starten, sondern mit Pause
+    day = now.date().isoformat()
+    if _AUTO_FAILS["day"] != day:
+        _AUTO_FAILS.update(day=day, count=0, at=0.0)
+    if _AUTO_FAILS["count"] >= AUTO_MAX_TRIES:
+        return
+    if _AUTO_FAILS["count"] and now.timestamp() - _AUTO_FAILS["at"] < AUTO_RETRY_MINUTES * 60 * _AUTO_FAILS["count"]:
+        return
+    run()
+    if STATE.job.get("error"):
+        _AUTO_FAILS.update(count=_AUTO_FAILS["count"] + 1, at=now.timestamp())
+        if _AUTO_FAILS["count"] >= AUTO_MAX_TRIES:
+            c = _conn()
+            try:
+                add_alert(c, "fehler", "Tageslauf heute mehrfach gescheitert",
+                          f"{AUTO_MAX_TRIES} Versuche ohne Erfolg ({STATE.job.get('error')}). Morgen geht es automatisch "
+                          "weiter, oder in der App „Jetzt aktualisieren“.", level="warn")
+            finally:
+                c.close()
 
 
 class _Skip(Exception):
@@ -1165,6 +1190,8 @@ class Handler(BaseHTTPRequestHandler):
                     scan = STATE.scans.get(prof)
                 return self._json(clean(kiscreener.run(conn, prof, scan, frage)))
             if u.path == "/api/buy":
+                if b.get("stop") in (None, ""):
+                    raise ValueError("Bitte einen Stop angeben (für Limits und Positionsgröße). ETFs für den Kern als Sparplan eintragen.")
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
@@ -1204,7 +1231,8 @@ class Handler(BaseHTTPRequestHandler):
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"] = float(b["price"]) / fx
-                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"),
+                sh = float(b["shares"]) if b.get("shares") not in (None, "") else None   # "2" aus Textfeld wie 2
+                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, sh, reason=b.get("reason", "App"),
                                      journal=b.get("journal"), empfehlung=b.get("empfehlung"),
                                      position_id=int(b["id"]) if b.get("id") else None)
                 return self._json(res)
@@ -1223,7 +1251,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/tradejournal/note":   # Notiz zu einem Trade nachtragen oder ändern
                 return self._json(clean(tradejournal.update_note(conn, b["profil"], int(b["trade_id"]), b)))
             if u.path == "/api/stop":
-                portfolio.update_stop(conn, int(b["id"]), float(b["stop"]))
+                stop_px = float(b["stop"])
+                if not math.isfinite(stop_px) or stop_px <= 0:
+                    raise ValueError("Stop muss eine Zahl größer als 0 sein")
+                portfolio.update_stop(conn, int(b["id"]), stop_px)
                 return self._json({"ok": True})
             if u.path == "/api/tax/state":   # Freistellungsauftrag und Steuerstand von Hand korrigieren
                 if b.get("allowance") is not None:
@@ -1320,8 +1351,11 @@ class Handler(BaseHTTPRequestHandler):
                 dividends.refresh(conn, [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])
                                          if p["side"] == "long" and p["instrument"] in ("aktie", "etf")], max_age_days=0)
                 return self._json({"ok": True})
-            if u.path == "/api/alerts/seen":
-                conn.execute("UPDATE alerts SET seen=1")
+            if u.path == "/api/alerts/seen":   # nur die Hinweise des offenen Profils (und allgemeine)
+                if b.get("profil"):
+                    conn.execute("UPDATE alerts SET seen=1 WHERE profile IS NULL OR profile=?", (b["profil"],))
+                else:
+                    conn.execute("UPDATE alerts SET seen=1")
                 conn.commit()
                 return self._json({"ok": True})
             return self._json({"error": "unbekannt"}, 404)
