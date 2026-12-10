@@ -113,3 +113,14 @@ def test_kurz_vor_signal_genau_eine_bedingung_fehlt(home, monkeypatch):
     portfolio.buy(conn, "P", tks[0], 1, 95.0, horizon="mittel", stop=85.0)
     assert tks[0] not in {x["ticker"] for x in kurzvorsignal.candidates(conn, ctx, "P")}   # im Depot: nicht zeigen
     conn.close()
+
+
+def test_kurz_vor_signal_baut_keinen_eigenen_querschnitt(home, monkeypatch):
+    from find_stocks import scanner
+    from find_stocks.web import kurzvorsignal
+    conn = db.connect()
+    scanner.invalidate_context()
+    monkeypatch.setattr(scanner, "build_context", lambda *a, **k: (_ for _ in ()).throw(AssertionError("teuer")))
+    out = kurzvorsignal.payload(conn, None, None)
+    assert out["pending"] and out["items"] == []
+    conn.close()

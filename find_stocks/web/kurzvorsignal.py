@@ -84,8 +84,13 @@ def candidates(conn: sqlite3.Connection, ctx: scanner.Context, profile: str | No
 
 def payload(conn: sqlite3.Connection, profile: str | None, scan: dict | None) -> dict:
     keys = markets_mod.signal_keys()
-    ctx = scanner.last_context(conn, keys) or scanner.build_context(conn, keys)
+    # Nur den Querschnitt des letzten Scans nutzen. Einen eigenen aufzubauen kostet einige GB; läuft gleichzeitig
+    # der Startscan, beendet Docker den Container wegen Speichermangel (10. 12. 2026).
+    ctx = scanner.last_context(conn, keys)
+    if ctx is None:
+        return {"items": [], "pending": True, "entry_rank": float(config.settings().get("entry_rank", 0.90)),
+                "max_ma200_gap": MAX_MA200_GAP, "max_rank_gap": MAX_RANK_GAP}
     sig = {c.get("ticker") for c in (scan or {}).get("cands", [])}
-    items = candidates(conn, ctx, profile, sig) if ctx else []
+    items = candidates(conn, ctx, profile, sig)
     return {"items": items, "entry_rank": float(config.settings().get("entry_rank", 0.90)),
             "max_ma200_gap": MAX_MA200_GAP, "max_rank_gap": MAX_RANK_GAP}
