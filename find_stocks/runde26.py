@@ -41,6 +41,29 @@ def reihen_a(ordner: Path) -> pd.DataFrame:
     return pd.DataFrame({"x1": x1, "x2": x2}).dropna()
 
 
+def reihen_a_taeglich(ordner: Path) -> pd.DataFrame | None:
+    """USA ab 7/1926 aus Ken-French-Tagesdaten: echter täglicher 2x-Nachbau, zu Monatsrenditen verkettet
+    (Nachtest, falls F-F_Research_Data_Factors_daily.csv im Ordner liegt)."""
+    f = ordner / "F-F_Research_Data_Factors_daily.csv"
+    if not f.exists():
+        return None
+    rows = []
+    for ln in f.read_text(errors="ignore").splitlines():
+        c = [x.strip() for x in ln.split(",")]
+        if len(c) >= 5 and len(c[0]) == 8 and c[0].isdigit():
+            rows.append((c[0], float(c[1]), float(c[4])))
+    d = pd.DataFrame(rows, columns=["d", "mkt_rf", "rf"])
+    d.index = pd.to_datetime(d.pop("d"), format="%Y%m%d")
+    d = d / 100
+    r = d["mkt_rf"] + d["rf"]
+    x1 = r - TER_1X / 100 / 252
+    x2 = 2 * r - (d["rf"] + FIN_SPREAD / 100 / 252) - TER_2X / 100 / 252
+    m = pd.DataFrame({"x1": x1, "x2": x2})
+    m = (1 + m).groupby(m.index.to_period("M")).prod() - 1
+    m.index = m.index.to_timestamp("M")
+    return m
+
+
 def reihen_b(ordner: Path) -> pd.DataFrame:
     """S&P 500 täglich (SPY inkl. Dividenden), echter täglicher 2x-Nachbau, zu Monatsrenditen verkettet."""
     df = pd.read_csv(ordner / "etf_kurse.csv.gz", parse_dates=["date"])
@@ -181,6 +204,14 @@ def rechnen(ordner: Path, csv: Path | None = None) -> dict:
         verdict.append({"variante": var, "kriterien": "".join("✓" if x else "✗" for x in k), "urteil": u})
     res = {"a_usa_1926_30j": sa.reset_index(), "b_sp500_taeglich_20j": sb.reset_index(),
            "urteil": pd.DataFrame(verdict), "a_fenster": da, "b_fenster": db}
+    rt = reihen_a_taeglich(ordner)
+    if rt is not None:   # Nachtest mit echten Tagesdaten ab 1926 (nur berichtet, nach dem Vorab-Lauf ergänzt)
+        st, _ = bewerte(rt, JAHRE_A)
+        res["a_taeglich_1926_30j"] = st
+        st = st.set_index("variante")
+        res["urteil_taeglich"] = pd.DataFrame(
+            [{"variante": v, **dict(zip(("kriterien", "urteil"), (lambda k: ("".join("✓" if x else "✗" for x in k[0]), k[1]))(
+                urteil(st.loc[v], sb.loc[v]))))} for v in VARIANTEN if v != "K0_ohne"])
     if csv:
         csv.mkdir(parents=True, exist_ok=True)
         for k, v in res.items():
@@ -196,7 +227,9 @@ def main(argv: list[str] | None = None) -> None:
     res = rechnen(Path(a.ordner), Path(a.csv) if a.csv else None)
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 30)
-    for k in ("a_usa_1926_30j", "b_sp500_taeglich_20j", "urteil"):
+    for k in ("a_usa_1926_30j", "b_sp500_taeglich_20j", "urteil", "a_taeglich_1926_30j", "urteil_taeglich"):
+        if k not in res:
+            continue
         print(f"\n== {k}")
         print(res[k].round(2).to_string(index=False))
 
