@@ -2288,3 +2288,19 @@ um null, die Wirkung nimmt über die Jahrzehnte ab (seit 2017 t 1,0). Die Stellv
 
 **Folge:** Kandidat, aber kein Beleg, der für den Kern reicht. Nicht in die App ohne Noahs Entscheid. Vorschlag:
 als Vorwärtstest mit den echten ETFs beobachten (wie Runde 9b), Auswertung nach 12 und 24 Monaten.
+
+# Runde 25b: Faktor-Rotation als Vorwärtstest (festgelegt 10. 12. 2026, vor dem Start; Noahs Entscheid)
+
+**Was:** R1 aus Runde 25 läuft ohne Geld mit (`find_stocks/faktorrotation.py`, Tageslauf-Schritt „Faktor-Rotation
+beobachten“, Karte unter Screener › Lernen › Tests). Am Ende jedes Monats wird aus den echten Xetra-ETFs (IS3S, IS3R,
+IS3Q, ZPRV+ZPRX je zur Hälfte) der Faktor mit der höchsten 12-Monats-Rendite gewählt und für den Folgemonat
+eingefroren protokolliert (`fr_monate`). Erster gehaltener Monat: Januar 2027 (Wahl Ende Dezember 2026).
+
+**Gemessen:** Rendite des Rotationsteils je Monat (nach 0,10 % Spread je Seite bei einem Wechsel) gegen den Welt-ETF
+(VWCE) und gegen eine feste, gleich gewichtete Mischung der vier Faktoren, verkettet seit Start. Vor Steuern; die
+Steuer der Wechsel kostete in Runde 25 rund 0,1 PP p. a. im Sparplan.
+
+**Termine und Kriterium:** Zwischenstand am 10. 1. 2028 (12 Monate). Entschieden wird am 10. 1. 2029 (24 Monate):
+Rotationsteil vor dem Welt-ETF **und** vor der festen Mischung. Sonst ist Faktor-Timing erledigt und der Kern bleibt
+100 % Welt. Auch wenn es hält, geht nichts ohne Noahs Entscheid in den Kern-Plan (24 Monate reichen statistisch nicht
+für einen Beleg, nur gegen einen klaren Widerspruch).

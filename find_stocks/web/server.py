@@ -752,6 +752,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             trendfolge.tageslauf(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        STATE.set_job(step="Faktor-Rotation beobachten (nur Vorwärtstest)")
+        try:
+            from .. import faktorrotation
+            faktorrotation.tageslauf(conn, log=lambda *_: None)
+        except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         STATE.set_job(step="Analysten-Depot Mittelwerte beobachten (nur Vorwärtstest)")
         try:
             from .. import analystendepot
@@ -1071,6 +1077,12 @@ class Handler(BaseHTTPRequestHandler):
                     "leer": True, "start": gewinnwachstum.START, "pruefung": gewinnwachstum.CHECK,
                     "regel": gewinnwachstum.REGEL}
                 return self._json({"version": gewinnwachstum.VERSION, **report})
+            if u.path == "/api/faktorrotation":   # Beobachtung Faktor-Rotation (Kandidat aus Runde 25)
+                from .. import faktorrotation
+                report = faktorrotation.gespeichert(conn) or {
+                    "leer": True, "start": faktorrotation.START, "pruefung": faktorrotation.CHECK,
+                    "pruefung_2": faktorrotation.CHECK_2, "regel": faktorrotation.REGEL}
+                return self._json({"version": faktorrotation.VERSION, **report})
             if u.path == "/api/trendfolge":   # Beobachtung Trendfolge (Kandidat aus Runde 9)
                 from .. import trendfolge
                 report = trendfolge.gespeichert(conn) or {
