@@ -67,8 +67,8 @@ def cmd_profil(args, conn) -> None:
                    "market_light": None if args.marktampel is None else int(args.marktampel == "an")}
         _show_profile(conn, portfolio.update_profile(conn, args.name, **changes))
     elif args.aktion == "loeschen":
-        portfolio.delete_profile(conn, args.name)
-        console.print(f"Profil '{args.name}' gelöscht.")
+        res = portfolio.delete_profile(conn, args.name)
+        console.print(f"Profil '{args.name}' gelöscht. Sicherungskopie: {res['backup']}")
 
 
 def _show_profile(conn, p: dict) -> None:

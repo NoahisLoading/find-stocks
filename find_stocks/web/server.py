@@ -1073,6 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(STATE.job)
             if u.path == "/api/push":
                 return self._json(push.settings(conn))
+            if u.path == "/api/profile/usage":   # was beim Löschen mit wegfällt
+                return self._json(portfolio.profile_usage(conn, prof))
             if u.path == "/api/tariffs":
                 return self._json([{"broker": b, "tariff": t, "name": name}
                                    for b, t, name in fees.list_tariffs()])
@@ -1192,6 +1194,16 @@ class Handler(BaseHTTPRequestHandler):
                 p = portfolio.create_profile(conn, b["name"], float(b["capital"]), b.get("broker", "tr"),
                                              b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")))
                 return self._json(p)
+            if u.path == "/api/profile/delete":   # nur mit dem Namen als Bestätigung
+                name = b["profil"]
+                if (b.get("confirm") or "").strip() != name:
+                    raise ValueError("Zum Löschen den Profilnamen genau eintippen.")
+                res = portfolio.delete_profile(conn, name)
+                with STATE.lock:
+                    STATE.scans.pop(name, None)
+                    for key in [k for k in STATE.hscans if k[0] == name]:
+                        STATE.hscans.pop(key, None)
+                return self._json(res)
             if u.path == "/api/push":
                 return self._json(push.update(conn, b))
             if u.path == "/api/push/test":
