@@ -770,6 +770,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             einordnung.tageslauf(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Erklärung, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        STATE.set_job(step="Buffett-Check (nur Einordnung)")
+        try:
+            from .. import buffett
+            buffett.refresh(conn, log=lambda *_: None)
+        except Exception:  # noqa: BLE001  (Einordnung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         STATE.set_job(step="Wochenbericht (Depots gegen Welt-ETF)")
         weekly = None
         try:
@@ -1122,6 +1128,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/ki/status":
                 from . import kiscreener
                 return self._json(kiscreener.status())
+            if u.path == "/api/buffett":   # Buffett-Check (Runde 23), Einordnung je US-Aktie
+                from .. import buffett
+                return self._json(buffett.payload(conn, q["ticker"]))
             if u.path == "/api/einordnung":   # Analysten-Einordnung (Runde 15: nicht belegt, nur Erklärung)
                 from .. import einordnung
                 return self._json(einordnung.payload(conn, q["ticker"]))
