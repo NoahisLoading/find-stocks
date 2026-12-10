@@ -2808,3 +2808,99 @@ Dauer-Put 9,9 % / −25 %, 200-Tage-Linie 8,8 % / −26 %, Vola-Ziel 11,7 % / �
 **Folge laut Vorab-Karte:** Nichts davon kommt als Regel oder Absicherungshinweis in die App. Ein Warnhinweis
 „Klumpen in einem Sektor“ für gekaufte Positionen nur nach Rückfrage bei Noah. Ergebnisse: Projektdateien
 find-stocks/runde29/.
+
+# Runde 24: Oliver Kells Regeln und „Bad stocks“-Warnzeichen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah schickte Infografiken (Oliver Kell „983 % in einem Jahr“, „How to spot bad stocks“) und sagte
+„erst prüfen“. Qualitäts-Kennzahlen allgemein sind mit Runde 6, 15 und 23 erledigt (keine besteht). Neu sind
+(A) Kells Ein- und Ausstiege und (B) die sechs festen Warnzeichen als Ausschluss.
+
+**Gegenpartei:** Kells 983 % sind ein einzelnes Wettbewerbsjahr (US Investing Championship 2020) mit Hebel und
+Ermessen; ein Jahr belegt keine Regel. Kurze Ausbruchs-Trades mit engem Stop zahlen je Trade Gebühr, Spread und
+Steuer; Breakout/Kurz verdiente in Runde 8b nach Kosten nichts. Warnzeichen wie „Gewinn > Cashflow“ (Accruals) und
+schwache Margen waren in Runde 6/23 als Filter schädlich oder wirkungslos.
+
+**Teil A, Regeln (alle Long, Kauf zur Eröffnung nach dem Signal, je Aktie eine Position):**
+
+| Variante | Einstieg | Ausstieg |
+|---|---|---|
+| K1_base_break | Basis = 15 Tage davor, Hoch/Tief ≤ +15 %; Schluss über dem Basis-Hoch, über EMA10 und EMA20, EMA10 > EMA20; Volumen ≥ 1,5 × Ø 50 Tage | Stop = Tief des Signaltags (bei Lücke Eröffnung); Schluss unter EMA10 **und** EMA20 → Verkauf zur nächsten Eröffnung |
+| K2_wedge_pop | Vortag Schluss an/unter der höheren EMA; Hochs der letzten 5 Tage unter denen der 5 Tage davor; Spanne der 10 Tage ≤ 4 × ATR14; Schluss über EMA10 und EMA20; Volumen ≥ 1,5 × Ø 50 Tage | wie K1 |
+| K3_kell_voll | K1 oder K2 | wie K1, zusätzlich beim ersten Schluss ≥ EMA10 + 3 × ATR14 (Exhaustion Extension) die Hälfte zur nächsten Eröffnung verkaufen |
+| K3r_risiko1 | wie K3 | wie K3; im Depot Kells Positionsgröße: 1 % des Depots Risiko bis zum Stop, höchstens ⅓ des Depots, bis 6 Positionen |
+
+Kein Ranking, kein Marktfilter; bei knappen Plätzen zuerst höheres 12-1-Momentum (Kell kauft Marktführer).
+Märkte us, de, ca (die Signalmärkte), dazu USA zeitpunktgenau (S&P 500 mit ausgeschiedenen Firmen). Vergleich:
+eigener Index je Trade (Alpha), Depot 1.600 €, 3 Plätze, TR-Kosten, Steuern, 200 Läufe gegen den Welt-ETF, und die
+Standardregel auf denselben Aktien.
+
+**Kriterium A (je Variante und Markt):** ≥ 100 Trades ab 2012; Alpha je Trade in beiden Hälften (2012–2018,
+2019–2026) > 0 und t ≥ 2; Depot-Median über dem ETF gesamt und in beiden Hälften, in ≥ 60 % der Läufe; Depot über
+der Standardregel. **Bestanden** nur, wenn USA heute **und** USA zeitpunktgenau bestehen; de/ca zur Einordnung.
+
+**Teil B, Warnzeichen (USA, SEC EDGAR zeitpunktgenau, TTM, gültig ab dem Tag nach der Meldung):** Bruttomarge
+< 10 %, Umsatzwachstum < 2 %, Nettogewinn > operativer Cashflow, EBITDA-Marge (EBIT + Abschreibungen) < 3 %,
+Nettomarge < 1 %, Zinsdeckung (EBIT / Zinsaufwand) < 1,5 (ohne Zinsaufwand keine Warnung). Gezählt nur bei
+mindestens 4 prüfbaren Zeichen; Finanzen, Immobilien, Versorger nicht geprüft (Kauf erlaubt).
+
+| Variante | Regel |
+|---|---|
+| W1_ein_zeichen | Standardregel, kein Kauf bei ≥ 1 Warnzeichen |
+| W2_zwei_zeichen | Standardregel, kein Kauf bei ≥ 2 Warnzeichen |
+
+Labor (nur Information): Folgemonatsrendite der Aktien mit ≥ 1/2/3 Warnzeichen und mit jedem Zeichen einzeln
+gegen den Schnitt aller geprüften Aktien. **Kriterium B** wie Runde 23: Depot über ETF und Basis, ≥ 60 % der Läufe,
+beide Hälften, gepaart je Trade t > 2, heute **und** zeitpunktgenau.
+
+**Versuchszähler:** A 4 Varianten × 4 Läufe (us, de, ca, us zeitpunktgenau), B 2 × 2 = 20 Prüfungen.
+**Folge:** Nichts in die App, bevor Noah das Ergebnis gesehen hat; auch bei „bestanden“ entscheidet Noah.
+
+```
+python -m find_stocks.runde24 kell --db KOPIE.db --aus runde24
+python -m find_stocks.runde24 kell --db KOPIE.db --aus runde24 --zeitpunktgenau
+python -m find_stocks.runde24 warn --db KOPIE.db --aus runde24            # braucht sec_facts aus Runde 23
+python -m find_stocks.runde24 warn --db KOPIE.db --aus runde24 --zeitpunktgenau
+```
+
+**Lauf Runde 24, 10. 12. 2026 (Mac, DB-Kopie aus Runde 23 + sec_facts_r23).** **Keine der 20 Prüfungen besteht.**
+
+Teil A, Kell, je Trade nach Kosten gegen den eigenen Index (2012–2026):
+
+| Variante | USA heute | USA zeitpunktgenau | DE | CA | Treffer | Haltetage |
+|---|---|---|---|---|---|---|
+| Standardregel (Vergleich) | +0,88 % (t 1,9) | −1,01 % (t −3,1) | +1,68 % | +2,56 % | 40–47 % | ~100 |
+| K1_base_break | −0,45 % (t −9,3) | −0,65 % (t −15,2) | −0,58 % | −0,26 % | 27–29 % | 13 |
+| K2_wedge_pop | −0,32 % (t −4,4) | −0,62 % (t −10,1) | −0,42 % | −0,57 % | 24–29 % | 10 |
+| K3_kell_voll | −0,48 % (t −13,0) | −0,67 % (t −18,9) | −0,56 % | −0,43 % | 26–28 % | 12 |
+
+Depot 1.600 €, 3 Plätze, nach Kosten und Steuern, % p. a. 2012–2026 (ETF 11,6): USA heute K1 5,0 / K2 −4,4 /
+K3 2,8 / K3r (1 % Risiko) −2,5, Standardregel 14,3; USA zeitpunktgenau K1 −2,1 / K2 −6,4 / K3 −5,5 / K3r −6,4,
+Standardregel 8,9; DE und CA alle Kell-Varianten −6 bis −1 %. Größter Rückgang −41 bis −78 % (ETF −19 %). Gebühren
+1.300–3.100 € über den Zeitraum statt ~210 € bei der Standardregel. Nur K1 USA 2012–2018 kam mit 10,0 % in die Nähe
+des ETF (10,9 %).
+
+Warum: Rund 1.000 Trades im Jahr, Haltedauer ~2 Wochen, nur gut jeder vierte Trade im Plus. Schon **vor** Kosten
+liegen die Kell-Trades unter dem Index (Netto ≈ 0 % je Trade bei ~0,5 % Kosten, Index im selben Zeitraum +0,4 %).
+Der enge Stop unter dem Tief des Signaltags wird in rund der Hälfte der Trades ausgelöst; Ausbrüche mit Volumen laufen
+im Schnitt nicht weiter, als der Index ohnehin steigt. Kells Ergebnis (ein Jahr, Wettbewerb, Ermessen bei der Auswahl)
+lässt sich als feste Regel nicht nachbauen.
+
+Teil B, Warnzeichen (USA):
+
+| | heute | zeitpunktgenau |
+|---|---|---|
+| Labor: Aktien mit ≥ 2 Warnzeichen, Folgemonat gegen Schnitt | **+8,4 % p. a.** (t 3,4) | +2,9 % p. a. (t 1,3) |
+| Labor: ≥ 1 Warnzeichen | +1,6 % (t 2,0) | +0,3 % (t 0,4) |
+| Labor: Gewinn > Cashflow | +0,1 % | −0,6 % (t −0,5) |
+| Standard-Trades, die W1 sperrt: Ø netto | 9,2 % (übrige 5,2 %) | 6,6 % (übrige 3,6 %) |
+| W1 je Trade gepaart | −0,74 PP (t −1,7) | −0,95 PP (t −2,5) |
+| W2 je Trade gepaart | −0,45 PP (t −1,6) | −0,38 PP (t −1,9) |
+| Depot W1 / W2 / Basis, ETF 11,6 | 16,0 / 14,4 / 14,3 | 9,8 / 7,7 / 8,9 |
+
+Kein Warnzeichen trennt schlechte Aktien ab; Aktien mit Warnzeichen liefen im Folgemonat eher **besser** (heute
+deutlich, zeitpunktgenau nicht belegt). Der Filter sperrt gerade Trades, die überdurchschnittlich liefen. Das bessere
+W1-Depot „heute“ hängt an wenigen Ausreißern 2019–2026 (28 %) und kehrt sich zeitpunktgenau um (unter dem ETF, in
+2019–2026 nur 3 % der Läufe über dem ETF). Passt zu Runde 6/23: Qualitäts-Ausschlüsse schaden den Momentum-Signalen.
+
+**Folge:** Nichts in die App. Kell-Regeln nicht als Signal; Warnzeichen nicht als Filter. Ergebnisse:
+Projekt Aktien/find-stocks/.find_stocks_demo/runde24/ (4 Logs, 16 CSVs).
