@@ -2534,3 +2534,59 @@ Bei den Superinvestoren kommt S1_neu (neue Positionen) am nächsten: +4,5 % je T
 t 1,6, 2012–18 nur +1,6 % und das Depot schlägt den ETF 2019–26 nur in 8 % der Läufe. Dazu kommt die vorab
 genannte Verzerrung, dass die 18 Manager heute ausgewählt sind, weil sie gut waren. **Folge:** nicht bestanden,
 nichts in die App. Kein Vorwärtstest vorgeschlagen.
+
+# Runde 29: Depot gegen Marktrückgänge schützen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Am 10. 12. 2026 fällt der US-Markt um ~2 % (CPI 3,7 %, Zinsangst, Unruhe um KI-Rechenzentren). Noahs
+Hauptdepot (CSX, IEX, NDSN, nur Industriewerte, Mittel-Horizont) fällt mit. Noah: „es muss da doch eine Lösung
+geben“. Schon durchgefallen: Marktampel/Breite/Index-Momentum (Runde 4), Bullen/Bären- und Makro-Sperren (11),
+VIX-Sperre/-Skala (13), ML-Timing (14), Trailing-Stops (8/8b/8c), Nachkaufen/Halbieren/Vol-Deckel je Trade (20),
+Index-Shorts als eigene Regel (22/22b). Offen sind Regeln auf **Depotebene**: Streuung der Positionen und eine
+Absicherung, die die Aktien nicht anfasst (keine Verkäufe, also keine Steuer auf die Aktiengewinne).
+
+**Basis:** Standardregel (momentum_trend, Mittel), USA + Deutschland, 3 Plätze, 1.600 €, TR-Kosten, Steuer,
+zeitpunktgenau (S&P 500 mit Mitgliedszeiten). Heutige Indexlisten laufen nur zur Information mit.
+
+**Teil A, Auswahl streuen** (gleiche Trades, nur andere Auswahl, wenn ein Platz frei ist):
+
+| Variante | Regel |
+|---|---|
+| K1_sektor_max1 | höchstens eine Position je Sektor |
+| K2_korr_06 | Kandidat fällt weg, wenn seine Tagesrenditen der letzten 126 Handelstage mit einer gehaltenen Position zu mehr als 0,6 korrelieren |
+| B1_beta_12 | Kandidat fällt weg, wenn das Ø-Beta des Depots (252 T gegen den eigenen Index) mit ihm über 1,2 läge |
+
+**Teil B, Absicherung auf Depotebene** (Aktien bleiben unverändert, dazu ein Absicherungs-Konto auf den S&P 500,
+Nennwert = Absicherungsquote × Depotwert, täglich bewertet, Gewinn/Verlust monatlich abgerechnet und als
+Termingeschäft versteuert, allgemeiner Verlusttopf):
+
+| Variante | Regel |
+|---|---|
+| H1_put_dauer | immer gekauft: Put auf den S&P 500, 3 Monate, 10 % aus dem Geld, alle 63 Handelstage gerollt. Preis nach Black-Scholes mit Vola = VIX + 6 Punkte (Schiefe), Zins ^IRX, 3 % Spread auf die Prämie |
+| H2_ma200_absichern | Short S&P 500 (Turbo Put) über 100 % des Depots, sobald der S&P 500 unter 98 % seiner 200-Tage-Linie schließt, bis zum ersten Schluss über der Linie |
+| V1_vol_ziel | Volatility Targeting: Absicherungsquote = 1 − 15 % / Vola des S&P 500 (21 T, p. a.), zwischen 0 und 1, freitags angepasst, nur bei Änderung ≥ 0,1 |
+
+Short-Kosten wie Runde 22b: Finanzierung max(2,5 % − Referenzzins, 0,5 %) p. a., 0,4 % Spread je Umschichtung,
+1 € je Order. Entscheidung am Schluss, wirksam ab dem nächsten Tag.
+
+**Ereignis-Filter um CPI/FOMC (nicht gerechnet, Begründung vorab):** Die Datenbank hat keine historischen Termine,
+der Cloud-Container erreicht weder Fed noch BLS. Inhaltlich: Im Mittel-Horizont (Monate) verschiebt eine Kaufpause
+von zwei Tagen nur den Einstieg; eine Absicherung über die Termine verliert laut Lucca/Moench (2015, „The
+Pre-FOMC Announcement Drift“) eher, weil der Markt vor Fed-Terminen im Schnitt steigt. Nachholen nur, wenn Noah es will.
+
+**Erfolgskriterium (je Variante, vorab):** „Schutz“ wie Runde 20, gemessen am Depot (Median von 200 Läufen, nach
+Kosten und Steuern): größter Rückgang mindestens **5 Punkte kleiner als basis**, gesamt 2012–2026 **und** in beiden
+Hälften (2012–2018, 2019–2026), bei höchstens **0,5 Punkten weniger Rendite p. a.** gesamt. **Bestanden** nur, wenn
+zusätzlich das abgesicherte Depot gesamt **über dem Welt-ETF** liegt. Zeitpunktgenau zählt.
+**Versuchszähler:** 6 Prüfungen.
+
+**Folge (vorab):** Was besteht, wird Noah als Depot-Regel bzw. Absicherungshinweis vorgeschlagen und kommt nur mit
+seiner Zustimmung in die App. Was nicht besteht, kommt nicht in die App. Ein reiner Warnhinweis „Klumpen in einem
+Sektor“ ist auch ohne Renditebeleg vertretbar (Risiko, nicht Rendite), aber nur nach Rückfrage bei Noah.
+
+**Bekannte Grenzen:** Put-Preise sind geschätzt (keine historischen Optionskurse); die Absicherung läuft in Dollar-
+Punkten, Währung wie bei einem Quanto-Produkt ignoriert. Rückgang wird mit Monatsschlüssen gemessen, Tagestiefs
+fehlen. Mit 3 Plätzen ist das Depot ohnehin stark gebündelt; Teil A kann deshalb wenig ändern.
+
+```
+python -m find_stocks.runde29 --db KOPIE.db --zeitpunktgenau --aus runde29
+```
