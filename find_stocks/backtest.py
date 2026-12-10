@@ -64,7 +64,8 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
     Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?) zurück.
     """
     hz = config.horizon(horizon)
-    k = k or float(hz["k_default"])
+    # k_fn / tp_trail_k_fn (Runde 8c, nur im Experiment gesetzt): Faktor je Aktie aus Daten bis zum Signaltag
+    k = k or (float(hz["k_fn"](df, feats, i_signal)) if hz.get("k_fn") else float(hz["k_default"]))
     n = len(df)
     i = i_signal + 1
     if i >= n:
@@ -96,7 +97,8 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
     # Trailing Take-Profit (Runde 8, nur im Experiment gesetzt): ab +tp_trail_r R wird mit tp_trail_k × ATR
     # nachgezogen, optional mit Verkauf der halben Position beim Erreichen (tp_trail_partial).
     tt_r = hz.get("tp_trail_r")
-    tt_k = float(hz.get("tp_trail_k") or k)
+    tt_k = (float(hz["tp_trail_k_fn"](df, feats, i_signal)) if hz.get("tp_trail_k_fn")
+            else float(hz.get("tp_trail_k") or k))
     tt_part = bool(hz.get("tp_trail_partial"))
     armed = False
     extreme = entry
