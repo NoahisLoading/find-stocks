@@ -68,13 +68,44 @@ def list_profiles(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT * FROM profiles ORDER BY name")]
 
 
-def delete_profile(conn: sqlite3.Connection, name: str) -> None:
+def _profile_tables(conn: sqlite3.Connection) -> list[str]:
+    """Alle Tabellen mit einer Spalte 'profile' (Positionen, Trades, Watchlist, Sparpläne, Hinweise, ...)."""
+    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name != 'profiles'")]
+    return [t for t in names if any(c[1] == "profile" for c in conn.execute(f'PRAGMA table_info("{t}")'))]
+
+
+def profile_usage(conn: sqlite3.Connection, name: str) -> dict:
+    """Was beim Löschen mit wegfällt: offene Positionen, Trades, Watchlist, Sparpläne und alle Zeilen."""
     get_profile(conn, name)
-    for table in ("positions", "trades"):
-        conn.execute(f"DELETE FROM {table} WHERE profile=?", (name,))
-    conn.execute("DELETE FROM tax_state WHERE profile=?", (name,))
+    counts = {t: conn.execute(f'SELECT COUNT(*) FROM "{t}" WHERE profile=?', (name,)).fetchone()[0]
+              for t in _profile_tables(conn)}
+    open_pos = len(open_positions(conn, name))
+    return {"name": name, "open_positions": open_pos, "trades": counts.get("trades", 0),
+            "watchlist": counts.get("watchlist", 0), "savings_plans": counts.get("savings_plans", 0),
+            "rows": sum(counts.values()), "tables": {t: n for t, n in counts.items() if n}}
+
+
+def delete_profile(conn: sqlite3.Connection, name: str, backup: bool = True) -> dict:
+    """Löscht das Profil und alles, was daran hängt. Vorher landet eine Kopie als JSON in
+    <home>/geloeschte_profile/, damit ein Versehen nicht alles kostet."""
+    import json
+    prof = get_profile(conn, name)
+    tables = _profile_tables(conn)
+    path = None
+    if backup:
+        dump = {"profile": prof, "deleted": datetime.now().isoformat(timespec="seconds"),
+                "tables": {t: [dict(zip([d[0] for d in cur.description], r)) for r in cur.fetchall()]
+                           for t in tables for cur in [conn.execute(f'SELECT * FROM "{t}" WHERE profile=?', (name,))]}}
+        folder = config.home_dir() / "geloeschte_profile"
+        folder.mkdir(parents=True, exist_ok=True)
+        safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name) or "profil"
+        path = folder / f"{safe}-{datetime.now():%Y%m%d-%H%M%S}.json"
+        path.write_text(json.dumps(dump, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    for table in tables:
+        conn.execute(f'DELETE FROM "{table}" WHERE profile=?', (name,))
     conn.execute("DELETE FROM profiles WHERE name=?", (name,))
     conn.commit()
+    return {"ok": True, "name": name, "backup": str(path) if path else None}
 
 
 def open_positions(conn: sqlite3.Connection, profile: str) -> list[dict]:

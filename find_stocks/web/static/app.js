@@ -1848,7 +1848,8 @@ async function renderProfil() {
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
-    ${profileForm()}</div>
+    ${profileForm()}
+    ${p ? deleteProfileCard(p) : ""}</div>
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
   bindTageslauf();
   const ml = $("#ml-go");
@@ -1862,6 +1863,44 @@ async function renderProfil() {
   });
   bindPushCard(ps);
   bindProfileForm();
+  bindDeleteProfile(p);
+}
+
+/* Profil löschen: erst zeigen, was wegfällt, dann den Namen eintippen lassen */
+function deleteProfileCard(p) {
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Profil löschen</h3><div class="card-sub">${esc(p.name)} mit Depot, Trades, Watchlist und Sparplänen</div></div></div>
+    <div id="pd-box"><div class="btn-row"><button class="btn ghost" id="pd-open">Profil löschen …</button></div></div></article>`;
+}
+function bindDeleteProfile(p) {
+  const open = $("#pd-open"); if (!open || !p) return;
+  open.addEventListener("click", async () => {
+    let u;
+    try { u = await api(`/api/profile/usage?profil=${encodeURIComponent(p.name)}`); } catch (e) { return toast(e.message); }
+    const others = (S.overview?.profiles || []).filter((n) => n !== p.name);
+    $("#pd-box").innerHTML = `<div class="rows">
+        <div class="row"><span class="k">Offene Positionen</span><span class="v">${u.open_positions}</span></div>
+        <div class="row"><span class="k">Trades</span><span class="v">${u.trades}</span></div>
+        <div class="row"><span class="k">Watchlist</span><span class="v">${u.watchlist}</span></div>
+        <div class="row"><span class="k">Sparpläne</span><span class="v">${u.savings_plans}</span></div>
+      </div>
+      ${u.open_positions ? `<div class="warn-line">Das Profil hat noch offene Positionen. Beim Broker bleiben sie bestehen, nur die App vergisst sie.</div>` : ""}
+      <p class="foot-note" style="margin:12px 0">Das lässt sich in der App nicht rückgängig machen. Eine Sicherungskopie landet im Datenordner unter geloeschte_profile.${others.length ? ` Danach zeigt die App ${esc(others[0])}.` : " Danach gibt es kein Profil mehr, du legst oben ein neues an."}</p>
+      <div class="form"><div class="field"><label>Zum Bestätigen „${esc(p.name)}“ eintippen</label><input id="pd-name" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
+      <div class="btn-row"><button class="btn ghost" id="pd-cancel">Abbrechen</button><button class="btn danger" id="pd-go" disabled>Endgültig löschen</button></div>`;
+    const inp = $("#pd-name"), go_ = $("#pd-go");
+    inp.addEventListener("input", () => { go_.disabled = inp.value.trim() !== p.name; });
+    inp.focus();
+    $("#pd-cancel").addEventListener("click", () => renderProfil());
+    go_.addEventListener("click", async () => {
+      go_.disabled = true;
+      try {
+        await api("/api/profile/delete", { body: { profil: p.name, confirm: inp.value.trim() } });
+        S.profile = others[0] || null; S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null; save();
+        toast(`Profil ${p.name} gelöscht`);
+        await refreshOverview(); renderProfil();
+      } catch (e) { toast(e.message); go_.disabled = false; }
+    });
+  });
 }
 
 

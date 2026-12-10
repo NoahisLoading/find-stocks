@@ -640,3 +640,35 @@ def test_navigation_has_five_labelled_areas_and_every_page_is_routed():
         assert re.search(rf"\b{name}:", pages)
     emoji = re.compile("[\U0001F000-\U0001FAFF\uFE0F]")
     assert not emoji.search(html) and not emoji.search(js)
+
+
+def test_delete_profile_needs_name_and_removes_everything(home):
+    conn = server._conn()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "Weg", 1000, "tr", "bestpreis")
+    portfolio.buy(conn, "Weg", "OWN", 1, 100)
+    portfolio.create_profile(conn, "Bleibt", 1000, "tr", "bestpreis")
+    for name in ("Weg", "Bleibt"):
+        conn.execute("INSERT INTO watchlist (profile,ticker,added) VALUES (?,'WATCH.DE','2026-01-01')", (name,))
+    conn.commit()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        u = _get(port, "/api/profile/usage?profil=Weg")
+        assert u["watchlist"] == 1 and u["open_positions"] == 1 and u["trades"] == 1
+        code, err = _post_raw(port, "/api/profile/delete", {"profil": "Weg", "confirm": "weg"})
+        assert code == 400 and "Profilnamen" in err["error"]
+        assert portfolio.get_profile(conn, "Weg")
+        res = _post(port, "/api/profile/delete", {"profil": "Weg", "confirm": "Weg"})
+        assert res["ok"] and res["backup"]
+        from pathlib import Path
+        dump = json.loads(Path(res["backup"]).read_text(encoding="utf-8"))
+        assert dump["profile"]["name"] == "Weg" and len(dump["tables"]["watchlist"]) == 1
+        assert [p["name"] for p in portfolio.list_profiles(conn)] == ["Bleibt"]
+        for table in ("watchlist", "positions", "trades"):
+            assert all(r[0] == "Bleibt" for r in conn.execute(f"SELECT profile FROM {table}"))
+        assert _get(port, "/api/overview")["profile"]["name"] == "Bleibt"
+    finally:
+        httpd.shutdown()
+        conn.close()
