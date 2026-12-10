@@ -2590,3 +2590,40 @@ fehlen. Mit 3 Plätzen ist das Depot ohnehin stark gebündelt; Teil A kann desha
 ```
 python -m find_stocks.runde29 --db KOPIE.db --zeitpunktgenau --aus runde29
 ```
+
+**Lauf Runde 29, 10. 12. 2026** (DB-Kopie runde8c/slim, US + DE, zeitpunktgenau, 200 Läufe, 3 Plätze, 1.600 €).
+**Keine der 6 Prüfungen besteht.**
+
+Depot nach Kosten und Steuern, Median % p. a. / größter Rückgang (Monatsschlüsse, Median der Läufe):
+
+| Variante | 2012–2026 | 2012–2018 | 2019–2026 | schlägt ETF (Läufe) | heutige Listen 2012–2026 (Info) |
+|---|---|---|---|---|---|
+| basis | 13,3 % / −31 | 11,9 % / −18 | 12,2 % / −27 | 76 % | 11,9 % / −39 |
+| K1_sektor_max1 | 12,4 % / −28 | 12,2 % / −16 | 12,9 % / −25 | 61 % | 14,6 % / −34 |
+| K2_korr_06 | 12,9 % / −29 | 11,3 % / −19 | 13,1 % / −26 | 70 % | 12,3 % / −39 |
+| B1_beta_12 | 11,6 % / −28 | 11,5 % / −17 | 10,3 % / −26 | 50 % | 11,3 % / −31 |
+| H1_put_dauer | 9,1 % / −33 | 8,4 % / −18 | 6,1 % / −33 | 11 % | 7,4 % / −41 |
+| H2_ma200_absichern | 7,6 % / −39 | 9,5 % / −21 | 2,2 % / −37 | 6 % | 6,1 % / −46 |
+| V1_vol_ziel | 10,4 % / −33 | 10,2 % / −20 | 7,2 % / −30 | 30 % | 9,0 % / −41 |
+| Welt-ETF | 11,7 % / −19 | 10,6 % / −13 | 13,5 % / −19 | | |
+
+Nur auf den S&P 500 selbst (Info, vor Steuern, Tagesschlüsse 2012–2026): ohne Absicherung 14,5 % p. a. / −34 %,
+Dauer-Put 9,9 % / −25 %, 200-Tage-Linie 8,8 % / −26 %, Vola-Ziel 11,7 % / −20 %.
+
+**Einordnung:**
+- Die Absicherungen tun beim **Index** genau das Erwartete: Rückgang −34 → −20 bis −26 %, Preis 3 bis 6 Punkte
+  Rendite im Jahr. Beim **3-Aktien-Depot** machen sie den Rückgang sogar größer. Grund: Die großen Rückgänge des
+  Depots kommen meist nicht vom Markt. Tiefpunkt des Depots (deterministischer Lauf 2019–2026) war Mai 2023, als der
+  S&P 500 schon stieg (Momentum-Aktien drehten); der Markt-Tiefpunkt Sept. 2022 traf das Depot kaum (−15 % gegen −24 %).
+  2020 sicherten Vola-Ziel und 200-Tage-Linie erst nach dem Absturz ab und verloren in der Erholung.
+- Der Dauer-Put kostet ~4,7 % des Depots im Jahr und schützt nur bei schnellen Abstürzen (2020). 2022 fiel der
+  Markt langsam, kein Quartal erreichte den Basispreis 10 % unter Kurs.
+- **K1 Sektor-Grenze** ist die einzige Regel, die in **beiden Hälften** Rendite und Rückgang leicht verbessert
+  (+0,3/+0,7 Punkte, Rückgang 2 Punkte kleiner) und mit heutigen Listen klar besteht (14,6 vs 11,9 %, −34 vs −39).
+  Zeitpunktgenau gesamt aber −0,9 Punkte und nur 3 Punkte weniger Rückgang → nach Vorab-Kriterium nicht bestanden.
+  Die App hat bereits ein Sektor-Limit für Kaufsignale (`limits.py`, bei 3 Positionen höchstens eine je Sektor) und
+  die Klumpen-Ampel; dieses Limit ist damit nicht belegt, schadet aber auch nicht verlässlich.
+
+**Folge laut Vorab-Karte:** Nichts davon kommt als Regel oder Absicherungshinweis in die App. Ein Warnhinweis
+„Klumpen in einem Sektor“ für gekaufte Positionen nur nach Rückfrage bei Noah. Ergebnisse: Projektdateien
+find-stocks/runde29/.
