@@ -858,6 +858,78 @@ Schlechteste. Einziger Beobachtungs-Kandidat ist T8 (ab +2 R mit 4 × ATR22): im
 Hälften, je Trade aber klar schlechter (t −4,5) und 2019–2026 unter der Basis. Keine Änderung an den
 Standardregeln, die App zieht im Mittel-Horizont weiter nicht nach.
 
+# Runde 8c: Faktor je Aktie statt fest (festgelegt 10. 12. 2026 nach einem Probelauf mit 25 Aktien, vor dem ersten vollen Lauf)
+
+**Anlass:** Noah fragt, ob ein nachgezogener Stop besser wird, wenn der ATR-Faktor zur Aktie passt statt fest 2, 3
+oder 4 zu sein. Die ATR selbst passt sich schon an jede Aktie an; fest war in Runde 8/8b nur der Faktor. Außerdem
+rechnet der Live-Scan den Notfall-Stop schon mit einem Faktor je Aktie (exits.calibrate_k, MAE-Methode, 85. Perzentil
+der Rücksetzer in früheren Gewinner-Phasen, geschrumpft zu 4, Grenzen 2–5), alle Backtests aber mit festem 4 × ATR22.
+Das wird hier erstmals mitgeprüft.
+
+**Hypothese:** Ein Faktor, der zur normalen Schwankung der Aktie passt, wirft seltener bei gewöhnlichen Rücksetzern
+raus und sichert trotzdem Gewinne. **Gegenargument:** Runde 8/8b: Jedes Nachziehen kostete je Trade, weil die großen
+Gewinner abgeschnitten werden; ein anderer Faktor ändert daran womöglich nichts.
+
+**Varianten** (Versuchszähler +5, mit Runde 8/8b zusammen 15; Halteband, Zeitstop laufen überall weiter; 1 R bleibt
+4 × ATR22 außer bei K0):
+
+| Variante | Regel |
+|---|---|
+| T8_trail_ab_2r_k4 | Referenz aus Runde 8b: ab +2 R Chandelier fest 4 × ATR22 (wird nicht neu gezählt) |
+| K0_kalib_stop | Notfall-Stop mit Faktor je Aktie wie live (calibrate_k nur mit Daten bis zum Signaltag), kein Nachziehen |
+| A1_kalib_trail_ab_2r | ab +2 R Chandelier mit Faktor je Aktie (calibrate_k bis Signaltag) |
+| A2_kalib_trail_start | Chandelier mit Faktor je Aktie ab dem ersten Tag |
+| A3_volklasse_ab_2r | ab +2 R Chandelier, Faktor nach Schwankungsklasse: ATR22/Kurs ÷ Median aller Aktien im Test am Signaltag; < 0,8 ruhig k 5, > 1,25 wild k 3, sonst k 4 |
+
+**Rahmen und Erfolgskriterium:** wie Runde 8 (US + Deutschland, gescannte Aktien, momentum_trend long Mittel,
+3 Plätze, 1.600 €, Position 530 €, TR Bestpreis, Spread, Abgeltungsteuer, 200 Läufe, Test ab 2012, Hälften 2012–2018
+und 2019–2026). Alle Punkte: Depot-Median über ETF **und** Basis, ETF in ≥ 60 % der Läufe geschlagen, beide Hälften
+über dem ETF, je Trade gepaart besser als die Basis mit t > 2. Zusätzlich berichtet: größter Rückgang. Besteht eine
+Variante, folgt vor jeder Änderung an der App ein Nachtest mit zeitpunktgenauer S&P-500-Liste. Besteht K0 deutlich
+**nicht** (je Trade t < −2), wird das als offene Frage zum Live-Stop gemeldet, ohne Änderung ohne Noahs Entscheid.
+
+Daten: DB-Kopie .find_stocks_demo/runde7/home (Kurse bis 6. 12. 2026), daher Basis nicht zahlengleich mit Runde 8.
+
+```
+python -m find_stocks.runde8 --teil c --testjahre-ab 2012
+python -m find_stocks.runde8 --teil c --testjahre-ab 2012 --zeitpunktgenau
+```
+
+**Lauf Runde 8c, 10. 12. 2026, DB-Kopie runde7/home (Kurse bis 6. 12.), 690 Aktien us + de, Test ab 2012.**
+Je Trade gepaart gegen die Basis (t in Klammern), Depot nach Kosten und Steuern % p. a. (Anteil Läufe über ETF):
+
+| Variante | Trades | Ø netto je Trade | Diff. 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 11,7) | 2012–2018 (10,6) | 2019–2026 (13,5) | Rückgang |
+|---|---|---|---|---|---|---|---|---|---|
+| basis | 4.105 | 5,97 % | – | – | – | 11,9 (54 %) | 6,7 | 18,1 | −39 % |
+| T8_trail_ab_2r_k4 | 5.764 | 3,32 % | −2,02 (−4,5) | −2,37 (−4,2) | −1,72 (−2,5) | 15,2 (84 %) | 15,9 | 16,3 | −32 % |
+| K0_kalib_stop | 3.801 | 6,76 % | +0,71 (3,2) | +0,93 (3,7) | +0,51 (1,5) | 14,8 (89 %) | 11,6 | 15,3 | −27 % |
+| A1_kalib_trail_ab_2r | 5.437 | 3,68 % | −1,77 (−4,2) | −2,06 (−3,7) | −1,52 (−2,4) | 12,9 (70 %) | 14,5 | 17,4 | −28 % |
+| A2_kalib_trail_start | 7.168 | 2,28 % | −3,13 (−6,4) | −3,35 (−5,1) | −2,94 (−4,1) | 14,8 (78 %) | 15,1 | 16,3 | −31 % |
+| A3_volklasse_ab_2r | 5.691 | 3,30 % | −2,10 (−4,7) | −2,27 (−3,9) | −1,95 (−2,9) | 12,5 (59 %) | 12,5 | 14,4 | −33 % |
+
+Nach dem Vorab-Kriterium besteht nur K0. Darum wie festgelegt der Nachtest zeitpunktgenau (S&P 500 mit
+Mitgliedszeiten, `--zeitpunktgenau`, gleiche Daten; nur 10 von 346 ausgeschiedenen Firmen haben Kurse, der Nachtest
+mildert die Überlebens-Verzerrung also nur teilweise):
+
+| Variante | Trades | Diff. je Trade 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 11,7) | 2012–2018 (10,6) | 2019–2026 (13,5) | Rückgang |
+|---|---|---|---|---|---|---|---|---|
+| basis | 3.552 | – | – | – | 13,3 (76 %) | 11,9 | 12,2 | −31 % |
+| T8_trail_ab_2r_k4 | 4.958 | −1,99 (−5,2) | −2,49 (−4,8) | −1,55 (−2,8) | 11,9 (52 %) | 9,8 | 13,6 | −31 % |
+| K0_kalib_stop | 3.285 | +0,60 (2,8) | +0,54 (2,3) | +0,66 (1,9) | 12,1 (57 %) | 12,6 | 11,7 | −34 % |
+| A1_kalib_trail_ab_2r | 4.676 | −1,85 (−5,0) | −2,27 (−4,7) | −1,48 (−2,7) | 10,7 (33 %) | 9,1 | 14,0 | −31 % |
+| A2_kalib_trail_start | 6.245 | −3,15 (−6,8) | −3,41 (−5,6) | −2,93 (−4,3) | 9,0 (22 %) | 9,9 | 9,7 | −34 % |
+| A3_volklasse_ab_2r | 4.875 | −2,01 (−5,3) | −2,41 (−4,7) | −1,66 (−3,0) | 10,6 (33 %) | 10,4 | 11,8 | −33 % |
+
+**Urteil:** Ein Faktor je Aktie macht das Nachziehen nicht besser. A1 (je Aktie) ist je Trade etwas weniger schlecht
+als der feste Faktor (−1,77 statt −2,02), aber weiter klar schlechter als gar nicht nachzuziehen, in beiden Hälften
+und zeitpunktgenau (t −4 bis −7). Ab dem ersten Tag (A2) bleibt das Schlechteste. Die Schwankungsklasse (A3) hilft
+nicht. Keine Änderung: Der Mittel-Horizont zieht weiter nicht nach.
+K0 (Notfall-Stop je Aktie, so wie der Live-Scan ihn schon setzt) ist je Trade in beiden Läufen besser (+0,6 bis
++0,7 %, t 2,8 bis 3,2), besteht zeitpunktgenau im Depot aber nicht (12,1 gegen Basis 13,3 %, 57 % der Läufe, 2019–2026
+unter dem ETF). Die App behält den kalibrierten Stop (live seit jeher so); Lücke: Alle Backtests rechnen den Stop fest
+mit 4 × ATR22 und bilden den Live-Stop damit nicht genau ab. Versuchszähler jetzt 15.
+Logs: .find_stocks_demo/runde8c/ (lauf-heute.log, lauf-pit.log), DB slim.db.gz (nur us/de-Kurse).
+
 # Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah möchte Kaufsignale für alle Aktien der App (rund 1.830 in Screener und Suche), nicht nur für die
@@ -2068,6 +2140,59 @@ die Grundregel mit 11,1 % unter dem ETF (11,5 %, nur 43 % der Läufe vorn), wie 
 kein „Nachkaufen“-Hinweis. Was das Risiko wirklich senkt, bleibt der größere ETF-Anteil (Kern-Check).
 Logs/CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde20/.
 
+# Runde 21: Unternehmensmeldungen (SEC 8-K) als News im Signal
+
+**Anlass (9. 12. 2026):** Micron meldete den Neustart von 35 Mrd. $ Rückkäufen, Kurs +10 %, Composite-Rang 97 %,
+aber noch 7 % unter der 200-Tage-Linie, also kein Signal. Noah möchte, dass News die Signale beeinflussen.
+
+**Daten:** Yahoo liefert nur News der letzten Tage, für einen Rückblick unbrauchbar. Zeitpunktgenau und kostenlos
+gibt es nur die SEC-Pflichtmeldungen 8-K (data.sec.gov/submissions) mit Meldedatum und Ereignis-Nummern, nur US.
+Die Nummer sagt, was gemeldet wurde, nicht ob es gut ist. Die Richtung kommt aus der Kursreaktion gegen den S&P 500
+vom Schluss vor dem Meldetag bis zum Schluss des ersten Handelstags danach. Bekannt erst an diesem Schluss.
+
+**Vorab-Karte (fest vor dem Lauf):**
+
+| Variante | Regel |
+|---|---|
+| basis | Standardregel momentum_trend, Mittel |
+| L1_lockern_gut | nach guter Meldung (Item 2.02, Reaktion ≥ +2 %) reicht 10 Handelstage lang Kurs > 0,90 × MA200 |
+| R1_news_rang | Saldo gute − schlechte Meldungen in 63 Handelstagen, z-Wert im Sektor, Gewicht 0,15 im Composite |
+| V1_veto_schlecht | kein Einstieg 21 Handelstage nach schlechter Meldung (2.02 mit ≤ −2 % oder hartes Ereignis) |
+| V2_veto_hart | kein Einstieg 63 Handelstage nach 1.03, 2.06, 3.01, 4.01 oder 4.02 |
+
+Kriterium wie Runde 15: Depot nach Kosten und Steuern über ETF und Basis, ≥ 60 % der Läufe, beide Hälften über
+dem ETF, je Trade gegen basis t > 2. Gewertet wird zeitpunktgenau (S&P-500-Mitglieder am Tag), heutige Listen nur
+zur Information. Grenzen: nur US; Rückkauf-Meldungen stehen meist unter Item 8.01 ohne eindeutige Richtung und
+sind daher nur über Quartalszahlen-Reaktionen erfasst (Kapitalrückfluss selbst trug in Runde 15 nicht, t 0,1).
+
+```
+python -m find_stocks.runde21 laden --db KOPIE.db
+python -m find_stocks.runde21 test --db KOPIE.db --zeitpunktgenau --csv runde21
+```
+
+**Lauf Runde 21, 9. 12. 2026, echte Datenbank auf Noahs Mac (Kopie).** 570 US-Ticker, 165.367 8-K-Meldungen
+(rund 6.500 je Jahr seit 2008), daraus 13.139 gute, 12.554 schlechte und 709 harte Ereignisse.
+Zeitpunktgenau 581 Aktien, 2.966 Basis-Trades ab 2012. **Keine Variante besteht, in keinem Universum.**
+
+Je Trade gepaart gegen basis, Differenz in % des Budgets (t), zeitpunktgenau / heutige Listen:
+
+| Variante | gesamt | 2012–18 | 2019–26 | Depot % p. a. gesamt | Rückgang | Urteil |
+|---|---|---|---|---|---|---|
+| basis | – | – | – | 8,9 / 14,3 | −37 / −27 | |
+| L1_lockern_gut | −0,01 (−0,1) / −0,01 (−0,3) | −0,05 / 0,00 | +0,03 / −0,02 | 8,3 / 14,1 | −36 / −28 | nein |
+| R1_news_rang | +0,23 (0,5) / +0,35 (0,7) | +0,60 / +0,82 | −0,09 / −0,06 | 11,6 / 13,0 | −29 / −37 | nein |
+| V1_veto_schlecht | −0,11 (−0,6) / −0,11 (−0,6) | −0,13 / −0,16 | −0,09 / −0,05 | 9,8 / 14,3 | −33 / −24 | nein |
+| V2_veto_hart | −0,08 (−1,7) / +0,01 (0,2) | −0,10 / −0,01 | −0,07 / +0,04 | 8,4 / 14,3 | −36 / −29 | nein |
+
+ETF 11,6 % p. a. (2012–18: 10,5, 2019–26: 13,3), Rückgang −19 %.
+
+**Ergebnis:** Die Lockerung nach guten Meldungen ändert fast nichts (nur ~10 Trades mehr, Differenz 0). Das Veto
+verhindert kaum Verluste: Nach schlechten Meldungen laufen die Signale im Schnitt so gut wie andere. Der
+Meldungs-Saldo im Rang hilft nur 2012–18 und kippt 2019–26 (Depot heutige Listen 21,3 → 5,6 % p. a.), je Trade
+nirgends t > 1,2. Wie Runde 2 (Kurssprünge) und Runde 15 (Gewinnüberraschung, Rückfluss): Was in Meldungen steckt,
+ist im Kurs und damit im Momentum-Rang schon drin. News bleiben in der App Hinweis und Veto für sehr schlechte
+Schlagzeilen, kein Teil der Kaufregel. Logs/CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde21/.
+
 # Runde 22: Neue Short-Regeln (festgelegt 9. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah sieht nie Short-Signale. Grund: Alle heutigen Short-Setups verlieren im Backtest nach Kosten
@@ -2312,3 +2437,281 @@ die Überlebens-Verzerrung der heutigen Listen ist dort groß.
 **Folge (vorab festgelegt):** Nichts in Regeln, Filter oder Screener-Rangliste. Der Check steht im Steckbrief nur als
 Einordnung (`/api/buffett`, Karte „Buffett-Check“, US-Aktien) mit dem Etikett „nicht belegt, kein Kaufsignal“.
 Logs und CSVs: Projekt Aktien/find-stocks/.find_stocks_demo/runde23/.
+# Runde 25: Faktor-Momentum, also den gerade starken Faktor halten (festgelegt 10. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Runde 16 hat feste Faktor-Beimischungen geprüft (keine besteht). Hilft es, den Faktor zu **wechseln**,
+also jeweils den zu halten, der zuletzt gut lief? Anlass: Noah fragte, ob man mit Filtern die Zeitpunkte finden
+kann, in denen eine Regel passt. Faktor-Momentum ist dafür die am besten belegte Form.
+
+**Hypothese (Literatur):** Faktoren mit guter 12-Monats-Rendite laufen im Folgemonat weiter gut
+(Ehsani/Linnainmaa 2022, Gupta/Kelly 2019, Arnott u. a. 2023). **Dagegen:** Asness u. a. (2017) „Contrarian factor
+timing is deceptively difficult“; die Belege stammen aus Long-Short-Faktoren vor Kosten und vor Steuern. Bei uns ist
+jeder Wechsel ein Verkauf mit Abgeltungsteuer.
+
+**Daten:** wie Runde 16 (Ken French Developed, ab 7/1990, USD; echte Xetra-ETFs in Euro). Auswahl aus vier Faktoren
+mit Developed-Stellvertreter: SCV, Value, Momentum, Qualität (Min-Vol nur USA, daher nicht). Abschläge je Faktor
+(TER + Umsetzung) und Welt wie Runde 16. Signal am Monatsende t aus den Renditen der Monate t−11 bis t (nach
+Abschlägen), gehalten im Monat t+1. Erst ab 7/1991 (11/1991, sobald Momentum 12 Monate hat).
+
+**Varianten** (20 % „Rotationsteil“, 80 % Welt; Versuchszähler 4 plus Kontrolle 100 % Welt):
+
+| Kürzel | Regel |
+|---|---|
+| R1_top1 | Rotationsteil im Faktor mit der höchsten 12-Monats-Rendite, monatlich geprüft |
+| R2_top1_welt | wie R1, aber nur wenn dieser Faktor die Welt über 12 Monate schlägt, sonst Welt |
+| R3_positiv | gleich verteilt auf alle Faktoren mit 12-Monats-Rendite über der Welt (Gupta/Kelly), keiner: Welt |
+| R4_top1_quartal | wie R1, aber nur zum Quartalsende geprüft (weniger Wechsel) |
+
+**Kosten:** je Wechsel 0,10 % Spread auf den umgeschichteten Betrag (zeitgewichtet und Sparplan), im Sparplan
+zusätzlich 1 € je Order. **Sparplan** wie Runde 16 (500 €/Monat, 80/20, Vorabpauschale, Teilfreistellung 30 %,
+1.000 € Freibetrag, Verkauf am Ende), aber: Fällt ein Faktor aus dem Rotationsteil, wird er **ganz verkauft**
+(Gewinn versteuert, Verlust in den Topf) und der Erlös in den/die neuen gesteckt. Faktoren, die bleiben, werden nicht
+ausgeglichen; neue Raten gehen nach der aktuellen Auswahl.
+
+**Erfolgskriterium** (alle fünf, wie Runde 16): 1. Rotationsteil minus Welt monatlich nach Kosten (vor Steuern),
+t > 2. 2. Mix in beiden Hälften (bis 6/2008, ab 7/2008) über der Welt. 3. Sparplan nach Steuern über der Welt.
+4. Größter Rückgang Mix höchstens 2 PP tiefer als Welt. 5. Dieselbe Regel mit den echten ETFs (IS3S, IS3R, IS3Q,
+ZPRV+ZPRX; Signal aus deren eigenen Kursen, ab 12 Monaten nach dem spätesten Start): Sparplan nach Steuern höchstens
+0,5 PP p. a. hinter der Welt.
+Nur berichtet: Wechsel pro Jahr, Anteil Monate je Faktor, 100 % Rotation statt 20 %, und zum Vergleich die beste feste
+Beimischung aus Runde 16 im selben Zeitraum.
+
+**Folge:** Nur eine bestandene Variante darf als Vorschlag in den Kern-Plan, und erst nach Noahs Entscheid. Sonst
+bleibt der Kern 100 % Welt und das Thema Faktor-Timing ist abgeschlossen.
+
+```
+python -m find_stocks.runde25 --ordner DATEN_RUNDE16 [--csv ORDNER]
+```
+
+**Lauf Runde 25, 10. 12. 2026** (Daten aus Runde 16: Ken French Stand Oktober 2026, Xetra-Kurse 9. 12. 2026).
+Spread gerechnet als 0,10 % **je Seite** (Verkauf und Kauf). Welt 11/1991–10/2026: 8,54 % p. a., Sparplan nach
+Steuern 8,11 %.
+
+| Variante | Rotation − Welt % p. a. (t) | Mix − Welt 1. / 2. Hälfte | Sparplan n. St. Mix (Welt) | Rückgang Mix (Welt) | Wechsel/Jahr | Echte ETFs ab 3/2016: Sparplan Mix (Welt) | Kriterien | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| R1_top1 | +3,43 (2,86) | +1,08 / +0,47 | 8,70 (8,11) | −53,0 (−53,8) | 2,0 | 11,46 (10,74), t 1,0 | ✓✓✓✓✓ | besteht |
+| R2_top1_welt | = R1 (der beste Faktor lag nie unter der Welt) | | | | | 11,38 (10,74) | ✓✓✓✓✓ | besteht (= R1) |
+| R3_positiv | +1,73 (2,06) | +0,77 / +0,06 | 8,53 (8,11) | −53,2 (−53,8) | 3,7 | 11,04 (10,74), t −0,5 | ✓✓✓✓✓ | besteht knapp |
+| R4_top1_quartal | +1,14 (0,97) | +0,46 / +0,08 | 8,20 (8,11) | −53,4 (−53,8) | 1,4 | 11,33 (10,74) | ✗✓✓✓✓ | nein |
+
+R1 hielt SCV 34 %, Qualität 27 %, Momentum 23 %, Value 16 % der Monate. Feste 20-%-Beimischung im selben Zeitraum
+zum Vergleich: Sparplan 8,03–8,32 %. 100 % Rotation (nur berichtet): R1 12,2 % p. a., Sparplan 10,23 % statt 8,11 %,
+Rückgang −49,7 statt −53,8 %.
+
+**Robustheit (nachträglich, nur berichtet, nicht Teil der Kriterien):**
+
+| Prüfung (R1, Rotationsteil − Welt) | % p. a. | t | 1. / 2. Hälfte |
+|---|---|---|---|
+| Basis (12 Monate) | +3,43 | 2,86 | +4,99 / +2,02 |
+| Signal einen Monat älter | +1,22 | 1,02 | +2,54 / +0,02 |
+| Signal zwei Monate älter | +1,14 | 0,96 | +3,26 / −0,77 |
+| Rückblick 1 / 3 / 6 / 9 / 18 Monate | +2,1 bis +2,8 | 1,9 bis 2,4 | 2. Hälfte −0,9 bis +0,8 |
+| ohne SCV | +2,31 | 2,09 | +3,56 / +1,17 |
+| ohne Momentum-Faktor | +3,80 | 3,85 | +5,51 / +2,25 |
+| 1991–99 / 2000–08 / 2009–16 / 2017–26 | +3,2 / +6,1 / +2,3 / +2,1 | 1,4 / 1,9 / 1,5 / 1,0 | |
+| Zufälliger Faktor je Monat (500 Läufe) | Mittel −0,94, 95 % ≤ +0,64, Bestwert +2,82 | | |
+
+**Einordnung:** Formal bestehen R1 (= R2) und knapp R3, und mit den echten ETFs seit 2016 liegt R1 im Sparplan
+0,7 PP p. a. vorn (t nur 1,0). Der Vorsprung hängt aber fast ganz am **letzten Monat**: Ist das Signal einen Monat
+älter, bleiben +1,2 % (t 1,0) und in der zweiten Hälfte nichts. Die Überrenditen von SCV, Value und Qualität
+gegenüber der Welt sind von Monat zu Monat positiv korreliert (0,12–0,15), das ist der eigentliche Effekt (passt zu
+Ehsani/Linnainmaa: Faktor-Momentum ist am stärksten über einen Monat). Andere Rückblicke liegen in der zweiten Hälfte
+um null, die Wirkung nimmt über die Jahrzehnte ab (seit 2017 t 1,0). Die Stellvertreter sind Papier-Portfolios
+(oberstes Drittel, halbjährlich neu gebildet), die echten MSCI-Faktor-ETFs bilden sie für Qualität schlecht ab
+(Runde 16).
+
+**Folge:** Kandidat, aber kein Beleg, der für den Kern reicht. Nicht in die App ohne Noahs Entscheid. Vorschlag:
+als Vorwärtstest mit den echten ETFs beobachten (wie Runde 9b), Auswertung nach 12 und 24 Monaten.
+
+# Runde 25b: Faktor-Rotation als Vorwärtstest (festgelegt 10. 12. 2026, vor dem Start; Noahs Entscheid)
+
+**Was:** R1 aus Runde 25 läuft ohne Geld mit (`find_stocks/faktorrotation.py`, Tageslauf-Schritt „Faktor-Rotation
+beobachten“, Karte unter Screener › Lernen › Tests). Am Ende jedes Monats wird aus den echten Xetra-ETFs (IS3S, IS3R,
+IS3Q, ZPRV+ZPRX je zur Hälfte) der Faktor mit der höchsten 12-Monats-Rendite gewählt und für den Folgemonat
+eingefroren protokolliert (`fr_monate`). Erster gehaltener Monat: Januar 2027 (Wahl Ende Dezember 2026).
+
+**Gemessen:** Rendite des Rotationsteils je Monat (nach 0,10 % Spread je Seite bei einem Wechsel) gegen den Welt-ETF
+(VWCE) und gegen eine feste, gleich gewichtete Mischung der vier Faktoren, verkettet seit Start. Vor Steuern; die
+Steuer der Wechsel kostete in Runde 25 rund 0,1 PP p. a. im Sparplan.
+
+**Termine und Kriterium:** Zwischenstand am 10. 1. 2028 (12 Monate). Entschieden wird am 10. 1. 2029 (24 Monate):
+Rotationsteil vor dem Welt-ETF **und** vor der festen Mischung. Sonst ist Faktor-Timing erledigt und der Kern bleibt
+100 % Welt. Auch wenn es hält, geht nichts ohne Noahs Entscheid in den Kern-Plan (24 Monate reichen statistisch nicht
+für einen Beleg, nur gegen einen klaren Widerspruch).
+
+# Runde 26: Hebel in jungen Jahren (Lebenszyklus), festgelegt 10. 12. 2026, vor dem ersten Lauf
+
+**Frage:** Noah spart klein (50 €/Monat) und lange. Bringt es nach Steuern mehr Endvermögen, in den ersten Jahren
+ganz oder teilweise einen täglich gehebelten 2x-Aktien-ETF zu besparen, ohne dass die schlechtesten Verläufe
+schlechter werden? Keine Aktienauswahl, sondern Risiko über die Lebenszeit verteilen.
+
+**Hypothese (Literatur):** Ayres/Nalebuff („Lifecycle Investing“, 2008/2010): Junge Anleger haben fast ihr ganzes
+Vermögen noch in künftigen Sparraten und sind deshalb über die Zeit schlecht gestreut; anfangs 2:1 gehebelt und
+später ohne Hebel bringt mehr Erwartungswert bei gleichen oder besseren schlechtesten Fällen. **Dagegen:** täglicher
+Hebel verliert bei hoher Schwankung (Volatilitätsabschlag), Finanzierungskosten, 1929–32 und 2000–09 hätten einen
+2x-Fonds fast ausgelöscht; die Studie nutzte Kredit/Optionen, keine täglich gehebelten ETFs.
+
+**Daten:** (A) USA monatlich 7/1926–10/2026 (Ken French Markt + risikofreier Zins), 30-Jahres-Sparpläne mit Start
+in jedem Monat (rund 840 Fenster, überlappend). Täglicher 2x wird monatlich angenähert:
+R2 = 2·r − r² − (rf + 0,3 %/12) − TER, also Volatilitätsabschlag (L²−L)/2·σ² mit σ² ≈ r² des Monats.
+(B) S&P 500 täglich 2/1993–12/2026 (SPY inkl. Dividenden), echter täglicher 2x-Nachbau mit Finanzierung zum
+risikofreien Zins + 0,3 % p. a., 20-Jahres-Fenster. Kosten: Welt-ETF TER 0,20 %, 2x-ETF TER 0,60 %. Steuer wie
+Runde 16 (Vorabpauschale ab 2018, 30 % Teilfreistellung auch für den 2x-ETF, 1.000 € Freibetrag, Verkauf am Ende).
+Währung USD, beide Seiten gleich betroffen.
+
+**Varianten** (500 € ist egal, gerechnet wird je Sparrate; Kontrolle K0 = 100 % 1x):
+
+| Kürzel | Sparplan |
+|---|---|
+| H1_voll | alle Raten in den 2x-ETF, nie verkaufen |
+| H2_lebenszyklus | in den ersten 10 Jahren alle Raten in den 2x-ETF, danach alle in den 1x-ETF, nichts verkaufen |
+| H3_haelfte | jede Rate halb 2x, halb 1x |
+
+**Erfolgskriterium** (alle drei, je Variante, in A; B muss die Richtung bestätigen):
+1. Median-Endvermögen nach Steuern mindestens 10 % über K0.
+2. 5-%-Quantil des Endvermögens (schlechte Fenster) nicht unter dem von K0.
+3. In B (20 Jahre, täglich echt) Median über K0 und 5-%-Quantil höchstens 10 % unter K0.
+Nur berichtet: größter Rückgang des Depots, schlechtestes Fenster, Anteil Fenster vor K0.
+
+**Folge:** Nur eine bestandene Variante darf als Idee für den Kern-Plan erscheinen, nach Noahs Entscheid und mit
+deutlichem Risiko-Hinweis. Sonst bleibt der Kern ungehebelt.
+
+```
+python -m find_stocks.runde26 --ordner DATEN_RUNDE16 [--csv ORDNER]
+```
+
+**Lauf Runde 26, 10. 12. 2026.** 50 €/Monat, Endwerte nach Steuern in USD. **Nach der vorab festgelegten Rechnung
+besteht keine Variante.**
+
+| Variante | A: Median vs K0 | A: 5-%-Quantil vs K0 | A: schlechtester Rückgang | B (1993–2026, täglich): Median / 5 % vs K0 | Kriterien | Urteil |
+|---|---|---|---|---|---|---|
+| H1_voll | +16,7 % | −27,5 % | −96 % | +62 % / +5,5 % | ✓✗✓ | nein |
+| H2_lebenszyklus | +6,7 % | −14,0 % | −96 % | +37 % / −2,9 % | ✗✗✓ | nein |
+| H3_haelfte | +2,7 % | −9,9 % | −85 % | +31 % / +1,9 % | ✗✗✓ | nein |
+
+K0 (30 Jahre, 18.000 € eingezahlt): Median 106.000 $, 5 % 69.000 $, Depot-Rückgang im Median −45 %, schlimmster −66 %.
+
+**Wichtig, nachträglich geprüft (nur berichtet):** Die vorab gewählte Näherung für den täglichen Hebel (Abschlag r²)
+ist zu streng. Am S&P 500 1993–2026 liefert sie 13,0 % p. a., der echte tägliche 2x-Nachbau 14,3 %. Mit dem daran
+geeichten Abschlag 0,5·r² (14,3 %) sieht A so aus: H1 Median +52 %, 5 % −7 % (nein); **H2 Median +34 %, 5 % +2 %;
+H3 Median +19 %, 5 % +0,2 %**, beide würden alle drei Kriterien erfüllen. Ob die Eichung für die 1930er stimmt
+(viel höhere Tagesschwankung), ist offen. Schlimmster Depot-Rückgang bleibt −85 bis −96 % (1929–32), im Median −64
+bis −77 %. Ein UCITS-Produkt gibt es: Amundi MSCI World (2x) Leveraged (FR0014010HV4).
+
+**Einordnung:** Ob Hebel in jungen Jahren hilft, hängt an einer Annahme, die sich mit Monatsdaten nicht sauber prüfen
+lässt. Sicher ist der Preis: Zwischendurch fällt das Depot fast sicher einmal um zwei Drittel oder mehr, und wer dann
+verkauft, verliert alles, was der Hebel bringen sollte. **Folge:** nicht bestanden nach Vorab-Regel, Kandidat nach
+geeichter Rechnung. Nichts in die App ohne Noahs Entscheid. Ein sauberer Test bräuchte Tagesdaten ab 1926
+(Ken French Daily, auf dem Mac ladbar).
+
+**Nachtest mit Tagesdaten ab 1926, 10. 12. 2026 (Mac, Ken French Daily, Stand CRSP 202610).** Echter täglicher
+2x-Nachbau (2·r − (rf + 0,30 %) − 0,60 % TER, täglich), gleiche 845 Fenster à 30 Jahre. K0 kommt auf fast dasselbe
+wie mit Monatsdaten (Median 104.800 $ statt 106.200 $), die Daten passen also zusammen.
+
+| Variante | A täglich: Median vs K0 | 5-%-Quantil vs K0 | vor K0 in % der Fenster | Rückgang Median / schlimmster | Kriterien | Urteil |
+|---|---|---|---|---|---|---|
+| H1_voll | +89 % | +34 % | 99,8 % | −76 % / −95 % | ✓✓✓ | besteht |
+| H2_lebenszyklus | +62 % | +35 % | 99,6 % | −73 % / −95 % | ✓✓✓ | besteht |
+| H3_haelfte | +41 % | +20 % | 99,8 % | −64 % / −84 % | ✓✓✓ | besteht |
+
+**Einordnung:** Mit den sauberen Tagesdaten bestehen alle drei Varianten, und zwar deutlich. Die Monats-Näherung r²
+war viel zu streng. Drei Vorbehalte: 1. Bis etwa 1970 hingen Tagesrenditen positiv zusammen (ein guter Tag folgte
+eher einem guten Tag). Davon profitiert ein täglich neu gehebelter ETF, heute ist dieser Zusammenhang weg. Im
+modernen Teil B (SPY 1993–2026) liegt H2 im 5-%-Quantil knapp unter K0 (−2,9 %), H1 und H3 knapp darüber. 2. Der
+Rückgang zwischendurch ist riesig, im Median zwei Drittel bis drei Viertel. Wer dann verkauft, hat den Vorteil weg.
+3. Der Effekt hängt stark an der Datenfrequenz, das allein ist ein Warnsignal. **Folge:** besteht nach Vorab-Kriterien
+im Nachtest, Kandidat. Nichts in die App und kein Sparplan-Vorschlag ohne Noahs Entscheid.
+
+**Zusatzprüfung (nur berichtet, `find_stocks/runde26_check.py`):** Die Tages-Autokorrelation war bis in die 1990er
+positiv (0,05 bis 0,29), seit 2000 ist sie negativ (2020er −0,15). Trotzdem bleibt der Vorteil, wenn nur spätere
+Startjahre zählen:
+
+| Start ab | Fenster | H1 Median / 5 % vs K0 | H2 Median / 5 % | H3 Median / 5 % | Rückgang H3 Median / schlimmster |
+|---|---|---|---|---|---|
+| 1926 | 845 | +89 / +34 % | +62 / +35 % | +41 / +20 % | −64 / −84 % |
+| 1950 | 563 | +66 / +24 % | +44 / +25 % | +34 / +14 % | −65 / −73 % |
+| 1970 | 323 | +103 / +29 % | +72 / +32 % | +51 / +15 % | −68 / −73 % |
+| 1980 | 203 | +79 / +32 % | +64 / +35 % | +40 / +17 % | −68 / −72 % |
+
+Der Vorteil hängt also nicht an der Zeit vor 1970. Die Fenster ab 1980 laufen aber großteils durch die starken
+1980er/90er, und die negative Autokorrelation seit 2000 steckt nur im Ende der Fenster und in Teil B (SPY ab 1993,
+20 Jahre: H2 5 % −2,9 %). Ergebnis bleibt Kandidat, der Preis ist ein zwischenzeitlicher Rückgang von zwei Dritteln.
+
+# Runde 27: Insider-Käufe (SEC Form 4), festgelegt 10. 12. 2026, vor dem ersten Lauf
+
+**Frage:** Lohnt es, US-Aktien zu kaufen, kurz nachdem Vorstände oder Aufsichtsräte selbst Aktien am Markt gekauft
+haben? Bisher ungetestet (Runde 9 nennt Insider als „ungetestet“).
+
+**Hypothese (Literatur):** Lakonishok/Lee 2001, Cohen/Malloy/Pomorski 2012 („opportunistische“ Insider), Alldredge/
+Blank 2019 (Käufe mehrerer Insider): Insider-Käufe sagen Überrendite voraus, vor allem gemeinsame Käufe und kleine
+Firmen. **Dagegen:** Der Effekt ist seit 2002 (Meldung binnen 2 Tagen) kleiner, sitzt in Nebenwerten, und neuere
+Arbeiten finden nach Veröffentlichung kaum noch etwas für Nachkäufer.
+
+**Daten:** SEC „Insider Transactions Data Sets“ (alle Form-4-Meldungen ab 2006), nur Käufe am Markt (Code P) von
+Direktoren oder Officers, Meldetag = Signaltag. Kurse wie Runde 17/19 (S&P 500/400/600). Kauf zur Eröffnung am
+Handelstag nach der Meldung, Verkauf nach 126 Handelstagen (rund 6 Monate). Höchstens ein Signal je Aktie in 6 Monaten.
+
+**Varianten** (Versuchszähler 3):
+
+| Kürzel | Signal |
+|---|---|
+| I1_kauf | mindestens 25.000 $ Käufe von Organen an einem Meldetag |
+| I2_gruppe | mindestens 3 verschiedene Organe kaufen binnen 30 Tagen (je mindestens 10.000 $) |
+| I3_chef | CEO, CFO oder President kauft mindestens 100.000 $ |
+
+**Erfolgskriterium** (alle drei, S&P 500 zeitpunktgenau wie Runde 14/19): 1. Alpha je Trade gegen den S&P 500
+(SPY, gleicher Zeitraum) nach Kosten, t (Monats-Cluster) ≥ 2 über 2012–2026. 2. Alpha in beiden Hälften (2012–18,
+2019–26) positiv. 3. Depot (1.600 €, 3 Plätze, TR-Kosten, Steuer, Median von 200 Läufen) 2012–2026 über dem
+Welt-ETF nach Steuern. Nur berichtet: heutige Indexlisten S&P 500/400/600 (Überlebens-Verzerrung).
+
+**Folge:** Nur eine bestandene Variante darf als Vorwärtstest oder Signal vorgeschlagen werden, nach Noahs Entscheid.
+
+# Runde 28: Superinvestoren nachkaufen (SEC 13F), festgelegt 10. 12. 2026, vor dem ersten Lauf
+
+**Frage:** Bringt es etwas, Käufe bekannter Value-Investoren aus ihren 13F-Meldungen nachzubilden, die erst bis zu
+45 Tage nach Quartalsende öffentlich werden?
+
+**Hypothese:** Martin/Puthenpurackal 2008 (Berkshire nachkaufen schlug den Markt), Cohen/Polk/Silli 2010 („Best
+ideas“: größte Positionen schlagen den Markt). **Dagegen:** 45 Tage Verzug, nur Long-Bestände zum Quartalsende,
+und die Liste der Manager ist heute bekannt, **weil** sie gut waren (Verzerrung zugunsten der Regel).
+
+**Daten:** SEC „Form 13F Data Sets“ (ab 2013), 18 Manager (Liste in `runde27.MANAGER`: Berkshire, Pershing Square,
+Baupost, Appaloosa, Greenlight, Akre, Himalaya, Third Point, ValueAct, Duquesne, Lone Pine, Viking, Fairholme,
+Southeastern, Tweedy Browne, Pabrai, Gardner Russo, Tiger Global). Nur Aktien ohne Optionen, erste Originalmeldung
+je Quartal, Meldetag = Signaltag. Zuordnung Name → Ticker über SEC-Namensliste und Kurs-DB (Anteil wird berichtet).
+
+**Varianten** (Versuchszähler 3): S1_neu = neue Position mit ≥ 1 % Gewicht, 12 Monate halten. S2_mehrere = Aktie
+liegt neu bei mindestens 3 der Manager, 12 Monate halten. S3_top3 = die 3 größten Positionen je Manager, bis zur
+nächsten Meldung halten.
+
+**Erfolgskriterium und Folge:** wie Runde 27.
+
+```
+python -m find_stocks.runde27 laden-insider --ordner DATEN     # Mac
+python -m find_stocks.runde27 laden-13f --ordner DATEN         # Mac
+python -m find_stocks.runde27 rechnen --db KOPIE.db --ordner DATEN --aus ERGEBNIS
+```
+
+**Lauf Runde 27 und 28, 10. 12. 2026 (Mac).** Daten: 833.099 Insider-Käufe (Form 4, 81 Quartalsdateien), 906
+13F-Meldungen der 18 Manager (2013Q2 bis Mai 2026, die neueste SEC-Datei liegt unter einem anderen Pfad und fehlt),
+im Schnitt 60 % des Depotwerts einem Ticker zugeordnet (39 % Pershing bis 77 % Akre). DB-Kopie aus Runde 17
+(917 S&P-500-Änderungen, Kurse 2006 bis Dez. 2026). **Keine der 6 Varianten besteht.**
+
+| Variante | Trades (zeitpunktgenau) | Alpha je Trade, t | Alpha 2012–18 / 2019–26 | Depot 2012–26 vs ETF | Kriterien | nur berichtet: heutige Listen, Alpha (t) |
+|---|---|---|---|---|---|---|
+| I1_kauf | 2.276 | −0,95 %, t −0,4 | +0,21 / −1,93 | 11,7 vs 11,8 % | ✗✗✗ | +2,49 % (4,9) |
+| I2_gruppe | 268 | −2,55 %, t −0,8 | −2,16 / −2,84 | 11,0 vs 11,4 % | ✗✗✗ | +3,42 % (2,5) |
+| I3_chef | 576 | −1,23 %, t −0,8 | −0,11 / −1,88 | 8,0 vs 11,5 % | ✗✗✗ | +2,38 % (3,2) |
+| S1_neu | 710 | +4,46 %, t 1,6 | +1,59 / +6,30 | 13,6 vs 11,0 % | ✗✓✓ | +7,00 % (2,8) |
+| S2_mehrere | 163 | +2,22 %, t 0,8 | +0,31 / +4,10 | 10,6 vs 11,3 % | ✗✓✗ | +4,46 % (1,6) |
+| S3_top3 | 1.859 | +0,05 %, t 0,8 | +0,25 / −0,10 | 13,1 vs 11,2 % | ✗✗✓ | +0,08 % (0,9) |
+
+Depot = Median von 200 Läufen, % p. a. nach Steuern. Haltedauer Insider 6 Monate, S1/S2 12 Monate.
+
+**Einordnung:** Insider-Käufe sehen nur mit den heutigen Indexlisten gut aus (t bis 4,9). Das ist
+Überlebens-Verzerrung: Firmen, deren Vorstände kauften und die danach abstürzten, sind heute nicht mehr im Index.
+Zeitpunktgenau ist das Alpha in allen drei Varianten negativ, im S&P 500 lohnt Nachkaufen nach Meldung nicht.
+Bei den Superinvestoren kommt S1_neu (neue Positionen) am nächsten: +4,5 % je Trade, Depot über dem ETF, aber
+t 1,6, 2012–18 nur +1,6 % und das Depot schlägt den ETF 2019–26 nur in 8 % der Läufe. Dazu kommt die vorab
+genannte Verzerrung, dass die 18 Manager heute ausgewählt sind, weil sie gut waren. **Folge:** nicht bestanden,
+nichts in die App. Kein Vorwärtstest vorgeschlagen.

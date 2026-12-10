@@ -2,7 +2,10 @@
 
 Einrichtung: ntfy-App installieren (iPhone/Android), in find-stocks unter Profil › Push-Alarme ein Thema
 erzeugen lassen und dieses Thema in der App abonnieren. Wer das Thema kennt, kann mitlesen, deshalb ist es
-ein langer Zufallsname. Statt ntfy.sh geht auch ein eigener ntfy-Server (push_server).
+ein langer Zufallsname. Statt ntfy.sh geht auch ein eigener ntfy-Server (push_server). Wer das Thema
+zusätzlich schützen will (reserviertes Thema bei ntfy.sh oder eigener Server mit Anmeldung), hinterlegt einen
+Zugangsschlüssel: Umgebungsvariable FIND_STOCKS_NTFY_TOKEN oder Datei <home>/ntfy_token (eine Zeile). Er wird
+nur als Authorization-Header gesendet und nie angezeigt.
 
 Ruhe-Modus: aufs Handy kommt nur, was eine Handlung verlangt.
 - Sofort (im Handel, Stop-Wächter): Stop erreicht, Kurs nahe am Stop, Ziel erreicht.
@@ -99,6 +102,7 @@ def settings(conn) -> dict:
         "labels": KINDS,
         "morning": morning_time(),
         "weekly_last": _kv(conn, "push_weekly_last", "") or "",
+        "token": access_token() is not None,   # nur ob einer hinterlegt ist, nie der Schlüssel selbst
     }
 
 
@@ -133,7 +137,21 @@ def morning_delay(now: datetime | None = None, at: str | None = None) -> int | N
 
 
 def new_topic() -> str:
-    return "find-stocks-" + secrets.token_urlsafe(12).replace("_", "x").replace("-", "y").lower()
+    # 32 Zeichen Zufall (rund 160 Bit): nicht zu erraten, auch wenn ntfy.sh öffentliche Themen hat
+    return "find-stocks-" + secrets.token_urlsafe(24).replace("_", "x").replace("-", "y").lower()[:32]
+
+
+def access_token() -> str | None:
+    """Optionaler ntfy-Zugangsschlüssel (Env oder Datei), nie ins Repo, nie in die App."""
+    env = os.environ.get("FIND_STOCKS_NTFY_TOKEN", "").strip()
+    if env:
+        return env
+    from . import config
+    p = config.home_dir() / "ntfy_token"
+    try:
+        return p.read_text(encoding="utf-8").strip() or None if p.is_file() else None
+    except OSError:
+        return None
 
 
 def update(conn, b: dict) -> dict:
@@ -163,8 +181,11 @@ def update(conn, b: dict) -> dict:
 # ------------------------------------------------------------------ Versand
 
 def _http_send(server: str, payload: dict) -> None:
-    req = urllib.request.Request(server, data=json.dumps(payload).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "User-Agent": "find-stocks"})
+    headers = {"Content-Type": "application/json", "User-Agent": "find-stocks"}
+    token = access_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(server, data=json.dumps(payload).encode(), method="POST", headers=headers)
     with urllib.request.urlopen(req, timeout=10) as r:
         r.read()
 
@@ -204,11 +225,21 @@ def notify(conn, kind: str, title: str, detail: str = "", profile: str | None = 
     st = settings(conn)
     if not st["on"] or kind not in st["kinds"]:
         return
+    if profile and _managed(conn, profile):   # Papier-Profil, das die App selbst verwaltet: nur in der App
+        return
     item = {"kind": kind, "title": title, "detail": detail or "", "profile": profile, "ticker": ticker}
     if getattr(_local, "batch", None) is not None:
         _local.batch.append(item)
     else:
         _send_items(conn, [item])
+
+
+def _managed(conn, profile: str) -> bool:
+    try:
+        row = conn.execute("SELECT autopilot FROM profiles WHERE name=?", (profile,)).fetchone()
+    except Exception:  # noqa: BLE001  (alte Datenbank ohne Spalte)
+        return False
+    return bool(row and row[0])
 
 
 def begin_batch() -> None:

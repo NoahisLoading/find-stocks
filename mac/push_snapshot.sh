@@ -11,8 +11,9 @@ BRANCH="find-stocks-snapshot"
 URL="${SNAPSHOT_REMOTE:-https://github.com/NoahisLoading/stock-scanner.git}"
 SLUG="$(echo "$URL" | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')"
 CODE="$(curl -s -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$SLUG")"
-if [ "$CODE" = "200" ]; then
-  echo "ABBRUCH: $SLUG ist öffentlich lesbar. Datenstand wird nur in ein privates Repo geladen."; exit 1
+# Nur 404 (ohne Anmeldung unsichtbar) gilt als privat. 200 = öffentlich; 403/5xx/kein Netz = unklar, also abbrechen.
+if [ "$CODE" != "404" ]; then
+  echo "ABBRUCH: Sichtbarkeit von $SLUG nicht sicher privat (GitHub antwortete $CODE). Datenstand wird nur in ein privates Repo geladen."; exit 1
 fi
 if [ ! -d "$WORK/.git" ]; then
   rm -rf "$WORK"

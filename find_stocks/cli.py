@@ -65,10 +65,14 @@ def cmd_profil(args, conn) -> None:
                    "church_tax": args.kirchensteuer / 100 if args.kirchensteuer is not None else None,
                    "allow_short": (0 if args.kein_short else 1) if args.kein_short or args.short else None,
                    "market_light": None if args.marktampel is None else int(args.marktampel == "an")}
-        _show_profile(conn, portfolio.update_profile(conn, args.name, **changes))
+        p = portfolio.update_profile(conn, args.name, **changes)
+        if args.verwaltet is not None:
+            from . import autopilot
+            p = autopilot.enable(conn, args.name, args.verwaltet == "an")
+        _show_profile(conn, p)
     elif args.aktion == "loeschen":
-        portfolio.delete_profile(conn, args.name)
-        console.print(f"Profil '{args.name}' gelöscht.")
+        res = portfolio.delete_profile(conn, args.name)
+        console.print(f"Profil '{args.name}' gelöscht. Sicherungskopie: {res['backup']}")
 
 
 def _show_profile(conn, p: dict) -> None:
@@ -871,6 +875,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--short", action="store_true", help="Short-Signale wieder erlauben")
             p.add_argument("--marktampel", choices=["an", "aus"],
                            help="an = keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt")
+            p.add_argument("--verwaltet", choices=["an", "aus"],
+                           help="an = Papier-Profil, das der Tageslauf streng nach den Regeln selbst kauft und verkauft")
         p.add_argument("--kirchensteuer", type=float, choices=[0, 8, 9], default=0 if p is neu else None)
         p.add_argument("--freibetrag", type=float, default=1000.0 if p is neu else None,
                        help="Freistellungsauftrag bei diesem Broker in Euro")

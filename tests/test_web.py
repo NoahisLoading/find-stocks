@@ -46,6 +46,7 @@ def test_web_endpoints(home):
         sc = _get(port, "/api/scan?profil=P")
         assert "cands" in sc and sc["info"]["limits"]
         c = sc["cands"][0]
+        assert "land_trend" in c and "sektor_trend" in c   # Bullenfilter der App (nur Anzeige)
         purchase = {"profil": "P", "ticker": c["ticker"], "shares": 1, "price": c["price"],
                     "stop": c["stop"], "horizon": c["horizon"]}
         code, error = _post_raw(port, "/api/buy", {**purchase, "shares": -1, "bereits_ausgefuehrt": True})
@@ -640,3 +641,126 @@ def test_navigation_has_five_labelled_areas_and_every_page_is_routed():
         assert re.search(rf"\b{name}:", pages)
     emoji = re.compile("[\U0001F000-\U0001FAFF\uFE0F]")
     assert not emoji.search(html) and not emoji.search(js)
+
+
+def test_delete_profile_needs_name_and_removes_everything(home):
+    conn = server._conn()
+    seed_universe(conn)
+    portfolio.create_profile(conn, "Weg", 1000, "tr", "bestpreis")
+    portfolio.buy(conn, "Weg", "OWN", 1, 100)
+    portfolio.create_profile(conn, "Bleibt", 1000, "tr", "bestpreis")
+    for name in ("Weg", "Bleibt"):
+        conn.execute("INSERT INTO watchlist (profile,ticker,added) VALUES (?,'WATCH.DE','2026-01-01')", (name,))
+    conn.commit()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        u = _get(port, "/api/profile/usage?profil=Weg")
+        assert u["watchlist"] == 1 and u["open_positions"] == 1 and u["trades"] == 1
+        code, err = _post_raw(port, "/api/profile/delete", {"profil": "Weg", "confirm": "weg"})
+        assert code == 400 and "Profilnamen" in err["error"]
+        assert portfolio.get_profile(conn, "Weg")
+        res = _post(port, "/api/profile/delete", {"profil": "Weg", "confirm": "Weg"})
+        assert res["ok"] and res["backup"]
+        from pathlib import Path
+        dump = json.loads(Path(res["backup"]).read_text(encoding="utf-8"))
+        assert dump["profile"]["name"] == "Weg" and len(dump["tables"]["watchlist"]) == 1
+        assert [p["name"] for p in portfolio.list_profiles(conn)] == ["Bleibt"]
+        for table in ("watchlist", "positions", "trades"):
+            assert all(r[0] == "Bleibt" for r in conn.execute(f"SELECT profile FROM {table}"))
+        assert _get(port, "/api/overview")["profile"]["name"] == "Bleibt"
+    finally:
+        httpd.shutdown()
+        conn.close()
+
+
+def test_shortcuts_follow_the_five_areas():
+    """Tastenkürzel ⌘1–5 folgen der Reihenfolge der Tableiste, die Mac-App nutzt denselben Einstieg fsKey."""
+    import re
+    from pathlib import Path
+    static = Path(server.__file__).parent / "static"
+    html, js = (static / "index.html").read_text(), (static / "app.js").read_text()
+    swift = (Path(server.__file__).parents[2] / "mac" / "FindStocks.swift").read_text()
+    tabs = re.findall(r'class="tab" data-tab="(\w+)"', html)
+    areas = re.search(r"const AREAS = \[([^\]]+)\]", js).group(1)
+    assert re.findall(r'"(\w+)"', areas) == tabs
+    assert all(f'title="{t.capitalize()} (⌘{i})"' in html for i, t in enumerate(tabs, 1))
+    for cmd in re.findall(r'representedObject = "(\w+)"', swift) + ["area1", "next", "prev", "search", "settings", "help"]:
+        assert cmd.startswith("area") or f'cmd === "{cmd}"' in js, cmd
+    assert "window.fsKey" in swift
+
+
+def test_fremde_webseiten_werden_abgewiesen(home):
+    """CSRF/DNS-Rebinding: ohne Passwort darf nur die App selbst buchen, nicht jede Webseite im Browser."""
+    import urllib.error
+    db.connect().close()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def call(path, data=None, headers=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    body = json.dumps({"topic": "angreifer-thema"}).encode()
+    try:
+        # Formular einer fremden Seite (text/plain, ohne Preflight) und fremde Herkunft
+        assert call("/api/push", body, {"Content-Type": "text/plain"}) == 403
+        assert call("/api/push", body, {"Content-Type": "application/json", "Origin": "https://evil.example"}) == 403
+        assert call("/api/push", body, {"Content-Type": "application/json", "Origin": "null"}) == 403
+        # DNS-Rebinding: fremder Name im Host
+        assert call("/api/push", None, {"Host": "rebind.evil.example:8765"}) == 403
+        assert call("/", None, {"Host": "rebind.evil.example"}) == 403
+        # Die App selbst: localhost, Tailscale, Mac-App
+        assert call("/api/push", None, {"Host": "macbook-pro-von-noah.tailc756d6.ts.net"}) == 200
+        assert call("/api/push", body, {"Content-Type": "application/json",
+                                        "Origin": f"http://127.0.0.1:{port}"}) == 200
+        assert call("/api/push", body, {"Content-Type": "application/json; charset=utf-8",
+                                        "Origin": "https://macbook-pro-von-noah.tailc756d6.ts.net"}) == 200
+    finally:
+        httpd.shutdown()
+
+
+def test_tageslauf_wartet_nach_fehler(home, monkeypatch):
+    """Gescheiterter Tageslauf: nicht jede Minute neu, sondern 30/60/90 Min. Pause, höchstens 4 Versuche, dann Hinweis."""
+    from datetime import datetime, timedelta
+    db.connect().close()
+    monkeypatch.setattr(server, "_AUTO_FAILS", {"day": None, "count": 0, "at": 0.0})
+    runs = []
+
+    def fail():
+        runs.append(1)
+        server.STATE.set_job(error="Yahoo nicht erreichbar", running=False)
+
+    monkeypatch.setattr(server, "AUTO_RETRY_MINUTES", 10)
+    t0 = datetime(2026, 12, 10, 22, 46)   # Donnerstag nach der Startzeit
+    try:
+        for minute, expected in ((0, 1), (1, 1), (11, 2), (20, 2), (32, 3), (50, 3), (63, 4), (73, 4)):
+            server._scheduler_tick(t0 + timedelta(minutes=minute), fail)
+            assert len(runs) == expected, minute
+        conn = server._conn()
+        assert conn.execute("SELECT COUNT(*) FROM alerts WHERE kind='fehler'").fetchone()[0] == 1
+        conn.close()
+    finally:
+        server.STATE.set_job(error=None, running=False)
+
+
+def test_bull_flags_follow_index_and_sector_trend():
+    """Bullenfilter: Land = Index über MA200, Sektor = Sektorindex über MA200 ab 5 Aktien, sonst unbekannt."""
+    import numpy as np
+    from types import SimpleNamespace
+    from find_stocks import scanner
+    from find_stocks.factors import MarketState
+    info = {("us", "AAA"): {"above_ma200": np.bool_(False), "members": 7}, ("us", "BBB"): {"above_ma200": True, "members": 3}}
+    ctx = SimpleNamespace(
+        states={"us": MarketState(True, False, False, 0.15, ""), "jp": MarketState(True, False, False, float("nan"), "")},
+        panel=SimpleNamespace(sector_info=lambda tk, m: info.get((m, tk))))
+    assert scanner.bull_flags(ctx, "AAA", "us") == {"land_trend": True, "sektor_trend": False}
+    assert scanner.bull_flags(ctx, "BBB", "us") == {"land_trend": True, "sektor_trend": None}
+    assert scanner.bull_flags(ctx, "CCC", "jp") == {"land_trend": None, "sektor_trend": None}
+    assert scanner.bull_flags(None, "AAA", "us") == {"land_trend": None, "sektor_trend": None}

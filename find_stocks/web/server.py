@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
-from .. import DISCLAIMER, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
+from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
 
 STATIC = Path(__file__).parent / "static"
@@ -584,6 +584,24 @@ def screener_room(conn, name: str, today: date | None = None) -> dict:
     return {"ok": False, "pct": pct, "cap": cap}
 
 
+def _autopilot_alerts(conn, name: str, events: list[dict]) -> None:
+    """Meldungen zum verwalteten Papier-Profil: was gekauft/verkauft wurde und was für morgen geplant ist."""
+    de = lambda v: f"{v:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
+    for e in events:
+        a, tk = e["action"], e["ticker"]
+        if a == "kauf":
+            add_alert(conn, "autopilot", f"{name}: {tk} gekauft", f"Papierkauf zur Eröffnung, {de(e['price'])}", "buy", name, tk)
+        elif a == "verkauf":
+            add_alert(conn, "autopilot", f"{name}: {tk} verkauft",
+                      (e.get("reason") or "Auftrag ausgeführt") + f", {de(e['price'])}", "sell", name, tk)
+        elif a == "kauf_verworfen":
+            add_alert(conn, "autopilot", f"{name}: {tk} nicht gekauft", "Eröffnung über dem Höchstkurs oder Limit voll",
+                      "info", name, tk, quiet=True)
+        elif a in ("kauf_geplant", "verkauf_geplant"):
+            add_alert(conn, "autopilot", f"{name}: {tk} {'Kauf' if a == 'kauf_geplant' else 'Verkauf'} zur nächsten Eröffnung",
+                      e.get("reason") or "neues Signal", "info", name, tk, quiet=True)
+
+
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
     """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
     if not reserved and not STATE.start_job("daily", "Kurse laden"):
@@ -658,6 +676,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
                 corporate.process(conn, name, add_alert)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
+            if autopilot.enabled(prof):
+                STATE.set_job(step=f"Verwaltetes Profil: Aufträge und Stops ({name})")
+                try:
+                    _autopilot_alerts(conn, name, autopilot.fill_orders(conn, name) + autopilot.check_exits(conn, name))
+                except Exception:  # noqa: BLE001  (Papier-Profil, Tageslauf nicht abbrechen)
+                    traceback.print_exc()
             STATE.set_job(step=f"Positionen prüfen ({name})")
             for p in positions_payload(conn, name, apply_stops=True):
                 if p["action"] in ("verkaufen", "teilverkauf"):
@@ -681,6 +705,11 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             with STATE.lock:   # neue Kurse: Scans der einzelnen Horizonte beim nächsten Aufruf neu rechnen
                 for key in [k for k in STATE.hscans if k[0] == name]:
                     STATE.hscans.pop(key, None)
+            if autopilot.enabled(prof):
+                try:
+                    _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
             for c in res["cands"]:
                 if c["sizing_ok"] and c["ticker"] not in before:
                     # Push nur, wenn der Screener-Anteil noch unter der eigenen Obergrenze liegt
@@ -721,6 +750,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         try:
             from .. import trendfolge
             trendfolge.tageslauf(conn, log=lambda *_: None)
+        except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
+        STATE.set_job(step="Faktor-Rotation beobachten (nur Vorwärtstest)")
+        try:
+            from .. import faktorrotation
+            faktorrotation.tageslauf(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
             traceback.print_exc()
         STATE.set_job(step="Analysten-Depot Mittelwerte beobachten (nur Vorwärtstest)")
@@ -789,20 +824,52 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
 def scheduler(stop: threading.Event) -> None:
     """Startet den Tageslauf werktags ab der eingestellten Uhrzeit (einmal pro Tag)."""
     while not stop.wait(60):
-        cfg = config.settings().get("web", {})
-        if not cfg.get("auto", True):
-            continue
-        now = datetime.now()
-        hh, mm = (int(x) for x in str(cfg.get("auto_time", "22:45")).split(":"))
-        if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
-            continue
-        conn = _conn()
         try:
-            last = _kv_get(conn, "last_auto") or ""
-        finally:
-            conn.close()
-        if due(last, now, hh, mm) and not STATE.job.get("running"):
-            daily_job()
+            _scheduler_tick()
+        except Exception:  # noqa: BLE001  (z. B. Datenbank kurz gesperrt: sonst endete der Thread und kein Tageslauf mehr bis zum Neustart)
+            traceback.print_exc()
+
+
+AUTO_RETRY_MINUTES = 30   # nach einem gescheiterten Tageslauf: 30, 60, 90 Min. warten, höchstens 4 Versuche je Tag
+AUTO_MAX_TRIES = 4
+_AUTO_FAILS: dict = {"day": None, "count": 0, "at": 0.0}
+
+
+def _scheduler_tick(now: datetime | None = None, run=None) -> None:
+    run = run or daily_job
+    cfg = config.settings().get("web", {})
+    if not cfg.get("auto", True):
+        return
+    now = now or datetime.now()
+    hh, mm = (int(x) for x in str(cfg.get("auto_time", "22:45")).split(":"))
+    if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
+        return
+    conn = _conn()
+    try:
+        last = _kv_get(conn, "last_auto") or ""
+    finally:
+        conn.close()
+    if not due(last, now, hh, mm) or STATE.job.get("running"):
+        return
+    # Scheitert der Lauf (z. B. Yahoo nicht erreichbar), nicht jede Minute neu starten, sondern mit Pause
+    day = now.date().isoformat()
+    if _AUTO_FAILS["day"] != day:
+        _AUTO_FAILS.update(day=day, count=0, at=0.0)
+    if _AUTO_FAILS["count"] >= AUTO_MAX_TRIES:
+        return
+    if _AUTO_FAILS["count"] and now.timestamp() - _AUTO_FAILS["at"] < AUTO_RETRY_MINUTES * 60 * _AUTO_FAILS["count"]:
+        return
+    run()
+    if STATE.job.get("error"):
+        _AUTO_FAILS.update(count=_AUTO_FAILS["count"] + 1, at=now.timestamp())
+        if _AUTO_FAILS["count"] >= AUTO_MAX_TRIES:
+            c = _conn()
+            try:
+                add_alert(c, "fehler", "Tageslauf heute mehrfach gescheitert",
+                          f"{AUTO_MAX_TRIES} Versuche ohne Erfolg ({STATE.job.get('error')}). Morgen geht es automatisch "
+                          "weiter, oder in der App „Jetzt aktualisieren“.", level="warn")
+            finally:
+                c.close()
 
 
 class _Skip(Exception):
@@ -909,6 +976,54 @@ def _memo_store(key: tuple, body: bytes) -> None:
             _MEMO.pop(k)          # je Ansicht nur die letzten vier Antworten behalten (Speicher)
 
 
+# ------------------------------------------------------------------ Schutz vor fremden Webseiten
+# Die App hat kein Passwort. Damit eine beliebige Webseite im selben Browser nichts über 127.0.0.1:8765 buchen,
+# löschen oder das Push-Thema umbiegen kann (CSRF) und keine fremde Domain per DNS-Rebinding Depotdaten liest:
+# - Host muss lokal/privat sein (Tailscale Serve reicht den .ts.net-Namen durch): IP, Name ohne Punkt, .local,
+#   .ts.net usw.; weitere Namen über FIND_STOCKS_ALLOWED_HOSTS (kommagetrennt).
+# - POST nur als application/json (fremde Seiten bräuchten dafür eine CORS-Freigabe, die es nicht gibt) und,
+#   falls der Browser ein Origin mitschickt, nur von einem ebenso erlaubten Namen.
+_LOCAL_SUFFIXES = (".localhost", ".local", ".ts.net", ".internal", ".lan", ".home.arpa")
+
+
+def _host_name(value: str | None) -> str:
+    v = (value or "").split(",")[0].strip().lower()
+    if "://" in v:
+        v = urlparse(v).netloc
+    if v.startswith("["):                       # [::1]:8765
+        return v[1:v.find("]")] if "]" in v else v
+    return v.rsplit(":", 1)[0] if v.count(":") == 1 else v
+
+
+def host_allowed(value: str | None) -> bool:
+    import ipaddress
+    import os
+    name = _host_name(value).rstrip(".")
+    if not name:
+        return False
+    extra = {h.strip().lower() for h in os.environ.get("FIND_STOCKS_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    if name in extra or name == "localhost" or "." not in name or name.endswith(_LOCAL_SUFFIXES):
+        return True
+    try:
+        ipaddress.ip_address(name)              # direkte IP-Adresse: kein DNS-Rebinding möglich
+        return True
+    except ValueError:
+        return False
+
+
+def request_allowed(method: str, headers) -> str | None:
+    """None = in Ordnung, sonst Grund für die Ablehnung (403)."""
+    if not host_allowed(headers.get("Host")):
+        return "Unbekannter Host-Name. Weitere Namen über FIND_STOCKS_ALLOWED_HOSTS erlauben."
+    if method == "POST":
+        if (headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            return "Nur JSON-Anfragen der App erlaubt."
+        origin = headers.get("Origin")
+        if origin is not None and (origin.strip().lower() == "null" or not host_allowed(origin)):
+            return "Anfrage von fremder Webseite abgelehnt."
+    return None
+
+
 # ------------------------------------------------------------------ HTTP
 
 class Handler(BaseHTTPRequestHandler):
@@ -938,6 +1053,8 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
     def do_GET(self):  # noqa: N802
+        if (why := request_allowed("GET", self.headers)):
+            return self._json({"error": why}, 403)
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if not u.path.startswith("/api/"):
@@ -966,6 +1083,12 @@ class Handler(BaseHTTPRequestHandler):
                     "leer": True, "start": gewinnwachstum.START, "pruefung": gewinnwachstum.CHECK,
                     "regel": gewinnwachstum.REGEL}
                 return self._json({"version": gewinnwachstum.VERSION, **report})
+            if u.path == "/api/faktorrotation":   # Beobachtung Faktor-Rotation (Kandidat aus Runde 25)
+                from .. import faktorrotation
+                report = faktorrotation.gespeichert(conn) or {
+                    "leer": True, "start": faktorrotation.START, "pruefung": faktorrotation.CHECK,
+                    "pruefung_2": faktorrotation.CHECK_2, "regel": faktorrotation.REGEL}
+                return self._json({"version": faktorrotation.VERSION, **report})
             if u.path == "/api/trendfolge":   # Beobachtung Trendfolge (Kandidat aus Runde 9)
                 from .. import trendfolge
                 report = trendfolge.gespeichert(conn) or {
@@ -986,6 +1109,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(run_scan(prof, news=q.get("news") == "1", horizon=hz))
             if u.path == "/api/positions":
                 return self._json(positions_payload(conn, prof))
+            if u.path == "/api/autopilot":   # verwaltetes Papier-Profil: Aufträge und Ergebnis
+                p = portfolio.get_profile(conn, prof)
+                return self._json(clean({"on": autopilot.enabled(p), "orders": autopilot.orders(conn, prof, 30)}))
             if u.path == "/api/chart":
                 tr = {key: q.get(key) for key in ("hz", "k", "side", "entry_date", "entry", "stop")} if q.get("hz") else None
                 return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1", trail=tr))
@@ -1027,6 +1153,11 @@ class Handler(BaseHTTPRequestHandler):
                             quote = None
                         _EINSTIEG_QUOTES[tk] = (time.monotonic(), quote)
                 return self._json(clean(einstieg.payload(conn, prof, tk, scan, quote)))
+            if u.path == "/api/kurz-vor-signal":   # Aktien, denen für die Standardregel eine Bedingung fehlt
+                from . import kurzvorsignal
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                return self._json(clean(kurzvorsignal.payload(conn, prof, scan)))
             if u.path == "/api/ampel":
                 from . import ampel
                 return self._json(ampel.payload(conn, q["ticker"]))
@@ -1082,6 +1213,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(STATE.job)
             if u.path == "/api/push":
                 return self._json(push.settings(conn))
+            if u.path == "/api/profile/usage":   # was beim Löschen mit wegfällt
+                return self._json(portfolio.profile_usage(conn, prof))
             if u.path == "/api/tariffs":
                 return self._json([{"broker": b, "tariff": t, "name": name}
                                    for b, t, name in fees.list_tariffs()])
@@ -1095,6 +1228,8 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def do_POST(self):  # noqa: N802
+        if (why := request_allowed("POST", self.headers)):
+            return self._json({"error": why}, 403)
         u = urlparse(self.path)
         if u.path not in _POST_READ_ONLY:
             memo_clear()   # Kauf, Watchlist, Profil usw. ändern, was Screener und Suche zeigen
@@ -1113,11 +1248,13 @@ class Handler(BaseHTTPRequestHandler):
                     scan = STATE.scans.get(prof)
                 return self._json(clean(kiscreener.run(conn, prof, scan, frage)))
             if u.path == "/api/buy":
+                if b.get("stop") in (None, ""):
+                    raise ValueError("Bitte einen Stop angeben (für Limits und Positionsgröße). ETFs für den Kern als Sparplan eintragen.")
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"], b["stop"] = float(b["price"]) / fx, float(b["stop"]) / fx   # Broker-Kurs in Euro
-                if not 0.3 < fx < 3:
+                if not markets_mod.fx_plausible(sec["currency"], fx):
                     raise ValueError(f"Wechselkurs {sec['currency']}→EUR unplausibel ({fx:.4f}). Bitte 'find-stocks daten update' laufen lassen.")
                 shares, price = float(b["shares"]), float(b["price"])
                 portfolio.purchase_value(shares, price, fx)
@@ -1152,7 +1289,8 @@ class Handler(BaseHTTPRequestHandler):
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"] = float(b["price"]) / fx
-                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, b.get("shares"), reason=b.get("reason", "App"),
+                sh = float(b["shares"]) if b.get("shares") not in (None, "") else None   # "2" aus Textfeld wie 2
+                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, sh, reason=b.get("reason", "App"),
                                      journal=b.get("journal"), empfehlung=b.get("empfehlung"),
                                      position_id=int(b["id"]) if b.get("id") else None)
                 return self._json(res)
@@ -1171,7 +1309,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/tradejournal/note":   # Notiz zu einem Trade nachtragen oder ändern
                 return self._json(clean(tradejournal.update_note(conn, b["profil"], int(b["trade_id"]), b)))
             if u.path == "/api/stop":
-                portfolio.update_stop(conn, int(b["id"]), float(b["stop"]))
+                stop_px = float(b["stop"])
+                if not math.isfinite(stop_px) or stop_px <= 0:
+                    raise ValueError("Stop muss eine Zahl größer als 0 sein")
+                portfolio.update_stop(conn, int(b["id"]), stop_px)
                 return self._json({"ok": True})
             if u.path == "/api/tax/state":   # Freistellungsauftrag und Steuerstand von Hand korrigieren
                 if b.get("allowance") is not None:
@@ -1190,6 +1331,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/verkaufsziel":   # festes Verkaufsziel +3 R je Profil an/aus (Runde 8: kostet Rendite)
                 p = portfolio.update_profile(conn, b["profil"], sell_target_r=3.0 if b.get("on") else 0.0)
                 return self._json({"ok": True, "sell_target_r": p.get("sell_target_r") or 0})
+            if u.path == "/api/autopilot":   # Verwaltung an/aus (an = getestete Grundeinstellungen)
+                p = autopilot.enable(conn, b["profil"], bool(b.get("on")))
+                with STATE.lock:
+                    STATE.scans.pop(b["profil"], None)
+                return self._json({"ok": True, "autopilot": bool(p.get("autopilot"))})
             if u.path == "/api/marktampel":
                 p = portfolio.update_profile(conn, b["profil"], market_light=1 if b.get("on") else 0)
                 with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft (alle Horizonte)
@@ -1201,6 +1347,16 @@ class Handler(BaseHTTPRequestHandler):
                 p = portfolio.create_profile(conn, b["name"], float(b["capital"]), b.get("broker", "tr"),
                                              b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")))
                 return self._json(p)
+            if u.path == "/api/profile/delete":   # nur mit dem Namen als Bestätigung
+                name = b["profil"]
+                if (b.get("confirm") or "").strip() != name:
+                    raise ValueError("Zum Löschen den Profilnamen genau eintippen.")
+                res = portfolio.delete_profile(conn, name)
+                with STATE.lock:
+                    STATE.scans.pop(name, None)
+                    for key in [k for k in STATE.hscans if k[0] == name]:
+                        STATE.hscans.pop(key, None)
+                return self._json(res)
             if u.path == "/api/push":
                 return self._json(push.update(conn, b))
             if u.path == "/api/push/test":
@@ -1258,8 +1414,11 @@ class Handler(BaseHTTPRequestHandler):
                 dividends.refresh(conn, [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])
                                          if p["side"] == "long" and p["instrument"] in ("aktie", "etf")], max_age_days=0)
                 return self._json({"ok": True})
-            if u.path == "/api/alerts/seen":
-                conn.execute("UPDATE alerts SET seen=1")
+            if u.path == "/api/alerts/seen":   # nur die Hinweise des offenen Profils (und allgemeine)
+                if b.get("profil"):
+                    conn.execute("UPDATE alerts SET seen=1 WHERE profile IS NULL OR profile=?", (b["profil"],))
+                else:
+                    conn.execute("UPDATE alerts SET seen=1")
                 conn.commit()
                 return self._json({"ok": True})
             return self._json({"error": "unbekannt"}, 404)
