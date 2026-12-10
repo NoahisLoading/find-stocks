@@ -2388,6 +2388,21 @@ Rückgang zwischendurch ist riesig, im Median zwei Drittel bis drei Viertel. Wer
 3. Der Effekt hängt stark an der Datenfrequenz, das allein ist ein Warnsignal. **Folge:** besteht nach Vorab-Kriterien
 im Nachtest, Kandidat. Nichts in die App und kein Sparplan-Vorschlag ohne Noahs Entscheid.
 
+**Zusatzprüfung (nur berichtet, `find_stocks/runde26_check.py`):** Die Tages-Autokorrelation war bis in die 1990er
+positiv (0,05 bis 0,29), seit 2000 ist sie negativ (2020er −0,15). Trotzdem bleibt der Vorteil, wenn nur spätere
+Startjahre zählen:
+
+| Start ab | Fenster | H1 Median / 5 % vs K0 | H2 Median / 5 % | H3 Median / 5 % | Rückgang H3 Median / schlimmster |
+|---|---|---|---|---|---|
+| 1926 | 845 | +89 / +34 % | +62 / +35 % | +41 / +20 % | −64 / −84 % |
+| 1950 | 563 | +66 / +24 % | +44 / +25 % | +34 / +14 % | −65 / −73 % |
+| 1970 | 323 | +103 / +29 % | +72 / +32 % | +51 / +15 % | −68 / −73 % |
+| 1980 | 203 | +79 / +32 % | +64 / +35 % | +40 / +17 % | −68 / −72 % |
+
+Der Vorteil hängt also nicht an der Zeit vor 1970. Die Fenster ab 1980 laufen aber großteils durch die starken
+1980er/90er, und die negative Autokorrelation seit 2000 steckt nur im Ende der Fenster und in Teil B (SPY ab 1993,
+20 Jahre: H2 5 % −2,9 %). Ergebnis bleibt Kandidat, der Preis ist ein zwischenzeitlicher Rückgang von zwei Dritteln.
+
 # Runde 27: Insider-Käufe (SEC Form 4), festgelegt 10. 12. 2026, vor dem ersten Lauf
 
 **Frage:** Lohnt es, US-Aktien zu kaufen, kurz nachdem Vorstände oder Aufsichtsräte selbst Aktien am Markt gekauft
