@@ -591,11 +591,29 @@ function drawSignals() {
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
+    `<div id="near"></div>` +
     `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
+  drawNearSignals();
   bindSortBar("ssort", sf, (k) => (SIGNAL_SORT.find((c) => c[0] === k) || SIGNAL_SORT[0])[3], drawSignals);
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(buy[+el.dataset.i])));
   list.querySelectorAll("[data-b]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.b])));
   hydrateCharts(list);
+}
+
+// Kurz vor Signal: Aktien, denen für die Standardregel genau eine Bedingung fehlt. Nur Beobachtung, kein Kauf.
+// Wird die Bedingung erfüllt, meldet der Tageslauf das normale Kaufsignal samt Push.
+async function drawNearSignals() {
+  const box = $("#near"); if (!box) return;
+  let d;
+  try { d = await api(`/api/kurz-vor-signal?${q()}`); } catch (e) { box.remove(); return; }
+  if (!$("#near")) return;
+  const items = d.items || [];
+  if (!items.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<h3 class="sub-title" style="margin:26px 0 8px">Kurz vor Signal (${items.length}) · beobachten, nicht kaufen</h3>
+    <p class="page-sub">Diesen Aktien fehlt für die Regel genau eine Bedingung. Die App beobachtet sie selbst: Ist die Bedingung zum Tagesschluss erfüllt, kommt das normale Kaufsignal mit Push. Vorher kaufen ist nicht belegt.</p>
+    <article class="card"><div class="rows">${items.map((x, i) => `<div class="row tap" data-near="${i}"><span class="k"><b>${esc(x.ticker)}</b> ${esc((x.name || "").slice(0, 26))}<br><span style="font-size:12px;color:var(--text-2)">Fehlt: ${esc(x.label)}</span></span>
+      <span class="v" style="text-align:right;white-space:normal">${esc(x.gap_text)}</span></div>`).join("")}</div></article>`;
+  box.querySelectorAll("[data-near]").forEach((el) => el.addEventListener("click", () => { const x = items[+el.dataset.near]; openStock(x.ticker, x.name); }));
 }
 
 /* Bullenfilter (wie im Stock-Screener v2): Kaufsignale nur, wenn Land und/oder Sektor im Aufwärtstrend sind.
@@ -1650,13 +1668,13 @@ async function renderLernen() {
     <h2 class="section">Tests</h2><div id="mk">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
   loadJournal();
   try {
-    const [bt, jr, vg, er, gw, tf, ad] = await Promise.all([api(`/api/backtest?${q()}`), api(`/api/journal?${q()}`).catch(() => null),
+    const [bt, jr, vg, er, gw, tf, ad, fr] = await Promise.all([api(`/api/backtest?${q()}`), api(`/api/journal?${q()}`).catch(() => null),
       api(`/api/vergleich?${q()}`).catch(() => null), api("/api/etfrotation").catch(() => null), api("/api/gewinnwachstum").catch(() => null),
-      api("/api/trendfolge").catch(() => null), api("/api/analystendepot").catch(() => null)]);
+      api("/api/trendfolge").catch(() => null), api("/api/analystendepot").catch(() => null), api("/api/faktorrotation").catch(() => null)]);
     if (!$("#mk")) return;
     $("#vg").innerHTML = vg ? `<div class="grid">${vergleichCards(vg)}</div>` : '<div class="empty">Vergleich mit dem ETF gerade nicht verfügbar.</div>';
     $("#mk").innerHTML = `<div class="grid">${forwardCard(jr, vg)}${backtestCard(bt)}
-      ${gw ? gewinnwachstumCard(gw) : ""}${tf ? trendfolgeCard(tf) : ""}${ad ? analystenDepotCard(ad) : ""}${er ? etfRotationCard(er) : ""}</div>`;
+      ${gw ? gewinnwachstumCard(gw) : ""}${tf ? trendfolgeCard(tf) : ""}${ad ? analystenDepotCard(ad) : ""}${fr ? faktorRotationCard(fr) : ""}${er ? etfRotationCard(er) : ""}</div>`;
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -1713,6 +1731,36 @@ function gewinnwachstumCard(gw) {
       <div class="scroll-x"><table class="bt"><thead><tr><th>Aktie</th><th>Regel</th><th>Gewinnwachstum je Bilanzsumme</th><th>Zahlen vom</th></tr></thead><tbody>${hitRows}</tbody></table></div>` : `<p class="reason" style="padding:0;margin-top:10px">Heute keine neuen Treffer. Offene Trades der Regel: ${(gw.im_modell || []).length}.</p>`}
     <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(gw.regel || "")}. Im Backtest 2012–2026 (Runde 6) nach Steuern 14,1 % pro Jahr gegen 12,0 % beim Welt-ETF, in beiden Zeithälften vorn, je Trade aber nur t ≈ 1. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(gw.pruefung))}, zweite am ${esc(deDate(gw.pruefung_2))}.${gw.sec_hinweis ? " " + esc(gw.sec_hinweis) + "." : ""}</p>
   </article>`;
+}
+
+/* ---------- Faktor-Rotation (Kandidat aus Runde 25, nur Beobachtung) ---------- */
+
+const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const monatName = (ym) => (ym ? `${MONATE[Number(String(ym).slice(5, 7)) - 1] || ""} ${String(ym).slice(0, 4)}` : "");
+
+function faktorRotationCard(fr) {
+  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Faktor-Rotation</h3><div class="card-sub">${esc(fr.version)} · 20 % im Faktor-ETF mit der besten 12-Monats-Rendite, monatlich prüfen · ab ${esc(monatName(fr.start))} · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  const foot = `<p class="foot-note" style="margin:10px 0 0">Im Backtest 1991–2026 (Runde 25) Sparplan nach Steuern 8,7 % statt 8,1 % beim Welt-ETF, mit den echten ETFs seit 2016 11,5 % statt 10,7 %. Aber nicht robust: Mit einem Monat älterem Signal bleibt seit 2008 nichts, seit 2017 t 1,0. Deshalb nur beobachten, nicht umschichten. Erste Auswertung am ${esc(deDate(fr.pruefung))}, entschieden wird am ${esc(deDate(fr.pruefung_2))}.</p>`;
+  if (fr.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf.</div>${foot}</article>`;
+  if (fr.fehlt && fr.fehlt.length) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc(fr.fehlt.join(", "))}. Der nächste Tageslauf lädt sie.</div>${foot}</article>`;
+  const fk = fr.faktoren || {}, a = fr.aktuell || {}, z = a.zwoelf_monate || {};
+  const u = fr.urteil || {}, ss = fr.seit_start || {};
+  const col = { "hält": "green", "hält nicht": "red", "Zwischenstand": "grey" };
+  const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
+  const p = (x) => (x == null ? "–" : pct(x));
+  const rows = Object.keys(fk).map((k) => `<tr><td>${esc(fk[k].name)} <small style="color:var(--text-3)">${esc(fk[k].etf)}</small><br><small class="mut">${esc(fk[k].beschreibung)}</small></td>
+    <td class="${cls(z[k])}">${p(z[k])}</td><td>${a.wahl === k ? status("gewählt", "green") : ""}</td></tr>`).join("");
+  const welt = z.w == null ? "" : `<tr><td>Welt-ETF zum Vergleich</td><td class="${cls(z.w)}">${p(z.w)}</td><td></td></tr>`;
+  const n = fr.n_monate || 0;
+  return `<article class="card" style="grid-column:1/-1">${head}
+    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+    ${a.wahl ? `<p class="reason" style="padding:0;margin-top:8px">Wahl der Regel für ${esc(monatName(a.monat))}: <b>${esc((fk[a.wahl] || {}).name || a.wahl)}</b> (${esc((fk[a.wahl] || {}).etf || "")}).</p>` : ""}
+    <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Faktor · ETF bei TR</th><th>12 Monate</th><th></th></tr></thead><tbody>${rows}${welt}</tbody></table></div>
+    ${n ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>seit Start (${n} Monate, ${fr.wechsel || 0} Wechsel)</th><th>Rendite</th></tr></thead><tbody>
+      <tr><td>Rotationsteil (nach Spread)</td><td class="${cls(ss.rotation)}">${p(ss.rotation)}</td></tr>
+      <tr><td>Welt-ETF</td><td class="${cls(ss.welt)}">${p(ss.welt)}</td></tr>
+      <tr><td>feste Mischung der vier Faktoren</td><td class="${cls(ss.fest)}">${p(ss.fest)}</td></tr></tbody></table></div>` : ""}
+    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(fr.regel || "")}.</p>${foot}</article>`;
 }
 
 /* ---------- Trendfolge am 52-Wochen-Hoch (Kandidat aus Runde 9, nur Beobachtung) ---------- */
