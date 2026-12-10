@@ -2606,3 +2606,96 @@ Bei den Superinvestoren kommt S1_neu (neue Positionen) am nächsten: +4,5 % je T
 t 1,6, 2012–18 nur +1,6 % und das Depot schlägt den ETF 2019–26 nur in 8 % der Läufe. Dazu kommt die vorab
 genannte Verzerrung, dass die 18 Manager heute ausgewählt sind, weil sie gut waren. **Folge:** nicht bestanden,
 nichts in die App. Kein Vorwärtstest vorgeschlagen.
+
+# Runde 29: Depot gegen Marktrückgänge schützen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Am 10. 12. 2026 fällt der US-Markt um ~2 % (CPI 3,7 %, Zinsangst, Unruhe um KI-Rechenzentren). Noahs
+Hauptdepot (CSX, IEX, NDSN, nur Industriewerte, Mittel-Horizont) fällt mit. Noah: „es muss da doch eine Lösung
+geben“. Schon durchgefallen: Marktampel/Breite/Index-Momentum (Runde 4), Bullen/Bären- und Makro-Sperren (11),
+VIX-Sperre/-Skala (13), ML-Timing (14), Trailing-Stops (8/8b/8c), Nachkaufen/Halbieren/Vol-Deckel je Trade (20),
+Index-Shorts als eigene Regel (22/22b). Offen sind Regeln auf **Depotebene**: Streuung der Positionen und eine
+Absicherung, die die Aktien nicht anfasst (keine Verkäufe, also keine Steuer auf die Aktiengewinne).
+
+**Basis:** Standardregel (momentum_trend, Mittel), USA + Deutschland, 3 Plätze, 1.600 €, TR-Kosten, Steuer,
+zeitpunktgenau (S&P 500 mit Mitgliedszeiten). Heutige Indexlisten laufen nur zur Information mit.
+
+**Teil A, Auswahl streuen** (gleiche Trades, nur andere Auswahl, wenn ein Platz frei ist):
+
+| Variante | Regel |
+|---|---|
+| K1_sektor_max1 | höchstens eine Position je Sektor |
+| K2_korr_06 | Kandidat fällt weg, wenn seine Tagesrenditen der letzten 126 Handelstage mit einer gehaltenen Position zu mehr als 0,6 korrelieren |
+| B1_beta_12 | Kandidat fällt weg, wenn das Ø-Beta des Depots (252 T gegen den eigenen Index) mit ihm über 1,2 läge |
+
+**Teil B, Absicherung auf Depotebene** (Aktien bleiben unverändert, dazu ein Absicherungs-Konto auf den S&P 500,
+Nennwert = Absicherungsquote × Depotwert, täglich bewertet, Gewinn/Verlust monatlich abgerechnet und als
+Termingeschäft versteuert, allgemeiner Verlusttopf):
+
+| Variante | Regel |
+|---|---|
+| H1_put_dauer | immer gekauft: Put auf den S&P 500, 3 Monate, 10 % aus dem Geld, alle 63 Handelstage gerollt. Preis nach Black-Scholes mit Vola = VIX + 6 Punkte (Schiefe), Zins ^IRX, 3 % Spread auf die Prämie |
+| H2_ma200_absichern | Short S&P 500 (Turbo Put) über 100 % des Depots, sobald der S&P 500 unter 98 % seiner 200-Tage-Linie schließt, bis zum ersten Schluss über der Linie |
+| V1_vol_ziel | Volatility Targeting: Absicherungsquote = 1 − 15 % / Vola des S&P 500 (21 T, p. a.), zwischen 0 und 1, freitags angepasst, nur bei Änderung ≥ 0,1 |
+
+Short-Kosten wie Runde 22b: Finanzierung max(2,5 % − Referenzzins, 0,5 %) p. a., 0,4 % Spread je Umschichtung,
+1 € je Order. Entscheidung am Schluss, wirksam ab dem nächsten Tag.
+
+**Ereignis-Filter um CPI/FOMC (nicht gerechnet, Begründung vorab):** Die Datenbank hat keine historischen Termine,
+der Cloud-Container erreicht weder Fed noch BLS. Inhaltlich: Im Mittel-Horizont (Monate) verschiebt eine Kaufpause
+von zwei Tagen nur den Einstieg; eine Absicherung über die Termine verliert laut Lucca/Moench (2015, „The
+Pre-FOMC Announcement Drift“) eher, weil der Markt vor Fed-Terminen im Schnitt steigt. Nachholen nur, wenn Noah es will.
+
+**Erfolgskriterium (je Variante, vorab):** „Schutz“ wie Runde 20, gemessen am Depot (Median von 200 Läufen, nach
+Kosten und Steuern): größter Rückgang mindestens **5 Punkte kleiner als basis**, gesamt 2012–2026 **und** in beiden
+Hälften (2012–2018, 2019–2026), bei höchstens **0,5 Punkten weniger Rendite p. a.** gesamt. **Bestanden** nur, wenn
+zusätzlich das abgesicherte Depot gesamt **über dem Welt-ETF** liegt. Zeitpunktgenau zählt.
+**Versuchszähler:** 6 Prüfungen.
+
+**Folge (vorab):** Was besteht, wird Noah als Depot-Regel bzw. Absicherungshinweis vorgeschlagen und kommt nur mit
+seiner Zustimmung in die App. Was nicht besteht, kommt nicht in die App. Ein reiner Warnhinweis „Klumpen in einem
+Sektor“ ist auch ohne Renditebeleg vertretbar (Risiko, nicht Rendite), aber nur nach Rückfrage bei Noah.
+
+**Bekannte Grenzen:** Put-Preise sind geschätzt (keine historischen Optionskurse); die Absicherung läuft in Dollar-
+Punkten, Währung wie bei einem Quanto-Produkt ignoriert. Rückgang wird mit Monatsschlüssen gemessen, Tagestiefs
+fehlen. Mit 3 Plätzen ist das Depot ohnehin stark gebündelt; Teil A kann deshalb wenig ändern.
+
+```
+python -m find_stocks.runde29 --db KOPIE.db --zeitpunktgenau --aus runde29
+```
+
+**Lauf Runde 29, 10. 12. 2026** (DB-Kopie runde8c/slim, US + DE, zeitpunktgenau, 200 Läufe, 3 Plätze, 1.600 €).
+**Keine der 6 Prüfungen besteht.**
+
+Depot nach Kosten und Steuern, Median % p. a. / größter Rückgang (Monatsschlüsse, Median der Läufe):
+
+| Variante | 2012–2026 | 2012–2018 | 2019–2026 | schlägt ETF (Läufe) | heutige Listen 2012–2026 (Info) |
+|---|---|---|---|---|---|
+| basis | 13,3 % / −31 | 11,9 % / −18 | 12,2 % / −27 | 76 % | 11,9 % / −39 |
+| K1_sektor_max1 | 12,4 % / −28 | 12,2 % / −16 | 12,9 % / −25 | 61 % | 14,6 % / −34 |
+| K2_korr_06 | 12,9 % / −29 | 11,3 % / −19 | 13,1 % / −26 | 70 % | 12,3 % / −39 |
+| B1_beta_12 | 11,6 % / −28 | 11,5 % / −17 | 10,3 % / −26 | 50 % | 11,3 % / −31 |
+| H1_put_dauer | 9,1 % / −33 | 8,4 % / −18 | 6,1 % / −33 | 11 % | 7,4 % / −41 |
+| H2_ma200_absichern | 7,6 % / −39 | 9,5 % / −21 | 2,2 % / −37 | 6 % | 6,1 % / −46 |
+| V1_vol_ziel | 10,4 % / −33 | 10,2 % / −20 | 7,2 % / −30 | 30 % | 9,0 % / −41 |
+| Welt-ETF | 11,7 % / −19 | 10,6 % / −13 | 13,5 % / −19 | | |
+
+Nur auf den S&P 500 selbst (Info, vor Steuern, Tagesschlüsse 2012–2026): ohne Absicherung 14,5 % p. a. / −34 %,
+Dauer-Put 9,9 % / −25 %, 200-Tage-Linie 8,8 % / −26 %, Vola-Ziel 11,7 % / −20 %.
+
+**Einordnung:**
+- Die Absicherungen tun beim **Index** genau das Erwartete: Rückgang −34 → −20 bis −26 %, Preis 3 bis 6 Punkte
+  Rendite im Jahr. Beim **3-Aktien-Depot** machen sie den Rückgang sogar größer. Grund: Die großen Rückgänge des
+  Depots kommen meist nicht vom Markt. Tiefpunkt des Depots (deterministischer Lauf 2019–2026) war Mai 2023, als der
+  S&P 500 schon stieg (Momentum-Aktien drehten); der Markt-Tiefpunkt Sept. 2022 traf das Depot kaum (−15 % gegen −24 %).
+  2020 sicherten Vola-Ziel und 200-Tage-Linie erst nach dem Absturz ab und verloren in der Erholung.
+- Der Dauer-Put kostet ~4,7 % des Depots im Jahr und schützt nur bei schnellen Abstürzen (2020). 2022 fiel der
+  Markt langsam, kein Quartal erreichte den Basispreis 10 % unter Kurs.
+- **K1 Sektor-Grenze** ist die einzige Regel, die in **beiden Hälften** Rendite und Rückgang leicht verbessert
+  (+0,3/+0,7 Punkte, Rückgang 2 Punkte kleiner) und mit heutigen Listen klar besteht (14,6 vs 11,9 %, −34 vs −39).
+  Zeitpunktgenau gesamt aber −0,9 Punkte und nur 3 Punkte weniger Rückgang → nach Vorab-Kriterium nicht bestanden.
+  Die App hat bereits ein Sektor-Limit für Kaufsignale (`limits.py`, bei 3 Positionen höchstens eine je Sektor) und
+  die Klumpen-Ampel; dieses Limit ist damit nicht belegt, schadet aber auch nicht verlässlich.
+
+**Folge laut Vorab-Karte:** Nichts davon kommt als Regel oder Absicherungshinweis in die App. Ein Warnhinweis
+„Klumpen in einem Sektor“ für gekaufte Positionen nur nach Rückfrage bei Noah. Ergebnisse: Projektdateien
+find-stocks/runde29/.
