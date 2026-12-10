@@ -75,7 +75,7 @@ def per_trade(results: dict[str, list[TradeResult]], start: pd.Timestamp) -> pd.
 
 def depot(conn, dfs, results: dict[str, list[TradeResult]], fm: fees.FeeModel, periods: list[tuple[str, str | None]],
           slots: int = 3, capital: float = 1600.0, runs: int = 200, log=print, fx=None,
-          size_fn=None) -> pd.DataFrame:
+          size_fn=None, trade_size_fn=None) -> pd.DataFrame:
     """fx: Devisen für die Depot-Simulation, Standard EUR/USD (data.fx_book für Aktien in mehreren Währungen)."""
     """Depot nach Kosten und Steuern je Variante und Zeitraum (Einstieg im Zeitraum), Median über `runs` Läufe."""
     from . import data, depotsim, vergleich
@@ -83,7 +83,7 @@ def depot(conn, dfs, results: dict[str, list[TradeResult]], fm: fees.FeeModel, p
     log(f"ETF-Reihe: {vergleich.label(segs)}")
     closes = {tk: df["Close"] for tk, df in dfs.items()}
     fx = data.fx_series(conn) if fx is None else fx
-    cfg = depotsim.DepotConfig(capital=capital, slots=slots, size_fn=size_fn)
+    cfg = depotsim.DepotConfig(capital=capital, slots=slots, size_fn=size_fn, trade_size_fn=trade_size_fn)
     rows = []
     for p0, p1 in periods:
         a = pd.Timestamp(p0)

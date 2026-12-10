@@ -2202,3 +2202,56 @@ Shorten von teuren, schwachen, schwankenden oder schrumpfenden Aktien 2005–202
 Short-Anomalien kommen vor allem aus kleinen, teuren-zu-shortenden Aktien (Hong u. a., Days-to-Cover:
 gleichgewichtet 1,2 % je Monat, wertgewichtet nur 0,6 %, vor Kosten). Grenze bleibt: 195 ausgeschiedene Firmen ohne
 Yahoo-Kurse (Pleiten fehlen), das benachteiligt Shorts. **Folge:** unverändert nichts in die App.
+
+# Runde 24: Oliver Kells Regeln und „Bad stocks“-Warnzeichen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah schickte Infografiken (Oliver Kell „983 % in einem Jahr“, „How to spot bad stocks“) und sagte
+„erst prüfen“. Qualitäts-Kennzahlen allgemein sind mit Runde 6, 15 und 23 erledigt (keine besteht). Neu sind
+(A) Kells Ein- und Ausstiege und (B) die sechs festen Warnzeichen als Ausschluss.
+
+**Gegenpartei:** Kells 983 % sind ein einzelnes Wettbewerbsjahr (US Investing Championship 2020) mit Hebel und
+Ermessen; ein Jahr belegt keine Regel. Kurze Ausbruchs-Trades mit engem Stop zahlen je Trade Gebühr, Spread und
+Steuer; Breakout/Kurz verdiente in Runde 8b nach Kosten nichts. Warnzeichen wie „Gewinn > Cashflow“ (Accruals) und
+schwache Margen waren in Runde 6/23 als Filter schädlich oder wirkungslos.
+
+**Teil A, Regeln (alle Long, Kauf zur Eröffnung nach dem Signal, je Aktie eine Position):**
+
+| Variante | Einstieg | Ausstieg |
+|---|---|---|
+| K1_base_break | Basis = 15 Tage davor, Hoch/Tief ≤ +15 %; Schluss über dem Basis-Hoch, über EMA10 und EMA20, EMA10 > EMA20; Volumen ≥ 1,5 × Ø 50 Tage | Stop = Tief des Signaltags (bei Lücke Eröffnung); Schluss unter EMA10 **und** EMA20 → Verkauf zur nächsten Eröffnung |
+| K2_wedge_pop | Vortag Schluss an/unter der höheren EMA; Hochs der letzten 5 Tage unter denen der 5 Tage davor; Spanne der 10 Tage ≤ 4 × ATR14; Schluss über EMA10 und EMA20; Volumen ≥ 1,5 × Ø 50 Tage | wie K1 |
+| K3_kell_voll | K1 oder K2 | wie K1, zusätzlich beim ersten Schluss ≥ EMA10 + 3 × ATR14 (Exhaustion Extension) die Hälfte zur nächsten Eröffnung verkaufen |
+| K3r_risiko1 | wie K3 | wie K3; im Depot Kells Positionsgröße: 1 % des Depots Risiko bis zum Stop, höchstens ⅓ des Depots, bis 6 Positionen |
+
+Kein Ranking, kein Marktfilter; bei knappen Plätzen zuerst höheres 12-1-Momentum (Kell kauft Marktführer).
+Märkte us, de, ca (die Signalmärkte), dazu USA zeitpunktgenau (S&P 500 mit ausgeschiedenen Firmen). Vergleich:
+eigener Index je Trade (Alpha), Depot 1.600 €, 3 Plätze, TR-Kosten, Steuern, 200 Läufe gegen den Welt-ETF, und die
+Standardregel auf denselben Aktien.
+
+**Kriterium A (je Variante und Markt):** ≥ 100 Trades ab 2012; Alpha je Trade in beiden Hälften (2012–2018,
+2019–2026) > 0 und t ≥ 2; Depot-Median über dem ETF gesamt und in beiden Hälften, in ≥ 60 % der Läufe; Depot über
+der Standardregel. **Bestanden** nur, wenn USA heute **und** USA zeitpunktgenau bestehen; de/ca zur Einordnung.
+
+**Teil B, Warnzeichen (USA, SEC EDGAR zeitpunktgenau, TTM, gültig ab dem Tag nach der Meldung):** Bruttomarge
+< 10 %, Umsatzwachstum < 2 %, Nettogewinn > operativer Cashflow, EBITDA-Marge (EBIT + Abschreibungen) < 3 %,
+Nettomarge < 1 %, Zinsdeckung (EBIT / Zinsaufwand) < 1,5 (ohne Zinsaufwand keine Warnung). Gezählt nur bei
+mindestens 4 prüfbaren Zeichen; Finanzen, Immobilien, Versorger nicht geprüft (Kauf erlaubt).
+
+| Variante | Regel |
+|---|---|
+| W1_ein_zeichen | Standardregel, kein Kauf bei ≥ 1 Warnzeichen |
+| W2_zwei_zeichen | Standardregel, kein Kauf bei ≥ 2 Warnzeichen |
+
+Labor (nur Information): Folgemonatsrendite der Aktien mit ≥ 1/2/3 Warnzeichen und mit jedem Zeichen einzeln
+gegen den Schnitt aller geprüften Aktien. **Kriterium B** wie Runde 23: Depot über ETF und Basis, ≥ 60 % der Läufe,
+beide Hälften, gepaart je Trade t > 2, heute **und** zeitpunktgenau.
+
+**Versuchszähler:** A 4 Varianten × 4 Läufe (us, de, ca, us zeitpunktgenau), B 2 × 2 = 20 Prüfungen.
+**Folge:** Nichts in die App, bevor Noah das Ergebnis gesehen hat; auch bei „bestanden“ entscheidet Noah.
+
+```
+python -m find_stocks.runde24 kell --db KOPIE.db --aus runde24
+python -m find_stocks.runde24 kell --db KOPIE.db --aus runde24 --zeitpunktgenau
+python -m find_stocks.runde24 warn --db KOPIE.db --aus runde24            # braucht sec_facts aus Runde 23
+python -m find_stocks.runde24 warn --db KOPIE.db --aus runde24 --zeitpunktgenau
+```
