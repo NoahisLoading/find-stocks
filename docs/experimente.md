@@ -2202,3 +2202,49 @@ Shorten von teuren, schwachen, schwankenden oder schrumpfenden Aktien 2005–202
 Short-Anomalien kommen vor allem aus kleinen, teuren-zu-shortenden Aktien (Hong u. a., Days-to-Cover:
 gleichgewichtet 1,2 % je Monat, wertgewichtet nur 0,6 %, vor Kosten). Grenze bleibt: 195 ausgeschiedene Firmen ohne
 Yahoo-Kurse (Pleiten fehlen), das benachteiligt Shorts. **Folge:** unverändert nichts in die App.
+
+# Runde 25: Faktor-Momentum, also den gerade starken Faktor halten (festgelegt 10. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Runde 16 hat feste Faktor-Beimischungen geprüft (keine besteht). Hilft es, den Faktor zu **wechseln**,
+also jeweils den zu halten, der zuletzt gut lief? Anlass: Noah fragte, ob man mit Filtern die Zeitpunkte finden
+kann, in denen eine Regel passt. Faktor-Momentum ist dafür die am besten belegte Form.
+
+**Hypothese (Literatur):** Faktoren mit guter 12-Monats-Rendite laufen im Folgemonat weiter gut
+(Ehsani/Linnainmaa 2022, Gupta/Kelly 2019, Arnott u. a. 2023). **Dagegen:** Asness u. a. (2017) „Contrarian factor
+timing is deceptively difficult“; die Belege stammen aus Long-Short-Faktoren vor Kosten und vor Steuern. Bei uns ist
+jeder Wechsel ein Verkauf mit Abgeltungsteuer.
+
+**Daten:** wie Runde 16 (Ken French Developed, ab 7/1990, USD; echte Xetra-ETFs in Euro). Auswahl aus vier Faktoren
+mit Developed-Stellvertreter: SCV, Value, Momentum, Qualität (Min-Vol nur USA, daher nicht). Abschläge je Faktor
+(TER + Umsetzung) und Welt wie Runde 16. Signal am Monatsende t aus den Renditen der Monate t−11 bis t (nach
+Abschlägen), gehalten im Monat t+1. Erst ab 7/1991 (11/1991, sobald Momentum 12 Monate hat).
+
+**Varianten** (20 % „Rotationsteil“, 80 % Welt; Versuchszähler 4 plus Kontrolle 100 % Welt):
+
+| Kürzel | Regel |
+|---|---|
+| R1_top1 | Rotationsteil im Faktor mit der höchsten 12-Monats-Rendite, monatlich geprüft |
+| R2_top1_welt | wie R1, aber nur wenn dieser Faktor die Welt über 12 Monate schlägt, sonst Welt |
+| R3_positiv | gleich verteilt auf alle Faktoren mit 12-Monats-Rendite über der Welt (Gupta/Kelly), keiner: Welt |
+| R4_top1_quartal | wie R1, aber nur zum Quartalsende geprüft (weniger Wechsel) |
+
+**Kosten:** je Wechsel 0,10 % Spread auf den umgeschichteten Betrag (zeitgewichtet und Sparplan), im Sparplan
+zusätzlich 1 € je Order. **Sparplan** wie Runde 16 (500 €/Monat, 80/20, Vorabpauschale, Teilfreistellung 30 %,
+1.000 € Freibetrag, Verkauf am Ende), aber: Fällt ein Faktor aus dem Rotationsteil, wird er **ganz verkauft**
+(Gewinn versteuert, Verlust in den Topf) und der Erlös in den/die neuen gesteckt. Faktoren, die bleiben, werden nicht
+ausgeglichen; neue Raten gehen nach der aktuellen Auswahl.
+
+**Erfolgskriterium** (alle fünf, wie Runde 16): 1. Rotationsteil minus Welt monatlich nach Kosten (vor Steuern),
+t > 2. 2. Mix in beiden Hälften (bis 6/2008, ab 7/2008) über der Welt. 3. Sparplan nach Steuern über der Welt.
+4. Größter Rückgang Mix höchstens 2 PP tiefer als Welt. 5. Dieselbe Regel mit den echten ETFs (IS3S, IS3R, IS3Q,
+ZPRV+ZPRX; Signal aus deren eigenen Kursen, ab 12 Monaten nach dem spätesten Start): Sparplan nach Steuern höchstens
+0,5 PP p. a. hinter der Welt.
+Nur berichtet: Wechsel pro Jahr, Anteil Monate je Faktor, 100 % Rotation statt 20 %, und zum Vergleich die beste feste
+Beimischung aus Runde 16 im selben Zeitraum.
+
+**Folge:** Nur eine bestandene Variante darf als Vorschlag in den Kern-Plan, und erst nach Noahs Entscheid. Sonst
+bleibt der Kern 100 % Welt und das Thema Faktor-Timing ist abgeschlossen.
+
+```
+python -m find_stocks.runde25 --ordner DATEN_RUNDE16 [--csv ORDNER]
+```
