@@ -608,6 +608,7 @@ async function drawNearSignals() {
   try { d = await api(`/api/kurz-vor-signal?${q()}`); } catch (e) { box.remove(); return; }
   if (!$("#near")) return;
   const items = d.items || [];
+  if (d.pending) { box.innerHTML = `<p class="foot-note">Kurz vor Signal erscheint, sobald der Scan fertig ist.</p>`; return; }
   if (!items.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<h3 class="sub-title" style="margin:26px 0 8px">Kurz vor Signal (${items.length}) · beobachten, nicht kaufen</h3>
     <p class="page-sub">Diesen Aktien fehlt für die Regel genau eine Bedingung. Die App beobachtet sie selbst: Ist die Bedingung zum Tagesschluss erfüllt, kommt das normale Kaufsignal mit Push. Vorher kaufen ist nicht belegt.</p>
