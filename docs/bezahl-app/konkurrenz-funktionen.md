@@ -11,7 +11,7 @@ Vier der fünf Prio-1-Punkte bleiben. Zwei Einschätzungen im Plan stimmen nach 
 | Funktion | Plan sagt | Befund | Folge |
 | --- | --- | --- | --- |
 | Broker-Importe | je Broker 2–4 Tage | Stimmt, aber zuerst fehlt ein gemeinsames Datenmodell für Kontobewegungen (Ein-/Auszahlung, Zinsen, Steuerkorrektur). Ohne das stimmen später die Rendite-Kennzahlen nicht. | Reihenfolge: Datenmodell, dann Umzugs-Import (Parqet/Portfolio Performance), dann einzelne Broker |
-| Bank-Anbindung | Prio 1, 2–3 Wochen | PSD2-Kontozugriff deckt Girokonten, nicht Depots. Depot-Abruf gibt es nur über Spezialanbieter (wealthAPI, brokerize) mit Lücken bei Trade Republic und Scalable, also genau bei unserer Zielgruppe. Preise nur auf Anfrage. | **Auf Prio 2 schieben**, nach den ersten 100 Kunden. Der Umzugs-Import deckt den Bedarf beim Start. Entscheidung bei Noah |
+| Bank-Anbindung | Prio 1, 2–3 Wochen | PSD2-Kontozugriff deckt Girokonten, nicht Depots. Depot-Abruf gibt es nur über Spezialanbieter (wealthAPI, brokerize) mit Lücken bei Trade Republic und Scalable, also genau bei unserer Zielgruppe. Preise nur auf Anfrage. | **Auf Prio 2 geschoben** (Noah, 11. 12. 2026), nach den ersten 100 Kunden. Der Umzugs-Import deckt den Bedarf beim Start |
 | Rendite-Kennzahlen | 3–5 Tage | Stimmt. Kurse und Trades liegen schon vor, die tägliche Depotbewertung muss neu gebaut werden. | bleibt |
 | ETF-Durchleuchtung | 1 Woche | Die Daten sind das Problem: iShares verbietet die kommerzielle Nutzung der Bestandslisten. Twelve Data liefert Zusammensetzungen erst ab dem Ultra-/Enterprise-Tarif, UCITS-Abdeckung ungeprüft. | bleibt Prio 1, aber erst nach Datentest; Fallback: nur Länder/Branchen |
 | Dividenden-Prognose | 3–4 Tage, „nur Kalender“ | Gibt es schon zum großen Teil: `dividends.payload` rechnet 12 Monate voraus, netto nach Quellensteuer, Freibetrag und Teilfreistellung. Es fehlen iCal, Monatsansicht, Sparplan-Zuwachs und eine lizenzierte Datenquelle. | Aufwand 2–3 Tage |
@@ -212,7 +212,7 @@ Datenquelle ist Yahoo, kommerziell nicht erlaubt.
 
 ---
 
-## 5. Bank-Anbindung (Vorschlag: Prio 2)
+## 5. Bank-Anbindung (Prio 2, entschieden 11. 12. 2026)
 
 - PSD2-Kontoinformationsdienste (z. B. finAPI Access, ab 60 € netto im Monat bis 200 Nutzer) decken Zahlungskonten
   ab. Depot-Bestände sind nicht Teil von PSD2.
@@ -221,7 +221,7 @@ Datenquelle ist Yahoo, kommerziell nicht erlaubt.
 - Die Zielgruppe ist vor allem bei Trade Republic und Scalable. Dort bringt die Anbindung beim Start wenig.
 - Dazu kommen Sicherheitsfragen (Zugangsdaten über Dritte) und laufende Kosten ab dem ersten Kunden.
 
-**Vorschlag:** Prio 2, frühestens ab Stufe 2 (über 100 Kunden). Vorher Angebote von wealthAPI und brokerize
+**Entschieden:** Prio 2, frühestens ab Stufe 2 (über 100 Kunden). Vorher Angebote von wealthAPI und brokerize
 einholen und die Warteliste fragen, wie wichtig automatischer Abruf ist.
 
 ---
@@ -243,8 +243,7 @@ Zusammen etwa 24–31 Arbeitstage, also 5–6 Wochen. Das passt zu den 5–7 Woc
 herausfällt, weil das Import-Format und der Umzugs-Import neu dazukommen.
 
 **Was vor dem Bauen gesammelt werden muss:** anonymisierte Belege von Testkunden je Broker (Wartelisten-Frage
-„Würdest du uns geschwärzte Abrechnungen schicken?“), Ergebnis des Datentests, Noahs Entscheidung zur
-Bank-Anbindung.
+„Würdest du uns geschwärzte Abrechnungen schicken?“), Ergebnis des Datentests.
 
 ## Quellen
 
