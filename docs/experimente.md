@@ -2904,3 +2904,38 @@ W1-Depot „heute“ hängt an wenigen Ausreißern 2019–2026 (28 %) und kehrt 
 
 **Folge:** Nichts in die App. Kell-Regeln nicht als Signal; Warnzeichen nicht als Filter. Ergebnisse:
 Projekt Aktien/find-stocks/.find_stocks_demo/runde24/ (4 Logs, 16 CSVs).
+
+# Runde 30: Eigene Anlagemodelle je Vermögensstufe gegen die Standardmischung (11. 12. 2026)
+
+Frage (Noah): Die recherchierten Standardmodelle (fester Mix aus Welt-ETF und sicherem Teil, einmal im Jahr
+zurücksetzen, Töpfe im Ruhestand) mit eigenen Regeln verbessern. Code: `find_stocks/runde30.py`, Daten:
+`daten/runde30/` (Shiller-Reihe S&P Composite mit Dividenden, CPI und 10-Jahres-Zins ab 1871; Goldpreis ab 1972;
+github.com/datasets, PDDL). Aufruf: `python -m find_stocks.runde30`.
+
+Annäherungen: US-Aktien stehen für den Welt-ETF, alles in USD und real. Anleihen = 7-jährige Staatsanleihe aus der
+10-Jahres-Rendite. Tagesgeld = 10-Jahres-Rendite − 1,5 Punkte (keine freie Reihe für kurze Zinsen). Shiller-Kurse
+sind Monatsmittel; das glättet und schönt Trendregeln. Steuer: 26,375 %, Teilfreistellung 30 % auf Aktien-ETF,
+Verlusttopf, Gold steuerfrei (physisch, > 1 Jahr), Tagesgeld-Zinsen jährlich besteuert, 0,1 % Kosten je Umschichtung.
+
+**Kriterium:** gegenüber der statischen Mischung mit gleichem Ø-Aktienanteil in beiden Hälften (1926–1975,
+1976–2026; Gold: 1972–1999, 2000–2026) entweder höhere Rendite nach Steuer bei nicht größerem Rückgang, oder
+höchstens 0,2 Punkte weniger Rendite bei mindestens 5 Punkten kleinerem Rückgang. Das Fenster 1980–1999 (Start am
+Gold-Hoch) und die rollierenden 10-Jahres-Fenster kamen nach dem ersten Lauf als Härtetest dazu.
+
+| Modell | Ergebnis | Urteil |
+|---|---|---|
+| E1 Umschichten nur bei ±10 Punkten Abweichung statt jährlich | +0,29 / +0,26 Punkte Rendite, Rückgang gleich, ein Drittel weniger Umschlag | kleiner Vorteil, besteht knapp |
+| E2 Crash-Reserve (55/45, nach −25 % +15 Punkte Aktien) | −0,35 / −0,27 Punkte, Rückgang größer | durchgefallen |
+| E3 Bewertung (CAPE-Rang, 60 ± 15) | 1926–75 +0,07, 1976–2026 −0,01 Punkte; Rückgang einmal 2 Punkte größer, einmal 2 kleiner | durchgefallen (kein Effekt) |
+| E4 Trend 10 Monate (Aktienteil halbieren) | +0,48 / −0,17 Punkte, Rückgang 5 / 2 Punkte kleiner, 36 % Umschlag | durchgefallen (zweite Hälfte, Datenglättung) |
+| E5/E6 15 % Gold (55/30/15, Band ±10) | 1972–99 +0,36, 2000–26 +1,16 Punkte; Rückgang −23 statt −36 bzw. −24 statt −28 % | besteht, aber 1980–99 −1,5 Punkte; in 10-Jahres-Fenstern Rendite nur in 53 % besser, Rückgang in 73 % kleiner |
+| E7 70/15/15 statt 80/20 | 1972–2026 6,2 statt 5,6 %, Rückgang −34 statt −43 % | wie E6: Risikobremse, kein sicherer Renditegewinn |
+| Sicherer Teil: Anleihen statt Tagesgeld | 60/40 mit Anleihen 4,8 statt 4,0 % (1926–2026) | Anleihen besser, Tagesgeld-Reihe nur angenähert |
+| Sparer: Stufen-Gleitpfad (85 % → 55 % Aktien mit dem Vermögen) gegen fest 67 % | Median 405 statt 424 Tsd., schlechteste 10 % 287 statt 278 Tsd., Median-Rückgang −57 statt −68 Tsd. € | Tausch: weniger Rückgang in €, etwas weniger Median |
+| Ruhestand: Töpfe (3 Jahre Tagesgeld, 4 Jahre Anleihen, Rest Aktien) gegen feste Mischung mit gleichem Aktienanteil | 4 % Entnahme: pleite in 9,9 % statt 2,8 % der Startjahre; 4,5 %: 23,9 statt 11,3 % | Töpfe schlechter; Regel „Aktien nur nach Plus-Jahr verkaufen“ hilft nur bei 5 % |
+
+**Folge:** Keine Timing-Regel (Crash-Reserve, CAPE, Trend) verbessert die Mischung verlässlich; das deckt sich mit
+Runde 4 und 29. Was hilft, ist Struktur: Bandregel statt Kalender, Anleihen als sicherer Teil neben dem Notgroschen,
+10–15 % Gold als Risikobremse (nicht als Renditequelle), im Ruhestand eine feste Mischung mit jährlichem Zurücksetzen
+statt starrer Töpfe (Töpfe nur für 1–2 Jahre Entnahmen als Puffer). Nichts in die App; Ergebnis im Dokument
+„Anlagemodelle nach Vermögensstufe“.
