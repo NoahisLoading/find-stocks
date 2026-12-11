@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vorabpauschale 2026 berechnen: was im Januar 2027 abgebucht wird</title>
+<meta name="description" content="Kostenloser Rechner: Wie viel Vorabpauschale zieht deine Bank Anfang Januar 2027 für deine ETFs ab? Mit Basiszins 3,20 %, Teilfreistellung, Freibetrag und Sparplan.">
+<!-- ENTWURF: nicht veröffentlicht. Keine externen Schriften, keine Skripte von Dritten, keine Cookies. -->
+<style>
+  :root { --bg:#16181b; --panel:#1f2226; --line:#2e3238; --text:#e8eaed; --muted:#9aa0a6; --accent:#7fb3a8; --warn:#d9a65b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:1.6rem; line-height:1.25; margin:8px 0 4px; }
+  h2 { font-size:1.15rem; margin:32px 0 8px; }
+  p.lead { color:var(--muted); margin-top:0; }
+  .entwurf { background:#3a2f1c; color:var(--warn); border:1px solid #5a4724; padding:8px 12px; border-radius:8px; font-size:.9rem; }
+  form, .ergebnis, .warteliste { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-top:16px; }
+  label { display:block; margin:12px 0 4px; font-weight:600; }
+  label small { font-weight:400; color:var(--muted); display:block; }
+  input, select { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); font-size:1rem; }
+  .zeile { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:520px){ .zeile { grid-template-columns:1fr; } }
+  .gross { font-size:2rem; font-weight:700; color:var(--accent); margin:4px 0; }
+  table { width:100%; border-collapse:collapse; margin-top:8px; }
+  td { padding:6px 0; border-bottom:1px solid var(--line); }
+  td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  .hinweis { color:var(--muted); font-size:.9rem; }
+  button { margin-top:12px; padding:10px 16px; border:0; border-radius:8px; background:var(--accent); color:#10201c; font-weight:700; font-size:1rem; }
+  button:disabled { opacity:.5; }
+  footer { margin-top:40px; color:var(--muted); font-size:.85rem; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <p class="entwurf">Entwurf, nicht veröffentlicht. Vor dem Start fehlen Impressum, Datenschutz und die echte Warteliste.</p>
+
+  <h1>Vorabpauschale 2026: was deine Bank im Januar 2027 abbucht</h1>
+  <p class="lead">Anfang Januar zieht die Bank Steuer für thesaurierende ETFs ein, auch wenn du nichts verkauft hast. Rechne hier aus, wie viel es bei dir ist und wie viel Geld auf dem Verrechnungskonto liegen sollte.</p>
+
+  <form id="f" onsubmit="return false">
+    <label for="anfang">Wert deiner ETF-Anteile am Jahresanfang 2026 (€)
+      <small>Nur Anteile, die du schon am 1. 1. 2026 hattest, zum Kurs vom Jahresanfang.</small></label>
+    <input id="anfang" type="number" inputmode="decimal" min="0" step="any" value="10000">
+
+    <label for="ende">Wert derselben Anteile Ende 2026 (€)
+      <small>Ungefähr reicht. Ist der Wert gefallen, gibt es keine Vorabpauschale.</small></label>
+    <input id="ende" type="number" inputmode="decimal" min="0" step="any" value="11000">
+
+    <div class="zeile">
+      <div>
+        <label for="spar">Sparplan 2026 pro Monat (€)
+          <small>Neue Anteile zählen anteilig nach Kaufmonat.</small></label>
+        <input id="spar" type="number" inputmode="decimal" min="0" step="any" value="0">
+      </div>
+      <div>
+        <label for="aus">Ausschüttungen 2026 (€)
+          <small>Bei thesaurierenden ETFs meist 0.</small></label>
+        <input id="aus" type="number" inputmode="decimal" min="0" step="any" value="0">
+      </div>
+    </div>
+
+    <div class="zeile">
+      <div>
+        <label for="tf">Art des Fonds</label>
+        <select id="tf">
+          <option value="0.30" selected>Aktien-ETF (30 % steuerfrei)</option>
+          <option value="0.15">Mischfonds (15 % steuerfrei)</option>
+          <option value="0">Anleihen-ETF, sonstige (0 %)</option>
+        </select>
+      </div>
+      <div>
+        <label for="fb">Noch freier Sparerpauschbetrag (€)
+          <small>1.000 € allein, 2.000 € zusammen veranlagt.</small></label>
+        <input id="fb" type="number" inputmode="decimal" min="0" step="any" value="0">
+      </div>
+    </div>
+
+    <label for="kist">Kirchensteuer</label>
+    <select id="kist">
+      <option value="0" selected>keine</option>
+      <option value="0.08">8 % (Bayern, Baden-Württemberg)</option>
+      <option value="0.09">9 % (andere Bundesländer)</option>
+    </select>
+  </form>
+
+  <section class="ergebnis" aria-live="polite">
+    <div>Voraussichtliche Abbuchung Anfang Januar 2027</div>
+    <div class="gross" id="steuer">–</div>
+    <table>
+      <tr><td>Basisertrag (Wert × 3,20 % × 0,7)</td><td id="r-basis"></td></tr>
+      <tr><td>Gedeckelt auf den Wertzuwachs</td><td id="r-deckel"></td></tr>
+      <tr><td>Vorabpauschale</td><td id="r-vap"></td></tr>
+      <tr><td>Davon steuerpflichtig nach Teilfreistellung</td><td id="r-pflicht"></td></tr>
+      <tr><td>Nach Sparerpauschbetrag</td><td id="r-nachfb"></td></tr>
+      <tr><td>Kapitalertragsteuer</td><td id="r-kest"></td></tr>
+      <tr><td>Solidaritätszuschlag</td><td id="r-soli"></td></tr>
+      <tr><td>Kirchensteuer</td><td id="r-kist"></td></tr>
+    </table>
+    <p class="hinweis" id="erklaerung"></p>
+  </section>
+
+  <h2>So wird gerechnet</h2>
+  <p>Der Basiszins für 2026 ist 3,20 % (BMF-Schreiben vom 13. 1. 2026). Basisertrag = Wert am Jahresanfang × 3,20 % × 0,7. Er ist höchstens so hoch wie der Wertzuwachs im Jahr plus Ausschüttungen; Ausschüttungen werden abgezogen. Anteile, die du im Lauf des Jahres kaufst, zählen für jeden vollen Monat vor dem Kauf ein Zwölftel weniger. Auf den steuerpflichtigen Teil fallen 25 % Kapitalertragsteuer, 5,5 % Soli darauf und gegebenenfalls Kirchensteuer.</p>
+  <p>Die gezahlte Steuer ist nicht verloren: Beim Verkauf wird die Vorabpauschale vom Gewinn abgezogen, damit du nicht doppelt zahlst.</p>
+  <p class="hinweis">Schätzung ohne Gewähr, keine Steuerberatung. Sparplan-Anteile sind mit gleichbleibendem Kurs angenähert. Bei Depots im Ausland führt die Bank nichts ab; dann gehört die Vorabpauschale in die Steuererklärung.</p>
+
+  <section class="warteliste">
+    <h2 style="margin-top:0">Für dein ganzes Depot, jedes Jahr automatisch</h2>
+    <p>find-stocks rechnet Vorabpauschale, Freibetrag und Steuer beim Verkauf für dein echtes Depot aus und vergleicht es ehrlich mit einem Welt-ETF. Keine Kauftipps.</p>
+    <!-- Entwurf: Formular schickt noch nichts. Später: E-Mail + Double-Opt-In, Feld "quelle" aus ?quelle= im Link. -->
+    <label for="mail">E-Mail für die Warteliste</label>
+    <input id="mail" type="email" placeholder="du@beispiel.de" disabled>
+    <input id="quelle" type="hidden">
+    <button disabled>Auf die Warteliste (kommt bald)</button>
+  </section>
+
+  <footer>Entwurf · Impressum · Datenschutz · Keine Cookies, kein Tracking.</footer>
+</main>
+<script>
+// Rechenkern, auch für Tests nutzbar (window.vapRechnen).
+function vapRechnen(e) {
+  const BASISZINS = 0.032;              // 2026, BMF 13. 1. 2026
+  const anfang = Math.max(0, e.anfang || 0);
+  const ende = Math.max(0, e.ende || 0);
+  const spar = Math.max(0, e.spar || 0);
+  const aus = Math.max(0, e.aus || 0);
+  // Sparplan: Kauf im Monat m zählt (13 - m)/12, Summe über 12 Monate = 6,5 Monatsraten.
+  const sparAnteil = spar * 6.5;
+  const basis = (anfang + sparAnteil) * BASISZINS * 0.7;
+  // Mehrbetrag: Wertzuwachs der Altanteile plus Ausschüttungen; Sparplan-Anteile ohne Kursänderung angenommen.
+  const mehrbetrag = Math.max(0, ende - anfang) + aus;
+  const gedeckelt = Math.min(basis, mehrbetrag);
+  const vap = Math.max(0, gedeckelt - aus);
+  const pflicht = vap * (1 - (e.tf ?? 0.3));
+  const nachFb = Math.max(0, pflicht - Math.max(0, e.fb || 0));
+  const k = e.kist || 0;
+  const kest = nachFb / (4 + k);        // § 32d Abs. 1 EStG, Kirchensteuer mindert die Abgeltungsteuer
+  const soli = kest * 0.055;
+  const kist = kest * k;
+  return { basis, gedeckelt, vap, pflicht, nachFb, kest, soli, kist, summe: kest + soli + kist };
+}
+window.vapRechnen = vapRechnen;
+
+const eur = v => v.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+const num = id => parseFloat(document.getElementById(id).value.replace(",", ".")) || 0;
+
+function aktualisieren() {
+  const r = vapRechnen({ anfang: num("anfang"), ende: num("ende"), spar: num("spar"), aus: num("aus"),
+                         tf: parseFloat(document.getElementById("tf").value), fb: num("fb"),
+                         kist: parseFloat(document.getElementById("kist").value) });
+  document.getElementById("steuer").textContent = eur(r.summe);
+  const set = (id, v) => document.getElementById(id).textContent = eur(v);
+  set("r-basis", r.basis); set("r-deckel", r.gedeckelt); set("r-vap", r.vap); set("r-pflicht", r.pflicht);
+  set("r-nachfb", r.nachFb); set("r-kest", r.kest); set("r-soli", r.soli); set("r-kist", r.kist);
+  document.getElementById("erklaerung").textContent = r.summe > 0
+    ? "Lass mindestens " + eur(Math.ceil(r.summe)) + " auf dem Verrechnungskonto. Fehlt das Geld, meldet die Bank das dem Finanzamt, und die Vorabpauschale gehört in deine Steuererklärung."
+    : (r.vap > 0 ? "Der Sparerpauschbetrag deckt alles ab, es wird nichts abgebucht, aber der Freibetrag wird kleiner." : "Keine Vorabpauschale, zum Beispiel weil der Wert gefallen ist.");
+}
+document.querySelectorAll("input, select").forEach(el => el.addEventListener("input", aktualisieren));
+const q = new URLSearchParams(location.search).get("quelle");
+if (q) document.getElementById("quelle").value = q.slice(0, 40);
+aktualisieren();
+</script>
+</body>
+</html>
