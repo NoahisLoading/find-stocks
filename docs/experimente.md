@@ -2926,7 +2926,7 @@ Gold-Hoch) und die rollierenden 10-Jahres-Fenster kamen nach dem ersten Lauf als
 |---|---|---|
 | E1 Umschichten nur bei ±10 Punkten Abweichung statt jährlich | +0,29 / +0,26 Punkte Rendite, Rückgang gleich, ein Drittel weniger Umschlag | kleiner Vorteil, besteht knapp |
 | E2 Crash-Reserve (55/45, nach −25 % +15 Punkte Aktien) | −0,35 / −0,27 Punkte, Rückgang größer | durchgefallen |
-| E3 Bewertung (CAPE-Rang, 60 ± 15) | 1926–75 +0,07, 1976–2026 −0,01; Rückgang 2 Punkte kleiner | durchgefallen (kein Effekt) |
+| E3 Bewertung (CAPE-Rang, 60 ± 15) | 1926–75 +0,07, 1976–2026 −0,01 Punkte; Rückgang einmal 2 Punkte größer, einmal 2 kleiner | durchgefallen (kein Effekt) |
 | E4 Trend 10 Monate (Aktienteil halbieren) | +0,48 / −0,17 Punkte, Rückgang 5 / 2 Punkte kleiner, 36 % Umschlag | durchgefallen (zweite Hälfte, Datenglättung) |
 | E5/E6 15 % Gold (55/30/15, Band ±10) | 1972–99 +0,36, 2000–26 +1,16 Punkte; Rückgang −23 statt −36 bzw. −24 statt −28 % | besteht, aber 1980–99 −1,5 Punkte; in 10-Jahres-Fenstern Rendite nur in 53 % besser, Rückgang in 73 % kleiner |
 | E7 70/15/15 statt 80/20 | 1972–2026 6,2 statt 5,6 %, Rückgang −34 statt −43 % | wie E6: Risikobremse, kein sicherer Renditegewinn |
