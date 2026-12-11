@@ -30,6 +30,7 @@ import csv
 import json
 import os
 import random
+import re
 import sqlite3
 import statistics
 import sys
@@ -47,10 +48,10 @@ HOME = Path(os.environ.get("FIND_STOCKS_HOME", Path.home() / ".find_stocks"))
 SUFFIX_MIC = {
     "": "US", ".DE": "XETR", ".F": "XFRA", ".PA": "XPAR", ".AS": "XAMS", ".BR": "XBRU", ".LS": "XLIS",
     ".MI": "XMIL", ".MC": "XMAD", ".HE": "XHEL", ".ST": "XSTO", ".CO": "XCSE", ".OL": "XOSL",
-    ".L": "XLON", ".SW": "XSWX", ".VI": "XWBO", ".IR": "XDUB", ".T": "XTKS", ".AX": "XASX", ".TO": "XTSE",
+    ".L": "XLON", ".SW": "XSWX", ".VI": "XWBO", ".IR": "XDUB", ".T": "XJPX", ".AX": "XASX", ".TO": "XTSE",
     ".HK": "XHKG", ".SI": "XSES", ".NS": "XNSE", ".KS": "XKRX", ".TW": "XTAI",
 }
-US_MICS = ("XNYS", "XNAS", "ARCX", "BATS", "XASE")
+US_MICS = ("XNYS", "XNAS", "XNGS", "XNMS", "XNCM", "ARCX", "BATS", "XASE")
 
 
 def suffix(ticker: str) -> str:
@@ -62,6 +63,11 @@ def base_symbol(ticker: str) -> str:
     if ticker.endswith(".HK"):
         s = s.lstrip("0") or "0"
     return s.replace("-", ".")  # Yahoo BRK-B -> BRK.B
+
+
+def norm(sym: str) -> str:
+    """Kürzel vergleichbar machen: Punkt/Bindestrich/Schrägstrich weg, führende Nullen weg (HK 0005 = 5)."""
+    return re.sub(r"[.\-/ ]", "", sym.upper()).lstrip("0") or "0"
 
 
 def read_key(name: str, env: str) -> str | None:
@@ -157,9 +163,11 @@ def td_symbol_lists(key: str, mics: set[str], log) -> dict[str, set[str]]:
             if data is None:
                 log(f"  Twelve Data /stocks {m}: HTTP {st} {str(js)[:160]}")
                 continue
-            syms |= {d.get("symbol", "") for d in data}
+            syms |= {norm(d.get("symbol", "")) for d in data}
             time.sleep(1)
         out[mic] = syms
+        if not syms:
+            log(f"  Achtung: {mic} liefert keine Symbole, Börsenkürzel prüfen")
         log(f"  Twelve Data Symbolliste {mic}: {len(syms)} Werte")
     return out
 
@@ -272,7 +280,7 @@ def main():
         rows, last = [], 0.0
         for u in uni:
             mic = SUFFIX_MIC.get(u["suffix"], "?")
-            r = {**u, "mic": mic, "bekannt": "ja" if base_symbol(u["ticker"]) in lists.get(mic, set()) else "nein"}
+            r = {**u, "mic": mic, "bekannt": "ja" if norm(base_symbol(u["ticker"])) in lists.get(mic, set()) else "nein"}
             if key and u["ticker"] in sample and r["bekannt"] == "ja":
                 time.sleep(max(0.0, 8.0 - (time.time() - last)))  # Basic: 8 Anfragen/Minute
                 last = time.time()
