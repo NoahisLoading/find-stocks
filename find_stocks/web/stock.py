@@ -126,10 +126,23 @@ def profile_payload(conn: sqlite3.Connection, ticker: str) -> dict:
         p = cached(conn, f"profile:{ticker}", 12, lambda: _yf_profile(ticker))
     except Exception:  # noqa: BLE001
         p = {}
+    cache_row = conn.execute("SELECT fetched FROM json_cache WHERE key=?", (f"profile:{ticker}",)).fetchone()
+    profile_date = cache_row["fetched"] if cache_row else None
+    profile_fresh = bool(profile_date and datetime.fromisoformat(profile_date) > datetime.now() - timedelta(hours=12))
+    if not profile_fresh:
+        # Bei Yahoo-Ausfall keinen alten Snapshot als aktuelle Kennzahl ausgeben.
+        p = dict(p)
+        for key in ("open", "previousClose", "dayHigh", "dayLow", "fiftyTwoWeekHigh", "fiftyTwoWeekLow",
+                    "marketCap", "enterpriseValue", "trailingPE", "forwardPE", "trailingEps", "forwardEps",
+                    "dividendYield", "dividendRate", "beta", "bid", "ask", "totalRevenue", "profitMargins",
+                    "targetMeanPrice", "numberOfAnalystOpinions", "recommendationKey"):
+            p[key] = None
     # Kurse aus der eigenen Datenbank als Grundlage (gleich für alle Aktien, auch ohne Yahoo-Info)
     df = data.load_prices(conn, ticker, (date.today() - timedelta(days=400)).isoformat())
     last = {}
-    if len(df) >= 2:
+    price_date = df.index[-1].strftime("%Y-%m-%d") if len(df) else None
+    price_stale = not bool(price_date and not data.quote_is_stale(df.index[-1].date(), date.today()))
+    if len(df) >= 2 and not price_stale:
         y = df.iloc[-252:]
         last = {"open": float(df["Open"].iloc[-1]), "previousClose": float(df["Close"].iloc[-2]),
                 "dayHigh": float(df["High"].iloc[-1]), "dayLow": float(df["Low"].iloc[-1]),
@@ -147,6 +160,8 @@ def profile_payload(conn: sqlite3.Connection, ticker: str) -> dict:
     return {
         "ticker": ticker, "name": p.get("longName") or p.get("shortName") or sec.get("name") or ticker,
         "currency": p.get("currency") or sec["currency"], "close": last.get("close"), "date": last.get("date"),
+        "price_date": price_date, "price_stale": price_stale,
+        "profile_date": profile_date, "profile_stale": not profile_fresh,
         **stats,
         "marketCap": _num(p.get("marketCap")), "enterpriseValue": _num(p.get("enterpriseValue")),
         "trailingPE": _num(p.get("trailingPE")), "forwardPE": _num(p.get("forwardPE")),
@@ -220,6 +235,9 @@ def financials_payload(conn: sqlite3.Connection, ticker: str, period: str = "yea
     ensure_schema(conn)
     period = "quarter" if period == "quarter" else "year"
     raw = cached(conn, f"fin2:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
+    cache_row = conn.execute("SELECT fetched FROM json_cache WHERE key=?", (f"fin2:{period}:{ticker}",)).fetchone()
+    fetched = cache_row["fetched"] if cache_row else None
+    fresh = bool(fetched and datetime.fromisoformat(fetched) > datetime.now() - timedelta(hours=72))
     dates = sorted({d for r in raw["rows"].values() for d in r}, reverse=True)[: (5 if period == "quarter" else 4)]
     dates = sorted(dates)
     labels = {k: lbl for k, lbl, _ in _ROWS + _CF + _BS}
@@ -239,6 +257,7 @@ def financials_payload(conn: sqlite3.Connection, ticker: str, period: str = "yea
                           "values": [(n / r * 100 if n is not None and r else None) for n, r in zip(net, rev)]})
     sec = universe.ensure_security(conn, ticker)
     return {"ticker": ticker, "period": period, "dates": dates, "rows": table, "currency": raw.get("currency") or ("GBP" if sec["currency"] == "GBp" else sec["currency"]),
+            "source_date": fetched, "source_stale": not fresh,
             "surprises": raw.get("surprises", [])}
 
 

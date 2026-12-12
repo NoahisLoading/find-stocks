@@ -11,6 +11,7 @@ Der Schlüssel verlässt den Server nie und wird nie an die App geschickt.
 from __future__ import annotations
 
 import json
+import math
 import os
 
 from .. import config
@@ -86,7 +87,7 @@ SCHEMA = {
             "required": ["field", "op", "value"], "additionalProperties": False}},
         "sort_field": {"type": "string", "enum": list(FIELDS)},
         "sort_desc": {"type": "boolean"},
-        "limit": {"type": "integer"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 10000},
         "explanation": {"type": "string"},
         "not_possible": {"type": "string"},
     },
@@ -100,6 +101,9 @@ def _system(sectors: list[str], countries: list[str]) -> str:
     return (
         "Du übersetzt Fragen eines deutschen Privatanlegers in Filter für einen Aktien-Screener. "
         "Du siehst keine Kursdaten und nennst keine Aktien und keine Zahlen über Firmen; der Screener filtert selbst.\n"
+        "Erfinde oder ergänze niemals Daten, Schwellenwerte oder Treffer. Fehlende Werte sind unbekannt und dürfen keinen Zahlenfilter erfüllen. "
+        "Behaupte nicht, dass die Daten vollständig oder aktuell sind; du siehst den Datenbestand nicht. "
+        "Wenn die Frage Daten verlangt, die nicht als Spalte verfügbar sind, nenne sie in not_possible.\n"
         "Verfügbare Spalten:\n" + cols + "\n"
         f"Sektoren: {', '.join(sectors)}\nLänder: {', '.join(countries)}\n"
         "Regeln: Nutze nur diese Spalten und Operatoren (>=, <=, >, <, =, !=, contains, exists). "
@@ -108,7 +112,8 @@ def _system(sectors: list[str], countries: list[str]) -> str:
         "explanation: 1 bis 3 kurze deutsche Sätze, welche Filter du gewählt hast und warum. "
         "Wenn ein Teil der Frage mit diesen Spalten nicht geht (z. B. Zukunftsprognosen, Kaufempfehlungen, News), "
         "schreibe das in not_possible, sonst leerer Text. Gib keine Anlageberatung. "
-        "limit: wie viele Treffer gezeigt werden sollen, Standard 25, höchstens 100."
+        "Begrenze Treffer nur, wenn der Nutzer ausdrücklich eine Anzahl verlangt; sonst limit=10000 (alle Treffer). "
+        "Die App zeigt alle Treffer seitenweise."
     )
 
 
@@ -134,33 +139,68 @@ def plan(question: str, sectors: list[str], countries: list[str], client=None) -
     text = next((b.text for b in resp.content if b.type == "text"), None)
     if not text:
         raise ValueError("Keine Antwort von Claude.")
-    return json.loads(text)
+    plan = json.loads(text)
+    _validate_plan(plan)
+    return plan
 
 
 def _num(v: str) -> float | None:
     try:
-        return float(str(v).replace(",", ".").strip())
+        n = float(str(v).replace(",", ".").strip())
+        return n if math.isfinite(n) else None
     except ValueError:
         return None
+
+
+def _validate_plan(p: dict) -> None:
+    """Ungültige Claude-Filter stoppen, statt sie stillschweigend zu ignorieren."""
+    if not isinstance(p, dict) or not isinstance(p.get("filters"), list):
+        raise ValueError("Claude hat keinen gültigen Filterplan geliefert. Bitte die Frage erneut stellen.")
+    if not isinstance(p.get("sort_field"), str) or p["sort_field"] not in FIELDS or not isinstance(p.get("sort_desc"), bool):
+        raise ValueError("Claude hat eine ungültige Sortierung geliefert. Bitte die Frage erneut stellen.")
+    limit = p.get("limit")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+        raise ValueError("Claude hat eine ungültige Trefferzahl geliefert. Bitte die Frage erneut stellen.")
+    for f in p["filters"]:
+        if not isinstance(f, dict):
+            raise ValueError("Claude hat einen ungültigen Filter geliefert. Bitte die Frage erneut stellen.")
+        field, op, raw = f.get("field"), f.get("op"), f.get("value")
+        if not isinstance(field, str) or field not in FIELDS or not isinstance(op, str) or op not in OPS or not isinstance(raw, str):
+            raise ValueError("Claude hat einen unbekannten Filter geliefert. Bitte die Frage erneut stellen.")
+        kind = FIELDS[field][1]
+        if op == "exists":
+            continue
+        if kind.startswith("Wahrheitswert"):
+            if op not in ("=", "!=") or raw.strip().lower() not in ("true", "false", "1", "0", "ja", "nein", "yes", "no"):
+                raise ValueError("Claude hat einen ungültigen Wahrheitsfilter geliefert. Bitte erneut versuchen.")
+        elif kind.startswith("Text"):
+            if op not in ("=", "!=", "contains") or not raw.strip():
+                raise ValueError("Claude hat einen ungültigen Textfilter geliefert. Bitte erneut versuchen.")
+        elif op not in (">=", "<=", ">", "<", "=", "!=") or _num(raw) is None:
+            raise ValueError("Claude hat einen ungültigen Zahlenfilter geliefert. Bitte erneut versuchen.")
 
 
 def _match(row: dict, f: dict) -> bool:
     field, op, raw = f.get("field"), f.get("op"), f.get("value", "")
     if field not in FIELDS or op not in OPS:
-        return True                                   # unbekannter Filter: ignorieren statt alles auszublenden
+        raise ValueError("Ungültiger Claude-Filter: unbekannte Spalte oder Operation.")
     v = row.get(field)
     if op == "exists":
         return v not in (None, "", False)
     if v is None:
         return False
     if isinstance(v, bool):
+        if op not in ("=", "!="):
+            raise ValueError("Ungültige Operation für Wahrheitswert.")
         want = str(raw).strip().lower() in ("true", "1", "ja", "yes")
-        return (v == want) if op == "=" else (v != want) if op == "!=" else True
+        return (v == want) if op == "=" else v != want
     if isinstance(v, (int, float)):
         x = _num(raw)
         if x is None:
-            return True
-        return {">=": v >= x, "<=": v <= x, ">": v > x, "<": v < x, "=": v == x, "!=": v != x}.get(op, True)
+            raise ValueError("Ungültiger Zahlenwert im Claude-Filter.")
+        if op not in (">=", "<=", ">", "<", "=", "!="):
+            raise ValueError("Ungültige Operation für Zahlenwert.")
+        return {">=": v >= x, "<=": v <= x, ">": v > x, "<": v < x, "=": v == x, "!=": v != x}[op]
     s, t = str(v).lower(), str(raw).strip().lower()
     if op == "contains":
         return t in s
@@ -173,14 +213,14 @@ def _match(row: dict, f: dict) -> bool:
 
 def apply(rows: list[dict], p: dict) -> list[dict]:
     """Filterplan auf die echten Screener-Zeilen anwenden."""
-    out = [r for r in rows if all(_match(r, f) for f in p.get("filters") or [])]
+    _validate_plan(p)
+    out = [r for r in rows if all(_match(r, f) for f in p["filters"])]
     key = p.get("sort_field")
     if key in FIELDS:
         has = [r for r in out if isinstance(r.get(key), (int, float)) and not isinstance(r.get(key), bool)]
         rest = [r for r in out if r not in has]
         out = sorted(has, key=lambda r: r[key], reverse=bool(p.get("sort_desc"))) + rest
-    limit = p.get("limit") or 25
-    return out[: max(1, min(100, int(limit)))]
+    return out[:p["limit"]]
 
 
 def describe(f: dict) -> str:

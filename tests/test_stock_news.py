@@ -1,5 +1,6 @@
 """Steckbrief, Sparplan und News-Feed (ohne Netz)."""
-from datetime import date
+from datetime import date, datetime, timedelta
+import json
 
 import numpy as np
 import pandas as pd
@@ -79,8 +80,8 @@ def test_heatmap_and_peers(home):
     for i, (tk, ind) in enumerate([("AAA", "Halbleiter"), ("BBB", "Halbleiter"), ("CCC", "Halbleiter"), ("DDD", "Banken")]):
         conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices) VALUES (?,?,?,?,?,?)",
                      (tk, tk, "us", "USD", "Technologie", "sp500"))
-        conn.execute("INSERT OR REPLACE INTO fundamentals (ticker, industry, country, market_cap) VALUES (?,?,?,?)",
-                     (tk, ind, "United States", 1e9 * (i + 1)))
+        conn.execute("INSERT OR REPLACE INTO fundamentals (ticker, updated, industry, country, market_cap) VALUES (?,?,?,?,?)",
+                     (tk, date.today().isoformat(), ind, "United States", 1e9 * (i + 1)))
         px = np.linspace(100, 100 + 10 * (i - 1), 300)
         data.store_prices(conn, tk, pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": 1e5}, index=idx))
     market._CACHE["key"] = None
@@ -92,6 +93,67 @@ def test_heatmap_and_peers(home):
     assert {g["name"] for g in market.heatmap_payload(conn, None, "1T", "land")["groups"]} == {"USA"}
     p = market.peers_payload(conn, "AAA")
     assert p["basis"] == "Branche" and [r["ticker"] for r in p["rows"]] == ["AAA", "CCC", "BBB"]
+
+
+def test_heatmap_uses_each_tickers_latest_actual_close(home):
+    from find_stocks.web import market
+    conn = server._conn()
+    dates = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=3)
+    for ticker, closes in (("AAA", [100, 110, 121]), ("BBB", [50, 45])):
+        conn.execute("INSERT INTO securities (ticker, name) VALUES (?, ?)", (ticker, ticker))
+        idx = dates if len(closes) == 3 else dates[:-1]
+        prices = pd.Series(closes, index=idx, dtype=float)
+        data.store_prices(conn, ticker, pd.DataFrame({"Open": prices, "High": prices, "Low": prices,
+                                                       "Close": prices, "Volume": 1000}, index=idx))
+    market._CACHE.update(t=0, key=None, val=None)
+    returns = market._returns(conn)
+    assert returns.loc["AAA", "1T"] == pytest.approx(10.0)
+    assert returns.loc["BBB", "1T"] == pytest.approx(-10.0)
+
+
+def test_market_returns_cache_invalidates_when_latest_quote_is_replaced(home):
+    from find_stocks.web import market
+    conn = server._conn()
+    conn.execute("INSERT INTO securities (ticker, name) VALUES ('AAA', 'AAA')")
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=2)
+    market._CACHE.update(t=0, key=None, val=None)
+    for closes in ([100, 110], [100, 120]):
+        prices = pd.Series(closes, index=idx, dtype=float)
+        data.store_prices(conn, "AAA", pd.DataFrame({"Open": prices, "High": prices, "Low": prices,
+                                                       "Close": prices, "Volume": 1000}, index=idx))
+        returns = market._returns(conn)
+        if closes[-1] == 110:
+            assert returns.loc["AAA", "1T"] == pytest.approx(10.0)
+        else:
+            assert returns.loc["AAA", "1T"] == pytest.approx(20.0)
+
+
+def test_stale_prices_are_never_returned_as_current(home):
+    from find_stocks.web import market
+    conn = server._conn()
+    conn.execute("INSERT INTO securities (ticker, name, indices) VALUES ('OLD', 'Old Corp', 'sp500')")
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize() - pd.Timedelta(days=14), periods=3)
+    prices = pd.Series([100.0, 110.0, 121.0], index=idx)
+    data.store_prices(conn, "OLD", pd.DataFrame({"Open": prices, "High": prices, "Low": prices,
+                                                   "Close": prices, "Volume": 1000}, index=idx))
+    market._CACHE.update(t=0, key=None, val=None)
+    row = market._returns(conn).loc["OLD"]
+    assert pd.isna(row["price"]) and pd.isna(row["1T"])
+    assert bool(row["price_stale"]) and row["price_date"] == idx[-1].strftime("%Y-%m-%d")
+
+
+def test_stale_yahoo_profile_cache_hides_time_sensitive_values(home, monkeypatch):
+    conn = server._conn()
+    conn.execute("INSERT INTO securities (ticker, name) VALUES ('OLD', 'Old Corp')")
+    stock.ensure_schema(conn)
+    fetched = (datetime.now() - timedelta(days=2)).isoformat(timespec="seconds")
+    conn.execute("INSERT INTO json_cache (key, fetched, body) VALUES (?,?,?)",
+                 ("profile:OLD", fetched, json.dumps({"longName": "Old Corp", "marketCap": 123456,
+                                                      "trailingPE": 42, "forwardPE": 20, "beta": 1.1})))
+    monkeypatch.setattr(stock, "_yf_profile", lambda _ticker: (_ for _ in ()).throw(OSError("offline")))
+    payload = stock.profile_payload(conn, "OLD")
+    assert payload["profile_stale"] is True and payload["price_stale"] is True
+    assert payload["marketCap"] is None and payload["trailingPE"] is None and payload["close"] is None
 
 
 def test_parse_rss_with_byte_order_mark():
@@ -123,6 +185,7 @@ def test_screener_payload(home):
     idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)
     data.store_prices(conn, data.FX_TICKER, pd.DataFrame({"Open": 1.1, "High": 1.1, "Low": 1.1, "Close": 1.1, "Volume": 0}, index=idx))
     conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices) VALUES ('ZZZ','Z','us','USD','Technologie','sp500')")
+    conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices) VALUES ('MISS','Missing','us','USD','Technologie','sp500')")
     px = np.linspace(50, 110, 300)
     data.store_prices(conn, "ZZZ", pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": 1e5}, index=idx))
     sectors.store(conn, "ZZZ", sectors.parse_info({"sector": "Technology", "marketCap": 2e9, "revenueGrowth": 0.25,
@@ -130,12 +193,18 @@ def test_screener_payload(home):
     market._CACHE["key"] = None
     d = market.screener_payload(conn, None, {"cands": [{"ticker": "ZZZ", "side": "long"}]})
     r = next(x for x in d["rows"] if x["ticker"] == "ZZZ")
+    missing = next(x for x in d["rows"] if x["ticker"] == "MISS")
     assert abs(r["price_eur"] - 100) < 1e-6 and r["revenue_growth"] == 0.25 and abs(r["dividend_yield"] - 0.01) < 1e-9
     assert r["signal"] == "long" and abs(r["near_high"] - 100) < 1e-6 and d["fund_v2"] >= 1
     assert abs(r["cap_eur"] - 2e9 / 1.1) < 1
+    assert d["universe_n"] == 2 and d["missing_price_count"] == 1
+    assert missing["price"] is None and missing["r1d"] is None
+    hm = market.heatmap_payload(conn, None, "1T", "sektor")
+    assert hm["n"] == 2 and hm["with_data"] == 1 and hm["without_data"] == 1
+    assert {x["ticker"] for x in hm["groups"][0]["items"]} == {"ZZZ", "MISS"}
 
 
-def test_screener_one_row_per_company(home):
+def test_screener_includes_every_active_share_class(home):
     from find_stocks import sectors
     from find_stocks.web import market
     conn = server._conn()
@@ -149,10 +218,37 @@ def test_screener_one_row_per_company(home):
         sectors.store(conn, tk, sectors.parse_info({"sector": "Technology", "marketCap": cap, "quoteType": "EQUITY"}))
     market._CACHE["key"] = None
     tks = {r["ticker"] for r in market.screener_payload(conn, None, None)["rows"]}
-    assert "GGA" in tks and "GGC" not in tks
+    assert {"GGA", "GGC"} <= tks
     market._CACHE["key"] = None
     tks = {r["ticker"] for r in market.screener_payload(conn, None, {"cands": [{"ticker": "GGC", "side": "long"}]})["rows"]}
     assert {"GGA", "GGC"} <= tks
+
+
+def test_claude_news_output_must_match_every_headline_and_canonical_score(monkeypatch):
+    import json
+    import requests
+    from find_stocks import news
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    class Response:
+        def __init__(self, labels): self.labels = labels
+        def raise_for_status(self): pass
+        def json(self): return {"content": [{"text": json.dumps(self.labels)}]}
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Response([
+        {"event": "prognose_hoch", "direction": 1, "strength": 3},
+        {"event": "sonstiges", "direction": 0, "strength": 0},
+    ]))
+    assert news.classify_llm(["raises guidance", "not clear"], model="fake") == [
+        ("prognose_hoch", 1, 3), ("sonstiges", 0, 0)]
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Response([
+        {"event": "prognose_hoch", "direction": 1, "strength": 3},
+    ]))
+    assert news.classify_llm(["one", "two"], model="fake") is None
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Response([
+        {"event": "prognose_hoch", "direction": -1, "strength": 1},
+    ]))
+    assert news.classify_llm(["one"], model="fake") is None
 
 
 def test_parse_nasdaq_api():
@@ -188,6 +284,7 @@ def test_search_payload(home):
         sectors.store(conn, tk, sectors.parse_info({"sector": "Technology", "marketCap": cap, "quoteType": "EQUITY"}))
     market._CACHE["key"] = None
     d = market.search_payload(conn, None, {"cands": [{"ticker": "UPP", "side": "long"}]})
+    assert d["universe_n"] == len(d["rows"]) == 3 and d["price_count"] == 3 and d["missing_price_count"] == 0
     assert d["movers"][:2] == ["DWN", "UPP"]          # größte Bewegung zuerst, egal welche Richtung
     assert d["gainers"][0] == "UPP" and d["losers"][0] == "DWN"
     assert d["popular"][0] == "UPP"                    # höchster Börsenumsatz

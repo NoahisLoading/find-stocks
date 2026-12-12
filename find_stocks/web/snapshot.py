@@ -21,6 +21,7 @@ STAT_KEYS = ("trades", "win_rate", "avg_net_pct", "pos_years", "oos_avg_net_pct"
 SCR_KEYS = ("ticker", "name", "market", "currency", "sector", "industry", "country", "indices", "price", "price_eur",
             "cap_eur", "near_high", "trailing_pe", "forward_pe", "revenue_growth", "earnings_growth", "profit_margin",
             "operating_margin", "roe", "dividend_yield", "payout_ratio", "debt_to_equity", "beta", "price_to_book",
+            "price_date", "price_stale", "fundamentals_date", "fundamentals_stale",
             "r1d", "r1w", "r1m", "r3m", "ytd", "r1y", "mom", "signal", "own", "watch")
 PROFILE_KEYS = ("name", "currency", "close", "date", "previousClose", "dayHigh", "dayLow", "fiftyTwoWeekHigh",
                 "fiftyTwoWeekLow", "marketCap", "trailingPE", "forwardPE", "trailingEps", "dividendYield", "beta",
@@ -106,7 +107,11 @@ def build(conn: sqlite3.Connection, profile: str, scan: dict | None) -> dict:
             b["horizon_label"] = b.get("horizon")
     info = (scan or {}).get("info") or {}
     return server.clean({
-        "screener": screener, "screener_meta": {"fund_date": scr.get("fund_date"), "eurusd": scr.get("eurusd")},
+        "screener": screener, "screener_meta": {"fund_date": scr.get("fund_date"), "eurusd": scr.get("eurusd"),
+                                                  "universe_n": scr.get("universe_n"), "price_count": scr.get("price_count"),
+                                                  "missing_price_count": scr.get("missing_price_count"),
+                                                  "fund_fresh": scr.get("fund_fresh"), "fund_n": scr.get("fund_n"),
+                                                  "quality_note": "Fehlende oder alte Werte sind null. Keine Rendite oder Kennzahl darf aus fehlenden Daten abgeleitet werden."},
         "details": details, **extra, "sectors": info.get("sectors"), "limits": info.get("limits"),
         "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "scan_time": (scan or {}).get("time"),
@@ -170,7 +175,11 @@ def build_public(conn: sqlite3.Connection, profile: str, scan: dict | None) -> d
             b["horizon_label"] = b.get("horizon")
     return server.clean({
         "public": True,
-        "screener": screener, "screener_meta": {"fund_date": scr.get("fund_date"), "eurusd": scr.get("eurusd")},
+        "screener": screener, "screener_meta": {"fund_date": scr.get("fund_date"), "eurusd": scr.get("eurusd"),
+                                                  "universe_n": scr.get("universe_n"), "price_count": scr.get("price_count"),
+                                                  "missing_price_count": scr.get("missing_price_count"),
+                                                  "fund_fresh": scr.get("fund_fresh"), "fund_n": scr.get("fund_n"),
+                                                  "quality_note": "Fehlende oder alte Werte sind null. Keine Rendite oder Kennzahl darf aus fehlenden Daten abgeleitet werden."},
         "details": details, "backtest": bt, "sectors": info.get("sectors"),
         "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "scan_time": (scan or {}).get("time"),

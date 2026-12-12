@@ -354,9 +354,9 @@ function screener() {
     </div></section><div id="scr-res"></div>`;
   $$("[data-f]").forEach((el) => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
     const k = el.dataset.f; let v = el.value;
-    f[k] = k === "cap" ? +v : k === "signal" ? v === "true" : el.tagName === "INPUT" ? (v.trim() === "" ? "" : pnum(v)) : v; save(); drawScr();
+    f[k] = k === "cap" ? +v : k === "signal" ? v === "true" : el.tagName === "INPUT" ? (v.trim() === "" ? "" : pnum(v)) : v; ST.scrPage = 0; save(); drawScr();
   }));
-  $$("[data-pre]").forEach((b) => b.onclick = () => { ST.scr = { ...SCR0, market: f.market, ...PRESETS[+b.dataset.pre][1] }; save(); screener(); });
+  $$ ("[data-pre]").forEach((b) => b.onclick = () => { ST.scr = { ...SCR0, market: f.market, ...PRESETS[+b.dataset.pre][1] }; ST.scrPage = 0; save(); screener(); });
   drawScr();
 }
 function drawScr() {
@@ -370,16 +370,20 @@ function drawScr() {
     .sort((a, b) => { const x = a[f.sort], y = b[f.sort]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === "string" ? x.localeCompare(y) : x - y) * f.dir; });
   const act = Object.entries(FKEY).filter(([k]) => has(f[k])).map(([, c]) => c); if (f.sort !== "name" && !act.includes(f.sort)) act.push(f.sort);
   const cols = [COLS[0], ...COLS.filter(([k]) => act.includes(k)), ...COLS.slice(1).filter(([k]) => !act.includes(k))];
-  const cell = { name: (r) => `${esc(String(r.name).slice(0, 26))}<small>${esc(short(r.ticker))} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`,
+  const pageSize = 200, pages = Math.ceil(rows.length / pageSize), page = Math.max(0, Math.min(ST.scrPage || 0, pages - 1)), shown = rows.slice(page * pageSize, (page + 1) * pageSize);
+  ST.scrPage = page;
+  const cell = { name: (r) => `${esc(String(r.name).slice(0, 26))}<small>${esc(short(r.ticker))} · ${esc(r.country || "")} · ${ok(r.price_eur) ? (r.price_stale ? `Kurs veraltet (${esc(r.price_date || "Datum fehlt")})` : `Kurs ${esc(r.price_date || "frisch")}`) : "kein Kurs"}${r.fundamentals_stale ? " · Kennzahlen veraltet/fehlen" : ""}${r.signal ? ` · <b class="pos">Signal</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`,
     price_eur: (r) => num(r.price_eur), cap_eur: (r) => big(r.cap_eur), trailing_pe: (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–"), forward_pe: (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–"),
     revenue_growth: (r) => `<span class="${cls(r.revenue_growth)}">${fr(r.revenue_growth)}</span>`, profit_margin: (r) => fr(r.profit_margin), roe: (r) => fr(r.roe), dividend_yield: (r) => fr(r.dividend_yield, 2),
     r1m: (r) => `<span class="${cls(r.r1m)}">${pct(r.r1m, 0)}</span>`, ytd: (r) => `<span class="${cls(r.ytd)}">${pct(r.ytd, 0)}</span>`, r1y: (r) => `<span class="${cls(r.r1y)}">${pct(r.r1y, 0)}</span>`, near_high: (r) => (ok(r.near_high) ? num(r.near_high, 0) + " %" : "–") };
-  box.innerHTML = `<p class="sub" style="margin:4px 4px 10px">${rows.length} von ${(P.screener || []).length} Aktien${P.screener_meta?.eurusd ? ` · 1 € = ${num(P.screener_meta.eurusd, 4)} $` : ""}</p>
+  const meta = P.screener_meta || {};
+  box.innerHTML = `<p class="sub" style="margin:4px 4px 10px">${rows.length} Treffer · ${meta.universe_n ?? (P.screener || []).length} aktive Aktien insgesamt · Kurse frisch: ${meta.price_count ?? "–"} · fehlen/veraltet: ${meta.missing_price_count ?? "–"} · Kennzahlen aktuell: ${meta.fund_fresh ?? "–"}/${meta.fund_n ?? "–"}${meta.eurusd ? ` · 1 € = ${num(meta.eurusd, 4)} $` : ""}</p>
     <section class="card" style="padding:6px 4px"><div class="scroll-x"><table class="scr"><thead><tr>${cols.map(([k, l]) => `<th data-s="${k}" class="${f.sort === k ? "on" : act.includes(k) ? "act" : ""}">${l}${f.sort === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
-    <tbody>${rows.slice(0, 200).map((r) => `<tr data-t="${esc(r.ticker)}">${cols.map(([k]) => `<td>${cell[k](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-    ${rows.length > 200 ? '<p class="note" style="padding:0 12px 8px">Die ersten 200 angezeigt.</p>' : ""}</section>
+    <tbody>${shown.map((r) => `<tr data-t="${esc(r.ticker)}">${cols.map(([k]) => `<td>${cell[k](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    ${pages > 1 ? `<div class="chips" style="padding:8px 12px"><button class="chip" data-scr-page="-1" ${page === 0 ? "disabled" : ""}>Zurück</button><span class="note">Seite ${page + 1} von ${pages} · ${page * pageSize + 1}–${Math.min((page + 1) * pageSize, rows.length)} von ${rows.length}</span><button class="chip" data-scr-page="1" ${page + 1 === pages ? "disabled" : ""}>Weiter</button></div>` : ""}</section>
     <p class="note" style="margin:0 4px">Umsatzwachstum: letztes Quartal gegen Vorjahresquartal. Ein Filter blendet Aktien ohne diesen Wert aus.</p>`;
-  $$("th[data-s]", box).forEach((th) => th.onclick = () => { const k = th.dataset.s; if (f.sort === k) f.dir = -f.dir; else { f.sort = k; f.dir = k === "name" ? 1 : -1; } save(); drawScr(); });
+  $$("th[data-s]", box).forEach((th) => th.onclick = () => { const k = th.dataset.s; if (f.sort === k) f.dir = -f.dir; else { f.sort = k; f.dir = k === "name" ? 1 : -1; } ST.scrPage = 0; save(); drawScr(); });
+  $$('[data-scr-page]', box).forEach((b) => b.onclick = () => { ST.scrPage = page + Number(b.dataset.scrPage); drawScr(); });
   $$("tr[data-t]", box).forEach((tr) => { tr.classList.add("tap"); tr.onclick = () => openStock(tr.dataset.t); });
 }
 
@@ -468,9 +472,8 @@ function squarify(vals, x, y, w, h) {
   return out;
 }
 function heatGroups() {
-  const h = ST.heat, rows = (P.screener || []).filter((r) => ok(r[h.p]) && (h.m === "alle" || r.market === h.m));
-  const caps = rows.map((r) => r.cap_eur).filter(ok).sort((a, b) => a - b), med = caps[Math.floor(caps.length / 2)] || 1;
-  const w = (r) => (h.s === "gleich" ? 1 : ok(r.cap_eur) ? r.cap_eur : med * 0.3);
+  const h = ST.heat, rows = (P.screener || []).filter((r) => h.m === "alle" || r.market === h.m);
+  const w = (r) => (h.s === "gleich" || !ok(r.cap_eur) ? 1 : r.cap_eur);
   const map = new Map(), add = (k, r) => { if (!map.has(k)) map.set(k, []); map.get(k).push(r); };
   for (const r of rows) {
     if (h.g === "index") { for (const ix of String(r.indices || "").split(",").filter(Boolean)) add(IDX[ix] || ix, r); }
@@ -480,15 +483,16 @@ function heatGroups() {
     for (const [k, v] of [...map]) if (v.length < 3) { map.delete(k); for (const r of v) add("Sonstige " + (r.sector || ""), r); }
   }
   const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
-  return { n: rows.length, up: rows.filter((r) => r[h.p] > 0).length, down: rows.filter((r) => r[h.p] < 0).length, median: median(rows.map((r) => r[h.p])),
-    groups: [...map].map(([name, v]) => { const W = v.reduce((a, r) => a + w(r), 0); return { name, w: W, ret: v.reduce((a, r) => a + w(r) * r[h.p], 0) / W, items: v.map((r) => ({ t: r.ticker, n: r.name, r: r[h.p], w: w(r), own: r.own })).sort((a, b) => b.w - a.w) }; }).sort((a, b) => b.w - a.w) };
+  const valid = rows.filter((r) => ok(r[h.p]));
+  return { n: rows.length, valid: valid.length, missing: rows.length - valid.length, up: valid.filter((r) => r[h.p] > 0).length, down: valid.filter((r) => r[h.p] < 0).length, median: median(valid.map((r) => r[h.p])),
+    groups: [...map].map(([name, v]) => { const good = v.filter((r) => ok(r[h.p])), W = good.reduce((a, r) => a + w(r), 0); return { name, w: v.reduce((a, r) => a + w(r), 0), ret: W ? good.reduce((a, r) => a + w(r) * r[h.p], 0) / W : null, items: v.map((r) => ({ t: r.ticker, n: r.name, r: r[h.p], w: w(r), own: r.own })).sort((a, b) => b.w - a.w) }; }).sort((a, b) => b.w - a.w) };
 }
 function heatmap() {
   const h = ST.heat, sc = (HP.find((x) => x[0] === h.p) || HP[0])[2], G = heatGroups();
   const seg = (k, opts) => `<div class="chips">${opts.map(([v, l]) => `<button class="chip ${h[k] === v ? "on" : ""}" data-hk="${k}" data-hv="${v}">${l}</button>`).join("")}</div>`;
-  $("#view").innerHTML = `<h2>Heatmap</h2><p class="sub">${G.n} Aktien · ${G.up} im Plus, ${G.down} im Minus · Median ${pct(G.median)}</p>
+  $("#view").innerHTML = `<h2>Heatmap</h2><p class="sub">${G.n} aktive Aktien · Renditedaten: ${G.valid} vollständig, ${G.missing} fehlen/veraltet · ${G.up} im Plus, ${G.down} im Minus · Median ${pct(G.median)}</p>
     ${seg("p", HP)}${seg("g", HG)}${seg("m", [["alle", "Alle"], ["us", "USA"], ["de", "DE"]])}${seg("s", [["cap", "Größe nach Marktwert"], ["gleich", "Gleich groß"]])}
-    <section class="card" style="padding:10px"><div class="hm" id="hm"></div><p class="note" style="margin:8px 4px 0">${P.public ? "" : "Gelber Rand = im Depot. "}Tippen öffnet die Aktie.</p></section>`;
+    <section class="card" style="padding:10px"><div class="hm" id="hm"></div><p class="note" style="margin:8px 4px 0">Grau = keine gültige Rendite verfügbar. ${P.public ? "" : "Gelber Rand = im Depot. "}Tippen öffnet die Aktie.</p></section>`;
   $$("[data-hk]").forEach((b) => b.onclick = () => { h[b.dataset.hk] = b.dataset.hv; save(); heatmap(); });
   const box = $("#hm"), W = box.clientWidth, H = Math.round(Math.max(440, Math.min(980, W * 1.3)));
   box.style.height = H + "px";
@@ -498,7 +502,8 @@ function heatmap() {
     for (const t of squarify(g.items, g.x, g.y + head, g.w, g.h - head)) {
       const fs = Math.max(9, Math.min(22, Math.sqrt(t.w * t.h) / 4.2));
       const lbl = t.w > 34 && t.h > 22 ? `<b style="font-size:${fs.toFixed(0)}px">${esc(short(t.t))}</b>${t.h > 38 ? `<span style="font-size:${(fs * 0.7).toFixed(0)}px">${pct(t.r)}</span>` : ""}` : "";
-      html += `<div class="${t.own ? "own" : ""}" data-ht="${esc(t.t)}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;background:${heatColor(t.r, sc)}" title="${esc(t.n)} ${pct(t.r)}">${lbl}</div>`;
+      const tip = ok(t.r) ? `${esc(t.n)} ${pct(t.r)}` : `${esc(t.n)} · Rendite fehlt oder ist veraltet`;
+      html += `<div class="${t.own ? "own" : ""}" data-ht="${esc(t.t)}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;background:${heatColor(t.r, sc)}" title="${tip}">${lbl}</div>`;
     }
     if (head) html += `<div class="g" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${head}px">${esc(g.name)} ${pct(g.ret)}</div>`;
   }

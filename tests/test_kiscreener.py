@@ -36,6 +36,7 @@ def test_plan_and_apply_only_filters_real_rows():
     kw = fc.calls[0]
     assert kw["output_config"]["format"]["type"] == "json_schema" and "Technologie" in kw["system"]
     assert "ROWS" not in kw["system"] and "Alpha" not in kw["system"]      # Claude sieht keine Kennzahlen
+    assert "Erfinde" in kw["system"] and "vollständig oder aktuell" in kw["system"]
 
 
 def test_match_bool_exists_contains_and_sort():
@@ -44,6 +45,25 @@ def test_match_bool_exists_contains_and_sort():
     assert [r["ticker"] for r in kiscreener.apply(ROWS, p)] == ["D", "A"]
     p = {"filters": [{"field": "signal", "op": "exists", "value": ""}], "sort_field": "name", "sort_desc": False, "limit": 10}
     assert [r["ticker"] for r in kiscreener.apply(ROWS, p)] == ["A"]
+
+
+def test_invalid_claude_filter_is_rejected_instead_of_ignored():
+    p = {"filters": [{"field": "not_a_field", "op": ">=", "value": "0"}],
+         "sort_field": "name", "sort_desc": False, "limit": 10000,
+         "explanation": "", "not_possible": ""}
+    try:
+        kiscreener.apply(ROWS, p)
+    except ValueError as exc:
+        assert "unbekannten Filter" in str(exc)
+    else:
+        raise AssertionError("Ungültiger Claude-Filter wurde stillschweigend ignoriert")
+
+
+def test_missing_numeric_values_do_not_match_claude_filters():
+    p = {"filters": [{"field": "revenue_growth", "op": ">=", "value": "0.2"}],
+         "sort_field": "revenue_growth", "sort_desc": True, "limit": 10000,
+         "explanation": "", "not_possible": ""}
+    assert {r["ticker"] for r in kiscreener.apply(ROWS, p)} == {"A", "B", "C"}
 
 
 def test_api_key_from_file(home, monkeypatch):

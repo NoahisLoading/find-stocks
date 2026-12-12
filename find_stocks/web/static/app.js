@@ -689,10 +689,10 @@ function sigRR(c, short = false) {
 
 // Belastbarkeit der Regel im Markt der Aktie (Runde 9, docs/experimente.md)
 const MARKET_EV = {
-  belastbar: { col: "green", tip: "Schlägt im Rückblick den eigenen Index und den Welt-ETF nach Steuern, in beiden Hälften" },
-  schwach: { col: "orange", tip: "Verdient im Rückblick mehr als der eigene Index, schlägt den Welt-ETF nach Steuern aber nicht verlässlich" },
-  "nicht belegt": { col: "red", tip: "Im Rückblick kein verlässlicher Vorteil gegenüber dem eigenen Index" },
-  ungetestet: { col: "grey", tip: "Für diese Regel in diesem Markt gibt es keinen eigenen Test" },
+  belastbar: { col: "green", tip: "Historischer Test: Das Signal übertraf den eigenen Index und den Welt-ETF nach Steuern in beiden Testhälften." },
+  schwach: { col: "orange", tip: "Historischer Test: Das Signal übertraf den eigenen Index, aber nicht verlässlich den Welt-ETF nach Steuern." },
+  "nicht belegt": { col: "red", tip: "Historischer Test: kein verlässlicher Vorteil des Signals gegenüber dem eigenen Marktindex. Das ist keine Aussage zum aktuellen Markttrend." },
+  ungetestet: { col: "grey", tip: "Für diese Signalregel in diesem Markt liegt kein eigener historischer Test vor." },
 };
 
 function signalCard(c, i) {
@@ -713,7 +713,7 @@ function signalCard(c, i) {
         <div class="chips" style="margin:0;justify-content:flex-end">
           <span class="chip ${ev}">${ICON.shield}${esc(c.evidence)}</span>
           <span class="chip ${btCol}">${ICON.layers}${bt}</span>
-          <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
+          <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Index-Test: ${esc(c.market_evidence || "ungetestet")}</span>
         </div>
       </div>
     </div>
@@ -772,7 +772,7 @@ function openSignal(c) {
       <ul class="reason">${(c.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
       ${c.sector_note ? `<p class="reason" style="padding:0">Sektor: ${esc(c.sector_note)}</p>` : ""}
       ${c.expected_note ? `<p class="reason" style="padding:0">${esc(c.expected_note)}</p>` : ""}
-      <p class="reason" style="padding:0">Belastbarkeit in diesem Markt: <b>${esc(c.market_evidence || "ungetestet")}</b>. ${esc((MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet).tip)}.</p>
+      <p class="reason" style="padding:0">Historischer Vergleich mit dem eigenen Marktindex: <b>${esc(c.market_evidence || "ungetestet")}</b>. ${esc((MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet).tip)}</p>
       ${st ? `<p class="reason" style="padding:0">Backtest: ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}</p>` : ""}
       ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
       ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
@@ -2124,7 +2124,8 @@ async function renderStock(wrap) {
         ${cell("Gewinn je Aktie", p.trailingEps != null ? num(p.trailingEps) + " " + c : "–")}${cell("Dividendenrendite", p.dividendYield != null ? num(p.dividendYield * 100, 2) + " %" : "–")}
         ${cell("Beta", num(p.beta))}${cell("Spread Geld/Brief", p.spread_pct != null ? num(p.spread_pct, 2) + " %" : "–")}
       </div>
-      <p class="foot-note" style="margin:10px 0 0">Kurse: Tagesdaten vom ${esc(p.date || "–")}, Schlusskurs. Kennzahlen von Yahoo Finance.</p>
+      ${p.price_stale ? `<div class="warn-line">Kein frischer Schlusskurs. Letzter gespeicherter Kurstag: ${esc(p.price_date || "keiner")}. Kursfelder bleiben leer.</div>` : `<p class="foot-note" style="margin:10px 0 0">Schlusskurs vom ${esc(p.date || "–")}.</p>`}
+      ${p.profile_stale ? `<div class="warn-line">Yahoo-Kennzahlen sind nicht frisch bestätigt; veränderliche Werte werden ausgeblendet. Letzter Abruf: ${esc(p.profile_date || "keiner")}.</div>` : `<p class="foot-note" style="margin:4px 0 0">Yahoo-Kennzahlen abgerufen am ${esc(p.profile_date || "–")}.</p>`}
     </div>
     <div class="sub"><div class="sub-title">Info ${ICON.arrow}</div>
       <div class="rows">${id("ISIN", p.isin)}${id("WKN", p.wkn)}${id("Ticker", p.symbol)}
@@ -2171,7 +2172,7 @@ async function renderFin(box, per) {
       <i class="n ${net[i] < 0 ? "neg" : ""}" style="height:${(Math.abs(net[i] || 0) / max * 100).toFixed(1)}%" title="Nettogewinn ${big(net[i], c)}"></i>
     </div><span>${lab(d)}</span></div>`).join("");
   const fmt = (r, v) => (v == null ? "–" : r.pct ? pct(v, 1) : r.key === "eps" ? num(v) : big(v));
-  body.innerHTML = `<div class="fin-chart">${bars}</div>
+  body.innerHTML = `${f.source_stale ? `<div class="warn-line">Finanzdaten konnten seit ${esc(f.source_date || "keinem gespeicherten Abruf")} nicht bestätigt werden. Die unten sichtbaren Werte sind historische Berichtsperioden.</div>` : ""}<div class="fin-chart">${bars}</div>
     <div class="cmp-legend"><span><i style="background:#7fb8ff"></i>Umsatz</span><span><i style="background:var(--green)"></i>Nettogewinn</span></div>
     <div class="scroll-x"><table class="t fin-t"><thead><tr><th></th>${f.dates.map((d) => `<th>${lab(d)}</th>`).join("")}</tr></thead><tbody>
       ${f.rows.map((r) => `<tr><td>${esc(r.label)}</td>${r.values.map((v) => `<td class="${r.pct && v != null ? (v >= 0 ? "pos" : "neg") : ""}">${fmt(r, v)}</td>`).join("")}</tr>`).join("")}
@@ -2549,7 +2550,8 @@ async function loadHeatmap() {
   catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const seg = (key, opts) => `<div class="segmented hm-seg" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${h[key] === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
   box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Heatmap · ${esc(d.period_label)}</h3>
-      <div class="card-sub">${d.n} Aktien · ${d.up} im Plus, ${d.down} im Minus · Median ${pct(d.median)}${d.has_cap && h.size === "cap" ? " · Größe nach Marktwert" : ""}</div></div></div>
+      <div class="card-sub">${d.with_data} von ${d.n} Aktien mit gültiger Rendite · ${d.up} im Plus, ${d.down} im Minus · Median ${pct(d.median)}${d.has_cap && h.size === "cap" ? " · Größe nach Marktwert" : ""}</div></div></div>
+    ${d.without_data ? `<div class="warn-line">${d.without_data} Aktien haben für diesen Zeitraum keine frischen oder vollständigen Kursdaten. Sie bleiben in der Heatmap grau; fehlende Werte gehen nicht in Renditen ein.</div>` : ""}
     <div class="hm-tools">
       ${seg("period", Object.keys(d.periods).map((k) => [k, k]))}
       ${seg("group", Object.entries(d.group_names))}
@@ -2562,7 +2564,7 @@ async function loadHeatmap() {
     ${!d.has_industry && h.group === "branche" ? '<p class="foot-note" style="margin:8px 0 0">Branchen fehlen noch. Sie kommen mit „find-stocks daten fundamentals“ bzw. dem nächsten Tageslauf.</p>' : ""}
     <div class="hm-list">${d.groups.slice(0, 40).map((g) => {
       const w = Math.min(50, (Math.abs(g.ret || 0) / HEAT_SCALE[h.period]) * 50);
-      return `<div class="bar-row" data-g="${esc(g.name)}"><span class="name">${esc(g.name)}<small>${g.n} Aktien</small></span>
+      return `<div class="bar-row" data-g="${esc(g.name)}"><span class="name">${esc(g.name)}<small>${g.n} Aktien · ${g.with_data} mit Daten</small></span>
         <div class="mini-bar"><i style="left:${g.ret >= 0 ? 50 : 50 - w}%;width:${w}%;background:${g.ret >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
         <span class="num">${pct(g.ret)}</span></div>`; }).join("")}</div>
   </article>`;
@@ -2688,14 +2690,15 @@ async function renderScreener(box) {
   box.querySelectorAll("[data-f]").forEach((el) => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
     const k = el.dataset.f; let v = el.value;
     if (k === "cap") v = +v; else if (k === "signal") v = v === "true"; else if (el.tagName === "INPUT") v = v.trim() === "" ? "" : parseDe(v);
-    f[k] = v; scrSave(); drawScreener();
+    f[k] = v; S.scrPage = 0; scrSave(); drawScreener();
   }));
   box.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
-    S.scr = { ...SCR_DEFAULT, market: f.market, ...SCR_PRESETS[+b.dataset.preset][1] }; scrSave(); renderScreener(box);
+    S.scr = { ...SCR_DEFAULT, market: f.market, ...SCR_PRESETS[+b.dataset.preset][1] }; S.scrPage = 0; scrSave(); renderScreener(box);
   }));
-  $("#scr-reset").addEventListener("click", () => { S.scr = { ...SCR_DEFAULT }; S.ki = null; scrSave(); renderScreener(box); });
+  $("#scr-reset").addEventListener("click", () => { S.scr = { ...SCR_DEFAULT }; S.ki = null; S.scrPage = 0; scrSave(); renderScreener(box); });
   const go = async () => {
     const frage = ($("#ki-q")?.value || "").trim(); if (!frage) return;
+    S.kiPage = 0;
     const b = $("#ki-go"); b.disabled = true; b.textContent = "Denkt …";
     $("#ki-info").innerHTML = '<div class="skeleton" style="height:40px;margin-top:10px"></div>';
     try { S.ki = await api("/api/ki/screener", { body: { profil: S.profile, frage } }); }
@@ -2743,10 +2746,13 @@ function drawScreener() {
     if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
     return (typeof x === "string" ? x.localeCompare(y) : x - y) * f.dir;
   });
+  const pageSize = 200, pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  S.scrPage = Math.min(Math.max(0, S.scrPage || 0), pageCount - 1);
+  const shown = rows.slice(S.scrPage * pageSize, (S.scrPage + 1) * pageSize);
   const p0 = (v) => (v == null ? "–" : nf(1).format(v * 100) + " %");
   const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
   const cell = {
-    name: (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`,
+    name: (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.price_stale ? ` · ${r.price_date ? `Kurs veraltet ${r.price_date}` : "Kurs fehlt"}` : ""}${r.fundamentals_stale ? " · Fundamentaldaten alt/fehlen" : ""}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`,
     price_eur: (r) => num(r.price_eur), cap_eur: (r) => big(r.cap_eur, "€"),
     trailing_pe: (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–"), forward_pe: (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–"),
     revenue_growth: (r) => `<span class="${cl(r.revenue_growth)}">${p0(r.revenue_growth)}</span>`,
@@ -2760,27 +2766,33 @@ function drawScreener() {
   const act = Object.entries(FKEY).filter(([k]) => f[k] !== "" && f[k] != null).map(([, c]) => c);
   if (f.sort !== "name" && !act.includes(f.sort)) act.push(f.sort);
   const cols = [SCR_COLS[0], ...SCR_COLS.filter(([k]) => act.includes(k)), ...SCR_COLS.slice(1).filter(([k]) => !act.includes(k))];
-  const missing = d.fund_n && d.fund_v2 < d.fund_n * 0.8;
-  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${rows.length} von ${d.rows.length} Aktien${d.eurusd ? ` · Euro-Kurse zum letzten Schlusskurs umgerechnet (z. B. 1 € = ${num(d.eurusd, 4)} $)` : ""}</p>
-    ${missing ? `<div class="warn-line">Umsatzwachstum, Marge und Dividende werden gerade erst geladen (${d.fund_v2} von ${d.fund_n} Aktien). Der nächste Tageslauf holt den Rest.</div>` : ""}
+  const missingFund = d.fund_n && d.fund_fresh < d.fund_n;
+  const from = rows.length ? S.scrPage * pageSize + 1 : 0, to = Math.min(rows.length, (S.scrPage + 1) * pageSize);
+  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${from}–${to} von ${rows.length} Treffern · alle ${d.universe_n} aktiven Aktien im Universum${d.eurusd ? ` · Euro-Kurse zum letzten Schlusskurs umgerechnet (z. B. 1 € = ${num(d.eurusd, 4)} $)` : ""}</p>
+    ${d.missing_price_count ? `<div class="warn-line">Frische Kurse: ${d.price_count} von ${d.universe_n}. Für ${d.missing_price_count} Aktien sind Kurs und Renditen leer, bis aktuelle Daten vorliegen.</div>` : ""}
+    ${missingFund ? `<div class="warn-line">Fundamentaldaten: ${d.fund_fresh} von ${d.fund_n} Aktien innerhalb der letzten 30 Tage aktualisiert. Fehlende oder alte Werte bleiben leer; es wird nichts geschätzt.</div>` : ""}
     <article class="card"><div class="scroll-x"><table class="t scr-t"><thead><tr>${cols.map(([k, l]) => `<th data-sort="${k}" class="${f.sort === k ? "on" : act.includes(k) ? "act" : ""}">${l}${f.sort === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
-    <tbody>${rows.slice(0, 200).map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${cols.map(([k]) => `<td>${cell[k](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-    ${rows.length > 200 ? `<p class="foot-note">Die ersten 200 angezeigt. Filter enger stellen für mehr Übersicht.</p>` : ""}</article>
-    <p class="foot-note">Kennzahlen von Yahoo Finance, Stand ${esc(d.fund_date || "–")}, wöchentlich aktualisiert. Umsatzwachstum = letztes Quartal gegen Vorjahresquartal. Risikoklasse wie im Scanner: Tagesschwankung (ATR 14), Kurslücken und Börsenumsatz; ein naher Zahlen-Termin kommt erst im Signal dazu. Kurse vom letzten Schlusskurs. Ein Filter blendet Aktien ohne diesen Wert aus.</p>`;
+    <tbody>${shown.map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${cols.map(([k]) => `<td>${cell[k](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    ${pageCount > 1 ? `<div class="btn-row"><button class="btn ghost" data-scr-page="-1" ${S.scrPage === 0 ? "disabled" : ""}>Zurück</button><span>${S.scrPage + 1} / ${pageCount}</span><button class="btn ghost" data-scr-page="1" ${S.scrPage === pageCount - 1 ? "disabled" : ""}>Weiter</button></div>` : ""}</article>
+    <p class="foot-note">Kennzahlen von Yahoo Finance, letzte Aktualisierung ${esc(d.fund_date || "–")}. Alte Fundamentaldaten und alte Kurse werden nicht als aktuell dargestellt. Fehlende Werte bleiben leer; ein Filter lässt Aktien ohne passenden Wert nicht durch.</p>`;
   box.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
-    const k = th.dataset.sort; if (f.sort === k) f.dir = -f.dir; else { f.sort = k; f.dir = k === "name" ? 1 : -1; } scrSave(); drawScreener();
+    const k = th.dataset.sort; if (f.sort === k) f.dir = -f.dir; else { f.sort = k; f.dir = k === "name" ? 1 : -1; } S.scrPage = 0; scrSave(); drawScreener();
   }));
+  box.querySelectorAll("[data-scr-page]").forEach((b) => b.addEventListener("click", () => { S.scrPage += Number(b.dataset.scrPage); drawScreener(); }));
   box.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => openStock(tr.dataset.t)));
 }
 
 // Ergebnis des KI-Screeners: dieselbe Tabelle, Spalten der gewählten Filter zuerst
 function drawKi(box) {
   const k = S.ki, d = S.scrData;
+  const pageSize = 200, pageCount = Math.max(1, Math.ceil(k.rows.length / pageSize));
+  S.kiPage = Math.min(Math.max(0, S.kiPage || 0), pageCount - 1);
+  const shown = k.rows.slice(S.kiPage * pageSize, (S.kiPage + 1) * pageSize);
   const p0 = (v) => (v == null ? "–" : nf(1).format(v * 100) + " %");
   const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
   const pc = (v) => `<span class="${cl(v)}">${pct(v, 0)}</span>`;
   const COLS = {
-    name: ["Firma", (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`],
+    name: ["Firma", (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.price_stale ? ` · ${r.price_date ? `Kurs veraltet ${r.price_date}` : "Kurs fehlt"}` : ""}${r.fundamentals_stale ? " · Fundamentaldaten alt/fehlen" : ""}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`],
     price_eur: ["Kurs €", (r) => num(r.price_eur)], cap_eur: ["Marktwert €", (r) => big(r.cap_eur, "€")],
     trailing_pe: ["KGV", (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–")], forward_pe: ["KGV erw.", (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–")],
     revenue_growth: ["Umsatz +", (r) => `<span class="${cl(r.revenue_growth)}">${p0(r.revenue_growth)}</span>`],
@@ -2798,12 +2810,15 @@ function drawKi(box) {
   };
   const used = [...new Set([...(k.filters_raw || []).map((x) => x.field), k.sort_key].filter((x) => COLS[x] && x !== "name"))];
   const cols = ["name", ...used, ...["price_eur", "cap_eur", "trailing_pe", "r1y", "risk_idx"].filter((x) => !used.includes(x))];
-  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${k.rows.length} gezeigt von ${k.total} Treffern unter ${d.rows.length} Aktien</p>
+  const from = k.rows.length ? S.kiPage * pageSize + 1 : 0, to = Math.min(k.rows.length, (S.kiPage + 1) * pageSize);
+  box.innerHTML = `<p class="page-sub" style="margin-top:14px">${from}–${to} von ${k.rows.length} Treffern unter allen ${d.universe_n} aktiven Aktien</p>
     <article class="card"><div class="scroll-x"><table class="t scr-t"><thead><tr>${cols.map((c) => `<th class="${used.includes(c) ? "act" : ""}">${COLS[c][0]}</th>`).join("")}</tr></thead>
-    <tbody>${k.rows.map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${cols.map((c) => `<td>${COLS[c][1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    <tbody>${shown.map((r) => `<tr class="tap" data-t="${esc(r.ticker)}">${cols.map((c) => `<td>${COLS[c][1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    ${pageCount > 1 ? `<div class="btn-row"><button class="btn ghost" data-ki-page="-1" ${S.kiPage === 0 ? "disabled" : ""}>Zurück</button><span>${S.kiPage + 1} / ${pageCount}</span><button class="btn ghost" data-ki-page="1" ${S.kiPage === pageCount - 1 ? "disabled" : ""}>Weiter</button></div>` : ""}
     ${!k.rows.length ? '<p class="empty">Keine Aktie passt zu allen Filtern. Frage lockerer stellen.</p>' : ""}</article>
-    <p class="foot-note">Die Filter kommen von Claude, alle Zahlen aus deiner Datenbank (Kennzahlen von Yahoo Finance, Stand ${esc(k.fund_date || "–")}). Aktien ohne Wert für einen Filter fallen heraus. Keine Anlageberatung.</p>`;
+    <p class="foot-note">Claude erstellt nur Filter. Die angezeigten Werte stammen aus der lokalen Datenbank; fehlende oder alte Werte werden nicht geschätzt und erfüllen keinen Zahlenfilter.</p>`;
   box.querySelectorAll("tr[data-t]").forEach((tr) => tr.addEventListener("click", () => openStock(tr.dataset.t)));
+  box.querySelectorAll("[data-ki-page]").forEach((b) => b.addEventListener("click", () => { S.kiPage += Number(b.dataset.kiPage); drawKi(box); }));
 }
 
 /* ---------- Suche ---------- */
@@ -2854,7 +2869,7 @@ async function renderSuche() {
   } catch (e) { ($("#sq-body") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (!$("#sq-body")) return;
   const d = S.search;
-  if (d.date) $("#sq-sub").textContent = `${nf(0).format(d.rows.length)} Aktien und ${d.etfs.length} ETFs · Kurse vom ${new Date(d.date).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}, Schlusskurs`;
+  $("#sq-sub").textContent = `${nf(0).format(d.rows.length)} aktive Aktien · ${nf(0).format(d.price_count)} mit frischem Kurs, ${nf(0).format(d.missing_price_count)} ohne · ${d.etfs.length} ETFs${d.date ? ` · letzter gespeicherter Kurstag ${new Date(d.date).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}` : ""}`;
   drawRiskChips();
   drawSuche();
   if (S.sqFocus) { S.sqFocus = false; inp.focus(); }
@@ -2903,8 +2918,9 @@ function sTag(r) {
   return r.signal ? `<b class="s-tag sig">${r.signal === "long" ? "Long" : "Short"}</b>` : r.own ? '<b class="s-tag own">Depot</b>' : r.watch ? '<b class="s-tag">★</b>' : "";
 }
 function sRow(r, sub) {
+  const quote = r.price_date ? (r.price_stale ? `Kurs veraltet · ${r.price_date}` : `Kurs ${r.price_date}`) : "Kursdaten fehlen";
   return `<button class="s-row" data-t="${esc(r.ticker)}">${mono(r.ticker, r.name)}
-    <span class="s-name"><span>${esc(shortName(r.name))}${sTag(r)}</span><small>${sub ?? esc(tickShort(r.ticker) + (r.sector ? " · " + r.sector : "")) + (r.risk ? ` · Risiko ${esc(r.risk)}` : "")}</small></span>
+    <span class="s-name"><span>${esc(shortName(r.name))}${sTag(r)}</span><small>${sub ?? esc(tickShort(r.ticker) + (r.sector ? " · " + r.sector : "")) + (r.risk ? ` · Risiko ${esc(r.risk)}` : "")}${!r.etf ? ` · ${esc(quote)}` : ""}</small></span>
     <span class="s-right">${r.price_eur != null || r.price != null ? `<span class="s-px">${num(r.price_eur ?? r.price)} €</span>` : ""}${chg(r.r1d)}</span></button>`;
 }
 function sChip(r, withChg = false) {

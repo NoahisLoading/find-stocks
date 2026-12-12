@@ -65,36 +65,54 @@ _CACHE: dict = {"t": 0.0, "key": None, "val": None}
 _LOCK = threading.Lock()
 
 
+def _price_stamp(conn: sqlite3.Connection) -> tuple:
+    """Datenbank und letzte Kurszeile identifizieren; REPLACE ändert die rowid auch am selben Datum."""
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    return path, date.today().isoformat(), *conn.execute("SELECT MAX(date), MAX(rowid) FROM prices").fetchone()
+
+
 def _returns(conn: sqlite3.Connection) -> pd.DataFrame:
     """Renditen je Aktie und Zeitraum in Prozent. 15 Minuten zwischengespeichert."""
-    last = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+    cache_key = _price_stamp(conn)
     with _LOCK:
-        if _CACHE["key"] == last and time.time() - _CACHE["t"] < 900:
+        if _CACHE["key"] == cache_key and time.time() - _CACHE["t"] < 900:
             return _CACHE["val"]
     start = (date.today() - timedelta(days=420)).isoformat()
-    df = pd.read_sql_query("SELECT ticker, date, close FROM prices WHERE date>=? AND ticker NOT LIKE 'FRED:%' "
-                           "AND ticker NOT LIKE 'EZB:%'", conn, params=[start],
+    df = pd.read_sql_query("SELECT ticker, date, close FROM prices "
+                           "WHERE ticker IN (SELECT ticker FROM securities) AND date>=? "
+                           "AND ticker NOT LIKE 'FRED:%' AND ticker NOT LIKE 'EZB:%' ORDER BY ticker, date",
+                           conn, params=[start],
                            parse_dates=["date"])
     if df.empty:
         return pd.DataFrame(columns=list(PERIODS))
-    px = df.pivot_table(index="date", columns="ticker", values="close").sort_index().ffill(limit=5)
-    lastp = px.iloc[-1]
-
-    def back(n):
-        return px.iloc[-1 - n] if len(px) > n else pd.Series(np.nan, index=px.columns)
-
-    jan = px[px.index < pd.Timestamp(px.index[-1].year, 1, 1)]
+    # Use each ticker's actual trading rows. Forward filling a market-wide date index makes
+    # a missing quote look unchanged (0%): when only a few symbols have today's close,
+    # every other symbol inherits yesterday's close as both the current and prior value.
+    df = df.dropna(subset=["close"])
+    by_ticker = df.groupby("ticker", sort=False)["close"]
+    for n in (1, 5, 21, 63, 252):
+        df[f"back_{n}"] = by_ticker.shift(n)
+    latest = df.groupby("ticker", sort=False).tail(1).set_index("ticker")
+    lastp = latest["close"]
+    year_start = pd.Timestamp(date.today().year, 1, 1)
+    ytd_base = (df[df["date"] < year_start].groupby("ticker", sort=False).tail(1)
+                .set_index("ticker")["close"].reindex(latest.index))
     out = pd.DataFrame({
-        "1T": lastp / back(1) - 1, "1W": lastp / back(5) - 1, "1M": lastp / back(21) - 1, "3M": lastp / back(63) - 1,
-        "YTD": lastp / (jan.iloc[-1] if len(jan) else px.iloc[0]) - 1, "1J": lastp / back(252) - 1,
-        "12-1": back(21) / back(252) - 1,
+        "1T": lastp / latest["back_1"] - 1, "1W": lastp / latest["back_5"] - 1,
+        "1M": lastp / latest["back_21"] - 1, "3M": lastp / latest["back_63"] - 1,
+        "YTD": lastp / ytd_base - 1, "1J": lastp / latest["back_252"] - 1,
+        "12-1": latest["back_21"] / latest["back_252"] - 1,
     }) * 100
-    # Aktien ohne aktuellen Kurs (älter als 7 Tage) nicht zeigen
-    fresh = px.apply(lambda s: s.last_valid_index()) >= px.index[-1] - pd.Timedelta(days=7)
-    out = out[fresh.reindex(out.index).fillna(False)]
-    out.loc[:, "price"] = lastp
+    # Frische je Aktie gegen heute prüfen. Ein alter Kurs darf weder als aktueller Preis noch
+    # als heutige Rendite erscheinen, auch wenn gerade alle gespeicherten Kurse alt sind.
+    today = date.today()
+    fresh = latest["date"].map(lambda d: not data.quote_is_stale(d.date(), today))
+    out.loc[~fresh.reindex(out.index).fillna(False), list(PERIODS)] = np.nan
+    out.loc[:, "price"] = lastp.where(fresh)
+    out.loc[:, "price_date"] = latest["date"].dt.strftime("%Y-%m-%d")
+    out.loc[:, "price_stale"] = ~fresh
     with _LOCK:
-        _CACHE.update(t=time.time(), key=last, val=out)
+        _CACHE.update(t=time.time(), key=cache_key, val=out)
     return out
 
 
@@ -105,12 +123,13 @@ def _risk(conn: sqlite3.Connection) -> pd.DataFrame:
     """Risikoklasse je Aktie wie im Scanner (risk.risk_class): Tagesschwankung ATR14 in % des Kurses,
     95-%-Kurslücke über ein Jahr und Börsenumsatz (20 Tage, Landeswährung). Ohne Zahlen-Termin, der hängt
     am Haltehorizont und zählt erst im Signal. 15 Minuten zwischengespeichert."""
-    last = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+    last = _price_stamp(conn)
     with _LOCK:
         if _RCACHE["key"] == last and time.time() - _RCACHE["t"] < 900:
             return _RCACHE["val"]
     start = (date.today() - timedelta(days=420)).isoformat()
-    df = pd.read_sql_query("SELECT ticker, date, open, high, low, close, volume FROM prices WHERE date>=? "
+    df = pd.read_sql_query("SELECT ticker, date, open, high, low, close, volume FROM prices "
+                           "WHERE ticker IN (SELECT ticker FROM securities) AND date>=? "
                            "AND ticker NOT LIKE 'FRED:%' AND ticker NOT LIKE 'EZB:%'", conn, params=[start])
     if df.empty:
         return pd.DataFrame(columns=["atr_pct", "gap_p95", "turnover"])
@@ -142,6 +161,20 @@ def _meta(conn: sqlite3.Connection, market: str | None) -> pd.DataFrame:
     m["industry"] = m["industry"].fillna("").replace("", "Unbekannt")
     m["country"] = [COUNTRY.get(c, c) if isinstance(c, str) and c else _country_fallback(tk, mk)
                     for tk, c, mk in zip(m["ticker"], m["country"], m["market"])]
+    # Zeitkritische Kennzahlen nach 30 Tagen ohne bestätigte Aktualisierung nicht mehr als aktuell ausgeben.
+    if "updated" in m:
+        cutoff = (date.today() - timedelta(days=30)).isoformat()
+        stale = m["updated"].isna() | (m["updated"].astype(str) < cutoff)
+        m["fundamentals_stale"] = stale
+        for col in ("market_cap", "forward_pe", "trailing_pe", "revenue_growth", "earnings_growth",
+                    "gross_margin", "profit_margin", "operating_margin", "roe", "dividend_yield",
+                    "payout_ratio", "debt_to_equity", "free_cashflow", "ev_to_ebitda", "beta", "price_to_book"):
+            if col in m:
+                m.loc[stale, col] = np.nan
+        m["fundamentals_date"] = m["updated"]
+    else:
+        m["fundamentals_stale"] = True
+        m["fundamentals_date"] = None
     m = m[m["indices"].notna() & ~m["indices"].astype(str).isin(["", "ausgeschieden"])]   # Sparplan-ETFs u. Ä. nicht mitzählen
     if market in markets_mod.MARKETS:
         m = m[m["market"] == market]
@@ -176,18 +209,18 @@ def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str =
     period = period if period in PERIODS else "1T"
     group = group if group in GROUPS else "sektor"
     r = _returns(conn)
-    m = _meta(conn, market).join(r, how="inner")
-    m = m[m[period].notna()]
+    m = _meta(conn, market).join(r, how="left")
+    total = len(m)
+    valid = m[period].notna()
     own = set()
     if profile:
         try:
             own = {p["ticker"] for p in portfolio.open_positions(conn, profile)}
         except Exception:  # noqa: BLE001
             pass
-    m = _one_class(conn, m)
     cap = m["market_cap"].astype(float)
-    med = cap.median() if cap.notna().any() else 1.0
-    m["w"] = 1.0 if size == "gleich" else cap.fillna(med * 0.3).clip(lower=1)
+    # Ein unbekannter Marktwert bekommt nur ein minimales Platzhaltergewicht, nie eine erfundene Schätzung.
+    m["w"] = 1.0 if size == "gleich" else cap.fillna(1.0).clip(lower=1)
     rows = []
     if group == "index":
         for tk, row in m.iterrows():
@@ -205,21 +238,29 @@ def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str =
     groups: dict[str, dict] = {}
     for g, tk, row in rows:
         e = groups.setdefault(g, {"name": g, "items": []})
-        e["items"].append({"ticker": tk, "name": row["name"] or tk, "ret": round(float(row[period]), 2),
+        value = row[period]
+        e["items"].append({"ticker": tk, "name": row["name"] or tk,
+                           "ret": None if pd.isna(value) else round(float(value), 2),
                            "w": float(row["w"]), "cap": None if pd.isna(row["market_cap"]) else float(row["market_cap"]),
-                           "own": tk in own})
+                           "own": tk in own, "price_date": row.get("price_date"),
+                           "price_stale": bool(row.get("price_stale", True)),
+                           "fundamentals_stale": bool(row.get("fundamentals_stale", True))})
     out = []
     for e in groups.values():
         e["items"].sort(key=lambda x: -x["w"])
+        valid_items = [i for i in e["items"] if i["ret"] is not None]
         w = sum(i["w"] for i in e["items"])
+        valid_w = sum(i["w"] for i in valid_items)
         e["w"] = w
-        e["ret"] = round(sum(i["ret"] * i["w"] for i in e["items"]) / w, 2) if w else None
+        e["ret"] = round(sum(i["ret"] * i["w"] for i in valid_items) / valid_w, 2) if valid_w else None
         e["n"] = len(e["items"])
+        e["with_data"] = len(valid_items)
         out.append(e)
     out.sort(key=lambda e: -e["w"])
-    rets = m[period]
+    rets = m.loc[valid, period]
     return {"period": period, "period_label": PERIODS[period], "group": group, "groups": out,
-            "periods": PERIODS, "group_names": GROUPS, "n": int(len(m)),
+            "periods": PERIODS, "group_names": GROUPS, "n": total, "with_data": int(valid.sum()),
+            "without_data": int(total - valid.sum()),
             "up": int((rets > 0).sum()), "down": int((rets < 0).sum()),
             "median": None if rets.empty else round(float(rets.median()), 2),
             "has_cap": bool(m["market_cap"].notna().any()), "has_industry": bool((m["industry"] != "Unbekannt").any())}
@@ -256,7 +297,8 @@ def _one_class(conn: sqlite3.Connection, m: pd.DataFrame, keep: set | None = Non
     """Mehrere Aktiengattungen einer Firma (GOOG/GOOGL, FOX/FOXA, NWS/NWSA) nur einmal: die mit dem höchsten
     Börsenumsatz der letzten 30 Tage (liquideste), Marktwert als Ersatz. Gattungen in `keep` bleiben immer."""
     start = (date.today() - timedelta(days=30)).isoformat()
-    turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker",
+    turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices "
+                             "WHERE ticker IN (SELECT ticker FROM securities) AND date>=? GROUP BY ticker",
                              conn, params=[start]).set_index("ticker")["t"]
     m = m.assign(_b=m["name"].fillna("").map(_base_name), _t=turn.reindex(m.index).fillna(0).values,
                  _c=pd.to_numeric(m["market_cap"], errors="coerce").fillna(0)).sort_values(["_t", "_c"], ascending=False)
@@ -271,9 +313,11 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
     sectors.ensure_table(conn)
     m = _meta(conn, None)
     r = _returns(conn)
-    m = m.join(r, how="inner")
+    m = m.join(r, how="left")
+    universe_n = len(m)
     start = (date.today() - timedelta(days=380)).isoformat()
-    hi = pd.read_sql_query("SELECT ticker, MAX(high) AS hi FROM prices WHERE date>=? GROUP BY ticker", conn,
+    hi = pd.read_sql_query("SELECT ticker, MAX(high) AS hi FROM prices "
+                           "WHERE ticker IN (SELECT ticker FROM securities) AND date>=? GROUP BY ticker", conn,
                            params=[start]).set_index("ticker")["hi"]
     own, watch = set(), set()
     if profile:
@@ -284,8 +328,6 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             pass
     sig = {c["ticker"]: c.get("side") for c in (scan or {}).get("cands", [])}
     rk = _risk(conn)
-    # Aktiengattungen (GOOG/GOOGL) nur einmal, außer die kleinere liegt im Depot, auf der Watchlist oder hat ein Signal
-    m = _one_class(conn, m, keep=own | watch | set(sig))
     fxmap = _fx_map(conn, set(m["currency"].dropna()))
     usd = fxmap.get("USD")
     rows = []
@@ -293,7 +335,8 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
         f = lambda k: None if k not in x or pd.isna(x[k]) else float(x[k])  # noqa: E731
         fx = fxmap.get(x["currency"])
         price = f("price")
-        atr_pct = float(rk.at[tk, "atr_pct"]) if tk in rk.index and pd.notna(rk.at[tk, "atr_pct"]) else None
+        has_fresh_price = price is not None
+        atr_pct = float(rk.at[tk, "atr_pct"]) if has_fresh_price and tk in rk.index and pd.notna(rk.at[tk, "atr_pct"]) else None
         if atr_pct is not None:
             gap = rk.at[tk, "gap_p95"]
             to = rk.at[tk, "turnover"]
@@ -305,6 +348,9 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             "ticker": tk, "name": x["name"] or tk, "market": x["market"], "currency": x["currency"],
             "sector": x["sector"], "industry": x["industry"], "country": x["country"],
             "price": price, "price_eur": price * fx if price and fx else None,
+            "price_date": x.get("price_date"), "price_stale": bool(x.get("price_stale", True)),
+            "fundamentals_date": x.get("fundamentals_date"),
+            "fundamentals_stale": bool(x.get("fundamentals_stale", True)),
             "cap_eur": f("market_cap") * _cap_fx(x["currency"], fx) if f("market_cap") and fx else None,
             "near_high": (price / float(hi[tk]) * 100) if price and tk in hi.index and hi[tk] else None,
             **{k: f(k) for k in SCREEN_COLS},
@@ -313,8 +359,17 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             "signal": sig.get(tk), "own": tk in own, "watch": tk in watch,
             "atr_pct": atr_pct, "risk": rcls, "risk_idx": risk.CLASS_ORDER.index(rcls) if rcls else None,
         })
-    upd = conn.execute("SELECT MAX(updated), SUM(v>=2), COUNT(*) FROM fundamentals").fetchone()
-    return {"rows": rows, "fund_date": upd[0], "fund_v2": upd[1] or 0, "fund_n": upd[2] or 0,
+    upd = conn.execute("SELECT MAX(f.updated), SUM(CASE WHEN f.v>=2 THEN 1 ELSE 0 END), COUNT(s.ticker) "
+                       "FROM securities s LEFT JOIN fundamentals f USING(ticker) "
+                       "WHERE IFNULL(s.indices,'') NOT IN ('','ausgeschieden')").fetchone()
+    price_count = sum(r["price"] is not None for r in rows)
+    fund_cutoff = (date.today() - timedelta(days=30)).isoformat()
+    fund_fresh = conn.execute("SELECT COUNT(*) FROM fundamentals f JOIN securities s USING(ticker) "
+                              "WHERE f.v>=2 AND f.updated>=? AND IFNULL(s.indices,'') NOT IN ('','ausgeschieden')",
+                              (fund_cutoff,)).fetchone()[0]
+    return {"rows": rows, "universe_n": universe_n, "price_count": price_count, "fund_fresh": fund_fresh,
+            "missing_price_count": universe_n - price_count,
+            "fund_date": upd[0], "fund_v2": upd[1] or 0, "fund_n": upd[2] or 0,
             "sectors": sorted({r["sector"] for r in rows}), "countries": sorted({r["country"] for r in rows}),
             "eurusd": 1 / usd if usd else None, "risk_classes": risk.CLASS_ORDER}
 
@@ -326,17 +381,19 @@ def search_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | N
 
     d = screener_payload(conn, profile, scan)
     start = (date.today() - timedelta(days=30)).isoformat()
-    turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker",
+    turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices "
+                             "WHERE ticker IN (SELECT ticker FROM securities) AND date>=? GROUP BY ticker",
                              conn, params=[start]).set_index("ticker")["t"]
     fxmap = _fx_map(conn, {r["currency"] for r in d["rows"] if r.get("currency")})
     keys = ("ticker", "name", "market", "currency", "sector", "industry", "country", "price", "price_eur", "cap_eur",
-            "r1d", "r1w", "r1m", "ytd", "r1y", "indices", "signal", "own", "watch", "atr_pct", "risk", "risk_idx")
+            "r1d", "r1w", "r1m", "ytd", "r1y", "indices", "signal", "own", "watch", "atr_pct", "risk", "risk_idx",
+            "price_date", "price_stale")
     rows = []
     for r in d["rows"]:
         x = {k: r.get(k) for k in keys}
         t = turn.get(r["ticker"])
         fx = fxmap.get(r["currency"])
-        x["turnover_eur"] = float(t) * fx if t is not None and pd.notna(t) and fx else None
+        x["turnover_eur"] = float(t) * fx if x["price"] is not None and t is not None and pd.notna(t) and fx else None
         x["isin"] = _stock.isin_lookup(r["ticker"])
         rows.append(x)
 
@@ -345,10 +402,21 @@ def search_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | N
     for e in _stock.etf_list():
         tk = e.get("ticker")
         ok = tk in r.index
+        price = float(r.loc[tk, "price"]) if ok and pd.notna(r.loc[tk, "price"]) else None
+        r1d = float(r.loc[tk, "1T"]) if ok and pd.notna(r.loc[tk, "1T"]) else None
+        r1y = float(r.loc[tk, "1J"]) if ok and pd.notna(r.loc[tk, "1J"]) else None
+        if not ok:
+            # ETFs der Sparplanliste sind nicht zwingend Mitglieder des Aktienuniversums.
+            px = data.load_prices(conn, tk, (date.today() - timedelta(days=420)).isoformat())
+            if len(px) >= 2 and not data.quote_is_stale(px.index[-1].date(), date.today()):
+                close = px["Close"].dropna()
+                if len(close) >= 2:
+                    price = float(close.iloc[-1])
+                    r1d = float((close.iloc[-1] / close.iloc[-2] - 1) * 100)
+                    if len(close) >= 253:
+                        r1y = float((close.iloc[-1] / close.iloc[-253] - 1) * 100)
         etfs.append({"ticker": tk, "name": e.get("name") or tk, "isin": e.get("isin"), "ter": e.get("ter"),
-                     "price": float(r.loc[tk, "price"]) if ok and pd.notna(r.loc[tk, "price"]) else None,
-                     "r1d": float(r.loc[tk, "1T"]) if ok and pd.notna(r.loc[tk, "1T"]) else None,
-                     "r1y": float(r.loc[tk, "1J"]) if ok and pd.notna(r.loc[tk, "1J"]) else None,
+                     "price": price, "r1d": r1d, "r1y": r1y,
                      "currency": "EUR"})
 
     def top(key, n, rev=True, pred=lambda x: True):
@@ -359,6 +427,8 @@ def search_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | N
     last = data.last_price_date(conn)
     return {
         "rows": rows, "etfs": etfs, "date": last, "eurusd": d.get("eurusd"),
+        "universe_n": d["universe_n"], "price_count": d["price_count"],
+        "missing_price_count": d["missing_price_count"], "fund_fresh": d["fund_fresh"], "fund_n": d["fund_n"],
         "movers": [x["ticker"] for x in by_abs[:12]],
         "gainers": top("r1d", 8), "losers": top("r1d", 8, rev=False),
         "popular": top("turnover_eur", 12),

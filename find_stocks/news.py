@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import sqlite3
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -58,9 +57,12 @@ def classify_llm(titles: list[str], model: str | None = None) -> list[tuple[str,
     model = model or os.environ.get("FIND_STOCKS_LLM_MODEL", "claude-haiku-5-5")
     events = ", ".join(e for e, *_ in EVENT_RULES) + ", sonstiges"
     prompt = (
-        "Ordne jede Finanz-Schlagzeile ein. Antworte nur mit einer JSON-Liste, ein Objekt pro Zeile, "
-        f'Felder: "event" (eines von: {events}), "direction" (-1, 0, 1 für Kursrichtung), '
-        '"strength" (0-3).\n\n' + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(titles))
+        "Ordne ausschließlich die vorliegenden Finanz-Schlagzeilen ein. Erfinde keine Fakten oder Folgen und "
+        "gib keine Kauf- oder Verkaufsempfehlung. Unsicher oder nicht eindeutig: event=sonstiges, direction=0, strength=0. "
+        "Antworte als JSON-Liste mit genau einem Objekt je Schlagzeile und exakt in derselben Reihenfolge. "
+        f'Felder: "event" (eines von: {events}), "direction" (-1, 0, 1), "strength" (0-3). '
+        "Bei einem bekannten event müssen direction und strength exakt zur festgelegten Ereignisklasse passen.\n\n"
+        + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(titles))
     )
     try:
         resp = requests.post(
@@ -71,8 +73,21 @@ def classify_llm(titles: list[str], model: str | None = None) -> list[tuple[str,
         )
         resp.raise_for_status()
         text = resp.json()["content"][0]["text"]
-        data = json.loads(re.search(r"\[.*\]", text, re.S).group(0))
-        return [(d.get("event", "sonstiges"), int(d.get("direction", 0)), int(d.get("strength", 0))) for d in data]
+        labels = json.loads(text)
+        if not isinstance(labels, list) or len(labels) != len(titles):
+            return None
+        canonical = {event: (direction, strength) for event, direction, strength, _ in EVENT_RULES}
+        canonical["sonstiges"] = (0, 0)
+        out = []
+        for label in labels:
+            if not isinstance(label, dict) or label.get("event") not in canonical:
+                return None
+            direction, strength = canonical[label["event"]]
+            if (type(label.get("direction")) is not int or type(label.get("strength")) is not int
+                    or label["direction"] != direction or label["strength"] != strength):
+                return None
+            out.append((label["event"], direction, strength))
+        return out
     except Exception:  # noqa: BLE001
         return None
 
