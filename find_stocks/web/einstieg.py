@@ -27,15 +27,15 @@ def judge_signal(price: float, limit: float, max_px: float, stop: float, side: s
     s = 1 if side == "long" else -1
     if s * (price - stop) <= 0:
         return (INVALID, "Signal hinfällig",
-                (f"Der Kurs {_de(price)} liegt schon am Stop {_de(stop)}. Nicht kaufen."))
+                (f"Der Kurs {_de(price)} liegt schon am Stop {_de(stop)}. Die Regel des Signals gilt nicht mehr."))
     if s * (price - limit) <= 0:
-        return (GOOD, "Guter Einstieg",
+        return (GOOD, "Kurs unter dem Limit",
                 (f"Kurs {_de(price)} liegt unter dem Limit {_de(limit)}: Die Limit-Order wird ausgeführt."))
     if s * (price - max_px) <= 0:
         return (LIMIT, "Einstieg noch im Rahmen",
                 (f"Kurs {_de(price)} liegt zwischen Limit {_de(limit)} und Grenze {_de(max_px)}. Im Backtest wurde hier "
-                f"noch gekauft. Mit Limit {_de(max_px)} kaufen, nicht höher."))
-    return (EXPENSIVE, "Zu teuer, nicht hinterherkaufen",
+                f"noch gekauft, darüber nicht."))
+    return (EXPENSIVE, "Kurs über der Grenze der Regel",
             (f"Kurs {_de(price)} liegt über der Grenze {_de(max_px)} (Signal-Schluss + 0,5 ATR). Im Backtest gab es "
             f"hier keinen Kauf. Morgen nach dem Tageslauf neu prüfen."))
 
@@ -62,8 +62,8 @@ def payload(conn: sqlite3.Connection, profile: str, ticker: str, scan: dict | No
     held = [p for p in portfolio.open_positions(conn, profile) if p["ticker"] == tk] if profile else []
     if held:
         return {**base, "status": HELD, "color": COLOR[HELD], "title": "Schon im Depot",
-                "text": "Kein zweiter Kauf. Nachkaufen und Aufstocken waren im Test schlechter als einmal kaufen und "
-                        "halten (Runde 20). Halten oder Verkaufen steht in der Position im Depot.", "checks": []}
+                "text": "Die Regel kennt keinen zweiten Kauf: Nachkaufen und Aufstocken waren im Test schlechter als einmal "
+                        "kaufen (Runde 20). Den Stand deiner Regeln zeigt die Position im Depot.", "checks": []}
     sig = next((c for c in (scan or {}).get("cands", []) if c.get("ticker") == tk and c.get("side") == "long"), None)
     live = quote.get("last") if quote else None
     if sig and sig.get("entry_limit") and sig.get("entry_max"):

@@ -25,6 +25,7 @@ import pandas as pd
 
 from . import config, data, fees, markets, runde9, universe
 from .backtest import TradeResult
+from . import sql
 
 VERSION = "TF10-9b"
 START = "2026-12-08"          # erster Signaltag der Beobachtung
@@ -67,7 +68,7 @@ def _state_get(conn: sqlite3.Connection, key: str):
 
 def _state_set(conn: sqlite3.Connection, key: str, value) -> None:
     _schema(conn)
-    conn.execute("INSERT OR REPLACE INTO tf_state VALUES (?,?)", (key, json.dumps(value, default=str)))
+    sql.upsert(conn, "tf_state", (key, json.dumps(value, default=str)))
     conn.commit()
 
 
@@ -110,9 +111,9 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
         status = "offen" if r.reason == "offen" else "beendet"
         if status == "offen":
             open_now.add(r.ticker)
-        cur = conn.execute("INSERT OR IGNORE INTO tf_trades (ticker, signal_date, entry_date, entry_px, market, logged) "
-                           "VALUES (?,?,?,?,?,?)", (r.ticker, sig, str(pd.Timestamp(r.entry_day).date()),
-                                                     float(r.entry_px), r.market, stamp))
+        cur = sql.insert_ignore(conn, "tf_trades", (r.ticker, sig, str(pd.Timestamp(r.entry_day).date()),
+                                              float(r.entry_px), r.market, stamp),
+                               ("ticker", "signal_date", "entry_date", "entry_px", "market", "logged"))
         n_new += cur.rowcount
         # Ergebnis vom eingefrorenen Kaufkurs aus fortschreiben (falls Yahoo die Eröffnung nachträglich ändert)
         row = conn.execute("SELECT entry_px FROM tf_trades WHERE ticker=? AND signal_date=?", (r.ticker, sig)).fetchone()

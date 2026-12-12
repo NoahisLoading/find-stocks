@@ -71,7 +71,7 @@ def test_sell_order_fills_at_next_open(conn, prof):
     autopilot.fill_orders(conn, prof)
     assert not portfolio.open_positions(conn, prof)
     sell = conn.execute("SELECT * FROM trades WHERE profile=? AND action='verkauf'", (prof,)).fetchone()
-    assert sell["price"] == pytest.approx(107) and sell["j_grund"] == "Empfehlung der App"
+    assert sell["price"] == pytest.approx(107) and sell["j_grund"] == "Eigene Regel ausgelöst"
 
 
 def test_no_push_for_managed_profile(conn, prof):

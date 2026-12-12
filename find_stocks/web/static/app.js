@@ -252,7 +252,7 @@ async function renderTV(wrap, days = 255) {
     note.innerHTML = info
       ? `<i style="background:${col}"></i>Trailing-Stop ${k} × ATR nur zur Info: aktuell <b>${nf(2).format(now)}${cu}</b>. Deine Strategie (Mittel) nutzt ihn nicht: fester Stop beim Broker, Ausstieg über das Halteband. Im Backtest war der feste Stop hier besser.`
       : `<i style="background:${col}"></i>Trailing-Stop ${ds.entrydate ? "seit Einstieg" : `(${sgn > 0 ? "Hoch" : "Tief"} der letzten ${d.trail_lookback} Tage ${sgn > 0 ? "−" : "+"} ${k} × ATR)`}: aktuell <b>${nf(2).format(now)}${cu}</b>. ${ds.entrydate
-        ? "Das ist der Stop nach den Regeln der Strategie. Beim Broker als festen Stop nachtragen, wenn die App „Stop nachziehen“ meldet."
+        ? "Das ist der Stop nach den Regeln der Strategie. Beim Broker als festen Stop nachtragen, wenn deine Nachzieh-Regel einen neuen Stop ergibt."
         : `Nach dem Kauf gilt zuerst der feste Stop${ds.stop ? ` (${nf(2).format(+ds.stop)}${cu})` : ""}; die App zieht ihn dann ${d.trail_from_r > 0 ? `ab +${nf(0).format(d.trail_from_r)} R Gewinn ` : ""}zu dieser Linie nach, nie zurück.`}`;
     note.hidden = false;
   } else if (note) note.hidden = true;
@@ -438,7 +438,7 @@ async function renderHeute() {
   <article class="card tap" data-go="kern" id="h-total"><div class="skeleton" style="height:120px"></div></article>
   <article class="card" id="h-alerts">
     <div class="card-head"><div><h3 class="card-title">Zu tun</h3><div class="card-sub">${todo.length ? todo.length + " offen" : "nichts offen"}</div></div></div>
-    <div style="margin-top:8px">${todo.length ? todo.map(alertRow).join("") : '<p class="reason" style="padding:0">Nichts zu tun. Verkaufen und Stops zum Nachziehen erscheinen hier.</p>'}</div>
+    <div style="margin-top:8px">${todo.length ? todo.map(alertRow).join("") : '<p class="reason" style="padding:0">Keine Regel ausgelöst. Ausgelöste Regeln und neue Stops erscheinen hier.</p>'}</div>
     ${other.length ? `<details class="more-alerts"><summary>Weitere Hinweise (${other.length}${o.unseen ? `, ${o.unseen} neu` : ""}): Signale, Markt, Infos</summary>${other.map(alertRow).join("")}</details>` : ""}
   </article>
   <article class="card tap" data-go="termine" id="h-dates"><div class="card-head"><div><h3 class="card-title">Nächste Termine</h3><div class="card-sub">Sparplan, Zahlen, Dividenden</div></div>${ICON.arrow}</div>
@@ -588,7 +588,7 @@ function drawSignals() {
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
       : `<div class="empty"><b>Heute nichts kaufen.</b><br>${cs.length ? "Es gibt Signale, aber jedes reißt ein Limit oder wäre zu klein (siehe unten)." : "Keine passenden Signale."}</div>`) +
     (S.filter === "short" && !cs.length ? shortEmptyNote(scan) : "") +
-    (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · nicht kaufen</h3>
+    (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · Regel nicht erfüllt</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
     `<div id="near"></div>` +
@@ -610,7 +610,7 @@ async function drawNearSignals() {
   const items = d.items || [];
   if (d.pending) { box.innerHTML = `<p class="foot-note">Kurz vor Signal erscheint, sobald der Scan fertig ist.</p>`; return; }
   if (!items.length) { box.innerHTML = ""; return; }
-  box.innerHTML = `<h3 class="sub-title" style="margin:26px 0 8px">Kurz vor Signal (${items.length}) · beobachten, nicht kaufen</h3>
+  box.innerHTML = `<h3 class="sub-title" style="margin:26px 0 8px">Kurz vor Signal (${items.length}) · eine Bedingung fehlt noch</h3>
     <p class="page-sub">Diesen Aktien fehlt für die Regel genau eine Bedingung. Die App beobachtet sie selbst: Ist die Bedingung zum Tagesschluss erfüllt, kommt das normale Kaufsignal mit Push. Vorher kaufen ist nicht belegt.</p>
     <article class="card"><div class="rows">${items.map((x, i) => `<div class="row tap" data-near="${i}"><span class="k"><b>${esc(x.ticker)}</b> ${esc((x.name || "").slice(0, 26))}<br><span style="font-size:12px;color:var(--text-2)">Fehlt: ${esc(x.label)}</span></span>
       <span class="v" style="text-align:right;white-space:normal">${esc(x.gap_text)}</span></div>`).join("")}</div></article>`;
@@ -672,7 +672,7 @@ function shortEmptyNote(scan) {
 const exitName = (hz) => (hz === "mittel" ? "Halteband" : "Trailing");
 const brokerStopNote = (hz) => (hz === "mittel"
   ? "Beim Broker nur einen festen Stop-Loss setzen, keinen Trailing-Stop. Verkauft wird, wenn die App „Halteband verlassen“ meldet."
-  : "Beim Broker einen festen Stop-Loss setzen. Die App meldet, wann du ihn nachziehen sollst (keinen Prozent-Trailing-Stop des Brokers, der folgt einer anderen Regel).");
+  : "Beim Broker einen festen Stop-Loss setzen. Die App meldet, wenn deine Nachzieh-Regel einen neuen Stop ergibt (keinen Prozent-Trailing-Stop des Brokers, der folgt einer anderen Regel).");
 function sigRR(c, short = false) {
   const target = c.tp1 ?? c.tp2, entry = c.entry_limit ?? c.price, st = c.stats || {};
   if (target != null) {   // festes Ziel: Abstand Ziel / Abstand Stop, dazu nach Kosten
@@ -752,7 +752,7 @@ function openSignal(c) {
         <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
         <div class="row"><span class="k">Schlusskurs</span><span class="v">${px2(c.price, c.currency, c.fx)}</span></div>
         ${c.entry_limit ? `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
-        <div class="row"><span class="k">${long ? "Nicht kaufen über" : "Nicht eröffnen unter"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>` : ""}
+        <div class="row"><span class="k">${long ? "Grenze der Regel (oben)" : "Grenze der Regel (unten)"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>` : ""}
         <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${px2(c.stop, c.currency, c.fx)}</span></div>
         ${c.currency !== "EUR" ? `<div class="row"><span class="k">Wechselkurs</span><span class="v">${fxLine(c.currency, c.fx)} <span class="mut">(Schlusskurs, beim Broker leicht anders)</span></span></div>` : ""}
         <div class="row"><span class="k">Stück / Position</span><span class="v">${c.sizing_ok ? `${num(c.shares, 3)} · ${eur(c.position_eur)}` : esc(c.sizing_note)}</span></div>
@@ -921,10 +921,10 @@ async function loadDepotPositions(fresh = false) {
   }
 }
 
-// Depot-Karten sortieren. "Empfehlung" ist die Reihenfolge des Servers (Handlungsbedarf zuerst).
+// Depot-Karten sortieren. "Regelstand" ist die Reihenfolge des Servers (ausgelöste Regeln zuerst).
 const gainEur = (p) => (p.value_eur == null ? null : p.value_eur - p.shares * p.entry * (p.fx_entry || 1));
 const DEPOT_SORT = [
-  ["empfehlung", "Empfehlung", null, 1],
+  ["empfehlung", "Regelstand", null, 1],
   ["pnl_pct", "Gewinn in %", (p) => p.pnl_pct, -1],
   ["gain_eur", "Gewinn in €", gainEur, -1],
   ["value_eur", "Wert", (p) => p.value_eur, -1],
@@ -1056,7 +1056,7 @@ function renderTrImport(d, profile) {
 // Gleiche Listen wie find_stocks/tradejournal.py
 const JC = {
   kauf: ["Signal der App", "Eigene Analyse", "News / Ereignis", "Tipp / Empfehlung", "Bauchgefühl", "Langfristig (Kern, Sparplan)"],
-  verkauf: ["Stop erreicht", "Ziel erreicht", "Empfehlung der App", "Zeit abgelaufen", "Gewinn sichern", "Angst / Nervosität",
+  verkauf: ["Stop erreicht", "Ziel erreicht", "Eigene Regel ausgelöst", "Zeit abgelaufen", "Gewinn sichern", "Angst / Nervosität",
     "News / Ereignis", "These hat sich geändert", "Geld gebraucht", "Sonstiges"],
   gefuehl: ["ruhig", "zuversichtlich", "unsicher", "aufgeregt / FOMO", "ängstlich", "ungeduldig", "frustriert"],
 };
@@ -1134,7 +1134,7 @@ function openJournalEdit(e) {
     <div class="sub"><div class="sub-title">Journal</div>
       ${journalFields("je", e.action === "kauf" ? "kauf" : "verkauf", e)}
       ${e.flags.length ? `<p class="reason" style="padding:0;margin-top:12px"><b>Von der App erkannt:</b></p>${e.flags.map((f) => `<div class="warn-line">${esc(f)}</div>`).join("")}` : ""}
-      ${e.empfehlung ? `<p class="reason" style="padding:0">Empfehlung der App beim Verkauf: ${esc(e.empfehlung)}</p>` : ""}
+      ${e.empfehlung ? `<p class="reason" style="padding:0">Stand deiner Regeln beim Verkauf: ${esc(RULE_STATE[e.empfehlung] || e.empfehlung)}</p>` : ""}
       <div class="btn-row"><button class="btn" id="je-go">Speichern</button></div></div>`);
   $("#je-go").addEventListener("click", async () => {
     try {
@@ -1461,11 +1461,13 @@ async function renderCompare(wrap) {
   wrap.querySelector(".cmp-legend").innerHTML = leg.join("");
 }
 
+// Stand der eigenen Regeln je Position. Die App nennt nur, welche Regel ausgelöst ist, kein eigenes Urteil.
+const RULE_STATE = { verkaufen: "Regel ausgelöst", teilverkauf: "Teilziel erreicht", stop: "Neuer Stop laut Regel", halten: "Keine Regel ausgelöst" };
 function actionStatus(p) {
-  if (p.action === "verkaufen") return status("Verkaufen", "red");
-  if (p.action === "teilverkauf") return status("Teilverkauf", "orange");
-  if (p.action === "stop") return status("Stop nachziehen", "orange");
-  return status("Halten", "green");
+  if (p.action === "verkaufen") return status(RULE_STATE.verkaufen, "red");
+  if (p.action === "teilverkauf") return status(RULE_STATE.teilverkauf, "orange");
+  if (p.action === "stop") return status(RULE_STATE.stop, "orange");
+  return status(RULE_STATE.halten, "green");
 }
 
 // Übersicht oben im Depot: Gesamtwert, Cash, investiert, Gewinn/Verlust und Verlust bis zu den Stops
@@ -1541,7 +1543,7 @@ function openPosition(p) {
       ${p.currency !== "EUR" ? `<div class="row"><span class="k">Kurs</span><span class="v">${px2(p.price, p.currency, p.fx)}</span></div>` : ""}
       <div class="row"><span class="k">Stop-Loss (fest)</span><span class="v">${px2(p.stop, p.currency, p.fx)}</span></div></div>
       <p class="reason" style="padding:0">${esc(brokerStopNote(p.horizon))}</p></div>
-    <div class="sub"><div class="sub-title">Empfehlung ${actionStatus(p)}</div>
+    <div class="sub"><div class="sub-title">Deine Regeln ${actionStatus(p)}</div>
       <p class="reason" style="padding:0">${esc(p.reason)}</p>
       ${p.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
       ${p.preview ? `<div class="rows"><div class="row"><span class="k">Netto nach Gebühren und Steuer</span><span class="v">${eur(p.preview.net)}</span></div>
@@ -1556,7 +1558,7 @@ function openPosition(p) {
         <div class="field"><label>Verkaufskurs (${p.currency !== "EUR" ? "€, wie beim Broker" : cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${deIn((p.price || p.entry) * (p.currency !== "EUR" ? p.fx : 1))}"></div>
         <div class="field"><label>Stück (leer = alle)</label><input id="v-shares" inputmode="decimal" value="${p.action === "teilverkauf" ? deIn(p.shares / 2, 3) : ""}"></div>
       </div>
-      ${journalFields("v", "verkauf", { grund: sell ? "Empfehlung der App" : "" })}
+      ${journalFields("v", "verkauf", { grund: sell ? "Eigene Regel ausgelöst" : "" })}
       <div id="v-prev" class="rows"></div>
       <div class="btn-row"><button class="btn ${sell ? "danger" : "ghost"}" id="v-go">Verkauf eintragen</button></div>
     </div>`);
@@ -1937,7 +1939,7 @@ async function renderProfil() {
         <div class="row"><span class="k">Max. Risikoklasse</span><span class="v">${esc(p.max_risk_class)}</span></div>
         <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
         <div class="row"><span class="k">Marktampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Verkaufen“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (Kern), Aktien nur bis zur Screener-Grenze, Signale und Halten/Verkaufen wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
@@ -2161,7 +2163,7 @@ async function renderFin(box, per) {
   let f;
   try { f = await api(`/api/financials?ticker=${encodeURIComponent(box.dataset.fin)}&period=${per}`); }
   catch (e) { body.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  if (!f.dates?.length) { body.innerHTML = '<div class="empty">Keine Finanzdaten verfügbar (bei Yahoo oft für kleinere deutsche Werte).</div>'; return; }
+  if (!f.dates?.length) { body.innerHTML = `<div class="empty">${esc(f.unavailable || "Keine Finanzdaten verfügbar (bei Yahoo oft für kleinere deutsche Werte).")}</div>`; return; }
   const c = cur(f.currency);
   const rev = f.rows.find((r) => r.key === "revenue")?.values || [], net = f.rows.find((r) => r.key === "net")?.values || [];
   const max = Math.max(1, ...rev.map((v) => Math.abs(v || 0)), ...net.map((v) => Math.abs(v || 0)));

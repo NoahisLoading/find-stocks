@@ -31,6 +31,7 @@ import pandas as pd
 from . import config, edgar, factors, fees, research
 from .backtest import TradeResult
 from .research import Variant
+from . import sql
 
 VERSION = "F3-6b"
 START = "2026-12-07"          # erster Signaltag der Beobachtung
@@ -82,7 +83,7 @@ def _state_get(conn: sqlite3.Connection, key: str):
 
 
 def _state_set(conn: sqlite3.Connection, key: str, value) -> None:
-    conn.execute("INSERT OR REPLACE INTO gw_state VALUES (?,?)", (key, json.dumps(value, ensure_ascii=False)))
+    sql.upsert(conn, "gw_state", (key, json.dumps(value, ensure_ascii=False)))
     conn.commit()
 
 

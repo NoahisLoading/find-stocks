@@ -21,6 +21,7 @@ from datetime import date, datetime
 import pandas as pd
 
 from . import data
+from . import sql
 
 VERSION = "R1-25b"
 START = "2027-01"              # erster gehaltener Monat (Wahl am Monatsende Dezember 2026)
@@ -60,7 +61,7 @@ def _state_get(conn: sqlite3.Connection, key: str):
 
 def _state_set(conn: sqlite3.Connection, key: str, value) -> None:
     _schema(conn)
-    conn.execute("INSERT OR REPLACE INTO fr_state VALUES (?,?)", (key, json.dumps(value, default=str)))
+    sql.upsert(conn, "fr_state", (key, json.dumps(value, default=str)))
     conn.commit()
 
 
@@ -136,8 +137,7 @@ def update(conn: sqlite3.Connection, log=print, now: datetime | None = None,
         w = wahl_fuer(r, me)
         if w is None:
             continue
-        cur = conn.execute("INSERT OR IGNORE INTO fr_monate VALUES (?,?,?,?)",
-                           (held, w[0], json.dumps(w[1]), stamp))
+        cur = sql.insert_ignore(conn, "fr_monate", (held, w[0], json.dumps(w[1]), stamp))
         neu += cur.rowcount
     conn.commit()
     aktuell = wahl_fuer(r, r.index[-1]) if len(r) else None

@@ -16,6 +16,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import config, data, dividends, portfolio, tax
+from . import sql
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS corp_actions (
@@ -43,8 +44,8 @@ def apply_split(conn: sqlite3.Connection, pos: dict, day: str, ratio: float) -> 
     ensure_schema(conn)
     if ratio <= 0 or ratio == 1:
         return False
-    cur = conn.execute("INSERT OR IGNORE INTO corp_actions (position_id, kind, day, value, created) VALUES (?,?,?,?,?)",
-                       (pos["id"], "split", day, ratio, datetime.now().isoformat(timespec="seconds")))
+    cur = sql.insert_ignore(conn, "corp_actions", (pos["id"], "split", day, ratio, datetime.now().isoformat(timespec="seconds")),
+                           ("position_id", "kind", "day", "value", "created"))
     if not cur.rowcount:
         return False
     conn.execute("UPDATE positions SET shares=shares*?, entry_price=entry_price/?, stop=stop/?, initial_stop=initial_stop/?, "

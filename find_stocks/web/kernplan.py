@@ -20,6 +20,7 @@ import pandas as pd
 
 from .. import data, fees, markets, portfolio, universe
 from . import kerncheck, stock
+from .. import sql
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS kern_plan (profile TEXT PRIMARY KEY, body TEXT NOT NULL, updated TEXT NOT NULL);"
 
@@ -66,7 +67,7 @@ def save_settings(conn: sqlite3.Connection, profile: str, body: dict) -> dict:
     if new["monthly_total"] is not None and new["screener_monthly"] > new["monthly_total"]:
         raise portfolio.ProfileError("Der Screener-Betrag ist größer als der Monatsbetrag gesamt")
     ensure_schema(conn)
-    conn.execute("INSERT OR REPLACE INTO kern_plan VALUES (?,?,?)",
+    sql.upsert(conn, "kern_plan",
                  (profile, json.dumps(new), date.today().isoformat()))
     conn.commit()
     return new

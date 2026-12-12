@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .. import config, data, news, portfolio, universe
+from .. import sql
 
 CACHE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS json_cache (key TEXT PRIMARY KEY, fetched TEXT NOT NULL, body TEXT NOT NULL);
@@ -39,7 +40,7 @@ def cached(conn: sqlite3.Connection, key: str, max_age_h: float, fn):
         if row:
             return json.loads(row["body"])
         raise
-    conn.execute("INSERT OR REPLACE INTO json_cache VALUES (?,?,?)",
+    sql.upsert(conn, "json_cache",
                  (key, datetime.now().isoformat(timespec="seconds"), json.dumps(val, default=_json_default)))
     conn.commit()
     return val
@@ -219,7 +220,11 @@ def _yf_financials(ticker: str, period: str) -> dict:
 def financials_payload(conn: sqlite3.Connection, ticker: str, period: str = "year") -> dict:
     ensure_schema(conn)
     period = "quarter" if period == "quarter" else "year"
-    raw = cached(conn, f"fin2:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
+    try:
+        raw = cached(conn, f"fin2:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
+    except Exception:  # noqa: BLE001  Quelle nicht erreichbar und nichts im Zwischenspeicher
+        return {"ticker": ticker, "period": period, "dates": [], "rows": [], "currency": None, "surprises": [],
+                "unavailable": "Finanzdaten gerade nicht erreichbar, bitte später noch einmal öffnen."}
     dates = sorted({d for r in raw["rows"].values() for d in r}, reverse=True)[: (5 if period == "quarter" else 4)]
     dates = sorted(dates)
     labels = {k: lbl for k, lbl, _ in _ROWS + _CF + _BS}
