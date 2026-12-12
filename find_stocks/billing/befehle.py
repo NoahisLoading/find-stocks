@@ -8,6 +8,7 @@ from rich.table import Table
 
 from . import katalog as k
 from .angebot import berechne, normalisiere_code
+from ..sql import upsert
 from .speicher import ensure_schema
 
 console = Console()
@@ -78,9 +79,8 @@ def ausfuehren(args, conn) -> None:
         from .checkout import creator_anlegen
         code = normalisiere_code(args.code)
         ids = creator_anlegen(_stripe(), code, args.name, args.satz)
-        conn.execute("INSERT OR REPLACE INTO billing_creator VALUES (?,?,?,?,?,?,1,?)",
-                     (code, args.name, args.satz, ids[k.JAHR], ids[k.MONAT], args.vertrag,
-                      datetime.now(timezone.utc).date().isoformat()))
+        upsert(conn, "billing_creator", (code, args.name, args.satz, ids[k.JAHR], ids[k.MONAT], args.vertrag,
+                      1, datetime.now(timezone.utc).date().isoformat()))
         conn.commit()
         a = berechne(conn, "plus", k.JAHR, code=code)
         console.print(f"Code {code} für {args.name} angelegt: Plus im Jahr {a.endbetrag_text}, Provision "

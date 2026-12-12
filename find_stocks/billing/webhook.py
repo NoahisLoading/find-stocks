@@ -14,6 +14,7 @@ import time
 from datetime import datetime, timezone
 
 from .. import config
+from ..sql import insert_ignore
 from .speicher import ensure_schema
 
 TOLERANZ_SEKUNDEN = 300
@@ -99,9 +100,9 @@ def verarbeite(conn: sqlite3.Connection, ereignis: dict) -> dict:
     elif typ == "checkout.session.completed" and obj.get("mode") == "payment" and obj.get("payment_status") == "paid" \
             and ((obj.get("metadata") or {}).get("art") == "gruender_vorverkauf" or obj.get("payment_link")):
         # Einziger Zahlungslink ist der Gründer-Vorverkauf (checkout.vorverkauf_link).
-        conn.execute("INSERT OR IGNORE INTO billing_gruender (sitzung, kunde, email, betrag, bezahlt) VALUES (?,?,?,?,?)",
-                     (obj["id"], obj.get("customer"), (obj.get("customer_details") or {}).get("email"),
-                      obj.get("amount_total") or 0, _jetzt()))
+        insert_ignore(conn, "billing_gruender",
+                      (obj["id"], obj.get("customer"), (obj.get("customer_details") or {}).get("email"),
+                       obj.get("amount_total") or 0, _jetzt()), columns=("sitzung", "kunde", "email", "betrag", "bezahlt"))
         ergebnis["gruender"] = conn.execute("SELECT COUNT(*) FROM billing_gruender WHERE erstattet IS NULL").fetchone()[0]
 
     conn.execute("INSERT INTO billing_events (id, typ, erhalten) VALUES (?,?,?)", (eid, typ, _jetzt()))

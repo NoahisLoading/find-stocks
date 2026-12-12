@@ -420,3 +420,15 @@ def test_provision_lauf_mit_stripe(conn):
     # zweiter Lauf: Empfehlung nicht doppelt
     s.gebucht.clear()
     assert provision.lauf(conn, s, stichtag=JETZT, speichern=True)["empfehlungen"] == [] and s.gebucht == []
+
+
+def test_befehl_creator_und_preise(conn, stripe, monkeypatch, capsys):
+    import argparse
+    from find_stocks.billing import befehle
+    monkeypatch.setattr(befehle, "_stripe", lambda: stripe)
+    befehle.ausfuehren(argparse.Namespace(aktion="creator", name="lena", code="lena15", satz=0.25, vertrag="2027-01-05"),
+                       conn)
+    befehle.ausfuehren(argparse.Namespace(aktion="creator", name="lena", code="LENA15", satz=0.3, vertrag=None), conn)
+    assert [tuple(r) for r in conn.execute("SELECT creator, satz FROM billing_creator")] == [("lena", 0.3)]
+    assert angebot.berechne(conn, "plus", "jahr", code="LENA15").endbetrag == 4165
+    befehle.ausfuehren(argparse.Namespace(aktion="preise"), conn)

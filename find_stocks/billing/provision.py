@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
+from ..sql import insert_ignore
 from . import katalog as k
 from .speicher import ensure_schema
 from .stripe_api import Stripe
@@ -159,13 +160,12 @@ def lauf(conn: sqlite3.Connection, stripe: Stripe, stichtag: datetime | None = N
         jetzt = stichtag.isoformat(timespec="seconds")
         monat = stichtag.strftime("%Y-%m")
         for p in posten:
-            conn.execute("INSERT OR IGNORE INTO billing_provisionen VALUES (?,?,?,?,?,?)",
-                         (p.rechnung, p.creator, monat, p.netto, p.provision, jetzt))
+            insert_ignore(conn, "billing_provisionen", (p.rechnung, p.creator, monat, p.netto, p.provision, jetzt))
         for rid, w, g, cent in gutschriften:
             stripe.post(f"/customers/{w}/balance_transactions",
                         {"amount": -cent, "currency": k.WAEHRUNG, "description": "Empfehlung: 1 Monat gratis",
                          "metadata": {"geworben": g, "rechnung": rid}}, idem=f"empfehlung-{rid}")
-            conn.execute("INSERT OR IGNORE INTO billing_empfehlungen VALUES (?,?,?,?,?,?)", (rid, w, g, cent, jahr, jetzt))
+            insert_ignore(conn, "billing_empfehlungen", (rid, w, g, cent, jahr, jetzt))
         conn.commit()
     return {"posten": posten, "summen": summen, "vortrag": vortrag, "empfehlungen": gutschriften,
             "gespeichert": speichern}
