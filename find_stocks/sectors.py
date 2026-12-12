@@ -131,6 +131,7 @@ def store(conn: sqlite3.Connection, ticker: str, rec: dict) -> None:
             "short_ratio", "short_pct_float", "beta"] + [c for c in EXTRA_COLS if c != "v"]
     sql.upsert(conn, "fundamentals", (ticker, date.today().isoformat(), 2, *[rec.get(c) for c in cols]),
               ["ticker", "updated", "v", *cols])
+    sql.bump_versions(conn, ["fundamentals"])
     if rec["sector"]:
         conn.execute("UPDATE securities SET sector=? WHERE ticker=?", (rec["sector"], ticker))
     conn.commit()

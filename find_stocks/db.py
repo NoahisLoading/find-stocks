@@ -4,6 +4,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from . import sql
 from .config import home_dir
 from .sectors import SCHEMA as FUNDAMENTALS_SCHEMA
 
@@ -95,6 +96,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     conn.executescript(FUNDAMENTALS_SCHEMA)
+    conn.execute(sql.VERSIONS_SCHEMA)
     _migrate(conn)
     return conn
 

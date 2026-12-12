@@ -54,8 +54,8 @@ def parse_ecb_csv(text: str) -> pd.Series:
 
 def _store(conn: sqlite3.Connection, key: str, s: pd.Series) -> int:
     rows = [(key, d.strftime("%Y-%m-%d"), float(v)) for d, v in s.items()]
-    conn.executemany("INSERT OR REPLACE INTO prices (ticker, date, open, high, low, close, volume) "
-                     "VALUES (?,?,NULL,NULL,NULL,?,0)", [(k, d, v) for k, d, v in rows])
+    from . import data
+    data._write_prices(conn, [(k, d, None, None, None, v, 0.0) for k, d, v in rows])
     conn.commit()
     return len(rows)
 
@@ -155,7 +155,8 @@ def update(conn: sqlite3.Connection, years: int = 20, log=print) -> dict[str, in
         r.raise_for_status()
         hicp = parse_eurostat(r.json())
         if len(hicp) > 13:
-            conn.execute("DELETE FROM prices WHERE ticker='FRED:CP0000EZ19M086NEST'")
+            from . import data
+            data.delete_prices(conn, "FRED:CP0000EZ19M086NEST")
             out["FRED:CP0000EZ19M086NEST"] = _store(conn, "FRED:CP0000EZ19M086NEST", hicp)
     except Exception as exc:  # noqa: BLE001
         log(f"Eurostat HICP: {exc}")

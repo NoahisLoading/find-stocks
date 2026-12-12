@@ -166,7 +166,7 @@ _MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "
 
 # POSTs, die nichts Gespeichertes ändern, dürfen den Speicher nicht leeren: Depot und Watchlist fragen Live-Kurse
 # alle 5 s ab, sonst rechnete jede Screener-/Heatmap-/Suche-Ansicht 3–15 s neu. Neue Tageskurse (view-prices)
-# leeren ihn selbst in refresh_profile_prices, und MAX(rowid) im Schlüssel ändert sich dann ohnehin.
+# leeren ihn selbst in refresh_profile_prices, und der Kursstand im Schlüssel ändert sich dann ohnehin.
 _EINSTIEG_QUOTES: dict = {}   # Ticker -> (Abrufzeit, Live-Kurs oder None) für /api/einstieg
 _POST_READ_ONLY = {"/api/run/live-prices", "/api/run/view-prices", "/api/trimport/preview",
                    "/api/kernplan/einzahlung", "/api/push/test"}
@@ -181,7 +181,7 @@ def _memo_key(conn, path: str, q: dict) -> tuple:
     prof = q.get("profil")
     with STATE.lock:
         scan_t = (STATE.scans.get(prof) or {}).get("time")
-    px = conn.execute("SELECT MAX(rowid) FROM prices").fetchone()[0]
+    px = data.prices_version(conn)
     return path, tuple(sorted(q.items())), scan_t, px
 
 

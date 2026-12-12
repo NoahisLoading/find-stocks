@@ -38,3 +38,34 @@ def test_insert_ignore_counts_new_rows_only():
     assert sql.insert_ignore(c, "u", ("a", "b")).rowcount == 0
     sql.insert_ignore(c, "u", [("a", "b"), ("a", "c")], many=True)
     assert c.execute("SELECT COUNT(*) FROM u").fetchone()[0] == 2
+
+
+def test_versions_count_up_per_name():
+    c = _conn()
+    assert sql.version(c, "prices:") == 0
+    s1 = sql.bump_versions(c, ["prices:A", "prices:B"])
+    s2 = sql.bump_versions(c, ["fundamentals"])
+    assert s2 > s1 and sql.version(c, "prices:") == s1 and sql.version(c) == s2
+    sql.bump_versions(c, ["prices:B"])
+    assert sql.changed_since(c, s1, "prices:") == ["B"]
+
+
+def test_price_writes_change_the_stamp_only_when_values_change(conn):
+    from find_stocks import data
+    from tests.conftest import make_prices
+
+    df = make_prices(5)
+    data.store_prices(conn, "A.DE", df)
+    v1 = data.prices_version(conn)
+    assert v1 > 0
+    rows = data._price_rows("A.DE", df)
+    data._write_prices(conn, rows, changed_only=True)           # gleiche Werte
+    assert data.prices_version(conn) == v1
+    changed = [rows[0][:5] + (rows[0][5] * 1.01, rows[0][6])] + rows[1:]
+    data._write_prices(conn, changed, changed_only=True)
+    v2 = data.prices_version(conn)
+    assert v2 > v1 and sql.changed_since(conn, v1, "prices:") == ["A.DE"]
+    assert conn.execute("SELECT close FROM prices WHERE ticker='A.DE' ORDER BY date LIMIT 1").fetchone()[0] \
+        == changed[0][5]
+    data.delete_prices(conn, "A.DE")
+    assert data.prices_version(conn) > v2

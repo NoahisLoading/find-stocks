@@ -138,7 +138,7 @@ _CTX_LOCK = threading.Lock()
 _CTX_TTL = 1800                  # Sicherheitsnetz, falls sich Daten ändern, ohne dass der Stempel es merkt
 _CTX_MAX = 4                     # z. B. Risiko-Ansicht und je Profil die Positionsprüfung (eigene Extra-Werte)
 _LOAD_CACHE: dict = {}           # Ticker -> (Stempel, Kurse und Indikatoren); geteilt von allen Kontexten
-_LOAD_SEEN: dict = {}            # Datenbank -> (MAX(rowid) der Kurse, Tag), bis zu dem _LOAD_CACHE abgeglichen ist
+_LOAD_SEEN: dict = {}            # Datenbank -> (Kursstand data.prices_version, Tag), bis zu dem _LOAD_CACHE abgeglichen ist
 
 
 def invalidate_context() -> None:
@@ -159,11 +159,12 @@ def last_context(conn: sqlite3.Connection, markets: list[str]) -> Context | None
 
 
 def _data_stamp(conn: sqlite3.Connection, secs: list[dict]) -> tuple:
-    """Billiger Fingerabdruck der Daten, auf denen der Kontext beruht. INSERT OR REPLACE vergibt neue rowids,
-    also ändert sich MAX(rowid) bei jedem neuen oder korrigierten Kurs."""
-    px = conn.execute("SELECT MAX(rowid) FROM prices").fetchone()[0]
+    """Billiger Fingerabdruck der Daten, auf denen der Kontext beruht: Stand der Kurse und Fundamentaldaten
+    (sql.data_versions zählt bei jedem neuen oder korrigierten Wert hoch)."""
+    px = data.prices_version(conn)
     try:
-        fu = tuple(conn.execute("SELECT MAX(rowid), COUNT(*), MAX(updated) FROM fundamentals").fetchone())
+        fu = (sql.version(conn, "fundamentals"),
+              *conn.execute("SELECT COUNT(*), MAX(updated) FROM fundamentals").fetchone())
     except sqlite3.OperationalError:
         fu = None
     path = conn.execute("PRAGMA database_list").fetchone()[2]
@@ -205,17 +206,17 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
 def _sync_load_cache(conn: sqlite3.Connection, stamp: tuple) -> None:
     """Nur die Aktien aus _LOAD_CACHE werfen, deren Kurse sich seit dem letzten Abgleich geändert haben.
 
-    INSERT OR REPLACE (auch nach DELETE) vergibt neue rowids. Alles oberhalb der zuletzt gesehenen MAX(rowid) ist
-    also neu oder korrigiert. Früher verwarf jeder neue Kurs (etwa das Nachladen von fünf Depotwerten) den Cache
+    data_versions merkt sich je Aktie den Stand ihrer letzten Kursänderung (auch Löschen). Alles oberhalb des zuletzt
+    gesehenen Stands ist also neu oder korrigiert. Früher verwarf jeder neue Kurs (etwa das Nachladen von fünf Depotwerten) den Cache
     aller rund 3.200 Aktien, und der Neuaufbau belegte die App minutenlang (8. 12. 2026). Neuer Tag, andere
-    Datenbank oder kleinere MAX(rowid): alles verwerfen. Aufruf unter _CTX_LOCK."""
+    Datenbank oder kleinerer Stand: alles verwerfen. Aufruf unter _CTX_LOCK."""
     path, px, day = stamp[0], stamp[1], stamp[4]
     seen = _LOAD_SEEN.get(path)
     if seen is None or seen[1] != day or px is None or seen[0] is None or px < seen[0]:
         for t in [t for t, v in _LOAD_CACHE.items() if v[0][0] == path or v[0][1] != day]:
             _LOAD_CACHE.pop(t, None)
     elif px > seen[0]:
-        for (t,) in conn.execute("SELECT DISTINCT ticker FROM prices WHERE rowid > ?", (seen[0],)):
+        for t in sql.changed_since(conn, seen[0], "prices:"):
             _LOAD_CACHE.pop(t, None)
     _LOAD_SEEN[path] = (px, day)
 

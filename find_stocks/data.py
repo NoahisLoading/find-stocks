@@ -9,6 +9,8 @@ import sqlite3
 import time
 from datetime import date, timedelta
 
+from . import sql
+
 import numpy as np
 import pandas as pd
 
@@ -34,7 +36,7 @@ _LAST_DATE: dict = {}
 
 def last_price_date(conn: sqlite3.Connection) -> str | None:
     """Jüngster Kurstag ohne Makro-Reihen (FRED, EZB). Die Abfrage liest die ganze Kurstabelle (über 4 Mio. Zeilen,
-    eine halbe Sekunde im Container), deshalb zwischengespeichert, bis neue Kurse kommen (MAX(rowid) ändert sich)."""
+    eine halbe Sekunde im Container), deshalb zwischengespeichert, bis neue Kurse kommen (prices_version)."""
     key = _prices_stamp(conn)
     if key not in _LAST_DATE:
         _LAST_DATE.clear()
@@ -126,15 +128,32 @@ def _price_rows(ticker: str, df: pd.DataFrame) -> list[tuple]:
                                                    values.itertuples(index=False, name=None))]
 
 
+_PRICE_VALUES = ("open", "high", "low", "close", "volume")
+_PRICE_UPSERT = ("INSERT INTO prices (ticker, date, open, high, low, close, volume) VALUES (?,?,?,?,?,?,?) "
+                 "ON CONFLICT (ticker, date) DO UPDATE SET " + ", ".join(f"{c}=excluded.{c}" for c in _PRICE_VALUES))
+# Identische Zeilen nicht anfassen: sie sollen den Stand (und damit den Scan-Cache) nicht ändern.
+_PRICE_UPSERT_CHANGED = _PRICE_UPSERT + " WHERE " + " OR ".join(
+    f"prices.{c} IS DISTINCT FROM excluded.{c}" for c in _PRICE_VALUES)
+
+
 def _write_prices(conn: sqlite3.Connection, rows: list[tuple], *, changed_only: bool = False) -> None:
-    if changed_only:
-        # REPLACE vergibt eine neue Row-ID. Identische Zeilen sollen den Scan-Cache nicht verwerfen.
-        conn.executemany(
-            "INSERT OR REPLACE INTO prices SELECT ?1,?2,?3,?4,?5,?6,?7 "
-            "WHERE NOT EXISTS (SELECT 1 FROM prices WHERE ticker=?1 AND date=?2 "
-            "AND open IS ?3 AND high IS ?4 AND low IS ?5 AND close IS ?6 AND volume IS ?7)", rows)
-    else:
-        conn.executemany("INSERT OR REPLACE INTO prices VALUES (?,?,?,?,?,?,?)", rows)
+    """Kurse schreiben (SQLite und Postgres). Geänderte Werte zählen den Stand in data_versions hoch."""
+    if not rows:
+        return
+    cur = conn.executemany(_PRICE_UPSERT_CHANGED if changed_only else _PRICE_UPSERT, rows)
+    if not changed_only or cur.rowcount:
+        sql.bump_versions(conn, ["prices:" + t for t in dict.fromkeys(r[0] for r in rows)])
+
+
+def delete_prices(conn: sqlite3.Connection, ticker: str) -> None:
+    """Alle Kurse eines Werts löschen (vor dem Neuladen der ganzen Reihe) und den Stand hochzählen."""
+    conn.execute("DELETE FROM prices WHERE ticker=?", (ticker,))
+    sql.bump_versions(conn, ["prices:" + ticker])
+
+
+def prices_version(conn: sqlite3.Connection) -> int:
+    """Stand der Kurstabelle: steigt mit jedem neuen, geänderten oder gelöschten Kurs."""
+    return sql.version(conn, "prices:")
 
 
 def store_prices(conn: sqlite3.Connection, ticker: str, df: pd.DataFrame) -> int:
@@ -233,7 +252,7 @@ def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: 
                         if not rows or not old_days.issubset(new_days):
                             log(f"[yellow]{tk}: vollständige Kurshistorie fehlt, bisherige Kurse bleiben erhalten[/yellow]")
                             continue
-                        conn.execute("DELETE FROM prices WHERE ticker=?", (tk,))
+                        delete_prices(conn, tk)
                         _write_prices(conn, rows)
                         stored[tk] = len(rows)
     return stored
@@ -270,7 +289,7 @@ def backfill(conn: sqlite3.Connection, tickers: list[str], years: int = 20, log=
             continue
         full = download([tk], target.isoformat(), log=log).get(tk)
         if full is not None and len(full) and (not first or full.index.min().date() < pd.Timestamp(first).date()):
-            conn.execute("DELETE FROM prices WHERE ticker=?", (tk,))
+            delete_prices(conn, tk)
             store_prices(conn, tk, full)
             n += 1
         if progress:
@@ -295,7 +314,7 @@ def backfill_many(conn: sqlite3.Connection, tickers: list[str], years: int = 6, 
                 continue
             first = conn.execute("SELECT MIN(date) AS d FROM prices WHERE ticker=?", (tk,)).fetchone()["d"]
             if not first or full.index.min().date() < pd.Timestamp(first).date():
-                conn.execute("DELETE FROM prices WHERE ticker=?", (tk,))
+                delete_prices(conn, tk)
                 store_prices(conn, tk, full)
                 n += 1
         conn.commit()
@@ -307,8 +326,8 @@ _FX: dict = {}
 
 
 def _prices_stamp(conn: sqlite3.Connection) -> tuple:
-    """Ändert sich bei jedem neu geschriebenen Kurs (INSERT OR REPLACE vergibt eine neue rowid)."""
-    return conn.execute("PRAGMA database_list").fetchone()[2], conn.execute("SELECT MAX(rowid) FROM prices").fetchone()[0]
+    """Ändert sich bei jedem neu geschriebenen Kurs."""
+    return conn.execute("PRAGMA database_list").fetchone()[2], prices_version(conn)
 
 
 def fx_series(conn: sqlite3.Connection, currency: str = "USD") -> pd.Series:
