@@ -20,6 +20,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
+from . import sql
 
 EVENT_RULES: list[tuple[str, int, int, tuple[str, ...]]] = [
     # (Ereignis, Richtung, Stärke 1-3, Stichwörter in Kleinschrift)
@@ -104,10 +105,9 @@ def fetch_news(conn: sqlite3.Connection, ticker: str, use_llm: bool = False) -> 
     seen = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for i, it in enumerate(items):
         ev, d, s = labels[i] if labels and i < len(labels) else classify(it["title"])
-        conn.execute(
-            "INSERT OR IGNORE INTO news (ticker, uid, published, seen, source, title, url, event, direction, strength) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (ticker, it["uid"], it["published"], seen, it["source"], it["title"], it["url"], ev, d, s),
+        sql.insert_ignore(
+            conn, "news", (ticker, it["uid"], it["published"], seen, it["source"], it["title"], it["url"], ev, d, s),
+            ("ticker", "uid", "published", "seen", "source", "title", "url", "event", "direction", "strength"),
         )
     conn.commit()
     return recent(conn, ticker)
@@ -164,7 +164,7 @@ def fetch_earnings_date(conn: sqlite3.Connection, ticker: str) -> str | None:
     if not future:
         return None
     d = future[0].isoformat()
-    conn.execute("INSERT OR REPLACE INTO events VALUES (?,?,?,?)", (ticker, "earnings", d, ""))
+    sql.upsert(conn, "events", (ticker, "earnings", d, ""))
     conn.commit()
     return d
 
@@ -249,8 +249,7 @@ def insider_cluster(conn: sqlite3.Connection, ticker: str, days: int = 10, min_i
             continue
     if len(buyers) >= min_insiders:
         detail = f"{len(buyers)} Insider kauften: " + ", ".join(list(buyers)[:3])
-        conn.execute("INSERT OR REPLACE INTO events VALUES (?,?,?,?)",
-                     (ticker, "insider_cluster", date.today().isoformat(), detail))
+        sql.upsert(conn, "events", (ticker, "insider_cluster", date.today().isoformat(), detail))
         conn.commit()
         return detail
     return None

@@ -32,6 +32,7 @@ from . import markets as markets_mod
 from .exits import atr_col, trail_level
 from .indicators import features
 from .signals import detect_row
+from . import sql
 
 
 @dataclass
@@ -438,8 +439,7 @@ def save_stats(conn: sqlite3.Connection, table: pd.DataFrame, broker_key: str) -
     conn.execute("DELETE FROM backtest_stats WHERE broker=?", (broker_key,))
     for r in table.to_dict("records"):
         r = {**r, "broker": broker_key, "computed": now}
-        conn.execute(f"INSERT OR REPLACE INTO backtest_stats ({', '.join(_STAT_COLS)}) "
-                     f"VALUES ({', '.join('?' * len(_STAT_COLS))})", [r.get(c) for c in _STAT_COLS])
+        sql.upsert(conn, "backtest_stats", [r.get(c) for c in _STAT_COLS], _STAT_COLS)
     conn.commit()
 
 

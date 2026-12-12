@@ -16,6 +16,7 @@ from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_leve
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
 from .signals import SETUPS, Signal, detect_row, takeover_pattern
+from . import sql
 
 HISTORY_DAYS = 1600   # ~4,4 Jahre: 36 Monate Regression + 12 Monate Momentum
 
@@ -688,10 +689,11 @@ def journal(conn: sqlite3.Connection, cands: list[Candidate], broker_key: str | 
         # Nur kaufbare Signale haben eine echte Größe. Bei gesperrten/Mini-Positionen (z. B. 4 €) würden die
         # Gebühren sonst 50–90 % "Kosten" ergeben: dann wie der Backtest mit Standardgröße rechnen (None).
         pos = c.position_eur if c.sizing_ok and c.position_eur and c.position_eur > 0 else None
-        conn.execute("INSERT OR IGNORE INTO signal_journal (date, ticker, side, setup, horizon, entry, stop, tp1, score, "
-                     "bar_date, k, market, position_eur, broker) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                     (today, c.ticker, c.side, c.setup, c.horizon, c.price, c.stop, c.tp1, c.score,
-                      c.bar_date or None, c.k, c.market, pos, broker_key))
+        sql.insert_ignore(conn, "signal_journal",
+                         (today, c.ticker, c.side, c.setup, c.horizon, c.price, c.stop, c.tp1, c.score,
+                          c.bar_date or None, c.k, c.market, pos, broker_key),
+                         ("date", "ticker", "side", "setup", "horizon", "entry", "stop", "tp1", "score",
+                          "bar_date", "k", "market", "position_eur", "broker"))
     conn.commit()
 
 

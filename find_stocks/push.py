@@ -30,6 +30,7 @@ from datetime import date, datetime, time as dtime, timedelta
 from typing import Callable
 
 import pandas as pd
+from . import sql
 
 DEFAULT_SERVER = "https://ntfy.sh"
 # kind des Hinweises -> Beschriftung in der App (Reihenfolge = Reihenfolge der Knöpfe)
@@ -76,7 +77,7 @@ def _kv(conn, key, default=None):
 
 
 def _kv_set(conn, key, value) -> None:
-    conn.execute("INSERT OR REPLACE INTO app_state VALUES (?,?)", (key, str(value)))
+    sql.upsert(conn, "app_state", (key, str(value)))
     conn.commit()
 
 

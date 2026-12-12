@@ -22,6 +22,7 @@ from statistics import median
 import pandas as pd
 
 from . import data, portfolio, tax, universe
+from . import sql
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS dividend_info (
@@ -163,7 +164,7 @@ def refresh(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 7,
 
 def store(conn: sqlite3.Connection, ticker: str, info: dict) -> None:
     ensure_schema(conn)
-    conn.execute("INSERT OR REPLACE INTO dividend_info VALUES (?,?,?,?,?)",
+    sql.upsert(conn, "dividend_info",
                   (ticker, datetime.now().isoformat(timespec="seconds"), json.dumps(info.get("hist") or []),
                    info.get("ex_date"), info.get("pay_date")))
 
