@@ -38,8 +38,9 @@ def ensure_all_schemas(conn) -> None:
                    autopilot.ensure, kernplan.ensure_schema, newsfeed.ensure_schema, trimport.ensure_schema,
                    stock.ensure_schema, speicher.ensure_schema, extras.ensure_schema):
         ensure(conn)
-    from . import wochenbericht
+    from . import konten, wochenbericht
     conn.executescript(wochenbericht.SCHEMA)
+    konten.ensure(conn)   # Konten/Sitzungen: ohne Spalte profile, also nicht kundengetrennt (vor dem Login gelesen)
 
 
 def user_tables(conn) -> list[str]:

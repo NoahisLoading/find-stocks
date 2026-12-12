@@ -159,6 +159,15 @@ Jede Phase endet mit grünen Tests (SQLite und Postgres) und einem eigenen PR. N
 4. CSRF: Cookie `SameSite=Lax` plus Token im Header bei jedem POST (ersetzt die Host-Prüfung von heute).
 5. Einzelbenutzer-Modus für den Mac: `FIND_STOCKS_MODE=single` meldet automatisch Kunde Nr. 1 an, wenn die Anfrage von localhost oder Tailscale kommt. So braucht Noah zu Hause keinen Login.
 
+**Umgesetzt (12. 12. 2026):** `find_stocks/konten.py` (Tabellen users, login_links, sessions, passkeys,
+auth_challenges; Spalte `account_id`, weil `user_id` für die Kunden-Trennung reserviert ist), `find_stocks/api/auth.py`
+(Endpunkte unter `/auth/`), `find_stocks/mail.py` (ohne SMTP-Einstellung nur `outbox.log`, es geht nichts raus),
+Seite `anmelden.html`. Der Link in der Mail öffnet eine Seite mit Knopf, erst der Knopf löst ein (Link-Vorschauen
+von Mail-Programmen verbrauchen den Code sonst). Im Mehrbenutzer-Modus antwortet `/api/` nur mit Postgres (503 auf
+SQLite), jeder POST braucht `X-CSRF-Token`. Tests: `tests/test_auth.py`, darin der Trennungs-Test über alle
+GET-Endpunkte mit zwei Kunden und gleich benanntem Profil (nur Postgres, App-Rolle ohne Superuser).
+Offen: Konto-Bereich in der App (Geräte, Passkey hinzufügen), Mail-Dienst wählen, Domain für Passkeys.
+
 ### Phase E · Kunden trennen (3–4 Tage)
 
 1. `user_id`/`profile_id` in die 12 Tabellen, Migration, alle Abfragen anpassen.
