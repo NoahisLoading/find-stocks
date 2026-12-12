@@ -157,7 +157,7 @@ def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Times
         for tr in trs:
             if pd.Timestamp(tr["date"]) > t:
                 break
-            if tr["action"] == "dividende":
+            if tr["action"] in ("dividende", "zinsen"):
                 cash += tr["net_pnl"] or 0
                 continue
             p = pos.get(tr["position_id"]) or {"fx_entry": 1.0, "currency": "EUR", "entry_price": tr["price"]}

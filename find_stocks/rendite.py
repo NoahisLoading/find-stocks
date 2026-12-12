@@ -183,7 +183,7 @@ def daily(conn: sqlite3.Connection, prof: dict, today: date | None = None) -> pd
     share_delta: dict[int, np.ndarray] = {}
     for tr in trs:
         i = slot(pd.Timestamp(str(tr["date"])[:10]))
-        if tr["action"] == "dividende":
+        if tr["action"] in ("dividende", "zinsen"):
             cash_delta[i] += tr["net_pnl"] or 0.0
             continue
         p = pos.get(tr["position_id"]) or {"fx_entry": 1.0, "currency": "EUR", "entry_price": tr["price"]}
