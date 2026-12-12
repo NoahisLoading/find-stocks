@@ -1,0 +1,89 @@
+"""Daten je Kunde trennen (Mehrbenutzer-Umbau, Phase E; docs/mehrbenutzer-umbau.md).
+
+Nur für Postgres. Noahs Mac (SQLite) bleibt Ein-Personen-Betrieb und ändert sich nicht.
+
+Idee: Der App-Code bleibt, wie er ist (`WHERE profile=?`). Die Trennung macht die Datenbank:
+- Jede kundenbezogene Tabelle (alle mit Spalte `profile`, dazu `profiles`) bekommt `user_id TEXT NOT NULL`.
+  Standardwert ist die Kunden-Nummer der Sitzung (`app.user_id`). Ohne gesetzte Nummer schlägt
+  jedes Einfügen fehl, statt Daten ohne Besitzer anzulegen.
+- Der Primärschlüssel bekommt `user_id` vorn (zwei Kunden dürfen beide ein Profil „Haupt“ haben). Tabellen mit
+  eigener `id` behalten ihren Schlüssel.
+- Row-Level-Security (ENABLE + FORCE): Jede Abfrage sieht nur Zeilen mit `user_id = app.user_id`, auch für den
+  Besitzer der Tabellen. Ohne gesetzte Nummer sieht eine Sitzung nichts.
+- Die Verbindungs-Hülle (pg.py) ergänzt `user_id` in `ON CONFLICT (…)`, wo Code den alten Schlüssel nennt.
+
+Die Kunden-Nummer setzt die Web-App je Anfrage (`pg.PgConnection.set_user`); der Nachtlauf läuft je Kunde
+mit dessen Nummer (Phase F).
+"""
+from __future__ import annotations
+
+USER_SETTING = "app.user_id"
+POLICY = "eigene_zeilen"
+
+# Tabellen, die nicht an der Spalte `profile` zu erkennen sind, aber Kunden gehören
+EXTRA_USER_TABLES = ("profiles",)
+
+
+def ensure_all_schemas(conn) -> None:
+    """Alle Tabellen anlegen, die Module sonst erst bei der ersten Nutzung anlegen. Danach kennt apply() jede
+    kundenbezogene Tabelle (später angelegte bekämen sonst keine Trennung)."""
+    from . import autopilot, corporate, dividends, sectors, trimport
+    from .billing import speicher
+    from .web import extras, kernplan, newsfeed, server, stock
+
+    conn.executescript(server.ALERTS_SCHEMA)
+    # regeln.ensure fehlt absichtlich: es füllt beim ersten Anlegen bestehende Profile mit der Vorlage und
+    # schützt seine Tabelle selbst über protect().
+    for ensure in (corporate.ensure_schema, dividends.ensure_schema, sectors.ensure_table,
+                   autopilot.ensure, kernplan.ensure_schema, newsfeed.ensure_schema, trimport.ensure_schema,
+                   stock.ensure_schema, speicher.ensure_schema, extras.ensure_schema):
+        ensure(conn)
+    from . import wochenbericht
+    conn.executescript(wochenbericht.SCHEMA)
+
+
+def user_tables(conn) -> list[str]:
+    from . import sql
+    out = []
+    for t in sql.tables(conn):
+        cols = sql.table_columns(conn, t, include_user=True)
+        if t in EXTRA_USER_TABLES or "profile" in cols:
+            out.append(t)
+    return sorted(out)
+
+
+def apply(conn) -> list[str]:
+    """Trennung einrichten oder nachziehen (mehrfach aufrufbar). Liefert die getrennten Tabellen."""
+    from . import pg
+    if not pg.is_pg(conn):
+        return []
+    ensure_all_schemas(conn)
+    done = [t for t in user_tables(conn) if protect(conn, t)]
+    return done
+
+
+def protect(conn, t: str) -> bool:
+    """Eine Kunden-Tabelle trennen (Postgres; auf SQLite ohne Wirkung). Mehrfach aufrufbar."""
+    from . import pg, sql
+    if not pg.is_pg(conn):
+        return False
+    # Leer oder nicht gesetzt = niemand: Standardwert NULL (Einfügen scheitert an NOT NULL), Sperre sieht nichts
+    me = f"NULLIF(current_setting('{USER_SETTING}', true), '')"
+    cols = sql.table_columns(conn, t, include_user=True)
+    if "user_id" not in cols:
+        conn.execute(f'ALTER TABLE "{t}" ADD COLUMN user_id TEXT')
+        conn.execute(f"UPDATE \"{t}\" SET user_id = 'local' WHERE user_id IS NULL")   # Bestand: Noah
+    conn.execute(f'ALTER TABLE "{t}" ALTER COLUMN user_id SET DEFAULT {me}')
+    conn.execute(f'ALTER TABLE "{t}" ALTER COLUMN user_id SET NOT NULL')
+    pk = sql.primary_key(conn, t)
+    if pk and "user_id" not in pk and pk != ["id"]:
+        name = conn.execute("SELECT conname FROM pg_constraint WHERE conrelid = to_regclass(?) AND contype = 'p'",
+                            (t,)).fetchone()[0]
+        conn.execute(f'ALTER TABLE "{t}" DROP CONSTRAINT "{name}"')
+        conn.execute(f'ALTER TABLE "{t}" ADD PRIMARY KEY (user_id, {", ".join(pk)})')
+    conn.execute(f'ALTER TABLE "{t}" ENABLE ROW LEVEL SECURITY')
+    conn.execute(f'ALTER TABLE "{t}" FORCE ROW LEVEL SECURITY')
+    conn.execute(f'DROP POLICY IF EXISTS {POLICY} ON "{t}"')
+    conn.execute(f'CREATE POLICY {POLICY} ON "{t}" USING (user_id = {me}) WITH CHECK (user_id = {me})')
+    conn._user_tables = None   # Hülle soll die Liste neu lesen
+    return True

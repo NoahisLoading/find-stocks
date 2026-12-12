@@ -43,16 +43,20 @@ def ensure(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     if existed:
         return
+    from . import mandanten
+    mandanten.protect(conn, "user_rules")   # Server: Kunden-Trennung (auf SQLite ohne Wirkung)
     today = date.today().isoformat()
     for (name,) in conn.execute("SELECT name FROM profiles").fetchall():
-        conn.execute("INSERT INTO user_rules (user_id, profile, body, updated) VALUES ('local', ?, ?, ?) "
+        conn.execute("INSERT INTO user_rules (profile, body, updated) VALUES (?, ?, ?) "
                      "ON CONFLICT (user_id, profile) DO NOTHING", (name, json.dumps(TEMPLATE), today))
     conn.commit()
 
 
-def load(conn: sqlite3.Connection, profile: str, user_id: str = "local") -> dict:
+# user_id setzt die Datenbank: auf dem Mac 'local' (Standardwert), auf dem Server die Kunden-Nummer der Sitzung
+# (mandanten.py, Row-Level-Security). Abfragen filtern deshalb nur nach dem Profil.
+def load(conn: sqlite3.Connection, profile: str) -> dict:
     ensure(conn)
-    row = conn.execute("SELECT body FROM user_rules WHERE user_id=? AND profile=?", (user_id, profile)).fetchone()
+    row = conn.execute("SELECT body FROM user_rules WHERE profile=?", (profile,)).fetchone()
     out = dict(EMPTY)
     if row:
         try:
@@ -63,7 +67,7 @@ def load(conn: sqlite3.Connection, profile: str, user_id: str = "local") -> dict
     return out
 
 
-def save(conn: sqlite3.Connection, profile: str, body: dict, user_id: str = "local") -> dict:
+def save(conn: sqlite3.Connection, profile: str, body: dict) -> dict:
     ensure(conn)
     new = {k: bool(body.get(k)) for k, _t, _x in RULES}
     g = body.get("halteband_grenze")
@@ -77,9 +81,9 @@ def save(conn: sqlite3.Connection, profile: str, body: dict, user_id: str = "loc
         if not 1 <= g <= 99:
             raise ValueError("Halteband-Grenze muss zwischen 1 und 99 % liegen")
         new["halteband_grenze"] = g
-    conn.execute("INSERT INTO user_rules (user_id, profile, body, updated) VALUES (?,?,?,?) "
+    conn.execute("INSERT INTO user_rules (profile, body, updated) VALUES (?,?,?) "
                  "ON CONFLICT (user_id, profile) DO UPDATE SET body=excluded.body, updated=excluded.updated",
-                 (user_id, profile, json.dumps(new), date.today().isoformat()))
+                 (profile, json.dumps(new), date.today().isoformat()))
     conn.commit()
     return new
 

@@ -36,7 +36,7 @@ def home(tmp_path, monkeypatch):
         schema = "t_" + uuid.uuid4().hex[:12]
         with psycopg.connect(PG_BASE, autocommit=True) as c:
             c.execute(f"CREATE SCHEMA {schema}")
-        monkeypatch.setenv("FIND_STOCKS_DATABASE_URL", f"{PG_BASE} options='-csearch_path={schema}'")
+        monkeypatch.setenv("FIND_STOCKS_DATABASE_URL", f"{PG_BASE} options='-csearch_path={schema} -capp.user_id=local'")
     yield tmp_path
     config.settings.cache_clear()
     config.brokers.cache_clear()
