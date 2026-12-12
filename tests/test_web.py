@@ -4,6 +4,8 @@ import threading
 import urllib.request
 from http.server import ThreadingHTTPServer
 
+import pytest
+
 from find_stocks import db, portfolio
 from find_stocks.web import server
 from tests.test_integration import seed_universe
@@ -99,6 +101,13 @@ def test_web_endpoints(home):
         assert res["net"] > 0
         tx = _get(port, "/api/tax?profil=P")
         assert tx["realized"]["verkauf"]["n"] == 1 and tx["positions"] == []
+        assert tx["settings"]["church_tax"] == 0 and tx["settings"]["pauschbetrag"] == 1000
+        assert "countries" in tx["withholding"] and "vap" in tx["vorabpauschale"]
+        se = _post(port, "/api/tax/settings", {"church_tax": 0.09, "joint": True, "allowances": {"P": 1500}})
+        assert se["church_tax"] == 0.09 and se["pauschbetrag"] == 2000 and se["depots"][0]["allowance"] == 1500
+        assert _get(port, "/api/tax?profil=P")["state"]["rate"] == pytest.approx(0.279951, abs=1e-5)
+        code, err = _post_raw(port, "/api/tax/settings", {"church_tax": 0.07})
+        assert code == 400
     finally:
         httpd.shutdown()
         conn.close()

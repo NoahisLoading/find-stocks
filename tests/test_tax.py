@@ -115,3 +115,44 @@ def test_stock_loss_frees_allowance_used_by_stock_gains(home):
     r = tax.apply(st, -700, True, 1000)     # Aktienverlust: nur die 600 € aus Aktiengewinnen werden wieder frei
     assert st["allowance_used"] == pytest.approx(200) and st["stock_loss_pot"] == pytest.approx(100)
     assert "600,00 € Freibetrag wieder frei" in r.note
+
+
+def test_rate_parts_church_formula(home):
+    """KapESt = Ertrag / (4 + k): 24,51 % bei 8 %, 24,45 % bei 9 %; Soli und KiSt auf die KapESt."""
+    p9 = tax.rate_parts(0.09)
+    assert p9["kest"] == pytest.approx(0.244499, abs=1e-5) and p9["church"] == pytest.approx(0.022005, abs=1e-5)
+    assert p9["kest"] + p9["soli"] + p9["church"] == pytest.approx(p9["total"])
+    assert tax.rate_parts(0.08)["kest"] == pytest.approx(0.245098, abs=1e-5)
+    assert tax.rate_parts(0)["total"] == pytest.approx(0.26375)
+
+
+def test_person_settings_church_for_all_depots(conn):
+    from find_stocks import portfolio
+    portfolio.create_profile(conn, "A", 10_000, "tr", "bestpreis")
+    portfolio.create_profile(conn, "B", 5_000, "tr", "bestpreis", church_tax=0.08)
+    se = tax.person_settings(conn)
+    assert se["church_mixed"] and se["allowance_total"] == 2000 and se["allowance_over"] == 1000
+    se = tax.set_person_settings(conn, church_tax=0.09, allowances={"A": 600, "B": 400})
+    assert not se["church_mixed"] and se["allowance_over"] == 0
+    assert portfolio.get_profile(conn, "A")["church_tax"] == 0.09
+    r = tax.estimate(conn, portfolio.get_profile(conn, "A"), 2026, 1600, True)
+    assert r.tax == pytest.approx(1000 * 0.279951, abs=0.01)
+    with pytest.raises(ValueError):
+        tax.set_person_settings(conn, allowances={"A": 1500})      # allein höchstens 1.000 €
+    se = tax.set_person_settings(conn, joint=True, allowances={"A": 1500})
+    assert se["joint"] and se["pauschbetrag"] == 2000 and se["allowance_total"] == 1900
+    with pytest.raises(ValueError):
+        tax.set_person_settings(conn, church_tax=0.05)
+
+
+def test_withholding_year_by_country(conn):
+    from find_stocks import dividends
+    for t, g in (("NESN.SW", 100.0), ("AAPL", 50.0), ("SAP.DE", 80.0)):
+        conn.execute("INSERT INTO trades (profile, date, ticker, side, instrument, action, shares, price, fee, gross_pnl, "
+                     "tax, net_pnl, reason) VALUES ('P', '2026-05-02', ?, 'long', 'aktie', 'dividende', 0, 0, 0, ?, 0, ?, '')",
+                     (t, g, g))
+    w = dividends.withholding_year(conn, "P", 2026)
+    ch = {c["country"]: c for c in w["countries"]}
+    assert ch["Schweiz"]["withheld"] == 35.0 and ch["Schweiz"]["reclaimable"] == 20.0
+    assert ch["USA"]["withheld"] == 7.5 and ch["USA"]["reclaimable"] == 0
+    assert "Deutschland" not in ch and w["withheld"] == 42.5
