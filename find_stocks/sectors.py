@@ -148,7 +148,7 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
     # neu versuchen statt 30 Tage zu warten (Japan und Hongkong standen so wochenlang ohne Branche und Land da)
     retry = (date.today() - timedelta(days=1)).isoformat()
     fresh = {r["ticker"] for r in conn.execute(
-        "SELECT ticker FROM fundamentals WHERE updated>=? AND v>=2 AND (IFNULL(sector,'')<>'' OR IFNULL(country,'')<>'' "
+        "SELECT ticker FROM fundamentals WHERE updated>=? AND v>=2 AND (COALESCE(sector,'')<>'' OR COALESCE(country,'')<>'' "
         "OR market_cap IS NOT NULL OR updated>=?)", (cutoff, retry))}
     n = 0
     fails = 0

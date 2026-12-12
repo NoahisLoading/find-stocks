@@ -189,8 +189,15 @@ def test_mixed_preview_prefers_the_pdf_and_foreign_dividend_requires_pdf(conn):
 def test_csv_failed_receipt_rolls_back_trade_and_funding(conn):
     portfolio.create_profile(conn, "P", 100, "tr", "bestpreis")
     pv = trimport.preview(conn, "P", [_csv(_CSV_BUY)], lookup=lambda *_: "SAP.DE")
-    conn.execute("CREATE TRIGGER reject_receipt BEFORE INSERT ON tr_imports "
-                 "BEGIN SELECT RAISE(ABORT, 'Importhistorie nicht schreibbar'); END")
+    from find_stocks import pg
+    if pg.is_pg(conn):
+        conn.execute("CREATE FUNCTION reject_receipt() RETURNS trigger LANGUAGE plpgsql AS "
+                     "$$BEGIN RAISE EXCEPTION 'Importhistorie nicht schreibbar'; END$$")
+        conn.execute("CREATE TRIGGER reject_receipt BEFORE INSERT ON tr_imports "
+                     "FOR EACH ROW EXECUTE FUNCTION reject_receipt()")
+    else:
+        conn.execute("CREATE TRIGGER reject_receipt BEFORE INSERT ON tr_imports "
+                     "BEGIN SELECT RAISE(ABORT, 'Importhistorie nicht schreibbar'); END")
     result = trimport.book(conn, "P", pv["items"])
     assert not result["booked"] and len(result["failed"]) == 1
     assert result["cash"] == 100

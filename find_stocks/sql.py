@@ -11,6 +11,21 @@ def table_columns(conn, table: str) -> list[str]:
     return [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
 
 
+def shift_day(day: str, days: int) -> str:
+    """Wie SQLites date(day, '+N days'), aber in Python (Postgres kennt date() mit Versatz nicht)."""
+    from datetime import date, timedelta
+    return (date.fromisoformat(str(day)[:10]) + timedelta(days=days)).isoformat()
+
+
+def tables(conn) -> list[str]:
+    """Alle Tabellen der Datenbank (SQLite: sqlite_master, Postgres: aktuelles Schema)."""
+    from . import pg
+    if pg.is_pg(conn):
+        return [r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables "
+                                           "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'")]
+    return [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+
+
 def primary_key(conn, table: str) -> list[str]:
     rows = [r for r in conn.execute(f"PRAGMA table_info({table})") if r[5]]
     return [r[1] for r in sorted(rows, key=lambda r: r[5])]

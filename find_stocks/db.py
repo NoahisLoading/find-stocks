@@ -88,7 +88,24 @@ CREATE TABLE IF NOT EXISTS signal_journal (
 """
 
 
+def database_url() -> str | None:
+    """Postgres statt SQLite, wenn FIND_STOCKS_DATABASE_URL gesetzt ist (Server; Tests mit --pg)."""
+    import os
+    url = os.environ.get("FIND_STOCKS_DATABASE_URL", "").strip()
+    return url or None
+
+
 def connect(path: Path | None = None) -> sqlite3.Connection:
+    """Verbindung zur Datenbank. Mit FIND_STOCKS_DATABASE_URL Postgres (path wird dann nicht gebraucht),
+    sonst die SQLite-Datei im Datenverzeichnis."""
+    if (url := database_url()):
+        from . import pg
+        conn = pg.connect(url)
+        conn.executescript(SCHEMA)
+        conn.executescript(FUNDAMENTALS_SCHEMA)
+        conn.execute(sql.VERSIONS_SCHEMA)
+        _migrate(conn)
+        return conn
     path = path or home_dir() / "find_stocks.db"
     # 30 s statt 5 s warten, wenn gerade geschrieben wird (Tageslauf, News, Stop-Wächter und App greifen parallel zu).
     # Bewusst kein WAL: Mac-Terminal und Docker-Container teilen die Datei über den Bind-Mount.
@@ -104,8 +121,11 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 # Spalten, die nach der ersten Version dazugekommen sind: (Tabelle, Spalte, Typ)
 _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
                   ("tax_state", "allowance_stock", "REAL NOT NULL DEFAULT 0")] + [
-    ("backtest_stats", c, "REAL") for c in ("alpha_pct", "dsr", "n_min", "pos_years", "avg_win_pct", "avg_loss_pct",
+    ("backtest_stats", c, "REAL") for c in ("alpha_pct", "dsr", "n_min", "avg_win_pct", "avg_loss_pct",
                                             "net_2x_pct", "sharpe")
+] + [
+    # "positive Jahre/alle Jahre" als Text (z. B. "7/9"); SQLite nahm das auch in einer REAL-Spalte, Postgres nicht
+    ("backtest_stats", "pos_years", "TEXT"),
 ] + [
     # Vorwärtstest der Signale: Balkendatum, Regeln wie im Backtest, Kosten, überlappende Signale
     ("signal_journal", c, t) for c, t in (

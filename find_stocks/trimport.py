@@ -466,16 +466,16 @@ def _fx_at(conn: sqlite3.Connection, currency: str, on: str) -> float:
 
 def _signal(conn: sqlite3.Connection, ticker: str, on: str) -> dict | None:
     """Signal der App für diesen Kauf (bis 7 Tage vorher): liefert Setup, Stop, Ziel und Horizont."""
-    r = conn.execute("SELECT * FROM signal_journal WHERE ticker=? AND side='long' AND date BETWEEN date(?, '-7 days') AND ? "
-                     "ORDER BY date DESC LIMIT 1", (ticker, on, on)).fetchone()
+    r = conn.execute("SELECT * FROM signal_journal WHERE ticker=? AND side='long' AND date BETWEEN ? AND ? "
+                     "ORDER BY date DESC LIMIT 1", (ticker, sql.shift_day(on, -7), on)).fetchone()
     return dict(r) if r else None
 
 
 def _manual_twin(conn: sqlite3.Connection, profile: str, it: dict, linked: set[int]) -> dict | None:
     """Ein von Hand eingetragener Trade, der genauso aussieht (gleiche Aktie, Art, Stückzahl, ±3 Tage)."""
     action = "verkauf" if it["kind"] == "verkauf" else "kauf"
-    rows = conn.execute("SELECT t.* FROM trades t WHERE profile=? AND ticker=? AND action=? AND date BETWEEN date(?, '-3 days') "
-                        "AND date(?, '+3 days')", (profile, it["ticker"], action, it["date"], it["date"])).fetchall()
+    rows = conn.execute("SELECT t.* FROM trades t WHERE profile=? AND ticker=? AND action=? AND date BETWEEN ? AND ?",
+                        (profile, it["ticker"], action, sql.shift_day(it["date"], -3), sql.shift_day(it["date"], 3))).fetchall()
     for r in rows:
         if r["id"] not in linked and abs(r["shares"] - it["shares"]) < 1e-4:
             return dict(r)
@@ -491,9 +491,9 @@ def _estimated_dividends(conn: sqlite3.Connection, profile: str, it: dict) -> li
     ex = it.get("ex_date")
     lo, hi = (ex, ex) if ex else (None, it["date"])
     q = ("SELECT * FROM trades WHERE profile=? AND ticker=? AND action='dividende' AND reason='Dividende' AND "
-         + ("date BETWEEN date(?, '-5 days') AND date(?, '+5 days')" if ex else "date BETWEEN date(?, '-45 days') AND ?")
-         + " ORDER BY date DESC, id")
-    rows = [dict(r) for r in conn.execute(q, (profile, it["ticker"], lo or hi, hi)).fetchall()]
+         + "date BETWEEN ? AND ? ORDER BY date DESC, id")
+    lo, hi = (sql.shift_day(ex, -5), sql.shift_day(ex, 5)) if ex else (sql.shift_day(hi, -45), hi)
+    rows = [dict(r) for r in conn.execute(q, (profile, it["ticker"], lo, hi)).fetchall()]
     return [r for r in rows if r["date"] == rows[0]["date"]] if rows else []
 
 

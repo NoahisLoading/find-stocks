@@ -26,3 +26,30 @@ jobs:
         env:
           FIND_STOCKS_HOME: ${{ runner.temp }}/fs-home
           TZ: Europe/Berlin
+
+  # Mehrbenutzer-Umbau: dieselben Tests gegen Postgres (FIND_STOCKS_TEST_PG, je Test ein eigenes Schema)
+  pytest-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fs
+          POSTGRES_PASSWORD: fs
+          POSTGRES_DB: find_stocks_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fs" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev,server]"
+      - run: python -m pytest -q -p no:cacheprovider
+        env:
+          FIND_STOCKS_HOME: ${{ runner.temp }}/fs-home
+          FIND_STOCKS_TEST_PG: "host=127.0.0.1 port=5432 user=fs password=fs dbname=find_stocks_test"
+          TZ: Europe/Berlin

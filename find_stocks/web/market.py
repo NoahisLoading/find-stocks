@@ -313,7 +313,7 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             "signal": sig.get(tk), "own": tk in own, "watch": tk in watch,
             "atr_pct": atr_pct, "risk": rcls, "risk_idx": risk.CLASS_ORDER.index(rcls) if rcls else None,
         })
-    upd = conn.execute("SELECT MAX(updated), SUM(v>=2), COUNT(*) FROM fundamentals").fetchone()
+    upd = conn.execute("SELECT MAX(updated), SUM(CASE WHEN v>=2 THEN 1 ELSE 0 END), COUNT(*) FROM fundamentals").fetchone()
     return {"rows": rows, "fund_date": upd[0], "fund_v2": upd[1] or 0, "fund_n": upd[2] or 0,
             "sectors": sorted({r["sector"] for r in rows}), "countries": sorted({r["country"] for r in rows}),
             "eurusd": 1 / usd if usd else None, "risk_classes": risk.CLASS_ORDER}

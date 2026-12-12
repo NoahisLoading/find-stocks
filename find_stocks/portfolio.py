@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import nullcontext
 from datetime import date, datetime
 
-from . import config, fees, tax, tradejournal
+from . import config, fees, sql, tax, tradejournal
 from .risk import CLASS_ORDER
 
 
@@ -70,7 +70,7 @@ def list_profiles(conn: sqlite3.Connection) -> list[dict]:
 
 def _profile_tables(conn: sqlite3.Connection) -> list[str]:
     """Alle Tabellen mit einer Spalte 'profile' (Positionen, Trades, Watchlist, Sparpläne, Hinweise, ...)."""
-    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name != 'profiles'")]
+    names = [t for t in sql.tables(conn) if t != "profiles"]
     return [t for t in names if any(c[1] == "profile" for c in conn.execute(f'PRAGMA table_info("{t}")'))]
 
 

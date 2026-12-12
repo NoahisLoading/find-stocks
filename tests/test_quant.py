@@ -260,6 +260,7 @@ def test_split_and_dividend_on_open_position(home):
     assert corporate.dividends_received(conn, "C", 2026) == 13.6
 
 
+@pytest.mark.skipif(bool(__import__("os").environ.get("FIND_STOCKS_TEST_PG")), reason="SQLite-Sicherung; Postgres sichert der Server")
 def test_backup_keeps_last(home):
     from find_stocks import config, corporate, db
     conn = db.connect()
