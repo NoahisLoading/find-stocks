@@ -2037,6 +2037,7 @@ async function renderProfil() {
   const o = S.overview, p = o?.profile;
   const ps = await api("/api/push").catch(() => null);
   const ap = p?.autopilot ? await api(`/api/autopilot?${q()}`).catch(() => null) : null;
+  const rg = p ? await api(`/api/regeln?${q()}`).catch(() => null) : null;
   view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
@@ -2046,10 +2047,10 @@ async function renderProfil() {
         <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
         <div class="row"><span class="k">Marktampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (Kern), Aktien nur bis zur Screener-Grenze, Signale und Halten/Verkaufen wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (Kern), Aktien nur bis zur Screener-Grenze, Signale und Regeln wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
-    ${p.autopilot ? autopilotCard(ap) : ""}
+    ${p.autopilot ? autopilotCard(ap) : rulesCard(rg)}
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
     ${profileForm()}
@@ -2060,6 +2061,7 @@ async function renderProfil() {
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
   $("#keys-go")?.addEventListener("click", showShortcuts);
   bindTageslauf();
+  bindRules(rg);
   const ml = $("#ml-go");
   if (ml) ml.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
   const vz = $("#vz-go");
@@ -2082,6 +2084,29 @@ async function renderProfil() {
 
 /* Verwaltetes Papier-Profil: letzte Aufträge des Tageslaufs */
 const AP_STATUS = { offen: "offen", ausgefuehrt: "ausgeführt", nicht_ausgefuehrt: "nicht ausgeführt", verfallen: "verfallen" };
+// Eigene Regeln je Profil: die App prüft nur, was hier selbst eingeschaltet ist (rechtlicher Umbau).
+// Bewusst kein Knopf „alle übernehmen“: jede Regel wird einzeln gewählt.
+function rulesCard(rg) {
+  if (!rg) return "";
+  const r = rg.rules;
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Deine Regeln</h3><div class="card-sub">Was die App bei deinen Positionen prüft und meldet</div></div></div>
+    <p class="reason" style="padding:0">Deinen Stop prüft die App immer. Alles andere nur, wenn du es hier einschaltest. Die Texte nennen, was die Regel im Test gebracht hat.</p>
+    <div class="rows">${rg.catalog.map((x) => `<label class="row" style="align-items:flex-start;gap:12px"><span class="k">${esc(x.title)}<br><small class="mut">${esc(x.text)}</small></span>
+      <span class="v"><input type="checkbox" data-rule="${esc(x.key)}" ${r[x.key] ? "checked" : ""}></span></label>`).join("")}</div>
+    <div class="form"><div class="field"><label>Halteband-Grenze (%, leer = Wert der Vorlage)</label><input id="rg-band" inputmode="decimal" value="${r.halteband_grenze != null ? deIn(r.halteband_grenze, 0) : ""}"></div></div>
+    <div class="btn-row"><button class="btn" id="rg-go">Regeln speichern</button></div></article>`;
+}
+function bindRules(rg) {
+  $("#rg-go")?.addEventListener("click", async () => {
+    const rules = { halteband_grenze: $("#rg-band").value.trim() };
+    document.querySelectorAll("[data-rule]").forEach((el) => { rules[el.dataset.rule] = el.checked; });
+    try {
+      await api("/api/regeln", { body: { profil: S.profile, rules } });
+      S.positions = null; toast("Regeln gespeichert");
+    } catch (e) { toast(e.message); }
+  });
+}
+
 function autopilotCard(ap) {
   const rows = (ap?.orders || []).slice(0, 12);
   return `<article class="card"><div class="card-head"><div><h3 class="card-title">Aufträge der Verwaltung</h3><div class="card-sub">Großteil im Welt-ETF, Screener bis zur eigenen Grenze. Kauf und Verkauf zur nächsten Eröffnung, Stops sofort</div></div></div>

@@ -1,0 +1,89 @@
+"""Eigene Regeln je Profil: welche Ausstiegs-Regeln die App für die Positionen prüft.
+
+Rechtlicher Umbau (Plan „find-stocks rechtlich sicher umbauen“): Die App meldet nur, wenn eine Regel ausgelöst ist,
+die der Nutzer selbst eingeschaltet hat. Neue Profile starten ohne aktive Regel (nur der selbst gesetzte Stop wird
+geprüft, er liegt ohnehin als Order beim Broker). Profile, die es beim Anlegen dieser Tabelle schon gab, bekommen
+einmal die Vorlage, damit sich für sie nichts ändert.
+
+Die Vorlage zeigt die getesteten Werte der App; übernommen wird sie nur durch eigenes Einschalten.
+Backtests und das Papier-Profil rufen exits.check_position ohne Regeln auf und rechnen wie bisher.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS user_rules (
+    user_id TEXT NOT NULL DEFAULT 'local', profile TEXT NOT NULL, body TEXT NOT NULL, updated TEXT NOT NULL,
+    PRIMARY KEY (user_id, profile)
+);"""
+
+# Schlüssel, Titel, Erklärung mit Testergebnis. Reihenfolge = Reihenfolge in der App.
+RULES = [
+    ("ziel", "Kursziel", "Meldung, wenn der Kurs ein bei der Position eingetragenes Ziel erreicht (Ziel 1: Hälfte, "
+                         "Ziel 2: alles). Runde 8: ein festes Ziel kostete im Mittel-Horizont 1,8 % je Trade."),
+    ("nachziehen", "Stop nachziehen", "Break-even und Chandelier-Trailing je Horizont. Der Stop wird nur in "
+                                      "Gewinnrichtung nachgezogen. Im Mittel-Horizont getestet schlechter (Runde 8)."),
+    ("trendbruch", "Trendbruch", "Meldung, wenn der Schluss unter der 50-Tage-Linie und unter dem Einstieg liegt "
+                                 "(nur Horizonte, deren Vorlage das vorsieht)."),
+    ("zeitstop", "Zeitstop", "Meldung nach der Höchstdauer des Horizonts oder wenn die Position nach einer Frist "
+                             "keinen Fortschritt zeigt."),
+    ("halteband", "Halteband", "Meldung, wenn der Composite-Rang bei der Monatsprüfung unter die Grenze fällt "
+                               "(Mittel-Horizont, Runde E2: 60 %)."),
+]
+TEMPLATE = {"ziel": True, "nachziehen": True, "trendbruch": True, "zeitstop": True, "halteband": True,
+            "halteband_grenze": None}          # None = Grenze aus der Vorlage des Horizonts
+EMPTY = {k: False for k, _t, _x in RULES} | {"halteband_grenze": None}
+
+
+def ensure(conn: sqlite3.Connection) -> None:
+    """Tabelle anlegen. Beim ersten Anlegen bestehende Profile einmal mit der Vorlage füllen."""
+    existed = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_rules'").fetchone()
+    conn.executescript(SCHEMA)
+    if existed:
+        return
+    today = date.today().isoformat()
+    for (name,) in conn.execute("SELECT name FROM profiles").fetchall():
+        conn.execute("INSERT INTO user_rules (user_id, profile, body, updated) VALUES ('local', ?, ?, ?) "
+                     "ON CONFLICT (user_id, profile) DO NOTHING", (name, json.dumps(TEMPLATE), today))
+    conn.commit()
+
+
+def load(conn: sqlite3.Connection, profile: str, user_id: str = "local") -> dict:
+    ensure(conn)
+    row = conn.execute("SELECT body FROM user_rules WHERE user_id=? AND profile=?", (user_id, profile)).fetchone()
+    out = dict(EMPTY)
+    if row:
+        try:
+            body = json.loads(row[0])
+            out.update({k: body[k] for k in out if k in body})
+        except ValueError:
+            pass
+    return out
+
+
+def save(conn: sqlite3.Connection, profile: str, body: dict, user_id: str = "local") -> dict:
+    ensure(conn)
+    new = {k: bool(body.get(k)) for k, _t, _x in RULES}
+    g = body.get("halteband_grenze")
+    if g in (None, ""):
+        new["halteband_grenze"] = None
+    else:
+        try:
+            g = float(str(g).replace(",", "."))
+        except ValueError:
+            raise ValueError("Halteband-Grenze: keine Zahl") from None
+        if not 1 <= g <= 99:
+            raise ValueError("Halteband-Grenze muss zwischen 1 und 99 % liegen")
+        new["halteband_grenze"] = g
+    conn.execute("INSERT INTO user_rules (user_id, profile, body, updated) VALUES (?,?,?,?) "
+                 "ON CONFLICT (user_id, profile) DO UPDATE SET body=excluded.body, updated=excluded.updated",
+                 (user_id, profile, json.dumps(new), date.today().isoformat()))
+    conn.commit()
+    return new
+
+
+def payload(conn: sqlite3.Connection, profile: str) -> dict:
+    return {"rules": load(conn, profile), "catalog": [{"key": k, "title": t, "text": x} for k, t, x in RULES],
+            "template": TEMPLATE}

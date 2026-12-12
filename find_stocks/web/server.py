@@ -28,6 +28,7 @@ from . import extras, market, newsfeed, stock
 from . import signale_oeffentlich
 from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
+from .. import regeln
 from .. import sql
 
 STATIC = Path(__file__).parent / "static"
@@ -63,6 +64,7 @@ def _conn():
     stock.ensure_schema(c)
     newsfeed.ensure_schema(c)
     corporate.ensure_schema(c)
+    regeln.ensure(c)   # eigene Regeln je Profil; bestehende Profile beim ersten Mal mit der Vorlage
     return c
 
 
@@ -344,7 +346,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
                               or p["stop"] is None else config.horizon(p["horizon"])["label"]),
             "currency": p["currency"], "setup": p["setup"], "instrument": p.get("instrument") or "aktie",
             "action": main.action if main else ("stop" if trail else "halten"),
-            "reason": main.reason if main else (trail.reason if trail else "alles im Plan"),
+            "reason": main.reason if main else (trail.reason if trail else "keine Regel ausgelöst"),
             "new_stop": trail.new_stop if trail else None, "warnings": warnings, "preview": c.preview,
             "fx": fx, "fx_entry": p.get("fx_entry"),
             "value_eur": p["shares"] * (c.price_eur if c.price_eur == c.price_eur else p["entry_price"]),
@@ -1175,6 +1177,8 @@ class Handler(BaseHTTPRequestHandler):
                 if cached and q.get("refresh") != "1":
                     return self._json(signale_oeffentlich.public_scan(cached, conn))
                 return self._json(signale_oeffentlich.public_scan(run_scan(prof, news=q.get("news") == "1", horizon=hz), conn))
+            if u.path == "/api/regeln":   # eigene Ausstiegs-Regeln des Profils (rechtlicher Umbau)
+                return self._json(regeln.payload(conn, prof))
             if u.path == "/api/positions":
                 return self._json(positions_payload(conn, prof))
             if u.path == "/api/autopilot":   # verwaltetes Papier-Profil: Aufträge und Ergebnis
@@ -1409,6 +1413,9 @@ class Handler(BaseHTTPRequestHandler):
                 prof = portfolio.get_profile(conn, b["profil"])
                 vals = {k: b.get(k) for k in ("allowance_used", "stock_loss_pot", "general_loss_pot")}
                 return self._json(clean(tax.set_state(conn, prof, date.today().year, **vals)))
+            if u.path == "/api/regeln":   # eigene Regeln speichern; nur, was der Nutzer selbst einschaltet
+                portfolio.get_profile(conn, b["profil"])
+                return self._json({"ok": True, "rules": regeln.save(conn, b["profil"], b.get("rules") or {})})
             if u.path == "/api/verkaufsziel":   # festes Verkaufsziel +3 R je Profil an/aus (Runde 8: kostet Rendite)
                 p = portfolio.update_profile(conn, b["profil"], sell_target_r=3.0 if b.get("on") else 0.0)
                 return self._json({"ok": True, "sell_target_r": p.get("sell_target_r") or 0})
