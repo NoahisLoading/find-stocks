@@ -219,7 +219,11 @@ def _yf_financials(ticker: str, period: str) -> dict:
 def financials_payload(conn: sqlite3.Connection, ticker: str, period: str = "year") -> dict:
     ensure_schema(conn)
     period = "quarter" if period == "quarter" else "year"
-    raw = cached(conn, f"fin2:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
+    try:
+        raw = cached(conn, f"fin2:{period}:{ticker}", 24 * 3, lambda: _yf_financials(ticker, period))
+    except Exception:  # noqa: BLE001  Quelle nicht erreichbar und nichts im Zwischenspeicher
+        return {"ticker": ticker, "period": period, "dates": [], "rows": [], "currency": None, "surprises": [],
+                "unavailable": "Finanzdaten gerade nicht erreichbar, bitte später noch einmal öffnen."}
     dates = sorted({d for r in raw["rows"].values() for d in r}, reverse=True)[: (5 if period == "quarter" else 4)]
     dates = sorted(dates)
     labels = {k: lbl for k, lbl, _ in _ROWS + _CF + _BS}
