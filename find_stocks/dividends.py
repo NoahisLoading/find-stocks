@@ -453,32 +453,35 @@ def _fx(conn: sqlite3.Connection, currency: str) -> float | None:
 # ------------------------------------------------------------------ Kalender-Abo (iCal)
 
 def ical_token(conn: sqlite3.Connection, profile: str, renew: bool = False) -> str:
-    """Geheimer Teil der Abo-Adresse je Profil. Neu erzeugen macht die alte Adresse ungültig."""
+    """Geheimer Teil der Abo-Adresse je Profil. Neu erzeugen macht die alte Adresse ungültig.
+    Liegt je Kunde in user_state; ical_links ordnet das Geheimnis (als Hash) Kunde und Depot zu."""
     import secrets
+
+    from . import kundenstand
     portfolio.get_profile(conn, profile)
-    conn.execute("CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT)")
     key = f"ical_token:{profile}"
-    row = conn.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
-    if row and not renew:
-        return row[0]
+    old = kundenstand.get(conn, key)
+    if old and not renew:
+        if not kundenstand.token_owner(conn, old):
+            kundenstand.link_token(conn, old, profile)
+        return old
     token = secrets.token_urlsafe(24)
-    conn.execute("INSERT OR REPLACE INTO app_state VALUES (?,?)", (key, token))
-    conn.commit()
+    kundenstand.put(conn, key, token)
+    kundenstand.link_token(conn, token, profile, old=old)
     return token
 
 
-def profile_for_token(conn: sqlite3.Connection, token: str) -> str | None:
+def owner_for_token(conn: sqlite3.Connection, token: str) -> tuple[str, str] | None:
+    """(Kunde, Profil) zur Abo-Adresse oder None. Läuft ohne Login."""
     if not token or len(token) < 20 or len(token) > 64:
         return None
-    import hmac
-    try:
-        rows = list(conn.execute("SELECT key, value FROM app_state WHERE key LIKE 'ical_token:%'"))
-    except sqlite3.OperationalError:
-        return None
-    for key, value in rows:
-        if hmac.compare_digest(str(value), token):
-            return key.split(":", 1)[1]
-    return None
+    from . import kundenstand
+    return kundenstand.token_owner(conn, token)
+
+
+def profile_for_token(conn: sqlite3.Connection, token: str) -> str | None:
+    found = owner_for_token(conn, token)
+    return found[1] if found else None
 
 
 def _ics_text(s: str) -> str:

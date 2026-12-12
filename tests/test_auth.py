@@ -275,3 +275,20 @@ def test_two_customers_never_see_each_other(api, multi, monkeypatch):  # noqa: F
             leaks += [(path, me, m) for m in marks[other] if m in body]
     assert not leaks, leaks
     assert marks["a"][0] in clients["a"].get(f"/api/overview?profil={PROFILE}").text
+
+
+def test_push_and_calendar_belong_to_one_customer(api, multi, monkeypatch):  # noqa: F811
+    if not db.database_url():
+        pytest.skip("Kunden-Trennung gibt es nur mit Postgres")
+    _as_app_role(monkeypatch)
+    a, b = _client(), _client()
+    ha, hb = {"X-CSRF-Token": _login(a, "push-a@example.org")}, {"X-CSRF-Token": _login(b, "push-b@example.org")}
+    assert a.post("/api/push", json={"topic": "thema-von-kunde-a"}, headers=ha).status_code == 200
+    assert b.get("/api/push").json()["topic"] == ""
+    assert a.get("/api/push").json()["topic"] == "thema-von-kunde-a"
+    for c, h in ((a, ha), (b, hb)):
+        assert c.post("/api/profile", json={"name": PROFILE, "capital": 1000}, headers=h).status_code == 200
+    path = a.post("/api/dividends/kalender", json={"profil": PROFILE}, headers=ha).json()["path"]
+    feed = _client().get(path)                     # Kalender-App: ohne Login
+    assert feed.status_code == 200 and feed.text.startswith("BEGIN:VCALENDAR")
+    assert _client().get("/kalender/" + "y" * 32 + ".ics").status_code == 404

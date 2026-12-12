@@ -29,7 +29,7 @@ from . import signale_oeffentlich
 from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
 from .. import regeln
-from .. import sql
+from .. import kundenstand, sql
 
 STATIC = Path(__file__).parent / "static"
 
@@ -625,18 +625,17 @@ def screener_room(conn, name: str, today: date | None = None) -> dict:
     key = f"rebalancing_last:{name}"
     # Grenze nur, wenn der Nutzer sie selbst gesetzt hat (10 % ist nur ein Startwert)
     if not cfg.get("max_pct_own") or now["core"] <= 0 or pct is None or pct <= cap + 0.05:
-        if _kv_get(conn, key):
-            conn.execute("DELETE FROM app_state WHERE key=?", (key,))
-            conn.commit()
+        if kundenstand.get(conn, key):
+            kundenstand.delete(conn, key)
         return {"ok": True, "pct": pct, "cap": cap}
-    last = _kv_get(conn, key)
+    last = kundenstand.get(conn, key)
     if not last or last <= (today - timedelta(days=30)).isoformat():
         excess = now["screener"] - now["total"] * cap / 100
         de = lambda v, d=0: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
         add_alert(conn, "rebalancing", f"Screener bei {de(pct, 1)} %, Obergrenze {de(cap)} %",
                   f"Über deiner Grenze: rund {de(excess)} €. "
                   "Bis dahin kommen neue Kaufsignale nur in der App, nicht aufs Handy.", "warn", name)
-        _kv_set(conn, key, today.isoformat())
+        kundenstand.put(conn, key, today.isoformat())
     return {"ok": False, "pct": pct, "cap": cap}
 
 
@@ -1178,10 +1177,18 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith("/kalender/") and u.path.endswith(".ics"):   # Dividenden-Abo, Adresse mit Geheimnis
             conn = _conn()
             try:
-                who = dividends.profile_for_token(conn, u.path[len("/kalender/"):-len(".ics")])
-                if not who:
+                found = dividends.owner_for_token(conn, u.path[len("/kalender/"):-len(".ics")])
+                if not found:
                     return self._send(404, b"Unbekannt", "text/plain; charset=utf-8")
-                return self._send(200, dividends.ical(conn, who).encode(), "text/calendar; charset=utf-8")
+                owner, who = found
+                # Ohne Login abgerufen: Kunde kommt aus dem Geheimnis (Server: Zeilen-Sperre auf diesen Kunden)
+                tok = db.CURRENT_USER.set(owner)
+                try:
+                    if hasattr(conn, "set_user"):
+                        conn.set_user(owner)
+                    return self._send(200, dividends.ical(conn, who).encode(), "text/calendar; charset=utf-8")
+                finally:
+                    db.CURRENT_USER.reset(tok)
             finally:
                 conn.close()
         if not u.path.startswith("/api/"):
