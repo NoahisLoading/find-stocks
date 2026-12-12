@@ -114,13 +114,14 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     if (url := database_url()):
         from . import pg
         conn = pg.connect(url)
-        conn.executescript(SCHEMA)
-        conn.executescript(FUNDAMENTALS_SCHEMA)
-        conn.execute(sql.VERSIONS_SCHEMA)
-        _migrate(conn)
-        if url not in _PG_READY:          # Kunden-Trennung einmal je Prozess und Datenbank einrichten
+        if url not in _PG_READY:          # Schema und Kunden-Trennung einmal je Prozess und Datenbank prüfen
+            # (je Verbindung kostete das rund 60 ms Katalog-Abfragen, Lasttest Phase I)
             import os
             if os.environ.get("FIND_STOCKS_DB_MIGRATE", "1") != "0":   # Server: web/worker als App-Rolle ohne DDL
+                conn.executescript(SCHEMA)
+                conn.executescript(FUNDAMENTALS_SCHEMA)
+                conn.execute(sql.VERSIONS_SCHEMA)
+                _migrate(conn)
                 from . import mandanten
                 mandanten.apply(conn)
             _PG_READY.add(url)

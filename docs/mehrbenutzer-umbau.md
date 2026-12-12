@@ -220,7 +220,7 @@ filtern auf dem Server ausdrücklich nach `user_id`, nicht nur über die Zeilen-
 
 ### Phase I · Probe (2–3 Tage)
 
-1. Lasttest: 300 gleichzeitige Kunden rufen Depot, Signale und Steuer ab, während der Nachtlauf läuft. Ziel: 95 % der Antworten unter 500 ms.
+1. Lasttest: 300 gleichzeitige Kunden rufen Depot, Signale und Steuer ab, während der Nachtlauf läuft. Ziel: 95 % der Antworten unter 500 ms. Stand 12. 12. 2026: mit synthetischen Daten erreicht (3 Web-Prozesse, 95 % in 231 ms), Details und was noch fehlt in `docs/server-betrieb.md`.
 2. Sicherheits-Review durch Claude und OWASP-ZAP-Scan (Sicherheits-Teil).
 3. Danach geschlossene Testphase mit 20 bis 50 Leuten von der Warteliste (Bezahl-App-Plan, Woche 9–12).
 

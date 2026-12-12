@@ -55,9 +55,17 @@ class Zuviel(Exception):
     """Zu viele Anmelde-Links in der letzten Stunde."""
 
 
+_READY: set = set()   # Postgres-Adressen, auf denen die Tabellen schon geprüft sind (Lasttest Phase I: 3 ms je Anfrage)
+
+
 def ensure(conn) -> None:
+    url = getattr(conn, "dsn", None)
+    if url in _READY:
+        return
     if not {"users", "sessions", "auth_challenges"} <= set(sql.tables(conn)):
         conn.executescript(SCHEMA)
+    if url:
+        _READY.add(url)
 
 
 def _now() -> datetime:
