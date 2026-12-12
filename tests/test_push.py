@@ -55,7 +55,7 @@ def test_batch_one_todo_message(sconn, sent):
     assert sent == []
     assert push.flush(sconn) == 1
     p = sent[0][1]
-    assert p["title"] == "Heute zu tun: Verkaufen, 3× Kaufsignal" and p["priority"] == 4
+    assert p["title"] == "Heute zu tun: Regel ausgelöst, 3× Kaufsignal" and p["priority"] == 4
     lines = p["message"].split("\n")
     assert lines[0] == "• MSFT: verkaufen: Trendbruch" and "• SAP.DE long: Momentum · Mittel" in lines
     assert "Gewinnwarnung" not in p["message"] and "ADS.DE" not in p["message"]

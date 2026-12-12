@@ -143,7 +143,7 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
     if tp2 and hit(tp2):
         return [ExitCheck("verkaufen", f"Ziel bei {tp2:.2f} erreicht", price=float(tp2))]
     if tp1 and not pos.get("tp1_done") and hit(tp1):
-        out.append(ExitCheck("teilverkauf", f"Ziel 1 bei {tp1:.2f} erreicht: halbe Position verkaufen",
+        out.append(ExitCheck("teilverkauf", f"Ziel 1 bei {tp1:.2f} erreicht (Regel: Hälfte der Position)",
                              price=float(tp1)))
 
     # 3. Break-even und Chandelier-Trailing
@@ -164,7 +164,7 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
         new_stop = ratchet(new_stop, trail_level(window["High"].to_numpy(), window["Low"].to_numpy(), atr, k, side),
                            side)
     if abs(new_stop - stop) > 1e-9:
-        out.append(ExitCheck("stop_nachziehen", f"Stop von {stop:.2f} auf {new_stop:.2f} nachziehen",
+        out.append(ExitCheck("stop_nachziehen", f"Nachzieh-Regel: Stop {new_stop:.2f} statt {stop:.2f}",
                              new_stop=round(float(new_stop), 4)))
 
     close = float(last["Close"])

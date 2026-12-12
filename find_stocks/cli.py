@@ -496,17 +496,17 @@ def cmd_check(args, conn) -> None:
         console.print("Keine offenen Positionen.")
         return
     t = Table(title=f"Offene Positionen – {args.profil}")
-    for col in ("Aktie", "Richtung", "Stück", "Einstieg", "Aktuell", "G/V", "Stop", "Empfehlung"):
+    for col in ("Aktie", "Richtung", "Stück", "Einstieg", "Aktuell", "G/V", "Stop", "Regelstand"):
         t.add_column(col)
     for c in checks:
         p = c.position
         main = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
         if main:
-            rec = f"[red]{main.action.upper()}[/red]: {main.reason}"
+            rec = f"[red]{'TEILZIEL ERREICHT' if main.action == 'teilverkauf' else 'REGEL AUSGELÖST'}[/red]: {main.reason}"
             if c.preview:
                 rec += f"\nnetto nach Gebühren/Steuer: {_eur(c.preview['net'])}"
         else:
-            rec = "[green]halten[/green]"
+            rec = "[green]keine Regel ausgelöst[/green]"
         for a in c.actions:
             if a.action == "stop_nachziehen":
                 rec += f"\n[yellow]{a.reason}[/yellow] (beim Broker anpassen)"

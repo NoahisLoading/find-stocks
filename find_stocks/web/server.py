@@ -692,9 +692,9 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             STATE.set_job(step=f"Positionen prüfen ({name})")
             for p in positions_payload(conn, name, apply_stops=True):
                 if p["action"] in ("verkaufen", "teilverkauf"):
-                    add_alert(conn, "verkauf", f"{p['ticker']}: {p['action']}", p["reason"], "sell", name, p["ticker"])
+                    add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", p["reason"], "sell", name, p["ticker"])
                 elif p["action"] == "stop":
-                    add_alert(conn, "stop", f"{p['ticker']}: Stop auf {str(round(p['new_stop'], 2)).replace('.', ',')} nachziehen",
+                    add_alert(conn, "stop", f"{p['ticker']}: Nachzieh-Regel ergibt Stop {str(round(p['new_stop'], 2)).replace('.', ',')}",
                               "Beim Broker anpassen (Trailing-Stop)" + (
                                   f": {p['new_stop'] * p['fx']:.2f} € bei deinem Broker".replace(".", ",")
                                   if p["currency"] != "EUR" else "."), "warn", name, p["ticker"])

@@ -2,7 +2,7 @@
 
 Die Notizen hängen an der Zeile in `trades` (Spalten j_*). Beim Eintragen prüft das Journal außerdem
 selbst, ob ein Trade von den eigenen Regeln abweicht (Kauf trotz Limit-Hinweis, über dem Höchstkurs des
-Signals, Verkauf unter dem Stop, Verkauf gegen die Empfehlung der App). Dazu kommt die eigene Angabe
+Signals, Verkauf unter dem Stop, Verkauf, ohne dass eine eigene Regel ausgelöst war). Dazu kommt die eigene Angabe
 "nach Plan: ja/nein".
 
 Ausgewertet werden abgeschlossene Positionen (Kauf plus alle Verkäufe derselben Position), Ergebnis in
@@ -18,7 +18,7 @@ from datetime import date
 
 KAUF_GRUENDE = ["Signal der App", "Eigene Analyse", "News / Ereignis", "Tipp / Empfehlung", "Bauchgefühl",
                 "Langfristig (Kern, Sparplan)"]
-VERKAUF_GRUENDE = ["Stop erreicht", "Ziel erreicht", "Empfehlung der App", "Zeit abgelaufen", "Gewinn sichern",
+VERKAUF_GRUENDE = ["Stop erreicht", "Ziel erreicht", "Eigene Regel ausgelöst", "Zeit abgelaufen", "Gewinn sichern",
                    "Angst / Nervosität", "News / Ereignis", "These hat sich geändert", "Geld gebraucht", "Sonstiges"]
 GEFUEHLE = ["ruhig", "zuversichtlich", "unsicher", "aufgeregt / FOMO", "ängstlich", "ungeduldig", "frustriert"]
 
@@ -28,6 +28,13 @@ SETUP_LABEL = {
     "rebound_fail": "Gescheiterte Erholung", "breakdown": "Bruch 20-Tage-Tief", "manuell": "ohne Signal",
 }
 OHNE = "ohne Angabe"
+# Ältere Einträge: Grund hieß früher anders (die App meldet heute nur, dass eine eigene Regel ausgelöst ist)
+GRUND_ALIAS = {"Empfehlung der App": "Eigene Regel ausgelöst"}
+FLAG_ALIAS = {"Verkauft, obwohl die App „halten“ sagte": "Verkauft, ohne dass eine deiner Regeln ausgelöst war"}
+
+
+def alias(grund: str | None) -> str | None:
+    return GRUND_ALIAS.get(grund, grund)
 MIN_N = 3   # erst ab so vielen Trades je Gruppe eine Erkenntnis formulieren
 
 FIELDS = ("grund", "gefuehl", "notiz", "plan")
@@ -102,7 +109,7 @@ def sell_flags(pos: dict, price: float, empfehlung: str | None, grund: str | Non
         if below:
             out.append(f"{'Unter' if long else 'Über'} dem Stop verkauft: Stop nicht rechtzeitig umgesetzt")
     if empfehlung == "halten" and grund not in ("Stop erreicht", "Ziel erreicht", "Zeit abgelaufen", "Geld gebraucht"):
-        out.append("Verkauft, obwohl die App „halten“ sagte")
+        out.append("Verkauft, ohne dass eine deiner Regeln ausgelöst war")
     return out
 
 
@@ -110,7 +117,8 @@ def sell_flags(pos: dict, price: float, empfehlung: str | None, grund: str | Non
 
 def _flags(row) -> list[str]:
     try:
-        return json.loads(row["j_abweichung"]) if row["j_abweichung"] else []
+        flags = json.loads(row["j_abweichung"]) if row["j_abweichung"] else []
+        return [FLAG_ALIAS.get(f, f) for f in flags]
     except (TypeError, ValueError):
         return []
 
@@ -123,7 +131,7 @@ def entry(conn: sqlite3.Connection, trade_id: int) -> dict:
 def _entry(r) -> dict:
     return {"id": r["id"], "position_id": r["position_id"], "ticker": r["ticker"], "action": r["action"],
             "date": r["date"], "shares": r["shares"], "price": r["price"], "net_pnl": r["net_pnl"],
-            "reason": r["reason"], "grund": r["j_grund"], "gefuehl": r["j_gefuehl"], "notiz": r["j_notiz"],
+            "reason": r["reason"], "grund": alias(r["j_grund"]), "gefuehl": r["j_gefuehl"], "notiz": r["j_notiz"],
             "plan": r["j_plan"], "empfehlung": r["j_empfehlung"], "flags": _flags(r),
             "has_note": bool(r["j_grund"] or r["j_gefuehl"] or r["j_notiz"] or r["j_plan"] is not None)}
 
@@ -159,7 +167,7 @@ def round_trips(conn: sqlite3.Connection, profile: str) -> list[dict]:
             "pct": round(pnl / invested * 100, 2) if invested else None, "win": pnl > 0,
             "setup": p.get("setup") or "manuell", "signal": SETUP_LABEL.get(p.get("setup") or "manuell", p.get("setup")),
             "kauf_grund": buy["j_grund"] or OHNE, "kauf_gefuehl": buy["j_gefuehl"] or OHNE,
-            "verkauf_grund": sell_note["j_grund"] or OHNE, "verkauf_gefuehl": sell_note["j_gefuehl"] or OHNE,
+            "verkauf_grund": alias(sell_note["j_grund"]) or OHNE, "verkauf_gefuehl": sell_note["j_gefuehl"] or OHNE,
             "flags": flags, "plan": (min(plans) if plans else None),
             "regel": "mit Abweichung" if flags or (plans and min(plans) == 0) else "ohne Abweichung",
             "kauf_notiz": buy["j_notiz"], "verkauf_notiz": sell_note["j_notiz"],
@@ -228,9 +236,9 @@ def insights(trips: list[dict], groups: dict[str, list[dict]]) -> list[str]:
             and s["n"] - s["wins"] >= MIN_N and s["avg_days_loss"] > 1.5 * max(s["avg_days_win"], 1):
         out.append(f"Verlierer hältst du im Schnitt {s['avg_days_loss']:.0f} Tage, Gewinner nur {s['avg_days_win']:.0f}. "
                    "Das ist das typische Muster „Gewinne zu früh, Verluste zu spät“.")
-    early = [t for t in trips if any("halten" in f for f in t["flags"])]
+    early = [t for t in trips if any("halten" in f or "Regeln ausgelöst" in f for f in t["flags"])]
     if len(early) >= MIN_N:
-        out.append(f"{len(early)}× gegen die Empfehlung „halten“ verkauft, Ø {_de(_stats(early)['avg_pct'])} % je Trade.")
+        out.append(f"{len(early)}× verkauft, ohne dass eine deiner Regeln ausgelöst war, Ø {_de(_stats(early)['avg_pct'])} % je Trade.")
     late = [t for t in trips if any("Stop nicht rechtzeitig" in f for f in t["flags"])]
     if late:
         out.append(f"{len(late)}× erst unter dem Stop verkauft. Der Stop gehört als Order zum Broker, "
