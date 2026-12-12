@@ -58,7 +58,7 @@ def test_web_endpoints(home):
         assert ps and ps[0]["ticker"] == c["ticker"]
         # Eigene Regeln: Profil P gab es vor der Tabelle, also Vorlage; Speichern über die API
         rg = _get(port, "/api/regeln?profil=P")
-        assert rg["rules"]["halteband"] is True and len(rg["catalog"]) == 5
+        assert rg["rules"]["halteband"] is True and len(rg["catalog"]) == 6
         _post(port, "/api/regeln", {"profil": "P", "rules": {"ziel": True}})
         assert _get(port, "/api/regeln?profil=P")["rules"]["halteband"] is False
         _post(port, "/api/regeln", {"profil": "P", "rules": rg["rules"]})

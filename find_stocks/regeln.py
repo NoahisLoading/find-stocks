@@ -31,15 +31,19 @@ RULES = [
                              "keinen Fortschritt zeigt."),
     ("halteband", "Halteband", "Meldung, wenn der Composite-Rang bei der Monatsprüfung unter die Grenze fällt "
                                "(Mittel-Horizont, Runde E2: 60 %)."),
+    ("depotlimits", "Depot-Limits beim Kauf", "Sperrt einen eingetragenen Kauf, der Positionszahl, Sektor-Grenze "
+                                              "oder Gesamtrisiko bis zu den Stops überschreitet, und fragt bei stark "
+                                              "gleichlaufenden Aktien nach. Die Grenzen wachsen mit dem Depot."),
 ]
 TEMPLATE = {"ziel": True, "nachziehen": True, "trendbruch": True, "zeitstop": True, "halteband": True,
-            "halteband_grenze": None}          # None = Grenze aus der Vorlage des Horizonts
+            "depotlimits": True, "halteband_grenze": None}          # None = Grenze aus der Vorlage des Horizonts
 EMPTY = {k: False for k, _t, _x in RULES} | {"halteband_grenze": None}
 
 
 def ensure(conn: sqlite3.Connection) -> None:
     """Tabelle anlegen. Beim ersten Anlegen bestehende Profile einmal mit der Vorlage füllen."""
-    existed = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_rules'").fetchone()
+    from . import sql
+    existed = "user_rules" in sql.tables(conn)
     conn.executescript(SCHEMA)
     if existed:
         return
@@ -61,7 +65,9 @@ def load(conn: sqlite3.Connection, profile: str) -> dict:
     if row:
         try:
             body = json.loads(row[0])
-            out.update({k: body[k] for k in out if k in body})
+            # Regeln, die nach dem Speichern dazukamen, stehen nicht im Body: dann gilt der Wert der Vorlage,
+            # damit sich für bestehende Profile nichts ändert (neue Profile ohne Zeile bleiben leer).
+            out.update({k: body[k] if k in body else TEMPLATE[k] for k in out})
         except ValueError:
             pass
     return out

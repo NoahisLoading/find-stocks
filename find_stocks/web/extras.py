@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from .. import config, data, dividends, limits, news, portfolio, rules, scanner, sectors, universe
+from .. import config, data, dividends, limits, news, portfolio, regeln, rules, scanner, sectors, universe
 from .. import markets as markets_mod
 from .. import sql
 
@@ -407,6 +407,11 @@ def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, sh
     Gleiche Rechnung wie im Scanner: Risiko = Abstand Einstieg bis Stop × Stück.
     """
     prof = portfolio.get_profile(conn, profile)
+    if not prof.get("autopilot") and not regeln.load(conn, profile).get("depotlimits"):
+        # Ohne eigene Regel „Depot-Limits“ prüft die App keine Limits für dieses Depot (rechtlicher Umbau):
+        # nur der Hinweis, dass die Aktie schon im Depot liegt, als Fakt mit Rückfrage.
+        held = any(p["ticker"] == ticker for p in portfolio.open_positions(conn, profile))
+        return {"block": [], "warn": [f"{ticker} liegt schon in diesem Depot."] if held else []}
     pos = portfolio.open_positions(conn, profile)
     fund = fundamentals_db(conn)
     sec = universe.ensure_security(conn, ticker)
