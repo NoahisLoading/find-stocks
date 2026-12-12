@@ -1292,6 +1292,7 @@ async function loadTax() {
         <div class="row"><span class="k">Aktien-Verlusttopf<br><small class="mut">nur gegen Gewinne aus Einzelaktien</small></span><span class="v">${eur(st.stock_loss_pot)}</span></div>
         <div class="row"><span class="k">Allgemeiner Verlusttopf<br><small class="mut">ETFs, Hebelpapiere, Dividenden: gegen alles</small></span><span class="v">${eur(st.general_loss_pot)}</span></div>
         <div class="row"><span class="k">Verkäufe ${t.year} (${sold.n || 0})<br><small class="mut">nach Gebühren und Steuer</small></span><span class="v" style="color:${colorOf(sold.net)}">${signEur(sold.net || 0)}</span></div>
+        ${(rl.zinsen || {}).n ? `<div class="row"><span class="k">Zinsen auf Cash ${t.year} (${rl.zinsen.n})<br><small class="mut">netto nach Abgeltungsteuer</small></span><span class="v">${eur(rl.zinsen.net)}</span></div>` : ""}
         ${div.n ? `<div class="row"><span class="k">Dividenden ${t.year} (${div.n})<br><small class="mut">netto nach Quellen- und Abgeltungsteuer</small></span><span class="v">${eur(div.net)}</span></div>` : ""}
         <div class="row"><span class="k">Steuerfrei realisierbar<br><small class="mut">Gewinn mit Aktien · mit ETFs (30 % Teilfreistellung)</small></span><span class="v">${eur(t.room.aktie)} · ${eur(t.room.etf)}</span></div>
       </div>
@@ -1717,6 +1718,7 @@ function depotSummary(ps) {
     <div class="rows">
       <div class="row"><span class="k">In Aktien (${o.positions} Position${o.positions === 1 ? "" : "en"})</span><span class="v">${eur(invested)} <span class="mut">(${num(100 - cashPct, 0)} %)</span></span></div>
       <div class="row"><span class="k">Cash (frei zum Kaufen)</span><span class="v">${eur(p.cash)} <span class="mut">(${num(cashPct, 0)} %)</span></span></div>
+      ${cashInterestRow(o.cash_interest)}
       ${o.depot ? `<div class="row"><span class="k">Kern (breite ETFs, ohne Stop)</span><span class="v">${eur(o.depot.core_eur)} <span class="mut">(${num(total ? o.depot.core_eur / total * 100 : 0, 0)} %)</span></span></div>
       <div class="row"><span class="k">Trading-Kapital<br><small class="mut">Cash + Einzelwerte, daraus rechnen Positionsgröße und Limits</small></span><span class="v">${eur(o.depot.trading_equity)}</span></div>
       ${o.depot.dust_eur > 0 ? `<div class="row"><span class="k">Restposten<br><small class="mut">Verkauf kostet mehr als 10 %, liegen lassen</small></span><span class="v">${eur(o.depot.dust_eur)}</span></div>` : ""}` : ""}
@@ -1725,6 +1727,37 @@ function depotSummary(ps) {
     </div>
     ${o.depot?.core_hint ? `<div class="warn-line" style="color:var(--text-2)">${esc(o.depot.core_hint)}</div>` : ""}
   </article>`;
+}
+
+// Zinsen auf Cash je Profil: Satz und Obergrenze selbst eintragen (Broker-Konditionen), Gutschrift monatlich
+function cashInterestRow(z) {
+  if (!z) return "";
+  const sub = z.on
+    ? `${num(z.rate_pa, 2)} % im Jahr${z.cap ? ` bis ${eur(z.cap)}` : ""} · diesen Monat aufgelaufen ${eur(z.accrued)}${z.year?.n ? ` · ${z.year.n}× gutgeschrieben, netto ${eur(z.year.net)}` : ""}`
+    : "aus · tippen zum Einstellen";
+  return `<div class="row tap" id="ci-row"><span class="k">Zinsen auf Cash<br><small class="mut">${sub}</small></span><span class="v">${ICON.arrow}</span></div>`;
+}
+
+document.addEventListener("click", (e) => { if (e.target.closest("#ci-row")) openCashInterest(S.overview?.cash_interest || {}); });
+
+function openCashInterest(z) {
+  openSheet(`
+    <div class="sheet-head"><div><h2>Zinsen auf Cash</h2><p>Konditionen deines Brokers für dieses Depot</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub"><div class="form">
+      <div class="field"><label>Zinsen</label><select id="ci-on"><option value="0">aus</option><option value="1">an</option></select></div>
+      <div class="field"><label>Zinssatz im Jahr (%)</label><input id="ci-rate" inputmode="decimal" value="${deIn(z.rate_pa || 0, 2)}"></div>
+      <div class="field"><label>Verzinst bis (€, leer = ohne Grenze)</label><input id="ci-cap" inputmode="decimal" value="${z.cap ? deIn(z.cap, 0) : ""}"></div>
+    </div>
+    <p class="reason" style="padding:0">Gerechnet wird je Tag mit dem Cash beim Tageslauf, gutgeschrieben am Ersten des Folgemonats. Die Zinsen sind Kapitalerträge: Freibetrag, allgemeiner Verlusttopf, Soli und Kirchensteuer wie bei Dividenden. Wer Zinsbuchungen aus der Broker-Abrechnung einliest, lässt das aus, sonst zählen sie doppelt.</p>
+    <div class="btn-row"><button class="btn" id="ci-go">Speichern</button></div></div>`);
+  $("#ci-on").value = z.on ? "1" : "0";
+  $("#ci-go").addEventListener("click", async () => {
+    try {
+      const cap = $("#ci-cap").value.trim();
+      await api("/api/cashzinsen", { body: { profil: S.profile, on: $("#ci-on").value === "1", rate_pa: parseDe($("#ci-rate").value), cap: cap ? parseDe(cap) : null } });
+      closeSheet(); toast("Zinsen auf Cash gespeichert"); await refreshOverview(); renderDepot();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 function positionCard(p, i, pos = i) {

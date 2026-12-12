@@ -29,6 +29,7 @@ from . import signale_oeffentlich
 from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
 from .. import regeln
+from .. import cashzinsen
 from .. import kundenstand, mandanten, sql
 
 STATIC = Path(__file__).parent / "static"
@@ -433,7 +434,7 @@ def tax_payload(conn, profile: str) -> dict:
     real = conn.execute(
         "SELECT action, COUNT(*) n, COALESCE(SUM(gross_pnl),0) gross, COALESCE(SUM(tax),0) tax, "
         "COALESCE(SUM(net_pnl),0) net FROM trades WHERE profile=? AND substr(date,1,4)=? "
-        "AND action IN ('verkauf','dividende') GROUP BY action", (prof["name"], str(year))).fetchall()
+        "AND action IN ('verkauf','dividende','zinsen') GROUP BY action", (prof["name"], str(year))).fetchall()
     from . import kerncheck
     vap = kerncheck.vorabpauschale(conn, prof["name"])
     # Fällig am ersten Werktag des Folgejahres gegen den vollen Freibetrag des neuen Jahres
@@ -498,6 +499,7 @@ def overview(conn, profile: str | None) -> dict:
                   "core_hint": rules.core_hint(dsplit.core_eur, equity)},
         "markets": {m: clean(st) for m, st in states.items()}, "macro": {**clean(mac), "text": mac.text()},
         "rates": clean(rates), "makro_ampel": clean(ampel), "dividends_year": corporate.dividends_received(conn, prof["name"], year),
+        "cash_interest": {**cashzinsen.get(conn, prof["name"]), "year": cashzinsen.year_total(conn, prof["name"], year)},
         "alerts": alerts, "unseen": sum(1 for a in alerts if not a["seen"]), "job": job,
         "scan_time": scan["time"] if scan else None, "last_price_date": last_price,
         "auto_time": config.settings().get("web", {}).get("auto_time", "22:45"), "build": BUILD,
@@ -727,6 +729,13 @@ def _customer_day(conn, news: bool) -> None:
         STATE.set_job(step=f"Splits und Dividenden ({name})")
         try:
             corporate.process(conn, name, add_alert)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        try:   # Zinsen auf Cash (nur wenn im Profil eingeschaltet)
+            for z in cashzinsen.accrue(conn, name):
+                add_alert(conn, "zinsen", f"{name}: Zinsen {z['month']} gutgeschrieben",
+                          f"{z['net']:.2f} € netto ({z['gross']:.2f} € brutto, Steuer {z['tax']:.2f} €)".replace(".", ","),
+                          "info", name, None, quiet=True)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
         if autopilot.enabled(prof):
@@ -1575,6 +1584,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Stop muss eine Zahl größer als 0 sein")
                 portfolio.update_stop(conn, int(b["id"]), stop_px)
                 return self._json({"ok": True})
+            if u.path == "/api/cashzinsen":   # Zinsen auf Cash je Profil: an/aus, Satz, Obergrenze
+                cap = b.get("cap")
+                return self._json(clean(cashzinsen.configure(conn, b["profil"], bool(b.get("on")), b.get("rate_pa"),
+                                                       None if cap in (None, "") else float(cap))))
             if u.path == "/api/tax/settings":   # Kirchensteuer (alle Depots), Veranlagung, Freistellungsaufträge
                 joint = b.get("joint")
                 return self._json(clean(tax.set_person_settings(

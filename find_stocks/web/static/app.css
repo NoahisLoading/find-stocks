@@ -646,3 +646,4 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 .sz-case .v { font-size: 17px; font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) { .sz-cases { grid-template-columns: 1fr; } }
 .sz-case .small { font-size: 12px; line-height: 1.4; }
+.row.tap { cursor: pointer; }
