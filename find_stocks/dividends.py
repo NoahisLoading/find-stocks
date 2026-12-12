@@ -441,6 +441,41 @@ def received(conn: sqlite3.Connection, profile: str, today: date | None = None, 
     return {"years": out, "items": items, "count": len(rows)}
 
 
+COUNTRY_BY_SUFFIX = {"": "USA", "SW": "Schweiz", "PA": "Frankreich", "AS": "Niederlande", "BR": "Belgien",
+                     "MC": "Spanien", "MI": "Italien", "VI": "Österreich", "CO": "Dänemark", "HE": "Finnland",
+                     "ST": "Schweden", "OL": "Norwegen", "IR": "Irland", "LS": "Portugal", "TO": "Kanada",
+                     "AX": "Australien", "T": "Japan", "NS": "Indien", "BO": "Indien", "KS": "Südkorea",
+                     "KQ": "Südkorea", "TW": "Taiwan", "TWO": "Taiwan", "HK": "China (H-Aktien)"}
+
+
+def withholding_year(conn: sqlite3.Connection, profile: str, year: int) -> dict:
+    """Quellensteuer auf die gebuchten Dividenden eines Jahres: einbehalten, angerechnet, nicht anrechenbar.
+
+    Nicht anrechenbar ist der Teil über dem DBA-Satz (z. B. Schweiz 35 % statt 15 %). Er lässt sich nur beim
+    ausländischen Finanzamt zurückholen (Antrag mit Wohnsitzbescheinigung), die App rechnet ihn als verloren."""
+    rows = conn.execute("SELECT ticker, instrument, gross_pnl FROM trades WHERE profile=? AND action='dividende' "
+                        "AND substr(date,1,4)=?", (profile, str(year))).fetchall()
+    by: dict[str, dict] = {}
+    for r in rows:
+        w, cred = withholding(r["ticker"], r["instrument"] or "aktie")
+        if not w:
+            continue
+        g = float(r["gross_pnl"] or 0)
+        suf = _suffix(r["ticker"])
+        land = "China (H-Aktien)" if suf == "HK" else COUNTRY_BY_SUFFIX.get(suf, "Ausland")
+        c = by.setdefault(land, {"country": land, "rate": w, "creditable": cred, "gross": 0.0, "withheld": 0.0,
+                                 "credited": 0.0, "reclaimable": 0.0, "count": 0})
+        c["gross"] += g
+        c["withheld"] += g * w
+        c["credited"] += g * cred
+        c["reclaimable"] += g * max(0.0, w - cred)
+        c["count"] += 1
+    countries = sorted(({k: (round(v, 2) if isinstance(v, float) and k not in ("rate", "creditable") else v)
+                         for k, v in c.items()} for c in by.values()), key=lambda c: -c["withheld"])
+    tot = {k: round(sum(c[k] for c in by.values()), 2) for k in ("gross", "withheld", "credited", "reclaimable")}
+    return {"year": year, "countries": countries, **tot}
+
+
 def _fx(conn: sqlite3.Connection, currency: str) -> float | None:
     if currency == "EUR":
         return 1.0

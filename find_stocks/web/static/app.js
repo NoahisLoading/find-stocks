@@ -2,6 +2,7 @@
 /* find-stocks Web-App: holt alles über /api vom lokalen Python-Server. */
 
 const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const view = $("#view");
 const S = { profile: null, tab: "heute", last: {}, overview: null, scan: null, positions: null, filter: "alle", charts: {} };
 try {
@@ -1268,7 +1269,7 @@ async function loadTax() {
     const rl = t.realized || {}, sold = rl.verkauf || {}, div = rl.dividende || {};
     const ps = t.positions || [];
     box.innerHTML = `<div class="grid">
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Steuer ${t.year}</h3><div class="card-sub">Abgeltungsteuer ${num(st.rate * 100, 2)} % inkl. Soli${t.church_tax ? " und Kirchensteuer" : ""} · Schätzung</div></div>${ICON.arrow}</div>
+    <article class="card"><div class="card-head"><div><h3 class="card-title">Steuer ${t.year}</h3><div class="card-sub">${num(st.rate * 100, 3)} % inkl. Soli${t.church_tax ? ` und ${num(t.church_tax * 100, 0)} % Kirchensteuer` : ""} · Schätzung</div></div>${ICON.arrow}</div>
       <div class="inset split">
         <div>${bigNumber(st.allowance_left, "€", 0)}<div class="big-label">Freibetrag übrig</div></div>
         <div style="text-align:right">${bigNumber(st.tax_paid, "€", 2)}<div class="big-label">Steuer gezahlt ${t.year}</div></div>
@@ -1295,9 +1296,77 @@ async function loadTax() {
       </div>` : '<div class="empty">Keine offenen Positionen.</div>'}
       ${(t.hints || []).map((h) => `<div class="warn-line" style="color:var(--text-2)">${esc(h)}</div>`).join("")}
       <p class="foot-note" style="margin:12px 0 0">Schätzung, keine Steuerberatung. Die echte Abrechnung macht der Broker. Tippe auf eine Position für die genaue Vorschau.</p></article>
+    ${taxSettingsCard(t)}${taxExtraCards(t)}
     </div>`;
     $("#tx-edit").addEventListener("click", () => openTaxEdit(t));
+    bindTaxSettings(t);
   } catch (e) { ($("#tax") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+// Steuer-Einstellungen je Kunde: Kirchensteuer gilt für alle Depots, Veranlagung bestimmt den Sparer-Pauschbetrag
+function taxSettingsCard(t) {
+  const se = t.settings; if (!se) return "";
+  const pr = se.parts, ct = se.church_tax;
+  const seg = (id, opts, cur) => `<div class="segmented" id="${id}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(cur) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  return `<article class="card tx-set"><div class="card-head"><div><h3 class="card-title">Steuer-Einstellungen</h3><div class="card-sub">gelten für alle Depots in der App</div></div></div>
+    <div class="rows">
+      <div class="row"><span class="k">Kirchensteuer<br><small class="mut">8 % in Bayern und Baden-Württemberg, sonst 9 %</small></span><span class="v">${seg("tx-church", [[0, "keine"], [0.08, "8 %"], [0.09, "9 %"]], ct)}</span></div>
+      ${se.church_mixed ? '<div class="warn-line">Die Depots hatten bisher unterschiedliche Sätze. Eine Auswahl setzt alle gleich.</div>' : ""}
+      <div class="row"><span class="k">Kapitalertragsteuer<br><small class="mut">${ct ? `25 % gemindert um die Kirchensteuer: Ertrag / (4 + ${num(ct, 2)})` : "25 % auf den Ertrag"}</small></span><span class="v">${num(pr.kest * 100, 2)} %</span></div>
+      <div class="row"><span class="k">Solidaritätszuschlag<br><small class="mut">5,5 % der Kapitalertragsteuer</small></span><span class="v">${num(pr.soli * 100, 2)} %</span></div>
+      ${ct ? `<div class="row"><span class="k">Kirchensteuer<br><small class="mut">${num(ct * 100, 0)} % der Kapitalertragsteuer</small></span><span class="v">${num(pr.church * 100, 2)} %</span></div>` : ""}
+      <div class="row"><span class="k"><b>Zusammen</b><br><small class="mut">gilt für Verkäufe, Dividenden, Vorschau, Vorabpauschale und Kern-Check</small></span><span class="v"><b>${num(pr.total * 100, 3)} %</b></span></div>
+      <div class="row"><span class="k">Veranlagung<br><small class="mut">Sparer-Pauschbetrag ${eur(se.pauschbetrag)} im Jahr</small></span><span class="v">${seg("tx-joint", [[0, "allein"], [1, "zusammen"]], se.joint ? 1 : 0)}</span></div>
+    </div>
+    <h4 class="sub-title" style="margin-top:14px">Freistellungsaufträge</h4>
+    <div class="rows">
+      ${se.depots.map((d) => `<div class="row"><span class="k">${esc(d.name)}</span><span class="v"><input class="tx-fsa" data-n="${esc(d.name)}" inputmode="decimal" value="${deIn(d.allowance, 0)}"> €</span></div>`).join("")}
+      <div class="row"><span class="k">Summe in der App<br><small class="mut">höchstens ${eur(se.pauschbetrag)} über alle Banken zusammen</small></span><span class="v" style="color:${se.allowance_over > 0 ? "var(--orange)" : "inherit"}">${eur(se.allowance_total)}</span></div>
+    </div>
+    ${se.allowance_over > 0 ? `<div class="warn-line">Die Depots in der App summieren ${eur(se.allowance_over)} mehr als der Pauschbetrag. Bei echten Banken prüft das Bundeszentralamt für Steuern die Summe. Übungsdepots ohne echte Bank zählen dort nicht.</div>` : ""}
+    <div class="btn-row"><button class="btn ghost" id="tx-fsa-go">Freistellungsaufträge speichern</button></div>
+    <p class="foot-note" style="margin:12px 0 0">Der Broker zieht Kirchensteuer nur ab, wenn ihm das Bundeszentralamt die Religionszugehörigkeit meldet. Bei Sperrvermerk wird sie über die Steuererklärung (Anlage KAP) erhoben.</p></article>`;
+}
+
+function taxExtraCards(t) {
+  const w = t.withholding || {}, v = t.vorabpauschale || {}, se = t.settings || {};
+  const qst = (w.countries || []).length ? `<article class="card"><div class="card-head"><div><h3 class="card-title">Quellensteuer ${t.year}</h3><div class="card-sub">auf gebuchte Dividenden dieses Depots</div></div></div>
+    <div class="scroll-x" style="margin-top:10px"><table class="bt"><thead><tr><th>Land</th><th>einbehalten</th><th>anrechenbar</th><th>nicht anrechenbar</th></tr></thead><tbody>
+      ${w.countries.map((c) => `<tr><td>${esc(c.country)}<br><small class="mut">${num(c.rate * 100, c.rate * 100 % 1 ? 3 : 0)} %, DBA ${num(c.creditable * 100, 0)} %</small></td><td>${eur(c.withheld)}</td><td>${eur(c.credited)}</td><td>${eur(c.reclaimable)}</td></tr>`).join("")}
+    </tbody></table></div>
+    <div class="rows"><div class="row"><span class="k">Zusammen<br><small class="mut">auf ${eur(w.gross)} Bruttodividenden</small></span><span class="v">${eur(w.withheld)}</span></div></div>
+    <p class="reason" style="padding:0">Anrechenbar ist höchstens der Satz aus dem Doppelbesteuerungsabkommen und nur, soweit deutsche Steuer anfällt: Liegt die Dividende im Freibetrag, verfällt die Anrechnung. ${w.reclaimable > 0 ? `Die ${eur(w.reclaimable)} über dem Abkommenssatz erstattet nur das Finanzamt des Herkunftslands auf Antrag (mit Wohnsitzbescheinigung des deutschen Finanzamts).` : ""}</p></article>` : "";
+  const vap = v.vap > 0.005 ? `<article class="card"><div class="card-head"><div><h3 class="card-title">Vorabpauschale Anfang ${(v.year || t.year) + 1}</h3><div class="card-sub">thesaurierende ETFs dieses Depots, Basiszins ${num(v.basiszins_pct, 2)} %</div></div></div>
+    <div class="rows">
+      <div class="row"><span class="k">Vorabpauschale ${v.year}<br><small class="mut">Wert 1.1. × Basiszins × 0,7, höchstens der Wertzuwachs</small></span><span class="v">${eur(v.vap)}</span></div>
+      <div class="row"><span class="k">Davon steuerpflichtig<br><small class="mut">nach 30 % Teilfreistellung</small></span><span class="v">${eur(v.taxable)}</span></div>
+      <div class="row"><span class="k">Steuer, wenn der Freibetrag ${(v.year || t.year) + 1} nicht reicht<br><small class="mut">gegen den vollen Freistellungsauftrag dieses Depots, ${num(t.state.rate * 100, 2)} %</small></span><span class="v">${eur(v.tax)}</span></div>
+    </div>
+    <p class="reason" style="padding:0">Der Broker bucht sie am ersten Werktag des neuen Jahres vom Verrechnungskonto. Beim Verkauf zählt sie als schon versteuert. Kurs zum Jahresende geschätzt mit dem letzten Kurs.</p></article>` : "";
+  const ft = (se.fund_types || []).map(([l, p]) => `<div class="row"><span class="k">${esc(l)}</span><span class="v">${num(p * 100, 0)} % steuerfrei</span></div>`).join("");
+  const more = `<article class="card"><div class="card-head"><div><h3 class="card-title">Was sonst noch dazukommen kann</h3><div class="card-sub">Regeln, die die App nicht einzeln rechnet</div></div></div>
+    <div class="rows">
+      <div class="row"><span class="k">Teilfreistellung je Fondsart<br><small class="mut">§ 20 InvStG; die App rechnet ETFs als Aktienfonds</small></span></div>${ft}
+      <div class="row"><span class="k">NV-Bescheinigung<br><small class="mut">Liegt das gesamte zu versteuernde Einkommen unter dem Grundfreibetrag (2026: 12.348 €), stellt das Finanzamt sie auf Antrag aus. Der Broker behält dann keine Abgeltungsteuer ein, auch über den Pauschbetrag hinaus. Die Rechnungen der App gehen von Steuerabzug aus.</small></span></div>
+      <div class="row"><span class="k">Günstigerprüfung<br><small class="mut">Ist der persönliche Steuersatz unter 25 %, rechnet das Finanzamt Kapitalerträge auf Antrag (Anlage KAP) mit diesem Satz und erstattet die Differenz. Braucht das ganze Einkommen, deshalb nicht in der App.</small></span></div>
+      <div class="row"><span class="k">Verlustbescheinigung<br><small class="mut">Bis 15.12. beim Broker beantragt, lassen sich Verluste aus diesem Depot in der Steuererklärung mit Gewinnen bei einer anderen Bank verrechnen. Der Topf startet dort im neuen Jahr dann leer.</small></span></div>
+      <div class="row"><span class="k">Ehegatten<br><small class="mut">Bei gemeinsamem Freistellungsauftrag verrechnet die Bank zum Jahresende Verluste des einen mit Gewinnen des anderen. Die App rechnet je Depot.</small></span></div>
+    </div></article>`;
+  return qst + vap + more;
+}
+
+function bindTaxSettings(t) {
+  const save = async (body, msg) => {
+    try { await api("/api/tax/settings", { body }); toast(msg); S.positions = null; loadTax(); }
+    catch (e) { toast(e.message); }
+  };
+  $$("#tx-church button").forEach((b) => b.addEventListener("click", () => save({ church_tax: +b.dataset.v }, "Kirchensteuer für alle Depots gespeichert")));
+  $$("#tx-joint button").forEach((b) => b.addEventListener("click", () => save({ joint: b.dataset.v === "1" }, "Veranlagung gespeichert")));
+  const go = $("#tx-fsa-go");
+  if (go) go.addEventListener("click", () => {
+    const al = {}; $$(".tx-fsa").forEach((i) => { al[i.dataset.n] = parseDe(i.value); });
+    save({ allowances: al }, "Freistellungsaufträge gespeichert");
+  });
 }
 
 function openTaxEdit(t) {
@@ -1309,15 +1378,13 @@ function openTaxEdit(t) {
       <div class="field"><label>Davon schon genutzt (€)</label><input id="tx-used" inputmode="decimal" value="${deIn(st.allowance_used)}"></div>
       <div class="field"><label>Aktien-Verlusttopf (€)</label><input id="tx-sp" inputmode="decimal" value="${deIn(st.stock_loss_pot)}"></div>
       <div class="field"><label>Allgemeiner Verlusttopf (€)</label><input id="tx-gp" inputmode="decimal" value="${deIn(st.general_loss_pot)}"></div>
-      <div class="field"><label>Kirchensteuer</label><select id="tx-ct"><option value="0">keine</option><option value="0.08">8 % (Bayern, Baden-Württemberg)</option><option value="0.09">9 %</option></select></div>
     </div>
     <p class="reason" style="padding:0">Den Freistellungsauftrag (bis 1.000 €, verheiratet 2.000 €) kannst du auf mehrere Broker aufteilen. Verlusttöpfe stehen in der Jahresabrechnung oder im Steuerreport des Brokers.</p>
     <div class="btn-row"><button class="btn" id="tx-go">Speichern</button></div></div>`);
-  $("#tx-ct").value = String(t.church_tax || 0);
   $("#tx-go").addEventListener("click", async () => {
     try {
       await api("/api/tax/state", { body: { profil: S.profile, allowance: parseDe($("#tx-al").value), allowance_used: parseDe($("#tx-used").value),
-        stock_loss_pot: parseDe($("#tx-sp").value), general_loss_pot: parseDe($("#tx-gp").value), church_tax: +$("#tx-ct").value } });
+        stock_loss_pot: parseDe($("#tx-sp").value), general_loss_pot: parseDe($("#tx-gp").value) } });
       closeSheet(); toast("Steuerstand gespeichert"); S.positions = null; await refreshOverview(); renderDepot();
     } catch (e) { toast(e.message); }
   });

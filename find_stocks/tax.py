@@ -252,3 +252,66 @@ def depot_view(st: dict, allowance: float, items: list[dict], church_tax: float 
 
 def _de(v: float) -> str:
     return f"{v:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
+# ------------------------------------------------------------------ Steuer-Einstellungen je Kunde
+# Kirchensteuer gehört zur Person, nicht zum Depot: Sie wird in allen Profilen des Kunden gleich gesetzt (Spalte
+# profiles.church_tax, aus der alle Rechnungen lesen). Die Veranlagung (allein/zusammen) ist neu und liegt in
+# kundenstand (je Kunde), nicht in app_state.
+CHURCH_RATES = (0.0, 0.08, 0.09)
+PAUSCHBETRAG = {False: 1000.0, True: 2000.0}   # § 20 Abs. 9 EStG, seit 2023
+JOINT_KEY = "steuer:zusammen"
+
+# Teilfreistellung nach § 20 InvStG je Fondsart (zur Anzeige; die App rechnet ETFs als Aktienfonds)
+FUND_TYPES = [("Aktienfonds (mind. 51 % Aktien)", 0.30), ("Mischfonds (mind. 25 % Aktien)", 0.15),
+              ("Immobilienfonds", 0.60), ("Immobilienfonds mit Schwerpunkt Ausland", 0.80),
+              ("Sonstige Fonds, z. B. Renten-ETFs", 0.0)]
+
+
+def rate_parts(church_tax: float = 0.0) -> dict:
+    """Aufteilung der Belastung auf Kapitalertragsteuer, Soli und Kirchensteuer (Anteile am Ertrag).
+
+    Mit Kirchensteuer sinkt die Kapitalertragsteuer auf e / (4 + k) (§ 32d Abs. 1 Satz 4 EStG): 24,51 % bei 8 %,
+    24,45 % bei 9 %. Soli 5,5 % und Kirchensteuer k werden auf diese Kapitalertragsteuer erhoben."""
+    s = config.settings()["tax"]
+    k = church_tax
+    kest = 1 / (4 + k) if k else s["rate"]
+    return {"kest": kest, "soli": kest * s["soli"], "church": kest * k, "total": combined_rate(k)}
+
+
+def person_settings(conn: sqlite3.Connection) -> dict:
+    """Steuer-Einstellungen des Kunden: Kirchensteuer, Veranlagung, Pauschbetrag, Freistellungsaufträge je Depot."""
+    from . import kundenstand
+    profs = [dict(r) for r in conn.execute("SELECT name, allowance, church_tax FROM profiles ORDER BY name")]
+    rates = sorted({float(p["church_tax"] or 0) for p in profs})
+    church = rates[-1] if rates else 0.0
+    joint = kundenstand.get(conn, JOINT_KEY, "0") == "1"
+    limit = PAUSCHBETRAG[joint]
+    total = sum(float(p["allowance"] or 0) for p in profs)
+    return {"church_tax": church, "church_mixed": len(rates) > 1, "joint": joint, "pauschbetrag": limit,
+            "depots": [{"name": p["name"], "allowance": float(p["allowance"] or 0)} for p in profs],
+            "allowance_total": round(total, 2), "allowance_over": round(max(0.0, total - limit), 2),
+            "parts": rate_parts(church), "fund_types": FUND_TYPES}
+
+
+def set_person_settings(conn: sqlite3.Connection, church_tax: float | None = None, joint: bool | None = None,
+                        allowances: dict | None = None) -> dict:
+    """Kirchensteuer für alle Depots, Veranlagung und Freistellungsauftrag je Depot speichern."""
+    from . import kundenstand
+    if joint is not None:
+        kundenstand.put(conn, JOINT_KEY, "1" if joint else "0")
+    limit = PAUSCHBETRAG[kundenstand.get(conn, JOINT_KEY, "0") == "1"]
+    if church_tax is not None:
+        ct = round(float(church_tax), 4)
+        if ct not in CHURCH_RATES:
+            raise ValueError("Kirchensteuer: 0, 8 oder 9 %")
+        conn.execute("UPDATE profiles SET church_tax=?", (ct,))
+    for name, value in (allowances or {}).items():
+        a = float(value)
+        if not 0 <= a <= limit:
+            raise ValueError(f"Freistellungsauftrag je Depot: 0 bis {_de(limit)} €")
+        if not conn.execute("SELECT 1 FROM profiles WHERE name=?", (name,)).fetchone():
+            raise ValueError(f"Depot '{name}' nicht gefunden")
+        conn.execute("UPDATE profiles SET allowance=? WHERE name=?", (a, name))
+    conn.commit()
+    return person_settings(conn)

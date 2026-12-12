@@ -629,3 +629,6 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
   color: var(--text); padding: 0 18px; font: inherit; font-size: 16px; }
 .login-box button { width: 100%; }
 .login-box a { color: var(--text); }
+/* Steuer-Einstellungen: Freistellungsauftrag je Depot */
+.tx-fsa { width: 96px; text-align: right; font: inherit; color: var(--text); background: var(--glass-2); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.tx-set .row .v { white-space: nowrap; }

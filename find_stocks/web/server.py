@@ -434,8 +434,14 @@ def tax_payload(conn, profile: str) -> dict:
         "SELECT action, COUNT(*) n, COALESCE(SUM(gross_pnl),0) gross, COALESCE(SUM(tax),0) tax, "
         "COALESCE(SUM(net_pnl),0) net FROM trades WHERE profile=? AND substr(date,1,4)=? "
         "AND action IN ('verkauf','dividende') GROUP BY action", (prof["name"], str(year))).fetchall()
+    from . import kerncheck
+    vap = kerncheck.vorabpauschale(conn, prof["name"])
+    # Fällig am ersten Werktag des Folgejahres gegen den vollen Freibetrag des neuen Jahres
+    vap["tax"] = round(max(0.0, vap["taxable"] - prof["allowance"]) * summ["rate"], 2)
     return clean({"year": year, "allowance": prof["allowance"], "church_tax": prof.get("church_tax", 0.0),
-                  "state": summ, "realized": {r["action"]: dict(r) for r in real}, **view})
+                  "state": summ, "realized": {r["action"]: dict(r) for r in real}, **view,
+                  "settings": tax.person_settings(conn), "withholding": dividends.withholding_year(conn, prof["name"], year),
+                  "vorabpauschale": vap})
 
 
 _SHARED: dict = {}          # Marktlage für alle Kunden gleich: einmal je Kursstand rechnen (Lasttest Phase I)
@@ -1541,6 +1547,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Stop muss eine Zahl größer als 0 sein")
                 portfolio.update_stop(conn, int(b["id"]), stop_px)
                 return self._json({"ok": True})
+            if u.path == "/api/tax/settings":   # Kirchensteuer (alle Depots), Veranlagung, Freistellungsaufträge
+                joint = b.get("joint")
+                return self._json(clean(tax.set_person_settings(
+                    conn, church_tax=b.get("church_tax"), joint=None if joint is None else bool(joint),
+                    allowances=b.get("allowances"))))
             if u.path == "/api/tax/state":   # Freistellungsauftrag und Steuerstand von Hand korrigieren
                 if b.get("allowance") is not None:
                     a = float(b["allowance"])
@@ -1575,7 +1586,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "market_light": bool(p.get("market_light"))})
             if u.path == "/api/profile":
                 p = portfolio.create_profile(conn, b["name"], float(b["capital"]), b.get("broker", "tr"),
-                                             b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")))
+                                             b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")),
+                                             church_tax=tax.person_settings(conn)["church_tax"])
                 return self._json(p)
             if u.path == "/api/profile/delete":   # nur mit dem Namen als Bestätigung
                 name = b["profil"]
