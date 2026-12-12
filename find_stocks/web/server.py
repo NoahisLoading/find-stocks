@@ -168,7 +168,7 @@ _MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "
 # leeren ihn selbst in refresh_profile_prices, und MAX(rowid) im Schlüssel ändert sich dann ohnehin.
 _EINSTIEG_QUOTES: dict = {}   # Ticker -> (Abrufzeit, Live-Kurs oder None) für /api/einstieg
 _POST_READ_ONLY = {"/api/run/live-prices", "/api/run/view-prices", "/api/trimport/preview",
-                   "/api/kernplan/einzahlung", "/api/push/test"}
+                   "/api/kernplan/einzahlung", "/api/push/test", "/api/billing/webhook"}
 
 
 def memo_clear() -> None:
@@ -1061,6 +1061,21 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
+    def _stripe_webhook(self, conn):
+        from ..billing import webhook
+        secret = webhook.geheimnis()
+        if not secret:
+            return self._json({"error": "unbekannt"}, 404)
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 1_000_000:
+            return self._json({"error": "zu groß"}, 413)
+        raw = self.rfile.read(n) if n else b""
+        try:
+            ereignis = webhook.pruefe(raw, self.headers.get("Stripe-Signature"), secret)
+        except webhook.SignaturFehler as exc:
+            return self._json({"error": str(exc)}, 400)
+        return self._json(webhook.verarbeite(conn, ereignis))
+
     def do_GET(self):  # noqa: N802
         if (why := request_allowed("GET", self.headers)):
             return self._json({"error": why}, 403)
@@ -1224,6 +1239,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(push.settings(conn))
             if u.path == "/api/profile/usage":   # was beim Löschen mit wegfällt
                 return self._json(portfolio.profile_usage(conn, prof))
+            if u.path == "/api/billing/angebot":   # Preisvorschau für die Kaufseite, ohne Stripe
+                from ..billing import angebot
+                try:
+                    a = angebot.berechne(conn, q.get("produkt", "plus"), q.get("intervall", "jahr"), code=q.get("code"),
+                                         student=q.get("student") == "1", geworben=q.get("geworben") == "1")
+                except angebot.AngebotFehler as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"preis": a.preis, "betrag": a.betrag, "endbetrag": a.endbetrag,
+                                   "endbetrag_text": a.endbetrag_text, "hinweis": a.hinweis, "probetage": a.probetage})
             if u.path == "/api/tariffs":
                 return self._json([{"broker": b, "tariff": t, "name": name}
                                    for b, t, name in fees.list_tariffs()])
@@ -1244,6 +1268,8 @@ class Handler(BaseHTTPRequestHandler):
             memo_clear()   # Kauf, Watchlist, Profil usw. ändern, was Screener und Suche zeigen
         conn = _conn()
         try:
+            if u.path == "/api/billing/webhook":   # Stripe-Nachrichten; nur aktiv mit Webhook-Geheimnis
+                return self._stripe_webhook(conn)
             b = self._body()
             if u.path == "/api/ki/screener":
                 from . import kiscreener

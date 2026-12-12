@@ -1027,6 +1027,8 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--ohne-auto", action="store_true", help="kein täglicher Automatiklauf")
     w.add_argument("--kein-browser", action="store_true", help="Browser nicht automatisch öffnen")
     sub.add_parser("snapshot", help="Datenstand für die Ansicht im Chat schreiben (snapshot/snapshot.json)")
+    from .billing import befehle as bezahlung
+    bezahlung.parser(sub)
     return ap
 
 
@@ -1041,10 +1043,20 @@ def cmd_snapshot(args, conn) -> None:
         console.print(f"Ansicht zum Teilen (ohne Depot): {pub} ({pub.stat().st_size // 1024} KB)")
 
 
+def cmd_bezahlung(args, conn) -> None:
+    from .billing import befehle
+    from .billing.angebot import AngebotFehler
+    from .billing.stripe_api import StripeFehler
+    try:
+        befehle.ausfuehren(args, conn)
+    except (StripeFehler, AngebotFehler) as exc:
+        raise ValueError(str(exc)) from exc
+
+
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
             "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "tagebuch": cmd_tagebuch, "import": cmd_import, "vergleich": cmd_vergleich, "wochenbericht": cmd_wochenbericht, "web": cmd_web,
-            "snapshot": cmd_snapshot}
+            "snapshot": cmd_snapshot, "bezahlung": cmd_bezahlung}
 
 
 def main(argv: list[str] | None = None) -> int:
