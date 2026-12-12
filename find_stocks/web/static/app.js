@@ -886,7 +886,7 @@ async function renderDepot() {
   const page = S.tab;
   if (page === "aktivitaet") {
     view.innerHTML = `${head(page)}
-      <div class="btn-row" style="margin-top:0"><button class="btn ghost" id="tr-imp">Abrechnungen von Trade Republic einlesen</button></div>
+      <div class="btn-row" style="margin-top:0"><button class="btn ghost" id="tr-imp">Abrechnungen oder CSV einlesen</button></div>
       <div id="tj"><div class="skeleton"></div></div><div id="pruns"></div><div id="divs"></div>`;
     $("#tr-imp").addEventListener("click", openTrImport);
     loadJournal();
@@ -1074,9 +1074,10 @@ const readB64 = (f) => new Promise((ok, bad) => { const r = new FileReader(); r.
 function openTrImport() {
   const profile = S.profile;
   openSheet(`
-    <div class="sheet-head"><div><h2>Trade Republic importieren</h2><p>PDF-Abrechnungen und CSV-Transaktionsexporte</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sheet-head"><div><h2>Depot importieren</h2><p>Trade Republic (PDF und CSV), Parqet, Portfolio Performance oder eigene CSV</p></div><button class="close" data-close>${ICON.close}</button></div>
     <div class="sub">
       <p class="reason" style="padding:0">In der TR-App findest du den CSV-Transaktionsexport unter Kontoauszüge. Du kannst CSV und PDF zusammen auswählen. Die Vorschau zeigt erkannte Dubletten und Buchungen, die eine PDF-Abrechnung brauchen.</p>
+      <p class="reason" style="padding:0">Umzug von einem anderen Depot-Tracker: in Parqet unter Portfolio › Export als CSV, in Portfolio Performance unter Datei › Exportieren › Umsätze als CSV. Eine eigene Tabelle geht auch, mit Spalten wie Datum, Typ (Kauf, Verkauf, Dividende, Einlage, Entnahme), ISIN, Stück, Kurs, Gebühren, Steuern. Gelesen werden Buchungen in Euro.</p>
       <div class="form"><div class="field full"><label for="tri-f">PDF- oder CSV-Dateien</label><input type="file" id="tri-f" accept=".pdf,.csv,application/pdf,text/csv" multiple style="padding-top:11px"></div></div>
       <div class="btn-row"><button class="btn" id="tri-go">Lesen</button></div></div>
     <div id="tri-out"></div>`);
@@ -1108,7 +1109,7 @@ function trItem(it, i) {
     <div class="rows"><div class="row"><span class="k">${esc(it.date || "")}${it.ex_date ? ` <small class="mut">Ex-Tag ${esc(it.ex_date)}</small>` : ""}<br><small class="mut">${detail}</small></span><span class="v">${amount}</span></div></div>
     ${(it.skip ? [it.skip] : []).concat(it.errors || []).map((x) => `<div class="warn-line" style="color:${it.status === "fehler" ? "var(--red)" : "var(--text-2)"}">${esc(x)}</div>`).join("")}
     ${(it.notes || []).map((x) => `<div class="warn-line">${esc(x)}</div>`).join("")}
-    ${can ? `<div class="form">
+    ${can && !["einzahlung", "auszahlung"].includes(it.kind) ? `<div class="form">
       <div class="field"><label>Kürzel${it.ticker_source ? ` (${esc(it.ticker_source)})` : ""}</label><input data-tk value="${esc(it.ticker || "")}" placeholder="${esc(it.isin || "")}"></div>
       <div class="field"><label>ISIN</label><input value="${esc(it.isin || "")}" disabled></div>
       ${it.kind !== "dividende" ? `<div class="field"><label>${kind === "kauf" ? "Warum gekauft?" : "Warum verkauft?"}</label><select data-grund>${opts(JC[kind], it.kind === "sparplan" ? JC.kauf[5] : "")}</select></div>
