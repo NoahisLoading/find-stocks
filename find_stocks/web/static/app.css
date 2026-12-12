@@ -604,3 +604,9 @@ kbd { font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-seri
 tr.kbd-focus { outline-offset: -2px; }
 tr.kbd-focus td { background: rgba(255,255,255,.05); }
 @media (hover: none) and (pointer: coarse) { .keys-card { display: none; } }
+
+/* Rendite-Karte: Zeitraum-Auswahl und Ein-/Auszahlung */
+.pill-btn.on { background: rgba(255,255,255,.14); color: var(--text); border-color: var(--line-2); }
+.cf summary { cursor: pointer; font-size: 13.5px; }
+.cf-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; margin-top: 10px; }
+@media (max-width: 600px) { .cf-form { grid-template-columns: 1fr; } }

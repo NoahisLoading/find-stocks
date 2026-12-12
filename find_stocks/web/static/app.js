@@ -875,7 +875,7 @@ async function renderDepot() {
   view.innerHTML = `${head("depot")}
     <div class="btn-row" style="margin-top:0"><button class="btn ghost" id="quick-prices" ${S.overview?.job?.running ? "disabled" : ""}>${ICON.refresh} Depotkurse aktualisieren</button></div>
     <p id="view-price-status" class="foot-note" role="status"></p>
-    <div id="psum">${depotSummary(S.positions)}</div><div id="plansum"></div><div id="depot-day"></div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
+    <div id="psum">${depotSummary(S.positions)}</div><div id="plansum"></div><div id="depot-day"></div><div id="rendite"></div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
   $("#quick-prices")?.addEventListener("click", refreshDepotPrices);
   api(`/api/plans?${q()}`).then((r) => {
     if (!r.plans.length || !$("#plansum")) return;
@@ -883,7 +883,77 @@ async function renderDepot() {
       <div class="card-sub">werden getrennt geführt · zusammen mit dem Depot ${eur((S.overview?.equity || 0) + r.value)} · ${r.plans.length} ${r.plans.length === 1 ? "Plan" : "Pläne"}, ${eur(r.monthly)} im Monat</div></div>${ICON.arrow}</div></article>`;
   }).catch(() => {});
   loadDepotDay();
+  loadRendite();
   loadDepotPositions();
+}
+
+// Rendite: TTWROR (wie gut liefen die Anlagen) und IZF (was hat das eingezahlte Geld verdient), gegen den Welt-ETF
+async function loadRendite(key) {
+  const box = $("#rendite"), profile = S.profile;
+  if (!box) return;
+  const r = box.data && box.dataset.profile === profile ? box.data : await api(`/api/rendite?${q()}`).catch(() => null);
+  if (!box.isConnected || S.profile !== profile || !r) return;
+  box.data = r; box.dataset.profile = profile;
+  if (!r.periods.length) {
+    box.innerHTML = `<article class="card" style="margin-top:14px"><div class="card-head"><div><h3 class="card-title">Rendite</h3>
+      <div class="card-sub">${esc(r.note)}</div></div></div>${cashFlowForm()}</article>`;
+    bindCashFlow(box);
+    return;
+  }
+  const sel = r.periods.find((p) => p.key === (key || box.dataset.key)) || r.periods.find((p) => p.key === "1j") || r.periods.at(-1);
+  box.dataset.key = sel.key;
+  const irr = (w) => (w.irr_pa != null ? w.irr_pa : w.irr_period);
+  const irrLbl = sel.irr_pa != null ? "Zinsfuß (IZF) im Jahr" : "Zinsfuß (IZF) im Zeitraum";
+  const e = sel.etf, diff = e ? sel.value_end - e.value_end : null;   // beide Reihen mit denselben Einzahlungen
+  const s = r.series;
+  box.innerHTML = `<article class="card" style="margin-top:14px"><div class="card-head"><div><h3 class="card-title">Rendite</h3>
+      <div class="card-sub">${new Date(sel.start).toLocaleDateString("de-DE")} bis ${new Date(sel.end).toLocaleDateString("de-DE")} · Depot mit Sparplänen · gegen ${esc(r.etf_name)} mit denselben Einzahlungen</div></div></div>
+    <div class="btn-row" style="margin-top:8px;flex-wrap:wrap">${r.periods.map((p) => `<button class="pill-btn${p.key === sel.key ? " on" : ""}" data-rk="${p.key}" aria-pressed="${p.key === sel.key}">${esc(p.label)}</button>`).join("")}</div>
+    <div class="kpis div-kpis">
+      <div><span class="mut">Zeitgewichtet (TTWROR)</span><b class="${sel.ttwror >= 0 ? "up" : "dn"}">${pct(sel.ttwror * 100)}</b>${e && e.ttwror != null ? `<span class="mut">ETF ${pct(e.ttwror * 100)}</span>` : ""}</div>
+      <div><span class="mut">${irrLbl}</span><b class="${irr(sel) >= 0 ? "up" : "dn"}">${irr(sel) == null ? "–" : pct(irr(sel) * 100)}</b>${e && irr(e) != null ? `<span class="mut">ETF ${pct(irr(e) * 100)}</span>` : ""}</div>
+      <div><span class="mut">Gewinn im Zeitraum</span><b>${eur(sel.gain)}</b>${e ? `<span class="mut">ETF ${eur(e.gain)}</span>` : ""}</div>
+      <div><span class="mut">Abstand zum ETF heute</span><b class="${diff == null ? "" : diff >= 0 ? "up" : "dn"}">${diff == null ? "–" : (diff > 0 ? "+" : "") + eur(diff)}</b><span class="mut">Ein-/Auszahlungen im Zeitraum ${eur(sel.flows)}</span></div></div>
+    <div class="proj" id="rchart"></div>
+    <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.85)"></i>Depot ${eur(s.value.at(-1))}</span>${s.etf ? `<span><i style="background:${"rgba(255,255,255,.45)"}"></i>Gleiche Einzahlungen im ETF ${eur(s.etf.at(-1))}</span>` : ""}<span><i style="background:rgba(255,255,255,.2)"></i>Eingezahlt ${eur(s.paid.at(-1))}</span></div>
+    ${r.years.length ? `<div class="tscroll"><table class="t"><thead><tr><th>Jahr</th><th>TTWROR</th><th>IZF</th><th class="opt">Gewinn</th><th>ETF TTWROR</th><th class="opt">Abstand Jahresende</th></tr></thead><tbody>
+      ${r.years.map((y) => `<tr><td>${y.year}${y.partial ? ' <span class="mut">(Teiljahr)</span>' : ""}</td><td class="${y.ttwror >= 0 ? "up" : "dn"}">${pct(y.ttwror * 100)}</td>
+        <td>${irr(y) == null ? "–" : pct(irr(y) * 100)}</td><td class="opt">${eur(y.gain)}</td><td>${y.etf && y.etf.ttwror != null ? pct(y.etf.ttwror * 100) : "–"}</td>
+        <td class="opt">${y.etf ? eur(y.value_end - y.etf.value_end) : "–"}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <p class="foot-note" style="margin:10px 0 0">TTWROR zeigt, wie gut deine Anlagen liefen, egal wann wie viel Geld kam. Der IZF zeigt, was dein eingezahltes Geld tatsächlich verdient hat, also auch, ob du zu guten Zeitpunkten nachgelegt hast. Im Jahr gerechnet erst ab einem Jahr Zeitraum. ${esc(r.note)}</p>
+    ${cashFlowForm(r.flows)}</article>`;
+  box.querySelectorAll("[data-rk]").forEach((b) => b.addEventListener("click", () => loadRendite(b.dataset.rk)));
+  bindCashFlow(box);
+  const lbl = s.dates.map((d) => new Date(d).toLocaleDateString("de-DE", { month: "short", year: "2-digit" }));
+  drawLines($("#rchart"), lbl, [{ v: s.paid, c: "rgba(255,255,255,.2)", dash: true },
+    ...(s.etf ? [{ v: s.etf, c: "rgba(255,255,255,.45)", dash: true }] : []), { v: s.value, c: "rgba(255,255,255,.85)" }]);
+}
+
+function cashFlowForm(flows = []) {
+  return `<details class="cf" style="margin-top:12px"><summary class="mut">Ein- oder Auszahlung eintragen</summary>
+    <form id="cf-form" class="cf-form">
+      <div class="field"><label for="cf-amt">Betrag in € (minus = Auszahlung)</label><input id="cf-amt" name="amount" inputmode="decimal" placeholder="500 oder -200" required></div>
+      <div class="field"><label for="cf-date">Tag</label><input id="cf-date" name="date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+      <button class="btn" type="submit">Buchen</button></form>
+    <p class="foot-note" style="margin:8px 0 0">Geld, das du aufs Verrechnungskonto überweist oder abhebst. Zählt nicht als Gewinn oder Verlust.</p>
+    ${flows.length ? `<div style="margin-top:6px">${flows.slice(0, 6).map((f) => `<div class="alert"><span class="dot" style="background:${f.amount >= 0 ? "var(--green)" : "var(--orange)"}"></span>
+      <div><div class="t">${f.amount >= 0 ? "Einzahlung" : "Auszahlung"} ${eur(Math.abs(f.amount))}</div><div class="d">${esc(f.source || "")}</div></div><span class="time">${esc(f.date)}</span></div>`).join("")}</div>` : ""}</details>`;
+}
+
+function bindCashFlow(box) {
+  const form = box.querySelector("#cf-form");
+  if (!form) return;
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = form.querySelector("button"); btn.disabled = true;
+    try {
+      const amount = parseDe(form.elements.amount.value);
+      const res = await api("/api/cashflow", { body: { profil: S.profile, amount, date: form.elements.date.value } });
+      toast(`${res.amount >= 0 ? "Einzahlung" : "Auszahlung"} ${eur(Math.abs(res.amount))} gebucht`);
+      box.data = null; S.overview = null;
+      loadRendite();
+    } catch (e) { toast(e.message); btn.disabled = false; }
+  });
 }
 
 async function loadPlanRuns(box) {
