@@ -222,7 +222,8 @@ _MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "
 # leeren ihn selbst in refresh_profile_prices, und der Kursstand im Schlüssel ändert sich dann ohnehin.
 _EINSTIEG_QUOTES: dict = {}   # Ticker -> (Abrufzeit, Live-Kurs oder None) für /api/einstieg
 _POST_READ_ONLY = {"/api/run/live-prices", "/api/run/view-prices", "/api/trimport/preview",
-                   "/api/kernplan/einzahlung", "/api/push/test", "/api/billing/webhook"}
+                   "/api/kernplan/einzahlung", "/api/push/test", "/api/billing/webhook",
+                   "/api/push/subscribe", "/api/push/unsubscribe"}
 
 
 def memo_clear() -> None:
@@ -1031,6 +1032,11 @@ def stop_watch(stop: threading.Event) -> None:
             conn = _conn()
             for user in mandanten.customers(conn):   # Server: je Kunde mit dessen Positionen und Push-Thema
                 with mandanten.as_customer(conn, user):
+                    try:
+                        from .. import webpush
+                        webpush.deliver_due(conn)   # nachts vorgemerkte Web-Push-Nachrichten am Morgen zustellen
+                    except Exception:  # noqa: BLE001
+                        traceback.print_exc()
                     if push.settings(conn)["on"] and not STATE.job.get("running"):
                         push.stop_watch_once(conn, add_alert)
         except Exception:  # noqa: BLE001  (Netz weg o. Ä.: beim nächsten Durchlauf erneut)
@@ -1554,6 +1560,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(res)
             if u.path == "/api/push":
                 return self._json(push.update(conn, b))
+            if u.path == "/api/push/subscribe":   # Web-Push: dieses Gerät anmelden
+                from .. import webpush
+                webpush.subscribe(conn, b.get("subscription") or {}, self.headers.get("User-Agent"))
+                return self._json({"ok": True, **push.settings(conn)})
+            if u.path == "/api/push/unsubscribe":
+                from .. import webpush
+                webpush.unsubscribe(conn, str(b.get("endpoint", "")))
+                return self._json({"ok": True, **push.settings(conn)})
             if u.path == "/api/push/test":
                 ok = push.send(conn, "find-stocks: Test", "Push-Alarme kommen an. Ab jetzt kommt hier nur, was "
                                "etwas zu tun verlangt: Stops, Ziele, Ampel, Kaufsignale mit Platz, Sparplan, Umschichten.", "signal", force=True)

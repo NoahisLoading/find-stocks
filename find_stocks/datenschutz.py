@@ -24,7 +24,8 @@ def _rows(conn, table: str, account_id: str | None) -> list[dict]:
     # Auf dem Server zusätzlich ausdrücklich nach Kunde filtern: Liefe das als Datenbank-Besitzer, griffe die
     # Zeilen-Sperre nicht, und ohne Filter kämen fremde Zeilen mit.
     if pg.is_pg(conn):
-        cur = conn.execute(f'SELECT * FROM "{table}" WHERE user_id=?', (account_id,))
+        from . import db
+        cur = conn.execute(f'SELECT * FROM "{table}" WHERE user_id=?', (account_id or db.current_user(),))
     else:
         cur = conn.execute(f'SELECT * FROM "{table}"')
     return [{k: r[k] for k in r.keys() if k != "user_id"} for r in cur]
@@ -45,6 +46,8 @@ def export(conn, account_id: str | None) -> dict:
         rows = _rows(conn, t, account_id)
         if t == "user_state":   # Geheimnisse (Kalender-Adresse, Push-Thema) nicht in die Datei
             rows = [r for r in rows if not str(r.get("key", "")).startswith(("ical_token:", "push_topic"))]
+        if t == "push_subscriptions":   # Schlüssel der Geräte nicht in die Datei, nur Gerät und Datum
+            rows = [{k: r[k] for k in ("created", "user_agent")} for r in rows]
         if rows:
             out["tabellen"][t] = rows
     return out

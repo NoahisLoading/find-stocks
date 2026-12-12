@@ -87,14 +87,34 @@ def _migrate(conn) -> None:
         _kv_set(conn, "push_ruhe", RUHE_VERSION)
 
 
+def _devices(conn) -> int:
+    try:
+        from . import webpush
+        return webpush.count(conn)
+    except Exception:  # noqa: BLE001  (Push ist Zusatz)
+        traceback.print_exc()
+        return 0
+
+
+def _vapid_public() -> str | None:
+    try:
+        from . import webpush
+        return webpush.public_key()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def settings(conn) -> dict:
     env = os.environ.get("FIND_STOCKS_NTFY_TOPIC", "").strip()
     topic = env or _kv(conn, "push_topic", "") or ""
     _migrate(conn)
     kinds = _kv(conn, "push_kinds")
+    devices = _devices(conn)
     return {
         "topic": topic, "from_env": bool(env), "server": (_kv(conn, "push_server") or DEFAULT_SERVER).rstrip("/"),
-        "on": bool(topic) and _kv(conn, "push_on", "1") == "1",
+        "on": (bool(topic) or devices > 0) and _kv(conn, "push_on", "1") == "1",
+        "devices": devices,   # Web-Push: Browser/Home-Bildschirm-Apps dieses Kunden
+        "vapid_public": _vapid_public(),
         "kinds": [k for k in (kinds.split(",") if kinds is not None else DEFAULT_KINDS) if k in KINDS],
         "app_url": _kv(conn, "push_app_url", "") or "",
         "last_error": _kv(conn, "push_last_error", "") or "",
@@ -198,8 +218,20 @@ def send(conn, title: str, message: str, kind: str = "", priority: int | None = 
     """Eine Nachricht an das ntfy-Thema. Fehler (Netz weg) werden gemerkt, nicht geworfen.
     delay: Unix-Zeit, ab der ntfy zustellt (geplante Zustellung). Lehnt der Server das ab, sofort senden."""
     st = settings(conn)
-    if not st["topic"] or (not st["on"] and not force):
+    if not (st["topic"] or st["devices"]) or (not st["on"] and not force):
         return False
+    web = False
+    if st["devices"]:   # Web-Push an Browser/Home-Bildschirm-App; nachts vorgemerkt bis zum Morgen
+        try:
+            from . import webpush
+            webpush.send(conn, title, message or title, st["app_url"] or "/", kind, not_before=delay)
+            web = True
+            _kv_set(conn, "push_last_sent", datetime.now().isoformat(timespec="seconds"))
+        except Exception as exc:  # noqa: BLE001
+            _kv_set(conn, "push_last_error", f"{datetime.now():%d.%m. %H:%M}: Web-Push: {exc}")
+            traceback.print_exc()
+    if not st["topic"]:
+        return web
     payload = {"topic": st["topic"], "title": title[:200], "message": message[:3500] or title,
                "priority": priority or PRIORITY.get(kind, 3), "tags": TAGS.get(kind, [])}
     if st["app_url"]:

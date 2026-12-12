@@ -46,7 +46,11 @@ Nicht geprobt: Docker-Bau und Caddy (kein Docker-Dienst in der Testumgebung), `b
 ## Offen
 
 Mail-Anbieter, Domain, Server-Bestellung (Noahs Freigabe), Uptime-Prüfung, Sentry,
-Alarm wenn der Tageslauf bis 6:00 nicht fertig ist, Web-Push statt ntfy, Kursquelle für den Server.
+Alarm wenn der Tageslauf bis 6:00 nicht fertig ist, Kursquelle für den Server.
+
+Web-Push (`find_stocks/webpush.py`): VAPID-Schlüssel in `FIND_STOCKS_VAPID_KEY_FILE` (auf dem Server in das
+Volume `appdata` legen und mitsichern, sonst müssen sich alle Geräte neu anmelden), Absender
+`FIND_STOCKS_VAPID_SUBJECT=mailto:…`.
 
 ## Image in GitHub Actions
 
