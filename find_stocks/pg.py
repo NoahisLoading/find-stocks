@@ -18,8 +18,10 @@ rollt bei Fehlern zurück, wie bei sqlite3.
 """
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
+import threading
 from typing import Any, Iterable
 
 _TYPE_MAP = [
@@ -214,13 +216,16 @@ class PgConnection:
         from psycopg.types.numeric import FloatLoader
 
         self.dsn = dsn
-        self._raw = psycopg.connect(dsn, autocommit=True)
-        self._raw.adapters.register_loader("numeric", FloatLoader)   # SUM/AVG über Ganzzahlen wie SQLite als float
         self._tx: list = []
         self._changes = 0
         self._identity: dict[str, bool] = {}
         self.row_factory = None   # wird ignoriert; Zeilen sind immer Row
         self._user_tables: set[str] | None = None
+        self._raw = _take(dsn)
+        if self._raw is not None:
+            return
+        self._raw = psycopg.connect(dsn, autocommit=True)
+        self._raw.adapters.register_loader("numeric", FloatLoader)   # SUM/AVG über Ganzzahlen wie SQLite als float
         # sqlite_master für Code, der so nach Tabellen fragt (nur Tabellen und Indizes des eigenen Schemas)
         self._raw.execute(
             "CREATE TEMP VIEW sqlite_master AS "
@@ -259,7 +264,9 @@ class PgConnection:
         return self._changes
 
     def close(self) -> None:
-        self._raw.close()
+        raw, self._raw = self._raw, _CLOSED
+        if raw is not _CLOSED:
+            _give_back(self.dsn, raw)
 
     def __enter__(self):
         tx = self._raw.transaction()
@@ -375,6 +382,75 @@ def _split(script: str) -> list[str]:
         i += 1
     out.append("".join(buf).strip())
     return [s for s in out if s]
+
+
+# Offene Verbindungen je Adresse wiederverwenden: Eine neue Verbindung samt sqlite_master-Sicht kostete im
+# Lasttest (Phase I) rund 7 ms, und jede Anfrage öffnet zwei. Zurück in den Vorrat kommt eine Verbindung nur
+# ohne offene Transaktion und erst, wenn Rolle und Kunden-Nummer zurückgesetzt sind; geht das schief, wird sie geschlossen.
+_POOL: list = []   # (Adresse, Verbindung), älteste vorn
+_POOL_LOCK = threading.Lock()
+_POOL_MAX = 10
+
+
+class _Closed:
+    closed = True
+
+    def __getattr__(self, name):
+        raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+
+
+_CLOSED = _Closed()
+
+
+def _pool_on() -> bool:
+    return os.environ.get("FIND_STOCKS_PG_POOL", "1") != "0"
+
+
+def _take(dsn: str):
+    if not _pool_on():
+        return None
+    with _POOL_LOCK:
+        for i in range(len(_POOL) - 1, -1, -1):
+            if _POOL[i][0] == dsn:
+                raw = _POOL.pop(i)[1]
+                if not raw.closed:
+                    return raw
+    return None
+
+
+def _give_back(dsn: str, raw) -> None:
+    import psycopg
+    try:
+        if (not _pool_on() or raw.closed or raw.info.transaction_status != psycopg.pq.TransactionStatus.IDLE):
+            raise RuntimeError
+        raw.execute("SET SESSION AUTHORIZATION DEFAULT")   # RESET ALL allein lässt ein SET ROLE stehen
+        raw.execute("RESET ALL")   # Kunden-Nummer und Einstellungen zurück auf den Stand beim Verbinden
+        with _POOL_LOCK:
+            _POOL.append((dsn, raw))
+            extra = _POOL[:-_POOL_MAX] if len(_POOL) > _POOL_MAX else []   # über der Grenze: die ältesten schließen
+            del _POOL[:len(extra)]
+        for _, old in extra:
+            _quiet_close(old)
+        return
+    except Exception:
+        pass
+    _quiet_close(raw)
+
+
+def _quiet_close(raw) -> None:
+    try:
+        raw.close()
+    except Exception:
+        pass
+
+
+def close_pool() -> None:
+    """Alle ruhenden Verbindungen schließen (Tests, Herunterfahren)."""
+    with _POOL_LOCK:
+        idle = list(_POOL)
+        _POOL.clear()
+    for _, raw in idle:
+        _quiet_close(raw)
 
 
 def connect(dsn: str) -> PgConnection:

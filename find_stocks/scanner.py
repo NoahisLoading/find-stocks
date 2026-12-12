@@ -135,6 +135,7 @@ def data_age_warning(benches: dict[str, pd.DataFrame], today: date | None = None
 
 _CTX_CACHE: dict = {}            # Schlüssel -> (Zeit, Context); wenige Einträge, je einige 100 MB
 _CTX_LOCK = threading.Lock()
+_CTX_BUILDING: dict = {}         # Schlüssel -> Event, solange ein Thread den Kontext baut
 _CTX_TTL = 1800                  # Sicherheitsnetz, falls sich Daten ändern, ohne dass der Stempel es merkt
 _CTX_MAX = 4                     # z. B. Risiko-Ansicht und je Profil die Positionsprüfung (eigene Extra-Werte)
 _LOAD_CACHE: dict = {}           # Ticker -> (Stempel, Kurse und Indikatoren); geteilt von allen Kontexten
@@ -185,6 +186,28 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
         hit = _CTX_CACHE.get(key)
         if hit and time.time() - hit[0] < _CTX_TTL:
             return hit[1]
+        # Nur ein Thread baut je Kursstand; die anderen warten auf dessen Ergebnis. Ohne das bauten auf dem
+        # Server viele gleichzeitige Anfragen denselben Kontext parallel (je Sekunden CPU, Lasttest Phase I).
+        building = _CTX_BUILDING.get(key)
+        mine = building is None
+        if mine:
+            building = _CTX_BUILDING[key] = threading.Event()
+    if not mine:
+        building.wait(300)
+        with _CTX_LOCK:
+            hit = _CTX_CACHE.get(key)
+        if hit:
+            return hit[1]
+        return build_context(conn, markets, extra)   # der andere Bau ist gescheitert: selbst versuchen
+    try:
+        return _build_and_store(conn, markets, secs, key)
+    finally:
+        with _CTX_LOCK:
+            _CTX_BUILDING.pop(key, None)
+        building.set()
+
+
+def _build_and_store(conn, markets, secs, key) -> Context:
     with _CTX_LOCK:
         # Kontexte und Kursreihen auf älterem Kursstand loslassen, bevor der neue gebaut wird: Mit 15 Märkten
         # (rund 3.200 Aktien) belegt ein Kontext gut 2 GB; alte Stände im Speicher ließen den Container im

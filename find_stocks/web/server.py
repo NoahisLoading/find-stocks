@@ -57,14 +57,22 @@ CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT);
 """
 
 
+_SCHEMA_READY: set = set()   # Postgres-Adressen, auf denen die Tabellen dieses Moduls schon geprüft sind
+
+
 def _conn():
     c = db.connect()
+    url = db.database_url()
+    if url and url in _SCHEMA_READY:   # Server: die Prüfungen unten kosteten je Anfrage rund 20 ms (Lasttest Phase I)
+        return c
     c.executescript(ALERTS_SCHEMA)
     extras.ensure_schema(c)
     stock.ensure_schema(c)
     newsfeed.ensure_schema(c)
     corporate.ensure_schema(c)
     regeln.ensure(c)   # eigene Regeln je Profil; bestehende Profile beim ersten Mal mit der Vorlage
+    if url:
+        _SCHEMA_READY.add(url)
     return c
 
 
@@ -229,6 +237,8 @@ _POST_READ_ONLY = {"/api/run/live-prices", "/api/run/view-prices", "/api/trimpor
 def memo_clear() -> None:
     with _MEMO_LOCK:
         _MEMO.clear()
+    with _SHARED_LOCK:
+        _SHARED.clear()
 
 
 def _memo_key(conn, path: str, q: dict) -> tuple:
@@ -428,6 +438,25 @@ def tax_payload(conn, profile: str) -> dict:
                   "state": summ, "realized": {r["action"]: dict(r) for r in real}, **view})
 
 
+_SHARED: dict = {}          # Marktlage für alle Kunden gleich: einmal je Kursstand rechnen (Lasttest Phase I)
+_SHARED_LOCK = threading.Lock()
+
+
+def _shared(conn, name: str, fn):
+    """Ergebnis, das nur von Kursen und Makrodaten abhängt, nicht vom Kunden. Neu bei neuem Kursstand,
+    spätestens nach 10 Minuten (Makro-Abrufe ändern den Kursstand nicht immer)."""
+    key = (name, data.prices_version(conn))
+    now = time.monotonic()
+    with _SHARED_LOCK:
+        hit = _SHARED.get(name)
+        if hit and hit[0] == key and now - hit[1] < 600:
+            return hit[2]
+    val = fn()
+    with _SHARED_LOCK:
+        _SHARED[name] = (key, now, val)
+    return val
+
+
 def overview(conn, profile: str | None) -> dict:
     profiles = portfolio.list_profiles(conn)
     if not profiles:
@@ -447,13 +476,13 @@ def overview(conn, profile: str | None) -> dict:
     with STATE.lock:
         scan = STATE.scans.get(prof["name"])
         job = dict(STATE.job)
-    states = scanner.market_states(conn, ["us", "de"])
-    mac = macro.state(conn)
+    states = _shared(conn, "market_states", lambda: scanner.market_states(conn, ["us", "de"]))
+    mac = _shared(conn, "macro", lambda: macro.state(conn))
     alerts = [dict(r) for r in conn.execute(
         "SELECT * FROM alerts WHERE profile IS NULL OR profile=? ORDER BY id DESC LIMIT 30", (prof["name"],))]
-    last_price = data.last_price_date(conn)
-    rates = macro_eu.state(conn)
-    ampel = makro_ampel.state(conn)
+    last_price = _shared(conn, "last_price", lambda: data.last_price_date(conn))
+    rates = _shared(conn, "rates", lambda: macro_eu.state(conn))
+    ampel = _shared(conn, "ampel", lambda: makro_ampel.state(conn))
     return clean({
         "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name,
         "equity": equity, "invested": invested, "pnl_pct": (equity / prof["capital"] - 1) * 100,

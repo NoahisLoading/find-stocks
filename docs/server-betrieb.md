@@ -52,6 +52,54 @@ Web-Push (`find_stocks/webpush.py`): VAPID-Schlüssel in `FIND_STOCKS_VAPID_KEY_
 Volume `appdata` legen und mitsichern, sonst müssen sich alle Geräte neu anmelden), Absender
 `FIND_STOCKS_VAPID_SUBJECT=mailto:…`.
 
+## Lasttest (12. 12. 2026)
+
+`werkzeuge/lasttest.py` legt in einer leeren Postgres-Datenbank (Server-Rollen, Migration wie oben) Kunden mit
+angemeldeter Sitzung, einem Depot und zwei Positionen an und lässt sie dann gleichzeitig Übersicht, Positionen,
+Steuer, Dividenden und Rendite abrufen, mit 1 bis 3 Sekunden Pause zwischen den Klicks:
+
+    FIND_STOCKS_DATABASE_URL=… python werkzeuge/lasttest.py vorbereiten --kunden 300
+    python werkzeuge/lasttest.py laufen --url http://127.0.0.1:8000 --dauer 60 [--gleichzeitig 150]
+
+Ergebnis auf 4 Kernen (Testumgebung, Lastgenerator und Postgres auf derselben Maschine), synthetische Kurse für
+40 Aktien:
+
+| Web-Prozesse | gleichzeitig klickende Kunden | Anfragen/s | Median | 95 % | Fehler |
+|---|---|---|---|---|---|
+| 2 (vor den Änderungen) | 300 | 4–7 | – | 28 s | 460 Zeitüberschreitungen |
+| 2 | 150 | 68 | 83 ms | 372 ms | 0 |
+| 2 | 300 | 82 | 1,2 s | 4,4 s | 0 |
+| 3 | 150 | 72 | 55 ms | 102 ms | 0 |
+| 3 | 300 | 143 | 85 ms | 231 ms | 0 |
+
+Ziel aus dem Plan (95 % unter 500 ms) mit 3 Web-Prozessen erreicht. 2 Prozesse tragen rund 75 Anfragen/s; das
+reicht, solange nicht mehr als etwa 150 Kunden gleichzeitig aktiv sind (300 Kunden, die alle im selben Moment
+alle 2 Sekunden klicken, sind ein Grenzfall). `--workers` in `docker-compose.prod.yml` bleibt deshalb vorerst bei
+2; hochsetzen, wenn das Monitoring es zeigt und der Speicher reicht.
+
+Behoben, was der erste Lauf gezeigt hat:
+
+- Scan-Kontext: viele gleichzeitige Anfragen bauten denselben Kontext parallel (je Sekunden CPU). Jetzt baut ein
+  Thread, die anderen warten auf ihn (`scanner.build_context`).
+- Schema-Prüfungen je Anfrage (rund 60 ms Katalog-Abfragen in `db.connect`, 20 ms in `web/server._conn`, 3 ms in
+  `konten.ensure`) laufen auf Postgres nur noch einmal je Prozess.
+- Marktdaten der Übersicht (Marktlage, Makro, Zinsen, Ampel) sind für alle Kunden gleich und werden je Kursstand
+  einmal gerechnet (`_shared`, 10 Minuten).
+- Verbindungs-Vorrat in `pg.py`: Jede Anfrage öffnete zwei neue Verbindungen (je rund 7 ms). Ruhende Verbindungen
+  werden wiederverwendet, aber nur ohne offene Transaktion und nach `SET SESSION AUTHORIZATION DEFAULT` und
+  `RESET ALL`, damit Kunden-Nummer und Rolle nie an die nächste Anfrage gehen (Test in `tests/test_mandanten.py`).
+  Höchstens 10 ruhende Verbindungen je Prozess, abschaltbar mit `FIND_STOCKS_PG_POOL=0`.
+
+Nicht geprüft, vor dem Start nachholen:
+
+- Echte Kursdaten statt 40 synthetischer Aktien. Die Positionsprüfung (`scanner.check`) baut den Kontext für die
+  Märkte der Positionen eines Kunden. Haben Kunden Aktien aus verschiedenen Märkten, entstehen verschiedene
+  Kontexte (je Markt-Kombination einer, höchstens 4 im Speicher, mit 15 Märkten rund 2 GB). Das kann bei vielen
+  Kunden ständig neu bauen und den Speicher von `web` (1 GB) sprengen. Lösung wahrscheinlich: auf dem Server einen
+  gemeinsamen Kontext über alle Signal-Märkte nutzen; das ändert aber die Rangfolge gegenüber dem Mac und wird
+  erst mit echten Daten entschieden.
+- Lasttest während des Nachtlaufs (Plan Phase I) und auf der echten Server-Größe.
+
 ## Image in GitHub Actions
 
 `.github/workflows/image.yml` baut bei Änderungen am Code das Mac-Image und das Server-Image, startet `db`,

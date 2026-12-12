@@ -42,6 +42,8 @@ def home(tmp_path, monkeypatch):
     config.brokers.cache_clear()
     if schema:
         import psycopg
+        from find_stocks import pg
+        pg.close_pool()
         with psycopg.connect(PG_BASE, autocommit=True) as c:
             c.execute(f"DROP SCHEMA {schema} CASCADE")
 

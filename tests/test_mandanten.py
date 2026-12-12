@@ -76,3 +76,31 @@ def test_writing_rows_for_another_customer_is_refused(home):
                   "VALUES ('kunde-b', 'X', 1, 1, 'tr', 'bestpreis', '1', '2026-12-12')")
     n = a.execute("UPDATE profiles SET cash = 0 WHERE user_id = 'kunde-b'").rowcount
     assert n == 0
+
+
+def test_reused_connection_forgets_customer_and_role(home):
+    """Der Verbindungs-Vorrat (pg.py) darf Kunden-Nummer und Rolle nicht an die nächste Anfrage weitergeben."""
+    from find_stocks import pg
+    pg.close_pool()
+    first = _as_app(db.connect(), "kunde-a")
+    raw = first._raw
+    first.close()
+    second = db.connect()
+    assert second._raw is raw                       # wirklich dieselbe Verbindung aus dem Vorrat
+    user, setting = second._raw.execute("SELECT current_user, current_setting('app.user_id', true)").fetchone()
+    assert user != APP_ROLE
+    assert setting == "local"                       # Startwert aus der Test-Adresse, nicht "kunde-a"
+    second.close()
+
+
+def test_connection_in_open_transaction_is_not_reused(home):
+    from find_stocks import pg
+    pg.close_pool()
+    conn = db.connect()
+    raw = conn._raw
+    raw.execute("BEGIN")   # conn.execute("BEGIN") ist in pg.py bewusst ohne Wirkung
+    conn.close()
+    assert raw.closed
+    other = db.connect()
+    assert other._raw is not raw
+    other.close()
