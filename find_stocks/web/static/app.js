@@ -25,7 +25,7 @@ const topOf = (page) => Object.keys(TOP).find((k) => TOP[k].pages.some(([p]) => 
 // Kopf einer Bereichsseite: Titel, Untertitel und die Unterteile als Umschalter
 function head(page) {
   const t = TOP[topOf(page)];
-  return `<h1 class="page">${t.title}</h1><p class="page-sub">${t.sub}</p>
+  return `<h1 class="page">${esc(t.title)}</h1><p class="page-sub">${esc(t.sub)}</p>
     <div class="toolbar subnav-bar"><div class="segmented subnav">${t.pages.map(([k, l]) => `<button data-page="${k}" class="${k === page ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
 }
 
@@ -705,7 +705,7 @@ function signalCard(c, i) {
   const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
   const idx = S.scan.cands.indexOf(c);
   return `<article class="card tap ${c.sizing_ok ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
-    <div class="card-head"><div><h3 class="card-title">${esc(c.ticker)}</h3><div class="card-sub">${esc(c.name).slice(0, 28)}</div></div>${ICON.arrow}</div>
+    <div class="card-head"><div><h3 class="card-title">${esc(c.ticker)}</h3><div class="card-sub">${esc(String(c.name ?? "").slice(0, 28))}</div></div>${ICON.arrow}</div>
     <div class="sig-body">
       <div data-chart="${esc(c.ticker)}" data-stop="${c.stop}" ${target ? `data-target="${target}"` : ""}><svg class="spark"></svg></div>
       <div class="sig-side">
@@ -1317,7 +1317,7 @@ function drawWatchRows() {
     ? `<th data-sort="${k}" class="${col[0] === k ? "on" : ""}" ${k === "comp_rank" ? 'title="Rang aus der letzten Berechnung"' : k === "since_pct" ? 'title="Kursänderung seit dem Tag, an dem die Aktie auf die Watchlist kam"' : ""}>${l}${col[0] === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`
     : `<th>${l}</th>`).join("") + "<th></th>";
   box.innerHTML = `<article class="card"><div class="tscroll"><table class="t watch-t"><thead><tr>${head}</tr></thead><tbody>
-      ${ws.map((w) => `<tr class="tap" data-w="${all.indexOf(w)}"><td>${esc(w.name).slice(0, 26)} <span class="mut">${esc(w.ticker)}</span></td>
+      ${ws.map((w) => `<tr class="tap" data-w="${all.indexOf(w)}"><td>${esc(String(w.name ?? "").slice(0, 26))} <span class="mut">${esc(w.ticker)}</span></td>
         <td data-live-price="${esc(w.ticker)}">${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}</td>
         <td class="${(w.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
         <td class="${(w.since_pct ?? 0) >= 0 ? "up" : "dn"}" data-live-since="${esc(w.ticker)}" ${w.added_price ? `data-p0="${w.added_price}"` : ""}
@@ -1385,11 +1385,11 @@ function receivedCard(d) {
   const years = d.years.map((y) => `<tr><td><b>${y.year}</b>${y.months < 12 ? ` <span class="mut">bis jetzt</span>` : ""}</td>
     <td class="opt">${eur(y.gross)}</td><td class="opt dn">${y.tax ? "−" + eur(y.tax) : "–"}</td><td><b>${eur(y.net)}</b></td>
     <td>${eur(y.per_month)}</td><td class="opt">${y.count}${y.estimated ? ` <span class="mut">(${y.estimated} von der App)</span>` : ""}</td></tr>`).join("");
-  const items = d.items.map((r, i) => `<tr${i >= SHOW ? " data-more hidden" : ""}><td>${esc(r.name).slice(0, 26)} <span class="mut">${esc(r.ticker)}</span></td>
+  const items = d.items.map((r, i) => `<tr${i >= SHOW ? " data-more hidden" : ""}><td>${esc(String(r.name ?? "").slice(0, 26))} <span class="mut">${esc(r.ticker)}</span></td>
     <td>${dayFmt(r.date, false)}.${r.date.slice(2, 4)}</td>
     <td class="opt">${eur(r.gross)}</td><td class="opt dn">${r.tax ? "−" + eur(r.tax) : "–"}</td><td><b>${eur(r.net)}</b></td>
     <td class="opt">${r.source === "Abrechnung" ? status("Abrechnung", "green") : status("von der App", "grey")}</td></tr>`).join("");
-  const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" onclick="this.closest('article').querySelectorAll('[data-more]').forEach((x) => x.hidden = false); this.remove()">alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
+  const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" data-show-all>alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
   return `<article class="card"><div class="card-head"><div><h3 class="card-title">Erhaltene Dividenden</h3>
     <div class="card-sub">gebuchte Zahlungen je Jahr · netto nach Quellensteuer und Steuer</div></div></div>
     ${d.count ? `<div class="tscroll"><table class="t div-t"><thead><tr><th>Jahr</th><th class="opt">Brutto</th><th class="opt">Steuer</th><th>Netto</th><th>Ø Monat</th><th class="opt">Zahlungen</th></tr></thead>
@@ -1407,7 +1407,7 @@ function dividendCard(d) {
     const first = !seen.has(r.ticker); seen.add(r.ticker);
     const note = first ? (r.note || "").replace(/^Betrag wie letzte Zahlung;? ?/, "") : "";
     const hide = i >= SHOW ? ' data-more hidden' : "";
-    return `<tr${hide}><td>${esc(r.name).slice(0, 26)} <span class="mut">${esc(r.ticker)}</span></td>
+    return `<tr${hide}><td>${esc(String(r.name ?? "").slice(0, 26))} <span class="mut">${esc(r.ticker)}</span></td>
     <td>${dayFmt(r.ex_date, false)}</td><td>${dayFmt(r.pay_date, false)}</td>
     <td class="opt">${num(r.per_share, 4).replace(/0{1,2}$/, "")} ${cur(r.currency)}${r.amount_known ? "" : '<span class="mut">*</span>'}</td>
     <td class="opt">${r.gross == null ? "–" : eur(r.gross)}</td><td class="opt dn">${r.withholding ? "−" + eur(r.withholding) : "–"}</td>
@@ -1415,7 +1415,7 @@ function dividendCard(d) {
     <td class="opt">${r.status === "geschätzt" ? status("geschätzt", "grey") : status("angekündigt", "green")}</td></tr>
     ${note ? `<tr class="note"${hide}><td colspan="9" class="mut">${esc(note)}</td></tr>` : ""}`;
   }).join("");
-  const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" onclick="this.closest('article').querySelectorAll('[data-more]').forEach((x) => x.hidden = false); this.remove()">alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
+  const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" data-show-all>alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
   return `<article class="card"><div class="card-head"><div><h3 class="card-title">Dividenden nach Steuern</h3>
     <div class="card-sub">nächste 12 Monate · offene Depotpositionen · Schätzung, keine Steuerberatung</div></div></div>
     <div class="kpis div-kpis">
@@ -1448,7 +1448,7 @@ async function renderCompare(wrap) {
     rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false }, handleScroll: false, handleScale: false,
     localization: { locale: "de-DE", priceFormatter: (p) => nf(0).format(p) } });
   wrap._chart = chart;
-  const series = [[d.stock, "#86d3a6", d.name], [d.index, "#7fb8ff", d.index_name], [d.sector, "#e4c26b", `Sektor ${d.sector_name}`]];
+  const series = [[d.stock, "#86d3a6", d.name], [d.index, "#7fb8ff", d.index_name], [d.sector, "#e4c26b", `Sektor ${d.sector_name}`]];   // esc() beim Bau der Legende
   const leg = [];
   for (const [arr, color, name] of series) {
     if (!arr) continue;
@@ -1505,7 +1505,7 @@ function depotSummary(ps) {
 
 function positionCard(p, i, pos = i) {
   return `<article class="card tap" data-p="${i}" style="animation-delay:${Math.min(pos, 8) * 40}ms">
-    <div class="card-head"><div><h3 class="card-title">${esc(p.ticker)}</h3><div class="card-sub">${esc(p.name || "").slice(0, 28)} · ${p.side === "long" ? "Long" : "Short"}</div></div>${ICON.arrow}</div>
+    <div class="card-head"><div><h3 class="card-title">${esc(p.ticker)}</h3><div class="card-sub">${esc(String(p.name ?? "").slice(0, 28))} · ${p.side === "long" ? "Long" : "Short"}</div></div>${ICON.arrow}</div>
     <div class="sig-body">
       <div data-chart="${esc(p.ticker)}" ${p.stop != null ? `data-stop="${p.stop}"` : ""} ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
       <div class="sig-side">${actionStatus(p)}<div class="big" style="font-size:30px" data-live-pnl>${pct(p.pnl_pct)}</div></div>
@@ -2178,7 +2178,7 @@ async function renderFin(box, per) {
     </tbody></table></div>
     ${f.surprises?.length ? `<p class="reason" style="padding:0">Letzte Zahlen gegen Erwartung: ${f.surprises.slice(0, 4).map((s) =>
       `${esc(s.date)} ${s.surprise_pct != null ? pct(s.surprise_pct, 0) : "–"}`).join(" · ")}</p>` : ""}
-    <p class="foot-note" style="margin:6px 0 0">Beträge in ${CUR_NAME[f.currency] || f.currency || "Euro"}, Quelle Yahoo Finance.</p>`;
+    <p class="foot-note" style="margin:6px 0 0">Beträge in ${esc(CUR_NAME[f.currency] || f.currency || "Euro")}, Quelle Yahoo Finance.</p>`;
 }
 
 function newsRow(n, showTicker = true) {
@@ -2234,8 +2234,8 @@ async function loadNews(force, live = false) {
     S.newsSeen = { key, ids: new Set([...(prev || []), ...r.items.map((x) => x.id)]) };
     const chip = (kind, val, label, on) => `<button class="fchip ${on ? "on" : ""}" data-${kind}="${esc(val)}">${esc(label)}</button>`;
     ($("#nfil") || {}).innerHTML = (n.ticker ? chip("ticker", "", `${n.ticker} ✕`, true) : "") +
-      (n.source ? chip("source", "", `${n.source} ✕`, true) : r.sources.map((s) => chip("source", s, s, false)).join("")) +
-      (n.topic ? chip("topic", "", `${n.topic} ✕`, true) : r.topics.map((t) => chip("topic", t, t, false)).join(""));
+      (n.source ? chip("source", "", `${n.source} ✕`, true) : r.sources.map((s) => chip("source", s, s, false)).join("")) +   // chip() escapt
+      (n.topic ? chip("topic", "", `${n.topic} ✕`, true) : r.topics.map((t) => chip("topic", t, t, false)).join(""));   // chip() escapt
     $("#nfil").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
       for (const k of ["ticker", "source", "topic"]) if (k in b.dataset) n[k] = b.dataset[k];
       renderNews();
@@ -2545,7 +2545,7 @@ async function loadHeatmap() {
   S.heat = S.heat || { period: "1T", group: "sektor", market: "alle", size: "cap" };
   const h = S.heat;
   let d;
-  try { d = await api(`/api/heatmap?${q(`&period=${h.period}&group=${h.group}&market=${h.market}&size=${h.size}`)}`); }
+  try { d = await api(`/api/heatmap?${q(`&period=${encodeURIComponent(h.period)}&group=${encodeURIComponent(h.group)}&market=${encodeURIComponent(h.market)}&size=${encodeURIComponent(h.size)}`)}`); }
   catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const seg = (key, opts) => `<div class="segmented hm-seg" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${h[key] === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
   box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Heatmap · ${esc(d.period_label)}</h3>
@@ -3005,6 +3005,12 @@ function closeSheet() {
 }
 $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
+// „alle … zeigen“ in Tabellen: als Listener statt onclick im HTML (die Content-Security-Policy erlaubt kein Inline-Skript)
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-show-all]"); if (!b) return;
+  b.closest("article")?.querySelectorAll("[data-more]").forEach((x) => { x.hidden = false; });
+  b.remove();
+});
 
 function save() { try { localStorage.setItem("fs.profile", S.profile || ""); localStorage.setItem("fs.tab", S.tab); localStorage.setItem("fs.last", JSON.stringify(S.last)); } catch (e) {} }
 

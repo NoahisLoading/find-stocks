@@ -42,7 +42,8 @@ def _build_id() -> str:
 
 BUILD = _build_id()
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-        ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json"}
+        ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json",
+        ".woff2": "font/woff2"}
 
 ALERTS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS alerts (
@@ -1035,6 +1036,35 @@ def request_allowed(method: str, headers) -> str | None:
 
 # ------------------------------------------------------------------ HTTP
 
+# Größte Anfrage, die der Server annimmt: 60 Abrechnungen als Base64 brauchen rund 10 MB.
+MAX_BODY_BYTES = 25 * 1024 * 1024
+
+# Sicherheits-Header für jede Antwort. Inline-Styles bleiben erlaubt (die Oberfläche setzt Breiten und
+# Farben per style=""), Skripte nur aus eigenen Dateien: eingeschleustes HTML kann so kein Skript starten.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                               "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; "
+                               "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+}
+
+
+class BodyTooLarge(Exception):
+    """Anfrage größer als MAX_BODY_BYTES (Antwort 413)."""
+
+
+def _internal_error(exc: BaseException) -> dict:
+    """Unerwarteter Fehler: Details nur ins Protokoll, der Browser bekommt eine kurze Meldung mit Nummer."""
+    ref = f"{int(time.time() * 1000) % 100_000_000:08d}"
+    print(f"[find-stocks] Fehler {ref}:", flush=True)
+    traceback.print_exc()
+    return {"error": f"Interner Fehler (Nummer {ref}). Details stehen im Protokoll des Servers.", "ref": ref}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "find-stocks"
 
@@ -1051,6 +1081,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -1058,7 +1090,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(clean(obj), ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
     def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ValueError("Ungültige Länge der Anfrage") from None
+        if n < 0:
+            raise ValueError("Ungültige Länge der Anfrage")
+        if n > MAX_BODY_BYTES:
+            raise BodyTooLarge()
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
     def do_GET(self):  # noqa: N802
@@ -1231,8 +1270,7 @@ class Handler(BaseHTTPRequestHandler):
         except (portfolio.ProfileError, ValueError, KeyError) as exc:
             return self._json({"error": str(exc)}, 400)
         except Exception as exc:  # noqa: BLE001
-            traceback.print_exc()
-            return self._json({"error": str(exc)}, 500)
+            return self._json(_internal_error(exc), 500)
         finally:
             conn.close()
 
@@ -1431,11 +1469,13 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 return self._json({"ok": True})
             return self._json({"error": "unbekannt"}, 404)
+        except BodyTooLarge:
+            self.close_connection = True   # Rest der Anfrage nicht lesen
+            return self._json({"error": f"Anfrage zu groß (höchstens {MAX_BODY_BYTES // (1024 * 1024)} MB)."}, 413)
         except (portfolio.ProfileError, ValueError, KeyError) as exc:
             return self._json({"error": str(exc)}, 400)
         except Exception as exc:  # noqa: BLE001
-            traceback.print_exc()
-            return self._json({"error": str(exc)}, 500)
+            return self._json(_internal_error(exc), 500)
         finally:
             conn.close()
 
