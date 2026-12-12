@@ -205,7 +205,8 @@ def watch_add(conn: sqlite3.Connection, profile: str, ticker: str, above=None, b
     px0 = float(last["Close"].iloc[-1]) if not last.empty else None
     conn.execute("INSERT INTO watchlist (profile, ticker, added, above, below, note, added_price) VALUES (?,?,?,?,?,?,?) "
                  "ON CONFLICT(profile, ticker) DO UPDATE SET above=excluded.above, below=excluded.below, "
-                 "note=COALESCE(excluded.note, note), last_alert=NULL, added_price=COALESCE(added_price, excluded.added_price)",
+                 "note=COALESCE(excluded.note, watchlist.note), last_alert=NULL, "
+                 "added_price=COALESCE(watchlist.added_price, excluded.added_price)",
                  (profile, sec["ticker"], date.today().isoformat(), _f(above), _f(below), note, px0))
     conn.commit()
     return {"ok": True, "ticker": sec["ticker"]}

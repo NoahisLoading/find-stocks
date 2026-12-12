@@ -198,7 +198,7 @@ def _universe_names(conn: sqlite3.Connection) -> list[str]:
     import time
     if time.time() - _NAMES["t"] > 3600:
         ns = []
-        for (n,) in conn.execute("SELECT name FROM securities WHERE IFNULL(indices,'') NOT IN ('', 'ausgeschieden')"):
+        for (n,) in conn.execute("SELECT name FROM securities WHERE COALESCE(indices,'') NOT IN ('', 'ausgeschieden')"):
             c = _clean_name(n or "")
             if len(c) >= 4:
                 ns.append(c.lower())

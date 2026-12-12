@@ -202,7 +202,7 @@ def _kv_set(conn, key, value):
 def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=None, quiet=False):
     """Hinweis in der App (einmal je Tag). quiet: nur App, kein Push (z. B. Signal ohne Platz im Screener-Anteil)."""
     today = date.today().isoformat()
-    dup = conn.execute("SELECT 1 FROM alerts WHERE kind=? AND title=? AND IFNULL(profile,'')=IFNULL(?, '') "
+    dup = conn.execute("SELECT 1 FROM alerts WHERE kind=? AND title=? AND COALESCE(profile,'')=COALESCE(?, '') "
                        "AND substr(created,1,10)=?", (kind, title, profile, today)).fetchone()
     if dup:
         return False
@@ -650,12 +650,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             data.update(conn, extra, years=2, log=lambda *_: None)
         last_info = _kv_get(conn, "fundamentals_refreshed")
         sectors.ensure_table(conn)
-        old_rows = conn.execute("SELECT COUNT(*) FROM fundamentals WHERE IFNULL(v,0)<2").fetchone()[0]
+        old_rows = conn.execute("SELECT COUNT(*) FROM fundamentals WHERE COALESCE(v,0)<2").fetchone()[0]
         # neue Werte (z. B. neue Märkte) und leere Zeilen (gedrosselte Yahoo-Antworten) nicht eine Woche warten lassen
         gaps = conn.execute(
             "SELECT COUNT(*) FROM securities s LEFT JOIN fundamentals f USING(ticker) "
-            "WHERE IFNULL(s.indices,'') NOT IN ('', 'ausgeschieden') AND (f.ticker IS NULL OR "
-            "(IFNULL(f.sector,'')='' AND IFNULL(f.country,'')='' AND f.market_cap IS NULL))").fetchone()[0]
+            "WHERE COALESCE(s.indices,'') NOT IN ('', 'ausgeschieden') AND (f.ticker IS NULL OR "
+            "(COALESCE(f.sector,'')='' AND COALESCE(f.country,'')='' AND f.market_cap IS NULL))").fetchone()[0]
         if not last_info or old_rows or gaps or last_info < (date.today() - timedelta(days=7)).isoformat():
             STATE.set_job(step="Fundamentaldaten (wöchentlich)")
             sectors.update(conn, [x["ticker"] for x in universe.load(conn, screener=True)],

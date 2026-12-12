@@ -96,8 +96,8 @@ def concept_names(item: str) -> list[str]:
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sec_facts (
-    ticker TEXT, cik INTEGER, item TEXT, concept TEXT, start TEXT, end TEXT, val REAL, form TEXT, filed TEXT,
-    PRIMARY KEY (ticker, item, concept, start, end, filed)
+    ticker TEXT, cik INTEGER, item TEXT, concept TEXT, start TEXT, "end" TEXT, val REAL, form TEXT, filed TEXT,
+    PRIMARY KEY (ticker, item, concept, start, "end", filed)
 );
 CREATE TABLE IF NOT EXISTS sec_ciks (ticker TEXT PRIMARY KEY, cik INTEGER, how TEXT, fetched TEXT);
 """
@@ -290,7 +290,7 @@ def import_csv(conn: sqlite3.Connection, path: str) -> int:
 
 def load_facts(conn: sqlite3.Connection) -> pd.DataFrame:
     try:
-        return pd.read_sql("SELECT ticker, item, concept, start, end, val, filed FROM sec_facts", conn)
+        return pd.read_sql('SELECT ticker, item, concept, start, "end", val, filed FROM sec_facts', conn)
     except Exception:  # noqa: BLE001  Tabelle fehlt
         return pd.DataFrame(columns=["ticker", "item", "concept", "start", "end", "val", "filed"])
 

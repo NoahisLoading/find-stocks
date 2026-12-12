@@ -1,3 +1,6 @@
+import os
+import uuid
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -17,14 +20,30 @@ def make_prices(n=600, drift=0.0, vol=0.015, start=100.0, seed=0, volume=2_000_0
                          "Volume": np.full(n, float(volume))}, index=idx)
 
 
+# Mehrbenutzer-Umbau: Mit FIND_STOCKS_TEST_PG (Postgres-DSN, z. B. "host=127.0.0.1 port=5432 user=fs dbname=test")
+# laufen alle Tests, die über db.connect gehen, gegen Postgres. Jeder Test bekommt ein eigenes leeres Schema.
+PG_BASE = os.environ.get("FIND_STOCKS_TEST_PG", "").strip()
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("FIND_STOCKS_HOME", str(tmp_path))
     config.settings.cache_clear()
     config.brokers.cache_clear()
+    schema = None
+    if PG_BASE:
+        import psycopg
+        schema = "t_" + uuid.uuid4().hex[:12]
+        with psycopg.connect(PG_BASE, autocommit=True) as c:
+            c.execute(f"CREATE SCHEMA {schema}")
+        monkeypatch.setenv("FIND_STOCKS_DATABASE_URL", f"{PG_BASE} options='-csearch_path={schema}'")
     yield tmp_path
     config.settings.cache_clear()
     config.brokers.cache_clear()
+    if schema:
+        import psycopg
+        with psycopg.connect(PG_BASE, autocommit=True) as c:
+            c.execute(f"DROP SCHEMA {schema} CASCADE")
 
 
 @pytest.fixture

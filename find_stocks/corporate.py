@@ -64,8 +64,8 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
                     (pos["id"], day)).fetchone():
         return None
     # Schon aus der Broker-Abrechnung eingelesen (trimport): Zahltag liegt bis zu 45 Tage nach dem Ex-Tag
-    if conn.execute("SELECT 1 FROM corp_actions WHERE position_id=? AND kind='dividende_tr' AND day BETWEEN ? AND "
-                    "date(?, '+45 days')", (pos["id"], day, day)).fetchone():
+    if conn.execute("SELECT 1 FROM corp_actions WHERE position_id=? AND kind='dividende_tr' AND day BETWEEN ? AND ?",
+                    (pos["id"], day, sql.shift_day(day, 45))).fetchone():
         return None
     prof = portfolio.get_profile(conn, pos["profile"])
     fx = data.fx_rate(conn, pos["currency"], pd.Timestamp(day))
@@ -120,8 +120,11 @@ def process(conn: sqlite3.Connection, profile: str, add_alert=None, fetch=_yf_ac
     return out
 
 
-def backup(conn: sqlite3.Connection, keep: int = 14) -> Path:
+def backup(conn: sqlite3.Connection, keep: int = 14) -> Path | None:
     """Tägliche Kopie der Datenbank (SQLite-Online-Backup), die letzten `keep` bleiben."""
+    from . import pg
+    if pg.is_pg(conn):
+        return None   # Postgres sichert der Server selbst (WAL-Archiv, docs/mehrbenutzer-umbau.md)
     folder = config.home_dir() / "backups"
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"find_stocks-{date.today().isoformat()}.db"

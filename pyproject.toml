@@ -22,6 +22,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+# Server mit mehreren Kunden (docs/mehrbenutzer-umbau.md): Postgres statt SQLite
+server = ["psycopg[binary]>=3.2"]
 
 [project.scripts]
 find-stocks = "find_stocks.cli:main"

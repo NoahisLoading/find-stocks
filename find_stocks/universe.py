@@ -413,7 +413,7 @@ def refresh(conn: sqlite3.Connection, markets: list[str] | None = None, log=prin
         )
     # Aus dem Index ausgeschiedene Werte nicht mehr scannen (Kurse bleiben für offene Positionen erhalten),
     # aber nur, wenn alle ihre bisherigen Indizes vollständig geladen wurden
-    for r in conn.execute("SELECT ticker, indices FROM securities WHERE IFNULL(indices,'')<>''").fetchall():
+    for r in conn.execute("SELECT ticker, indices FROM securities WHERE COALESCE(indices,'')<>''").fetchall():
         old = set(str(r["indices"]).split(",")) - {"ausgeschieden"}
         if r["ticker"] not in found and old and old <= complete:
             conn.execute("UPDATE securities SET indices='ausgeschieden' WHERE ticker=?", (r["ticker"],))
@@ -438,7 +438,7 @@ def load(conn: sqlite3.Connection, markets: list[str] | None = None, screener: b
 
     markets=None heißt: alle Märkte (screener=True) bzw. alle Signal-Märkte."""
     keys = markets or mk.all_keys()
-    q = ("SELECT * FROM securities WHERE market IN (%s) AND IFNULL(indices,'') NOT IN ('', 'ausgeschieden') "
+    q = ("SELECT * FROM securities WHERE market IN (%s) AND COALESCE(indices,'') NOT IN ('', 'ausgeschieden') "
          "ORDER BY ticker" % ",".join("?" * len(keys)))
     rows = [dict(r) for r in conn.execute(q, keys)]
     if screener:
