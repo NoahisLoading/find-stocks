@@ -461,7 +461,7 @@ async function renderHeute() {
       <div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${n.total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
         <b class="kmark" style="left:${100 - st.max_pct}%"></b></div>
       <div class="cmp-legend"><span><i style="background:${C_CORE}"></i>Kern ${sp != null ? num(100 - sp, 0) + " %" : "–"}</span><span><i style="background:${C_SCR}"></i>Screener ${sp != null ? num(sp, 0) + " %" : "–"}</span><span>Grenze ${num(st.max_pct, 0)} %</span></div>
-      ${sp != null && sp > st.max_pct + 0.05 ? `<p class="warn-line" style="margin-top:8px">Screener über deiner Grenze. Was zu tun ist, steht unter Kern.</p>` : ""}`;
+      ${st.max_pct_own && sp != null && sp > st.max_pct + 0.05 ? `<p class="warn-line" style="margin-top:8px">Screener über deiner Grenze. Die Rechnung dazu steht unter Kern.</p>` : ""}`;
   } else {
     $("#h-total").innerHTML = `<div class="card-head"><div><h3 class="card-title">Depot ${esc(o.profile.name)}</h3></div></div>${bigNumber(o.equity, "€", 2)}`;
   }
@@ -590,7 +590,7 @@ function drawSignals() {
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · Regel nicht erfüllt</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.rule_note || "Regel greift nicht")}</span></div>`).join("")}</div></article>` : "") +
-    `<div id="near"></div>` +
+    `<div id="near"></div>` + offenlegungCard(scan.offenlegung) +
     `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
   drawNearSignals();
   bindSortBar("ssort", sf, (k) => (SIGNAL_SORT.find((c) => c[0] === k) || SIGNAL_SORT[0])[3], drawSignals);
@@ -713,6 +713,7 @@ function signalCard(c, i) {
           <span class="chip ${ev}">${ICON.shield}${esc(c.evidence)}</span>
           <span class="chip ${btCol}">${ICON.layers}${bt}</span>
           <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
+          ${c.eigenbestand ? `<span class="chip orange" title="Der Ersteller der Signale hält diese Aktie selbst">Eigenbestand Ersteller</span>` : ""}
         </div>
       </div>
     </div>
@@ -722,6 +723,14 @@ function signalCard(c, i) {
         <div class="v">${c.rule_ok !== false ? esc(c.risk_class || "") : `<span style="color:var(--orange)">${esc(c.rule_note)}</span>`}</div></div>
     </div>
   </article>`;
+}
+
+// Offenlegung zu den Signalen (Art. 20 MAR): Ersteller, Methode, Stand, eigene Bestände
+function offenlegungCard(o) {
+  if (!o) return "";
+  return `<article class="card" style="margin-top:18px"><div class="card-head"><div><h3 class="card-title">Über diese Signale</h3><div class="card-sub">Erstellt von ${esc(o.ersteller)}${o.stand ? ` · Stand ${when(o.stand)}` : ""}</div></div></div>
+    <p class="reason" style="padding:0">${esc(o.methode)}</p>
+    <p class="foot-note" style="margin:8px 0 0">${esc(o.konflikte_text)}</p></article>`;
 }
 
 // Positionsgrößen-Rechner: rechnet nur mit dem, was der Nutzer selbst einträgt (kein Startkapital oder Profil-Risiko).
@@ -799,6 +808,8 @@ function openSignal(c) {
       ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
       ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
       ${(c.warnings || []).map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
+      ${c.eigenbestand ? `<div class="warn-line">Interessenkonflikt: Der Ersteller der Signale hält diese Aktie selbst.</div>` : ""}
+      <p class="foot-note" style="margin:8px 0 0">Ergebnis fester Regeln, für alle gleich, ohne Blick auf dein Depot. Keine persönliche Empfehlung.</p>
     </div>
     ${sizeCalc(c, k)}
     <div class="sub"><div class="sub-title">Kauf eintragen</div>
@@ -2061,6 +2072,7 @@ async function renderProfil() {
   const o = S.overview, p = o?.profile;
   const ps = await api("/api/push").catch(() => null);
   const ap = p?.autopilot ? await api(`/api/autopilot?${q()}`).catch(() => null) : null;
+  const rg = p ? await api(`/api/regeln?${q()}`).catch(() => null) : null;
   view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
@@ -2070,10 +2082,10 @@ async function renderProfil() {
         <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
         <div class="row"><span class="k">Marktampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (Kern), Aktien nur bis zur Screener-Grenze, Signale und Halten/Verkaufen wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (Kern), Aktien nur bis zur Screener-Grenze, Signale und Regeln wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
       </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
-    ${p.autopilot ? autopilotCard(ap) : ""}
+    ${p.autopilot ? autopilotCard(ap) : rulesCard(rg)}
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
     ${profileForm()}
@@ -2084,6 +2096,7 @@ async function renderProfil() {
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
   $("#keys-go")?.addEventListener("click", showShortcuts);
   bindTageslauf();
+  bindRules(rg);
   const ml = $("#ml-go");
   if (ml) ml.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
   const vz = $("#vz-go");
@@ -2106,12 +2119,35 @@ async function renderProfil() {
 
 /* Verwaltetes Papier-Profil: letzte Aufträge des Tageslaufs */
 const AP_STATUS = { offen: "offen", ausgefuehrt: "ausgeführt", nicht_ausgefuehrt: "nicht ausgeführt", verfallen: "verfallen" };
+// Eigene Regeln je Profil: die App prüft nur, was hier selbst eingeschaltet ist (rechtlicher Umbau).
+// Bewusst kein Knopf „alle übernehmen“: jede Regel wird einzeln gewählt.
+function rulesCard(rg) {
+  if (!rg) return "";
+  const r = rg.rules;
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Deine Regeln</h3><div class="card-sub">Was die App bei deinen Positionen prüft und meldet</div></div></div>
+    <p class="reason" style="padding:0">Deinen Stop prüft die App immer. Alles andere nur, wenn du es hier einschaltest. Die Texte nennen, was die Regel im Test gebracht hat.</p>
+    <div class="rows">${rg.catalog.map((x) => `<label class="row" style="align-items:flex-start;gap:12px"><span class="k">${esc(x.title)}<br><small class="mut">${esc(x.text)}</small></span>
+      <span class="v"><input type="checkbox" data-rule="${esc(x.key)}" ${r[x.key] ? "checked" : ""}></span></label>`).join("")}</div>
+    <div class="form"><div class="field"><label>Halteband-Grenze (%, leer = Wert der Vorlage)</label><input id="rg-band" inputmode="decimal" value="${r.halteband_grenze != null ? deIn(r.halteband_grenze, 0) : ""}"></div></div>
+    <div class="btn-row"><button class="btn" id="rg-go">Regeln speichern</button></div></article>`;
+}
+function bindRules(rg) {
+  $("#rg-go")?.addEventListener("click", async () => {
+    const rules = { halteband_grenze: $("#rg-band").value.trim() };
+    document.querySelectorAll("[data-rule]").forEach((el) => { rules[el.dataset.rule] = el.checked; });
+    try {
+      await api("/api/regeln", { body: { profil: S.profile, rules } });
+      S.positions = null; toast("Regeln gespeichert");
+    } catch (e) { toast(e.message); }
+  });
+}
+
 function autopilotCard(ap) {
   const rows = (ap?.orders || []).slice(0, 12);
   return `<article class="card"><div class="card-head"><div><h3 class="card-title">Aufträge der Verwaltung</h3><div class="card-sub">Großteil im Welt-ETF, Screener bis zur eigenen Grenze. Kauf und Verkauf zur nächsten Eröffnung, Stops sofort</div></div></div>
     <div class="rows">${rows.length ? rows.map((r) => `<div class="row"><span class="k">${esc(r.ticker)} · ${r.action === "kauf" ? "Kauf" : r.action === "kern" ? "Kern (ETF)" : "Verkauf"}<br><small class="mut">${esc(r.reason || "")}${r.result ? " · " + esc(r.result) : ""}</small></span><span class="v">${esc(AP_STATUS[r.status] || r.status)}</span></div>`).join("")
       : `<p class="mut">Noch keine Aufträge. Der Tageslauf legt sie nach dem Scan an.</p>`}</div>
-    <p class="foot-note" style="margin:14px 0 0">Gründe stehen auch im Trade-Journal unter Depot › Aktivität.</p></article>`;
+    <p class="foot-note" style="margin:14px 0 0">Gründe stehen auch im Trade-Journal unter Depot › Aktivität. Musterdepot nach festen Regeln mit Spielgeld, für alle gleich: kein Vorschlag für dein Depot, seine Trades werden in kein anderes Depot übernommen.</p></article>`;
 }
 
 /* Profil löschen: erst zeigen, was wegfällt, dann den Namen eintippen lassen */
@@ -2264,7 +2300,7 @@ async function renderStock(wrap) {
         ${p.country ? `<div class="row"><span class="k">Land</span><span class="v">${esc(p.country)}</span></div>` : ""}
         ${p.employees ? `<div class="row"><span class="k">Mitarbeiter</span><span class="v">${nf(0).format(p.employees)}</span></div>` : ""}
         ${p.target ? `<div class="row"><span class="k">Kursziel Analysten (Ø)</span><span class="v">${num(p.target)} ${c} ${p.close ? `<span class="mut">(${pct((p.target / p.close - 1) * 100, 0)})</span>` : ""}</span></div>` : ""}
-        ${p.recommendation && REC[p.recommendation] ? `<div class="row"><span class="k">Analysten-Urteil</span><span class="v">${REC[p.recommendation]}${p.analysts ? ` <span class="mut">(${p.analysts})</span>` : ""}</span></div>` : ""}
+        ${p.recommendation && REC[p.recommendation] ? `<div class="row"><span class="k">Analysten-Urteil</span><span class="v">${REC[p.recommendation]} <span class="mut">(Konsens${p.analysts ? ` von ${p.analysts} Analysten` : ""}, Quelle Yahoo Finance)</span></span></div>` : ""}
         ${p.earnings ? `<div class="row"><span class="k">Nächste Zahlen</span><span class="v">${esc(p.earnings)}</span></div>` : ""}
       </div>
       ${p.summary ? `<p class="reason" style="padding:0">${esc(p.summary)}${p.summary.length >= 600 ? " …" : ""}</p>` : ""}
@@ -2527,7 +2563,7 @@ function bindDepositPlanner(profile) {
 // Kern-Check: belegte Stellschrauben (Kosten, Rhythmus, Freibetrag, Vorabpauschale), keine Kaufempfehlung.
 function kernCheck(items) {
   if (!items || !items.length) return "";
-  const col = { ok: "green", tipp: "orange", achtung: "red" }, lbl = { ok: "passt", tipp: "Tipp", achtung: "kostet Geld" };
+  const col = { ok: "green", tipp: "orange", achtung: "red" }, lbl = { ok: "im Rahmen", tipp: "Hinweis", achtung: "kostet Geld" };
   const n = items.filter((x) => x.status !== "ok").length;
   return `<article class="card" data-part="check" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Kern-Check</h3>
       <div class="card-sub">${n ? `${n} ${n === 1 ? "Stellschraube" : "Stellschrauben"} mit sicherem Effekt` : "Alles eingestellt"} · Kosten, Rhythmus, Steuern</div></div></div>
@@ -2544,7 +2580,7 @@ async function loadKern() {
   try { r = await api(`/api/kernplan?${q()}`); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if ($("#kern") !== box || S.profile !== profile) return;
   const n = r.now, a = r.assumptions, m = r.monthly, st = r.settings, pr = r.projection, h = r.history;
-  const sp = n.screener_pct, over = sp != null && sp > st.max_pct + 0.05;
+  const sp = n.screener_pct, over = st.max_pct_own && sp != null && sp > st.max_pct + 0.05;
   const src = a.source === "backtest"
     ? `aus deinem Depot-Backtest nach Steuern (${esc(a.variant.replace("_", ", ").replace("standard", "Standard").replace("marktampel", "Marktampel"))}, ${esc(a.period)}${a.screener_p10 != null ? `, Screener ${pct(a.screener_p10)} bis ${pct(a.screener_p90)} je nach Lauf` : ""})`
     : "Standardwerte, weil noch kein Depot-Backtest gespeichert ist (find-stocks backtest --depot)";
@@ -2564,7 +2600,7 @@ async function loadKern() {
       <div class="form">
         <div class="field"><label>Monatlich gesamt (€)</label><input id="k-tot" inputmode="decimal" value="${deIn(m.total)}"></div>
         <div class="field"><label>davon Screener (€)</label><input id="k-scr" inputmode="decimal" value="${deIn(m.screener)}"></div>
-        <div class="field full"><label>Screener höchstens <b id="k-maxv">${num(st.max_pct, 0)} %</b> vom Ganzen</label>
+        <div class="field full"><label>Screener höchstens <b id="k-maxv">${num(st.max_pct, 0)} %</b> vom Ganzen${st.max_pct_own ? "" : " (Startwert, selbst festlegen)"}</label>
           <input id="k-max" type="range" min="0" max="30" step="1" value="${st.max_pct}"></div>
         <div class="field"><label>Rendite Kern p. a. (%)</label><input id="k-mc" inputmode="decimal" placeholder="${deIn(a.core, 1)}" value="${st.mu_core != null ? deIn(st.mu_core, 1) : ""}"></div>
         <div class="field"><label>Rendite Screener p. a. (%)</label><input id="k-ms" inputmode="decimal" placeholder="${deIn(a.screener, 1)}" value="${st.mu_screener != null ? deIn(st.mu_screener, 1) : ""}"></div>

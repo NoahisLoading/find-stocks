@@ -112,8 +112,12 @@ class ExitCheck:
     price: float | None = None
 
 
-def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[ExitCheck]:
-    """Prüft eine offene Position gegen die neuesten Kurse. Kurse in Handelswährung."""
+def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame, rules: dict | None = None) -> list[ExitCheck]:
+    """Prüft eine offene Position gegen die neuesten Kurse. Kurse in Handelswährung.
+
+    `rules`: eigene Regeln des Profils (regeln.py). None = alle Regeln der Horizont-Vorlage (Backtest, Papier-Profil).
+    Der Stop selbst wird immer geprüft: Er ist vom Nutzer gesetzt und liegt als Order beim Broker."""
+    on = (lambda key: True) if rules is None else (lambda key: bool(rules.get(key)))
     side = pos["side"]
     horizon = pos["horizon"]
     hz = config.horizon(horizon)
@@ -138,7 +142,7 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
         return [ExitCheck("verkaufen", f"Stop bei {stop:.2f} erreicht", price=float(fill))]
 
     # 2. Ziele (als Alarm; es gibt bei TR/Scalable kein OCO, daher nur der Stop als Order)
-    tp1, tp2 = pos.get("tp1"), pos.get("tp2")
+    tp1, tp2 = (pos.get("tp1"), pos.get("tp2")) if on("ziel") else (None, None)
     hit = (lambda lvl: last["High"] >= lvl) if side == "long" else (lambda lvl: last["Low"] <= lvl)
     if tp2 and hit(tp2):
         return [ExitCheck("verkaufen", f"Ziel bei {tp2:.2f} erreicht", price=float(tp2))]
@@ -156,9 +160,9 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
     gain_r = sign * (extreme - entry) / initial_r
     new_stop = stop
     be = hz.get("breakeven_r")
-    if be is not None and gain_r >= be:
+    if be is not None and gain_r >= be and on("nachziehen"):
         new_stop = ratchet(new_stop, entry, side)
-    if hz.get("trailing") and np.isfinite(atr) and gain_r >= float(hz.get("trail_from_r") or 0):
+    if hz.get("trailing") and on("nachziehen") and np.isfinite(atr) and gain_r >= float(hz.get("trail_from_r") or 0):
         lb = int(hz.get("trail_lookback", 22))
         window = since.iloc[-lb:]
         new_stop = ratchet(new_stop, trail_level(window["High"].to_numpy(), window["Low"].to_numpy(), atr, k, side),
@@ -170,21 +174,21 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[Exi
     close = float(last["Close"])
     held = len(since) - 1
     # 4. Trendbruch (optional)
-    if hz.get("trend_exit") and np.isfinite(f["ma50"]):
+    if hz.get("trend_exit") and on("trendbruch") and np.isfinite(f["ma50"]):
         if side == "long" and close < f["ma50"] and close < entry:
             out.append(ExitCheck("verkaufen", "Trend gebrochen: Schluss unter MA50", price=close))
         if side == "short" and close > f["ma50"] and close > entry:
             out.append(ExitCheck("verkaufen", "Trend gebrochen: Schluss über MA50", price=close))
     # 5. Zeitstops
-    if hz.get("stall_days") and held >= hz["stall_days"] and gain_r < 1:
+    if hz.get("stall_days") and on("zeitstop") and held >= hz["stall_days"] and gain_r < 1:
         out.append(ExitCheck("verkaufen", f"Zeitstop: {held} Tage ohne +1 R Fortschritt", price=close))
-    if hz.get("underwater_days") and held >= hz["underwater_days"] and sign * (close - entry) < 0:
+    if hz.get("underwater_days") and on("zeitstop") and held >= hz["underwater_days"] and sign * (close - entry) < 0:
         out.append(ExitCheck("verkaufen", f"Zeitstop: nach {held} Tagen noch unter Einstieg", price=close))
-    if held >= hz["max_days"]:
+    if held >= hz["max_days"] and on("zeitstop"):
         out.append(ExitCheck("verkaufen", f"Zeitstop: {held} Handelstage gehalten (Horizont {hz['max_days']})",
                              price=close))
     if not out:
-        out.append(ExitCheck("halten", "alles im Plan"))
+        out.append(ExitCheck("halten", "keine Regel ausgelöst"))
     return out
 
 

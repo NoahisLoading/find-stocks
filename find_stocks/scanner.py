@@ -10,7 +10,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, rules, sectors, tr_universe, universe
+from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, regeln, rules, sectors, tr_universe, universe
 from . import markets as markets_mod
 from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels
 from .indicators import features
@@ -955,6 +955,9 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
     markets = sorted({universe.ensure_security(conn, p["ticker"])["market"] for p in positions})
     ctx = build_context(conn, markets, [p["ticker"] for p in positions])
     target_r = float(prof.get("sell_target_r") or 0)
+    # Eigene Regeln (rechtlicher Umbau), der Stop wird immer geprüft. Das Papier-Profil (Musterdepot) handelt
+    # immer nach der Vorlage der App.
+    own = dict(regeln.TEMPLATE) if prof.get("autopilot") else regeln.load(conn, profile_name)
     for pos in positions:
         pos = with_sell_target(pos, target_r)
         sec = universe.ensure_security(conn, pos["ticker"])
@@ -968,7 +971,7 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         sign = 1 if pos["side"] == "long" else -1
         issue = ctx.data_issue(sec["market"], df)
         pnl_pct = sign * (price * fx / (pos["entry_price"] * pos["fx_entry"]) - 1) * 100
-        actions = check_position(pos, df, f)
+        actions = check_position(pos, df, f, own)
         warnings: list[str] = []
         role = rules.classify(pos, sec.get("name"), pos["shares"] * price * fx if pos["side"] == "long" else None, fm)
         if role.role == "restposten":
@@ -979,9 +982,11 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         if issue:
             warnings.append(f"Datenproblem: {issue}. Stop-Prüfung beruht auf alten Kursen, Kurs beim Broker prüfen.")
         ranks = ctx.panel.last(pos["ticker"])
-        hz_band = config.horizon(pos["horizon"]).get("rank_exit")
+        hz_band = config.horizon(pos["horizon"]).get("rank_exit") if own.get("halteband") else None
+        if hz_band and own.get("halteband_grenze"):
+            hz_band = float(own["halteband_grenze"]) / 100
         rk = ranks["comp"] if hz_band else ranks["mom"]
-        if rk is not None:
+        if rk is not None and own.get("halteband"):
             band = hz_band or 0.5
             out_long = pos["side"] == "long" and pos["setup"] in ("momentum_trend", "pullback", "breakout") and rk < band
             band_s = config.horizon(pos["horizon"]).get("rank_exit_short") or band

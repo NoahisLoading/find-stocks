@@ -1,4 +1,6 @@
-"""Kern-Check: belegte Stellschrauben für den ETF-Kern, ohne Kaufempfehlung.
+"""Kern-Check: belegte Stellschrauben für den ETF-Kern als Rechnung, ohne Kauf- oder Verkaufsempfehlung.
+
+Rechtlicher Umbau: kein bestimmter Fonds als Alternative, kein Verkaufsbetrag als Aufgabe, nur Zahlen und Testergebnisse.
 
 Jeder Punkt rechnet mit den Daten des Profils und nennt, was er im Backtest bringt (docs/kern-optimierung.md,
 Welt-ETF in Euro 2004–2026). Status: "ok" (passt), "tipp" (lohnt sich), "achtung" (kostet sicher Geld).
@@ -156,7 +158,7 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
     if known and welt:
         tw = sum(known.values()) or 1.0
         ter = sum(float(etfs[t]["ter"]) * w for t, w in known.items()) / tw
-        best = min(welt, key=lambda e: float(e["ter"]))
+        best = min(welt, key=lambda e: float(e["ter"]))   # nur als Marktwert, der Fonds wird nicht genannt
         diff = ter - float(best["ter"])
         core_val = float(now["core"])
         per_year = core_val * ter / 100
@@ -164,15 +166,14 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
         names = ", ".join(etfs[t]["name"] for t in known)
         if diff >= 0.05 and gain20 >= 50:
             out.append({"key": "ter", "status": "tipp", "title": "Laufende Kosten",
-                        "text": f"{names}: {_de(ter, 2)} % im Jahr (heute rund {_de(per_year, 2)} €). {best['name']} kostet "
-                                f"{_de(float(best['ter']), 2)} %. Mit deiner Rate wären das in 20 Jahren rund {_de(gain20)} € mehr "
-                                f"(bei {MU * 100:.0f} % Rendite). Wenn überhaupt, nur den Sparplan umstellen und den Bestand "
-                                "behalten: Verkaufen kostet Steuer und Gebühr. Vorher die Tracking-Differenz vergleichen "
-                                "(justETF), sie zählt mehr als die TER."})
+                        "text": f"{names}: {_de(ter, 2)} % im Jahr (heute rund {_de(per_year, 2)} €). Breite Welt-ETFs gibt es "
+                                f"ab etwa {_de(float(best['ter']), 2)} %. Der Unterschied macht mit deiner Rate in 20 Jahren rund "
+                                f"{_de(gain20)} € aus (bei {MU * 100:.0f} % Rendite). Ein Verkauf des Bestands kostet Steuer und "
+                                "Gebühr. Mehr als die TER zählt die Tracking-Differenz (justETF)."})
         else:
             out.append({"key": "ter", "status": "ok", "title": "Laufende Kosten",
                         "text": f"{names}: {_de(ter, 2)} % im Jahr, rund {_de(per_year, 2)} € bei deinem Bestand. "
-                                "Ein Wechsel brächte kaum etwas."})
+                                "Günstigere Welt-ETFs lägen nur knapp darunter."})
 
     # 3. Rhythmus, Ausführungstag, Saveback
     for p in plans["plans"]:
@@ -182,8 +183,8 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                                 "1 % vorn, weil das Geld früher investiert ist. Bei TR kostet die monatliche Ausführung nichts."})
         elif p["rhythm"] == "monatlich" and p["day"] > 5:
             out.append({"key": "rhythmus", "status": "tipp", "title": "Ausführungstag",
-                        "text": f"{p['name']} läuft am {p['day']}. Kommt dein Gehalt zum Monatsanfang, lohnt der 2.: Im Test "
-                                "lag „am 2.“ auf 10 Jahre im Mittel 0,5 % vor „am 16.“ (Geld wartet nicht ungenutzt)."})
+                        "text": f"{p['name']} läuft am {p['day']}. Im Test lag „am 2.“ auf 10 Jahre im Mittel 0,5 % vor "
+                                "„am 16.“, wenn das Geld zum Monatsanfang da ist (es wartet nicht ungenutzt)."})
     if plans["plans"] and not any(x["key"] == "rhythmus" for x in out):
         out.append({"key": "rhythmus", "status": "ok", "title": "Sparplan-Rhythmus",
                     "text": "Monatlich kurz nach Geldeingang ist im Test am besten. Wöchentlich oder zweimal im Monat bringt "
@@ -228,14 +229,14 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
         if saved >= 3 * cost:
             out.append({"key": "freibetrag", "status": "tipp" if december else "ok", "title": "Freibetrag nutzen",
                         "text": f"Im ETF-Kern stecken {_de(gain)} € Buchgewinn, steuerfrei realisierbar sind dieses Jahr noch "
-                                f"{_de(room['etf'])} €. Wer im Dezember für rund {_de(sell)} € ETF-Anteile verkauft und sofort "
-                                f"zurückkauft, spart später dauerhaft etwa {_de(saved)} € Steuer, bei rund {_de(cost, 2)} € "
-                                "Kosten (Gebühr und Spread). Der Freibetrag verfällt am 31.12. Im Test brachte das jährlich "
-                                "gemacht 1 bis 5 % mehr Endvermögen (50 €/Monat über 22 Jahre: +2.300 €)."
-                                + ("" if december else " Erst im Dezember machen, wenn klar ist, was vom Freibetrag übrig bleibt.")})
+                                f"{_de(room['etf'])} €. Das entspricht heute rund {_de(sell)} € Verkaufswert. Ein Verkauf mit "
+                                f"sofortigem Rückkauf in dieser Höhe hätte später etwa {_de(saved)} € Steuer gespart, bei rund "
+                                f"{_de(cost, 2)} € Kosten (Gebühr und Spread). Der Freibetrag verfällt am 31.12. Im Test brachte "
+                                "das jährlich gemacht 1 bis 5 % mehr Endvermögen (50 €/Monat über 22 Jahre: +2.300 €)."
+                                + ("" if december else " Was vom Freibetrag übrig bleibt, steht erst im Dezember fest.")})
     elif gain > 0 and room["etf"] < 20 and allowance > 0:
         out.append({"key": "freibetrag", "status": "ok", "title": "Freibetrag nutzen",
-                    "text": "Der Freibetrag ist dieses Jahr schon ausgeschöpft. Nichts zu tun."})
+                    "text": "Der Freibetrag ist dieses Jahr schon ausgeschöpft."})
     return out
 
 
@@ -247,19 +248,16 @@ def rebalance_hint(conn: sqlite3.Connection, prof: dict, now: dict, max_pct: flo
     excess = now["screener"] - now["total"] * max_pct / 100
     hard = now["screener_pct"] is not None and now["screener_pct"] > max_pct + 5
     cash = max(0.0, float(prof.get("cash") or 0))
+    # Nur Rechnung zur selbst gesetzten Grenze; was der Nutzer daraus macht, entscheidet er (rechtlicher Umbau)
     txt = (f"Der Screener-Teil liegt bei {_de(now['screener_pct'], 1)} % und damit über deiner Grenze von {_de(max_pct)} %. "
-           f"Rund {_de(excess)} € wären umzuschichten. ")
+           f"Über der Grenze: rund {_de(excess)} €. Cash im Profil: {_de(cash)} € (ein Umschichten von Cash kostet keine "
+           "Steuer). ")
     if cash >= excess:
-        return txt + (f"Das Cash des Profils ({_de(cash)} €) reicht dafür: in den Kern investieren, das kostet keine "
-                      "Steuer. Besser per Sparplan oder als eine größere Order, nicht in vielen kleinen.")
-    rest = excess - cash
-    if cash >= 1:
-        txt += f"Zuerst das Cash ({_de(cash)} €) in den Kern, dann bleiben {_de(rest)} €. "
+        return txt
+    txt += f"Steuerfrei realisierbarer Aktiengewinn dieses Jahr: noch {_de(room['aktie'])} €. "
     if hard:
-        txt += (f"Mehr als 5 Punkte drüber: auch Aktien verkaufen, zuerst Gewinne bis zum Freibetrag "
-                f"(noch {_de(room['aktie'])} € Aktiengewinn steuerfrei).")
+        txt += "Mehr als 5 Punkte über der Grenze: Im Test (Runde 18) griff ab hier die Notbremse mit Aktienverkäufen."
     else:
-        txt += (f"Im Dezember nur so viel verkaufen, wie steuerfrei geht (noch {_de(room['aktie'])} € Aktiengewinn im "
-                "Freibetrag). Den Rest laufen lassen, bis die Sparrate ihn verdünnt oder die Grenze um mehr als 5 Punkte "
-                "überschritten ist.")
+        txt += ("Im Test (Runde 18) hielt eine Umschichtung im Dezember bis zum Freibetrag die Grenze ohne Steuer; "
+                "Aktienverkäufe erst ab 5 Punkten über der Grenze.")
     return txt

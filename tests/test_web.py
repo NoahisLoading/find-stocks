@@ -56,6 +56,16 @@ def test_web_endpoints(home):
         _post(port, "/api/buy", purchase)
         ps = _get(port, "/api/positions?profil=P")
         assert ps and ps[0]["ticker"] == c["ticker"]
+        # Eigene Regeln: Profil P gab es vor der Tabelle, also Vorlage; Speichern über die API
+        rg = _get(port, "/api/regeln?profil=P")
+        assert rg["rules"]["halteband"] is True and len(rg["catalog"]) == 5
+        _post(port, "/api/regeln", {"profil": "P", "rules": {"ziel": True}})
+        assert _get(port, "/api/regeln?profil=P")["rules"]["halteband"] is False
+        _post(port, "/api/regeln", {"profil": "P", "rules": rg["rules"]})
+        # Offenlegung: Ersteller und eigener Bestand als Interessenkonflikt am Signal
+        sc2 = _get(port, "/api/scan?profil=P")
+        assert sc2["offenlegung"]["ersteller"] and sc2["offenlegung"]["methode"]
+        assert next(x for x in sc2["cands"] if x["ticker"] == c["ticker"])["eigenbestand"] is True
         day = _get(port, "/api/depot-tag?profil=P")
         assert day["rows"][0]["ticker"] == c["ticker"]
         assert day["rows"][0]["change_pct"] is not None

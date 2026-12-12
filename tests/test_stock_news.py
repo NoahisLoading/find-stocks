@@ -245,6 +245,8 @@ def test_kernplan_payload(home):
     start = (pd.Timestamp.today() - pd.DateOffset(months=6)).date().isoformat()
     stock.plan_add(conn, "S", {"ticker": "EUNL.DE", "amount": "200", "rhythm": "monatlich", "day": 2, "start": start})
     portfolio.buy(conn, "S", "SAP.DE", 2, 100, on=(pd.Timestamp.today() - pd.DateOffset(months=4)).date().isoformat(), stop=90)
+    assert not any("über deiner Grenze" in x["text"] for x in kernplan.payload(conn, "S")["hints"])   # nur Startwert
+    kernplan.save_settings(conn, "S", {"max_pct": 10})
     r = kernplan.payload(conn, "S")
     n, h = r["now"], r["history"]
     assert n["core"] > 0 and n["screener"] > 0 and abs(n["total"] - n["core"] - n["screener"]) < 1e-6

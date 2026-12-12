@@ -270,3 +270,10 @@ vergleich:
 # Marktampel: keine neuen Käufe, solange der Index des Markts unter seiner 200-Tage-Linie liegt. Standard aus,
 # einschalten je Profil in der App (Profil) oder mit 'find-stocks profil aendern NAME --marktampel an'.
 # Experiment N1 (12/2026): schlechtestes Jahr −28 % statt −51 %, aber rund 2 bis 7 Prozentpunkte weniger Rendite im Jahr.
+
+# Offenlegung der Signale (Art. 20 MAR, Delegierte VO 2016/958): wer sie erstellt und welche eigenen Bestände
+# einen Interessenkonflikt sein können. profile: leer = alle Profile dieser Installation (auf Noahs Mac alle seine);
+# auf dem Kunden-Server die Profile des Betreibers eintragen.
+offenlegung:
+  ersteller: "find-stocks (Betreiber laut Impressum)"
+  profile: []

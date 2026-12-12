@@ -183,6 +183,9 @@ def test_signals_quiet_when_screener_over_cap(sconn, sent, monkeypatch):
     portfolio.create_profile(sconn, "P", 10_000, "tr", "bestpreis")
     state = {"core": 9_000.0, "screener": 1_500.0, "total": 10_500.0, "screener_pct": 1_500 / 105}
     monkeypatch.setattr(kernplan, "current_state", lambda conn, prof, plans: dict(state))
+    # 10 % ist nur ein Startwert: ohne selbst gesetzte Grenze kein Hinweis
+    assert server.screener_room(sconn, "P")["ok"] is True and not sent
+    kernplan.save_settings(sconn, "P", {"max_pct": 10})
     room = server.screener_room(sconn, "P")
     assert room["ok"] is False and len(sent) == 1
     assert sent[0][1]["title"].startswith("Screener bei 14,3 %, Obergrenze 10 %")
