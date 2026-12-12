@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,server]"
       # Die Tests rufen keine echten Kursdaten ab; FIND_STOCKS_HOME auf einen leeren Ordner,
       # damit nichts vom Runner hineinfällt.
       - run: python -m pytest -q -p no:cacheprovider

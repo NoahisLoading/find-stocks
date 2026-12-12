@@ -82,7 +82,9 @@ class Row(tuple):
         return tuple.__getitem__(self, key)
 
     def keys(self):
-        return list(self._index)
+        # user_id (Kunden-Trennung, mandanten.py) gehört nicht in dict(row): Antworten sehen aus wie auf dem Mac.
+        # Zugriff über row["user_id"] geht weiter.
+        return [k for k in self._index if k != "user_id"]
 
 
 def _row_class(names: list[str]):
