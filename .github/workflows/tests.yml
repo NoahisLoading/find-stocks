@@ -1,0 +1,28 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -e ".[dev]"
+      # Die Tests rufen keine echten Kursdaten ab; FIND_STOCKS_HOME auf einen leeren Ordner,
+      # damit nichts vom Runner hineinfällt.
+      - run: python -m pytest -q -p no:cacheprovider
+        env:
+          FIND_STOCKS_HOME: ${{ runner.temp }}/fs-home
+          TZ: Europe/Berlin

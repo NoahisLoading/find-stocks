@@ -2231,7 +2231,7 @@ async function renderFin(box, per) {
   let f;
   try { f = await api(`/api/financials?ticker=${encodeURIComponent(box.dataset.fin)}&period=${per}`); }
   catch (e) { body.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  if (!f.dates?.length) { body.innerHTML = '<div class="empty">Keine Finanzdaten verfügbar (bei Yahoo oft für kleinere deutsche Werte).</div>'; return; }
+  if (!f.dates?.length) { body.innerHTML = `<div class="empty">${esc(f.unavailable || "Keine Finanzdaten verfügbar (bei Yahoo oft für kleinere deutsche Werte).")}</div>`; return; }
   const c = cur(f.currency);
   const rev = f.rows.find((r) => r.key === "revenue")?.values || [], net = f.rows.find((r) => r.key === "net")?.values || [];
   const max = Math.max(1, ...rev.map((v) => Math.abs(v || 0)), ...net.map((v) => Math.abs(v || 0)));
