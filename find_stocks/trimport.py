@@ -27,7 +27,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from . import config, data, dividends, portfolio, rules, tax, tradejournal, universe
+from . import config, csvimport, data, dividends, portfolio, rules, tax, tradejournal, universe
 from . import sql
 
 SCHEMA = """
@@ -39,7 +39,9 @@ CREATE TABLE IF NOT EXISTS tr_imports (
 CREATE TABLE IF NOT EXISTS tr_isin (isin TEXT PRIMARY KEY, ticker TEXT NOT NULL, name TEXT, updated TEXT);
 """
 
-KIND_LABEL = {"kauf": "Kauf", "verkauf": "Verkauf", "sparplan": "Sparplan", "dividende": "Dividende"}
+KIND_LABEL = {"kauf": "Kauf", "verkauf": "Verkauf", "sparplan": "Sparplan", "dividende": "Dividende",
+              "einzahlung": "Einzahlung", "auszahlung": "Auszahlung"}
+CASH_KINDS = ("einzahlung", "auszahlung")
 MAX_FILE_BYTES = 5_000_000
 MAX_PDF_PAGES = 20
 MAX_CSV_ROWS = 5_000
@@ -369,8 +371,26 @@ def parse_csv(raw: bytes | str, file: str) -> list[dict]:
     return items
 
 
+def _parse_any_csv(raw: bytes | str, name: str) -> list[dict]:
+    """Trade-Republic-Export am Spaltensatz erkennen, sonst den allgemeinen Umzugs-Import (Parqet, Portfolio
+    Performance, eigene Tabelle) nehmen."""
+    text = raw.decode("utf-8-sig", errors="replace") if isinstance(raw, (bytes, bytearray)) else raw
+    head = text.split("\n", 1)[0].lower()
+    if all(c in head for c in ("transaction_id", "account_type", "asset_class")):
+        return parse_csv(raw, name)
+    return csvimport.parse(raw, name)
+
+
 def _validate_item(it: dict) -> None:
     """Auch beim Buchen die normalisierten Felder prüfen, unabhängig vom Dateiformat."""
+    if it.get("kind") in CASH_KINDS:
+        try:
+            if date.fromisoformat(it["date"]).isoformat() != it["date"] or not math.isfinite(it["gross_eur"]) \
+                    or it["gross_eur"] <= 0 or not re.fullmatch(r"[a-zA-Z0-9-]{1,100}", it.get("transaction_id") or ""):
+                raise ValueError
+        except (ValueError, TypeError, KeyError):
+            it["errors"].append("Datum, Betrag oder Kennung ungültig")
+        return
     try:
         if it["kind"] not in KIND_LABEL or not isin_ok(it["isin"] or "") or date.fromisoformat(it["date"]).isoformat() != it["date"]:
             raise ValueError
@@ -398,7 +418,7 @@ def _validate_item(it: dict) -> None:
 def _fingerprint(it: dict, amount: str) -> tuple:
     """Gemeinsame Merkmale für CSV und PDF. PDF-Ausführungsnummer und CSV-ID können sich unterscheiden."""
     kind = "kauf" if it["kind"] == "sparplan" else it["kind"]
-    shares = None if kind == "dividende" else round(it["shares"] or 0, 6)
+    shares = None if kind in ("dividende", *CASH_KINDS) else round(it["shares"] or 0, 6)
     return kind, it["isin"], it["date"], shares, round(abs(it[amount] or 0) * 100)
 
 
@@ -496,8 +516,8 @@ def preview(conn: sqlite3.Connection, profile: str, files: list[tuple[str, bytes
             continue
         if name.lower().endswith(".csv"):
             try:
-                items.extend(parse_csv(raw, name))
-            except (UnicodeDecodeError, csv.Error, ImportError_) as exc:
+                items.extend(_parse_any_csv(raw, name))
+            except (UnicodeDecodeError, csv.Error, ImportError_, csvimport.CsvError) as exc:
                 items.append({"file": name, "status": "fehler", "errors": [f"CSV nicht lesbar ({exc})"], "notes": []})
             continue
         if isinstance(raw, (bytes, bytearray)):
@@ -567,6 +587,9 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
             it["errors"].append(it["pdf_required"])
             continue
         seen_by_format[is_csv].add(fingerprint)
+        if it["kind"] in CASH_KINDS:
+            it.setdefault("ticker", None)
+            continue
         if not it.get("ticker") and resolve:
             isin = it["isin"]
             if isin not in tickers_by_isin:
@@ -577,7 +600,7 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
             it["notes"].append("Kürzel unbekannt: bitte eintragen (z. B. SAP.DE, AAPL), dann ist der Eintrag ausgewählt")
     # Bestände der Reihe nach fortschreiben: Verkäufe brauchen eine offene Position
     for it in sorted([x for x in items if x.get("status") in ("neu", "pruefen")], key=_order):
-        if not it["ticker"]:
+        if not it.get("ticker"):
             continue
         if it["kind"] == "sparplan" and _active_plan(conn, profile, it["ticker"]):
             it["on"] = False
@@ -621,9 +644,9 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
 
 def _order(it: dict) -> tuple:
     day = it.get("date") or ""
-    rank = {"kauf": 0, "sparplan": 0, "dividende": 1, "verkauf": 2}.get(it.get("kind"), 3)
+    rank = {"einzahlung": -1, "kauf": 0, "sparplan": 0, "dividende": 1, "verkauf": 2, "auszahlung": 3}.get(it.get("kind"), 3)
     # Originalzeitpunkte nutzen. PDFs ohne Uhrzeit behalten die bisherige Reihenfolge.
-    fallback = day + ("T00:00:00" if rank == 0 else "T23:59:59")
+    fallback = day + ("T00:00:00" if rank <= 0 else "T23:59:59")
     return day, it.get("time") or fallback, rank
 
 
@@ -660,13 +683,15 @@ def book(conn: sqlite3.Connection, profile: str, items: list[dict], lookup=None)
         for (_, journal, twin_ok), chk in sorted(zip(chosen, checked), key=lambda x: _order(x[1])):
             if chk["status"] == "pruefen" and chk.get("twin") and twin_ok and chk["ticker"]:
                 chk["status"] = "neu"   # bewusst als weiterer Trade angekreuzt
-            if chk["status"] != "neu" or not chk.get("ticker") or (not chk["on"] and not twin_ok):
+            cash = chk.get("kind") in CASH_KINDS
+            if chk["status"] != "neu" or (not cash and not chk.get("ticker")) or (not chk["on"] and not twin_ok):
                 failed.append({"file": chk.get("file"), "error": "; ".join(chk.get("errors") or chk.get("notes") or [chk["status"]])})
                 continue
             conn.execute("SAVEPOINT import_row")
             try:
                 res = _book_one(conn, profile, chk, journal)
-                remember_ticker(conn, chk["isin"], chk["ticker"], chk.get("name"))
+                if not cash:
+                    remember_ticker(conn, chk["isin"], chk["ticker"], chk.get("name"))
                 conn.execute("INSERT INTO tr_imports VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                              (profile, chk["key"], chk["kind"], chk["isin"], chk["ticker"], chk["date"], chk.get("shares"),
                               chk["net"], ",".join(str(x) for x in res["trade_ids"]), chk.get("file"),
@@ -682,6 +707,8 @@ def book(conn: sqlite3.Connection, profile: str, items: list[dict], lookup=None)
 
 
 def _book_one(conn: sqlite3.Connection, profile: str, it: dict, journal: dict) -> dict:
+    if it["kind"] in CASH_KINDS:
+        return _book_cash(conn, profile, it)
     sec = universe.ensure_security(conn, it["ticker"], commit=False)
     ccy = sec["currency"]
     if it["kind"] in ("kauf", "sparplan"):
@@ -689,6 +716,18 @@ def _book_one(conn: sqlite3.Connection, profile: str, it: dict, journal: dict) -
     if it["kind"] == "verkauf":
         return _book_sell(conn, profile, it, journal, ccy)
     return _book_dividend(conn, profile, it, ccy)
+
+
+def _book_cash(conn, profile, it) -> dict:
+    """Ein- oder Auszahlung: Cash und Kapital ändern sich, für die Rendite ein Geldfluss von außen."""
+    amount = it["gross_eur"] if it["kind"] == "einzahlung" else -it["gross_eur"]
+    p = portfolio.get_profile(conn, profile)
+    if amount < 0 and -amount > p["cash"] + 0.005:
+        raise ValueError(f"Auszahlung {tax._de(-amount)} € größer als das Cash im Profil ({tax._de(p['cash'])} €)")
+    conn.execute("UPDATE profiles SET capital=capital+?, cash=cash+? WHERE name=?", (amount, amount, profile))
+    conn.execute("INSERT INTO deposits (profile, date, amount, source) VALUES (?,?,?,?)",
+                 (profile, it["date"], amount, "CSV-Import"))
+    return {"trade_ids": [], "deposit": amount, "amount": round(amount, 2)}
 
 
 def _book_buy(conn, profile, it, journal, sec, ccy) -> dict:

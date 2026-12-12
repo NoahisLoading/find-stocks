@@ -170,7 +170,7 @@ _MEMO_PATHS = {"/api/journal", "/api/screener", "/api/search", "/api/heatmap", "
 
 # POSTs, die nichts Gespeichertes ändern, dürfen den Speicher nicht leeren: Depot und Watchlist fragen Live-Kurse
 # alle 5 s ab, sonst rechnete jede Screener-/Heatmap-/Suche-Ansicht 3–15 s neu. Neue Tageskurse (view-prices)
-# leeren ihn selbst in refresh_profile_prices, und MAX(rowid) im Schlüssel ändert sich dann ohnehin.
+# leeren ihn selbst in refresh_profile_prices, und der Kursstand im Schlüssel ändert sich dann ohnehin.
 _EINSTIEG_QUOTES: dict = {}   # Ticker -> (Abrufzeit, Live-Kurs oder None) für /api/einstieg
 _POST_READ_ONLY = {"/api/run/live-prices", "/api/run/view-prices", "/api/trimport/preview",
                    "/api/kernplan/einzahlung", "/api/push/test", "/api/billing/webhook"}
@@ -185,7 +185,7 @@ def _memo_key(conn, path: str, q: dict) -> tuple:
     prof = q.get("profil")
     with STATE.lock:
         scan_t = (STATE.scans.get(prof) or {}).get("time")
-    px = conn.execute("SELECT MAX(rowid) FROM prices").fetchone()[0]
+    px = data.prices_version(conn)
     return path, tuple(sorted(q.items())), scan_t, px
 
 
@@ -1126,6 +1126,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": why}, 403)
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path.startswith("/kalender/") and u.path.endswith(".ics"):   # Dividenden-Abo, Adresse mit Geheimnis
+            conn = _conn()
+            try:
+                who = dividends.profile_for_token(conn, u.path[len("/kalender/"):-len(".ics")])
+                if not who:
+                    return self._send(404, b"Unbekannt", "text/plain; charset=utf-8")
+                return self._send(200, dividends.ical(conn, who).encode(), "text/calendar; charset=utf-8")
+            finally:
+                conn.close()
         if not u.path.startswith("/api/"):
             path = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
             f = (STATIC / path).resolve()
@@ -1261,7 +1270,8 @@ class Handler(BaseHTTPRequestHandler):
                 from .. import rendite
                 return self._json(clean(rendite.payload(conn, prof)))
             if u.path == "/api/dividends":
-                return self._json(clean(dividends.payload(conn, prof, int(q.get("days", 365)))))
+                return self._json(clean(dividends.payload(conn, prof, int(q.get("days", 365)),
+                                                          plans=q.get("plans", "1") != "0")))
             if u.path == "/api/depot-tag":
                 return self._json(depot_day_payload(conn, prof))
             if u.path == "/api/tax":
@@ -1486,6 +1496,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/kernplan/save":
                 from . import kernplan
                 return self._json(kernplan.save_settings(conn, b["profil"], b))
+            if u.path == "/api/dividends/kalender":   # Abo-Adresse anlegen oder erneuern
+                token = dividends.ical_token(conn, b["profil"], renew=bool(b.get("neu")))
+                return self._json({"path": f"/kalender/{token}.ics"})
             if u.path == "/api/cashflow":   # Ein- oder Auszahlung im Profil buchen
                 from .. import rendite
                 return self._json(rendite.book_cash_flow(conn, b["profil"], b.get("amount"), b.get("date") or None))
@@ -1502,8 +1515,7 @@ class Handler(BaseHTTPRequestHandler):
                 own = [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])]
                 watch = [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (b["profil"],))]
                 extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in (scan or {}).get("cands", [])])
-                dividends.refresh(conn, [p["ticker"] for p in portfolio.open_positions(conn, b["profil"])
-                                         if p["side"] == "long" and p["instrument"] in ("aktie", "etf")], max_age_days=0)
+                dividends.refresh(conn, dividends.held_tickers(conn, b["profil"]), max_age_days=0)
                 return self._json({"ok": True})
             if u.path == "/api/alerts/seen":   # nur die Hinweise des offenen Profils (und allgemeine)
                 if b.get("profil"):
