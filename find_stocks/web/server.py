@@ -1234,6 +1234,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(stock.etf_list())
             if u.path == "/api/compare":
                 return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
+            if u.path == "/api/rendite":   # TTWROR und IZF je Zeitraum, mit ETF-Schatten
+                from .. import rendite
+                return self._json(clean(rendite.payload(conn, prof)))
             if u.path == "/api/dividends":
                 return self._json(clean(dividends.payload(conn, prof, int(q.get("days", 365)))))
             if u.path == "/api/depot-tag":
@@ -1446,6 +1449,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/kernplan/save":
                 from . import kernplan
                 return self._json(kernplan.save_settings(conn, b["profil"], b))
+            if u.path == "/api/cashflow":   # Ein- oder Auszahlung im Profil buchen
+                from .. import rendite
+                return self._json(rendite.book_cash_flow(conn, b["profil"], b.get("amount"), b.get("date") or None))
             if u.path == "/api/kernplan/einzahlung":
                 from . import kernplan
                 return self._json(clean(kernplan.deposit_preview(conn, b["profil"], b)))
