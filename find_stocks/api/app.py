@@ -3,7 +3,7 @@
 Übergang ohne Umschreiben: Alle bisherigen Endpunkte laufen weiter über web/server.py. Die Brücke (`Bridge`)
 reicht jede Anfrage an die alte Handler-Klasse durch und fängt deren Antwort ab, Byte für Byte gleich. FastAPI
 liefert drumherum, was der Server zusätzlich braucht: den Kunden der Anfrage (db.CURRENT_USER, damit Postgres
-nur dessen Zeilen zeigt), später Login und Sitzungen (Phase D). Endpunkte ziehen einzeln in eigene Router um,
+nur dessen Zeilen zeigt), dazu Login und Sitzungen (Phase D, api/auth.py). Endpunkte ziehen einzeln in eigene Router um,
 wenn sie angefasst werden; der Vertrags-Test vergleicht beide Wege.
 
 Start (Server):  uvicorn find_stocks.api.app:app --workers 2
@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import db
 from ..web import server
+from . import auth
 
 MODE_SINGLE = "single"   # ein Kunde 'local' (Noahs Mac, Tests)
 
@@ -57,7 +58,7 @@ class Bridge(server.Handler):
 
 
 def _user_for(request: Request) -> str | None:
-    """Kunde der Anfrage. Phase D ersetzt das durch die Sitzung aus dem Login-Cookie."""
+    """Kunde der Anfrage: im Einzelbenutzer-Modus immer 'local', sonst aus der Sitzung (auth.resolve_session)."""
     if mode() == MODE_SINGLE:
         return "local"
     return getattr(request.state, "user_id", None)
@@ -74,11 +75,27 @@ def _call(user: str | None, method: str, path: str, headers: dict, body: bytes):
 def create_app() -> FastAPI:
     app = FastAPI(title="find-stocks", docs_url=None, redoc_url=None, openapi_url=None)
 
+    @app.middleware("http")
+    async def session(request: Request, call_next):
+        request.state.user_id = request.state.session = request.state.sid = None
+        if mode() != MODE_SINGLE:
+            await run_in_threadpool(auth.resolve_session, request)
+        return await call_next(request)
+
+    app.include_router(auth.router())
+
     @app.api_route("/{rest:path}", methods=["GET", "POST"])
     async def bridge(request: Request, rest: str):
         user = _user_for(request)
         if user is None and request.url.path.startswith("/api/"):
             return Response('{"error": "Bitte anmelden"}', status_code=401, media_type="application/json")
+        if user is not None and mode() != MODE_SINGLE and not db.database_url():
+            # Getrennte Kunden gibt es nur mit Postgres (Zeilen-Sperre); SQLite hätte eine Datei für alle.
+            return Response('{"error": "Mehrbenutzer-Modus braucht Postgres (FIND_STOCKS_DATABASE_URL)."}',
+                            status_code=503, media_type="application/json")
+        if request.method == "POST" and mode() != MODE_SINGLE and not auth.csrf_ok(request):
+            return Response('{"error": "Sicherheits-Token fehlt. Bitte die Seite neu laden."}', status_code=403,
+                            media_type="application/json")
         path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         body = await request.body()
         status, headers, content = await run_in_threadpool(_call, user, request.method, path,

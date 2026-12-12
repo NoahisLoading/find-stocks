@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15171a">
+<title>Anmelden · find-stocks</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/fonts/outfit.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="login-seite">
+<div class="backdrop" aria-hidden="true"></div>
+<main class="login-box card">
+  <h1 class="card-title">Bei find-stocks anmelden</h1>
+  <p class="card-sub">Ohne Passwort: Du bekommst einen Link per E-Mail oder nutzt deinen Passkey.</p>
+  <form id="link-form">
+    <label for="email">E-Mail-Adresse</label>
+    <input id="email" name="email" type="email" autocomplete="email webauthn" required>
+    <button class="btn" type="submit">Anmelde-Link schicken</button>
+  </form>
+  <button id="passkey" class="btn ghost" type="button">Mit Passkey anmelden</button>
+  <p id="status" class="card-sub" role="status"></p>
+</main>
+<script src="anmelden.js"></script>
+</body>
+</html>

@@ -618,3 +618,14 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 .dm-bar i { display: block; width: 100%; background: var(--green); }
 .dm-bar i.est { background: rgba(134,211,166,.35); }
 .dm-v, .dm-l { font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+
+/* Anmelde-Seite (anmelden.html, /auth/anmelden) */
+.login-seite { display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+.login-box { position: relative; width: min(420px, 100%); display: grid; gap: 14px; }
+.login-box h1 { font-size: 24px; font-weight: 300; margin: 0; }
+.login-box form { display: grid; gap: 10px; margin: 0; }
+.login-box label { color: var(--text-2); font-size: 14px; }
+.login-box input[type=email] { height: 50px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--glass);
+  color: var(--text); padding: 0 18px; font: inherit; font-size: 16px; }
+.login-box button { width: 100%; }
+.login-box a { color: var(--text); }
