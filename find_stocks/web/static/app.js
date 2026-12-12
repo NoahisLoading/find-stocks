@@ -1726,6 +1726,7 @@ function depotSummary(ps) {
       <div class="row"><span class="k">Wenn alle Stops greifen${noStop ? `<br><small class="mut">${noStop} Position${noStop === 1 ? "" : "en"} ohne Stop nicht gezählt</small>` : ""}</span><span class="v" style="${stopLoss > 0 ? "color:var(--red)" : ""}">${stopLoss > 0 ? "−" : ""}${eur(stopLoss)} <span class="mut">(${num(total ? stopLoss / total * 100 : 0, 1)} %)</span></span></div>` : ""}
     </div>
     ${o.depot?.core_hint ? `<div class="warn-line" style="color:var(--text-2)">${esc(o.depot.core_hint)}</div>` : ""}
+    ${o.cash_interest ? `<div class="btn-row"><button class="btn ghost" id="ci-btn">Zinsen auf Cash einstellen</button></div>` : ""}
   </article>`;
 }
 
@@ -1734,11 +1735,11 @@ function cashInterestRow(z) {
   if (!z) return "";
   const sub = z.on
     ? `${num(z.rate_pa, 2)} % im Jahr${z.cap ? ` bis ${eur(z.cap)}` : ""} · diesen Monat aufgelaufen ${eur(z.accrued)}${z.year?.n ? ` · ${z.year.n}× gutgeschrieben, netto ${eur(z.year.net)}` : ""}`
-    : "aus · tippen zum Einstellen";
-  return `<div class="row tap" id="ci-row"><span class="k">Zinsen auf Cash<br><small class="mut">${sub}</small></span><span class="v">${ICON.arrow}</span></div>`;
+    : "Zinssatz deines Brokers eintragen";
+  return `<div class="row tap" id="ci-row"><span class="k">Zinsen auf Cash<br><small class="mut">${sub}</small></span><span class="v">${z.on ? `${num(z.rate_pa, 2)} %` : "aus"}</span></div>`;
 }
 
-document.addEventListener("click", (e) => { if (e.target.closest("#ci-row")) openCashInterest(S.overview?.cash_interest || {}); });
+document.addEventListener("click", (e) => { if (e.target.closest("#ci-row, #ci-btn")) openCashInterest(S.overview?.cash_interest || {}); });
 
 function openCashInterest(z) {
   openSheet(`
