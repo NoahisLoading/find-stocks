@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS tr_isin (isin TEXT PRIMARY KEY, ticker TEXT NOT NULL,
 
 KIND_LABEL = {"kauf": "Kauf", "verkauf": "Verkauf", "sparplan": "Sparplan", "dividende": "Dividende"}
 MAX_FILE_BYTES = 5_000_000
+MAX_PDF_PAGES = 20
 MAX_CSV_ROWS = 5_000
 CSV_KINDS = {"BUY": "kauf", "SELL": "verkauf", "SAVINGS_PLAN": "sparplan",
              "SAVINGS_PLAN_EXECUTED": "sparplan", "DIVIDEND": "dividende", "DISTRIBUTION": "dividende"}
@@ -62,6 +63,8 @@ def extract_text(pdf: bytes) -> str:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(pdf))
+    if len(reader.pages) > MAX_PDF_PAGES:   # Abrechnungen haben 1 bis 3 Seiten; große PDFs bremsen den Server
+        raise ImportError_(f"PDF hat {len(reader.pages)} Seiten, höchstens {MAX_PDF_PAGES} erlaubt")
     return "\n".join((pg.extract_text() or "") for pg in reader.pages)
 
 
