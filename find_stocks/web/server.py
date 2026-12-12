@@ -506,11 +506,14 @@ def overview(conn, profile: str | None) -> dict:
     })
 
 
-def chart(conn, ticker: str, days: int = 180, full: bool = False, trail: dict | None = None) -> dict:
+def chart(conn, ticker: str, days: int = 180, full: bool = False, trail: dict | None = None,
+          profile: str | None = None) -> dict:
     """Kurse für Sparkline (nur close) oder den großen Chart (full: OHLCV, MA50/200, RSI, MACD).
 
     trail (optional, nur full): {"hz", "k", "side", "entry_date", "entry", "stop"} -> Trailing-Stop-Linie
-    nach exits.trail_path (mit Einstieg: nachgezogener Stop der Position, ohne: Chandelier für ein Signal)."""
+    nach exits.trail_path (mit Einstieg: nachgezogener Stop der Position, ohne: Chandelier für ein Signal).
+    profile (optional, nur full): eigene Käufe, Verkäufe und Dividenden dieses Werts im gezeigten Zeitraum als
+    Markierungen; das Datum rückt auf den nächsten Handelstag im Chart."""
     if not full:
         df = data.load_prices(conn, ticker, (date.today() - timedelta(days=int(days * 1.5))).isoformat())
         df = df.iloc[-days:]
@@ -545,11 +548,29 @@ def chart(conn, ticker: str, days: int = 180, full: bool = False, trail: dict | 
     r = lambda s_, d=4: [None if not np.isfinite(v) else round(float(v), d) for v in s_]  # noqa: E731
     if "trail" in extra:
         extra["trail"] = r(extra["trail"])
+    if profile:
+        extra["trades"] = chart_trades(conn, profile, ticker, df.index)
     return clean({"ticker": ticker, "dates": [d.strftime("%Y-%m-%d") for d in df.index],
                   "open": r(df["Open"]), "high": r(df["High"]), "low": r(df["Low"]), "close": r(df["Close"]),
                   "volume": r(df["Volume"], 0), "ma50": r(f["ma50"]), "ma200": r(f["ma200"]),
                   "rsi14": r(f["rsi14"], 2), "macd": r(f["macd"]), "macd_signal": r(f["macd_signal"]),
                   "macd_hist": r(f["macd_hist"]), **extra})
+
+
+def chart_trades(conn, profile: str, ticker: str, index) -> list[dict]:
+    """Eigene Buchungen (kauf/verkauf/dividende) im Zeitraum des Charts, je auf einen Handelstag gelegt."""
+    if not len(index):
+        return []
+    days = [d.strftime("%Y-%m-%d") for d in index]
+    rows = conn.execute("SELECT action, shares, price, date FROM trades WHERE profile=? AND ticker=? "
+                        "AND action IN ('kauf', 'verkauf', 'dividende') AND date >= ? ORDER BY date, id",
+                        (profile, ticker, days[0])).fetchall()
+    out = []
+    for a, sh, px, d in rows:
+        k = min(int(np.searchsorted(days, str(d)[:10])), len(days) - 1)   # nach dem letzten Kurs: letzter Tag
+        out.append({"date": days[k], "booked": str(d)[:10], "action": a,
+                    "shares": round(float(sh or 0), 6), "price": round(float(px or 0), 4)})
+    return out
 
 
 def backtest_payload(conn, profile: str) -> list[dict]:
@@ -1333,7 +1354,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(clean({"on": autopilot.enabled(p), "orders": autopilot.orders(conn, prof, 30)}))
             if u.path == "/api/chart":
                 tr = {key: q.get(key) for key in ("hz", "k", "side", "entry_date", "entry", "stop")} if q.get("hz") else None
-                return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1", trail=tr))
+                return self._json(chart(conn, q["ticker"], int(q.get("days", 180)), full=q.get("full") == "1", trail=tr,
+                                       profile=prof))
             if u.path == "/api/backtest":
                 return self._json(backtest_payload(conn, prof))
             if u.path == "/api/risk":

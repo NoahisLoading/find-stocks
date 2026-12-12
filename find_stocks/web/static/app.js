@@ -153,14 +153,14 @@ function hydrateCharts(root = view) {
 
 /* ---------- Großer Chart (TradingView Lightweight Charts, Apache 2.0) ---------- */
 
-const TV_RANGES = [["3M", 66], ["6M", 130], ["1J", 255], ["2J", 510]];
+const TV_RANGES = [["3M", 66], ["6M", 130], ["1J", 255], ["2J", 510], ["5J", 1260]];
 function tvBlock(ticker, lv = {}) {
   const attrs = Object.entries(lv).filter(([, v]) => v != null).map(([k, v]) => `data-${k}="${v}"`).join(" ");
   return `<div class="tv-wrap" data-tv="${esc(ticker)}" ${attrs}>
     <div class="tv-tools">${TV_RANGES.map(([l, d]) => `<button data-days="${d}" class="${d === 255 ? "on" : ""}">${l}</button>`).join("")}
       <button class="vp-btn ${vpOn() ? "on" : ""}" title="Volumenprofil: bei welchen Kursen im gezeigten Zeitraum wie viel gehandelt wurde">Volumenprofil</button>
       <a class="tv-open" href="${tvLink(ticker)}" target="_blank" rel="noopener">In TradingView öffnen ↗</a>
-      <span class="tv-legend">MA50 <i style="background:#e4c26b"></i> MA200 <i style="background:#7fb8ff"></i></span></div>
+      <span class="tv-legend">MA50 <i style="background:#e4c26b"></i> MA200 <i style="background:#7fb8ff"></i><span class="tv-own" hidden></span></span></div>
     <div class="tv-chart"></div><p class="tv-note vp-note" hidden></p><p class="tv-note" hidden></p></div>`;
 }
 function vpOn() {
@@ -201,7 +201,7 @@ async function renderTV(wrap, days = 255) {
   const tq = ds.hz ? "&" + new URLSearchParams(Object.entries({ hz: ds.hz, k: ds.k, side: ds.side, entry_date: ds.entrydate,
     entry: ds.entrydate ? ds.entry : null, stop: ds.entrydate ? ds.stop0 : null }).filter(([, v]) => v != null && v !== "")).toString() : "";
   let d;
-  try { d = await api(`/api/chart?ticker=${encodeURIComponent(ds.tv)}&days=${days}&full=1${tq}`); }
+  try { d = await api(`/api/chart?ticker=${encodeURIComponent(ds.tv)}&days=${days}&full=1${tq}&${q()}`); }
   catch (e) { box.innerHTML = `<p class="reason">${esc(e.message)}</p>`; return; }
   if (!d.dates || !d.dates.length) { box.innerHTML = '<p class="reason">Keine Kurse.</p>'; return; }
   wrap._chart?.remove(); box.innerHTML = "";
@@ -260,6 +260,18 @@ async function renderTV(wrap, days = 255) {
         : `Nach dem Kauf gilt zuerst der feste Stop${ds.stop ? ` (${nf(2).format(+ds.stop)}${cu})` : ""}; die App zieht ihn dann ${d.trail_from_r > 0 ? `ab +${nf(0).format(d.trail_from_r)} R Gewinn ` : ""}zu dieser Linie nach, nie zurück.`}`;
     note.hidden = false;
   } else if (note) note.hidden = true;
+  // Eigene Buchungen als Markierung: K = Kauf, V = Verkauf, D = Dividende (aus dem Depot, je Profil)
+  const own = wrap.querySelector(".tv-own");
+  const tr = (d.trades || []).filter((x) => x.date >= T[0]);
+  if (tr.length && LW.createSeriesMarkers) {
+    const MK = { kauf: ["K", "belowBar", "arrowUp", "rgba(255,255,255,.85)"], verkauf: ["V", "aboveBar", "arrowDown", "#e48b45"],
+                 dividende: ["D", "belowBar", "circle", "#7fb8ff"] };
+    LW.createSeriesMarkers(candles, tr.map((x) => { const [txt, position, shape, color] = MK[x.action]; return { time: x.date, position, shape, color, text: txt }; }));
+    const n = (a) => tr.filter((x) => x.action === a).length;
+    own.textContent = [n("kauf") && `K = Kauf (${n("kauf")})`, n("verkauf") && `V = Verkauf (${n("verkauf")})`, n("dividende") && `D = Dividende (${n("dividende")})`].filter(Boolean).join(" · ");
+    own.title = tr.map((x) => `${x.booked}: ${x.action === "kauf" ? "Kauf" : x.action === "verkauf" ? "Verkauf" : "Dividende"} ${num(x.shares, 3)} × ${nf(2).format(x.price)}${ds.cur ? " " + ds.cur : ""}`).join("\n");
+    own.hidden = false;
+  } else if (own) own.hidden = true;
   lvl(wrap.dataset.above, "Alarm über", "#86d3a6", 1);
   lvl(wrap.dataset.below, "Alarm unter", "#e48b45", 1);
   // RSI-Pane
@@ -2382,6 +2394,20 @@ const big = (v, c = "") => {
   const [d, u] = a >= 1e12 ? [1e12, " Bio."] : a >= 1e9 ? [1e9, " Mrd."] : a >= 1e6 ? [1e6, " Mio."] : [1, ""];
   return nf(d === 1 ? 0 : 2).format(v / d) + u + (c ? " " + c : "");
 };
+// Aufteilung der Analysten-Urteile (Yahoo, laufender Monat) und Spanne der Kursziele. Meinung Dritter: die App
+// hat Analysten-Urteile nicht getestet und macht daraus kein Signal.
+function ratingsRow(p, c) {
+  const r = p.ratings;
+  if (!r) return "";
+  const n = r.buy + r.hold + r.sell;
+  if (!n) return "";
+  const seg = (v, cls, l) => (v ? `<i class="${cls}" style="flex:${v}" title="${l}: ${v}"></i>` : "");
+  const span = p.target_low && p.target_high ? `<div class="row"><span class="k">Kursziele Spanne</span><span class="v">${num(p.target_low)} bis ${num(p.target_high)} ${c}</span></div>` : "";
+  return `<div class="row rating-row"><span class="k">Urteile (${n} Analysten)</span><span class="v">
+      <span class="rating-bar">${seg(r.buy, "rb-buy", "Kaufen")}${seg(r.hold, "rb-hold", "Halten")}${seg(r.sell, "rb-sell", "Verkaufen")}</span>
+      <span class="mut">${r.buy} Kaufen · ${r.hold} Halten · ${r.sell} Verkaufen</span></span></div>${span}
+    <p class="foot-note" style="margin:6px 0 0">Meinungen von Banken und Analysehäusern laut Yahoo Finance, laufender Monat. Die App hat Analysten-Urteile nicht getestet und leitet daraus kein Signal ab.</p>`;
+}
 const REC = { strong_buy: "Starker Kauf", buy: "Kaufen", hold: "Halten", underperform: "Untergewichten", sell: "Verkaufen" };
 
 function stockBlock(ticker) {
@@ -2460,6 +2486,22 @@ async function renderBuffett(box) {
     <p class="foot-note" style="margin:8px 0 0">Zahlen der letzten 12 Monate bis ${esc(de(d.end))}, gemeldet bei der SEC am ${esc(de(d.known))}.</p>${foot}`;
 }
 
+// Kursentwicklung im Steckbrief: nur Vergangenheit aus den eigenen Tageskursen, keine Aussage über die Zukunft.
+function verlaufBlock(v) {
+  if (!v || !Object.values(v).some((x) => x != null)) return "";
+  const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
+  const cell = (k, x, txt) => `<div class="stat"><span class="k">${k}</span><span class="v ${cls(x)}">${txt ?? pct(x)}</span></div>`;
+  return `<div class="sub"><div class="sub-title">Kursentwicklung ${ICON.arrow}</div>
+      <div class="stats">
+        ${cell("1 Monat", v.m1)}${cell("Seit 1.1.", v.ytd)}${cell("1 Jahr", v.y1)}
+        ${cell("3 Jahre", v.y3)}${cell("5 Jahre", v.y5)}
+        ${cell("Größter Rückgang (1 J)", v.max_dd_1y)}
+        <div class="stat"><span class="k">Volumen vs. Ø 30 Tage</span><span class="v">${v.vol_rel == null ? "–" : nf(2).format(v.vol_rel) + "×"}</span></div>
+      </div>
+      <p class="foot-note" style="margin:10px 0 0">Schlusskurse ohne Dividenden. Größter Rückgang: tiefster Stand unter dem bis dahin höchsten Schlusskurs im letzten Jahr. Vergangene Kurse sagen nichts über künftige.</p>
+    </div>`;
+}
+
 async function renderStock(wrap) {
   const t = wrap.dataset.stock;
   let p;
@@ -2480,6 +2522,7 @@ async function renderStock(wrap) {
       </div>
       <p class="foot-note" style="margin:10px 0 0">Kurse: Tagesdaten vom ${esc(p.date || "–")}, Schlusskurs. Kennzahlen von Yahoo Finance.</p>
     </div>
+    ${verlaufBlock(p.verlauf)}
     <div class="sub"><div class="sub-title">Info ${ICON.arrow}</div>
       <div class="rows">${id("ISIN", p.isin)}${id("WKN", p.wkn)}${id("Ticker", p.symbol)}
         ${p.sector ? `<div class="row"><span class="k">Sektor</span><span class="v">${esc(p.sector)}${p.industry ? " · " + esc(p.industry) : ""}</span></div>` : ""}
@@ -2487,6 +2530,7 @@ async function renderStock(wrap) {
         ${p.employees ? `<div class="row"><span class="k">Mitarbeiter</span><span class="v">${nf(0).format(p.employees)}</span></div>` : ""}
         ${p.target ? `<div class="row"><span class="k">Kursziel Analysten (Ø)</span><span class="v">${num(p.target)} ${c} ${p.close ? `<span class="mut">(${pct((p.target / p.close - 1) * 100, 0)})</span>` : ""}</span></div>` : ""}
         ${p.recommendation && REC[p.recommendation] ? `<div class="row"><span class="k">Analysten-Urteil</span><span class="v">${REC[p.recommendation]} <span class="mut">(Konsens${p.analysts ? ` von ${p.analysts} Analysten` : ""}, Quelle Yahoo Finance)</span></span></div>` : ""}
+        ${ratingsRow(p, c)}
         ${p.earnings ? `<div class="row"><span class="k">Nächste Zahlen</span><span class="v">${esc(p.earnings)}</span></div>` : ""}
       </div>
       ${p.summary ? `<p class="reason" style="padding:0">${esc(p.summary)}${p.summary.length >= 600 ? " …" : ""}</p>` : ""}

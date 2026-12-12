@@ -264,6 +264,7 @@ table.bt td { padding: 8px 4px; border-top: 1px solid rgba(255,255,255,.05); tex
   border-radius: 999px; padding: 4px 12px; cursor: pointer; }
 .tv-tools button.on { color: var(--text); background: var(--glass-hi); border-color: var(--line-2); }
 .tv-legend { margin-left: auto; font-size: 12px; color: var(--text-3); display: flex; gap: 6px; align-items: center; }
+.tv-own { margin-left: 8px; cursor: help; }
 .tv-legend i { display: inline-block; width: 14px; height: 2px; border-radius: 2px; margin-right: 6px; }
 .tv-chart { height: 420px; width: 100%; border-radius: var(--radius-s); overflow: hidden; }
 @media (max-width: 520px) { .tv-chart { height: 360px; } }
@@ -632,3 +633,10 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 /* Steuer-Einstellungen: Freistellungsauftrag je Depot */
 .tx-fsa { width: 96px; text-align: right; font: inherit; color: var(--text); background: var(--glass-2); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
 .tx-set .row .v { white-space: nowrap; }
+/* Aufteilung der Analysten-Urteile: bewusst grau, Grün/Rot bleibt Gewinn/Verlust vorbehalten */
+.rating-row .v { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.rating-bar { display: flex; width: 160px; height: 6px; border-radius: 3px; overflow: hidden; gap: 2px; }
+.rating-bar i { display: block; height: 100%; }
+.rb-buy { background: rgba(255,255,255,.85); }
+.rb-hold { background: rgba(255,255,255,.4); }
+.rb-sell { background: rgba(255,255,255,.15); }
