@@ -973,6 +973,7 @@ async function loadDividends(box) {
   const dv = await api(`/api/dividends?${q()}`).catch(() => null);
   if (!box.isConnected || !dv) return;
   box.innerHTML = `<div class="grid">${dv.received ? receivedCard(dv.received) : ""}${dividendCard(dv)}</div>`;
+  bindIcal(box);
 }
 
 async function loadDepotPositions(fresh = false) {
@@ -1477,7 +1478,7 @@ function dividendCard(d) {
     const first = !seen.has(r.ticker); seen.add(r.ticker);
     const note = first ? (r.note || "").replace(/^Betrag wie letzte Zahlung;? ?/, "") : "";
     const hide = i >= SHOW ? ' data-more hidden' : "";
-    return `<tr${hide}><td>${esc(String(r.name ?? "").slice(0, 26))} <span class="mut">${esc(r.ticker)}</span></td>
+    return `<tr${hide}><td>${esc(String(r.name ?? "").slice(0, 26))} <span class="mut">${esc(r.ticker)}${r.source === "sparplan" ? " · Sparplan" : ""}</span></td>
     <td>${dayFmt(r.ex_date, false)}</td><td>${dayFmt(r.pay_date, false)}</td>
     <td class="opt">${num(r.per_share, 4).replace(/0{1,2}$/, "")} ${cur(r.currency)}${r.amount_known ? "" : '<span class="mut">*</span>'}</td>
     <td class="opt">${r.gross == null ? "–" : eur(r.gross)}</td><td class="opt dn">${r.withholding ? "−" + eur(r.withholding) : "–"}</td>
@@ -1487,17 +1488,50 @@ function dividendCard(d) {
   }).join("");
   const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" data-show-all>alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
   return `<article class="card"><div class="card-head"><div><h3 class="card-title">Dividenden nach Steuern</h3>
-    <div class="card-sub">nächste 12 Monate · offene Depotpositionen · Schätzung, keine Steuerberatung</div></div></div>
+    <div class="card-sub">nächste 12 Monate · offene Depotpositionen${d.plans_included ? " und Sparpläne" : ""} · Schätzung, keine Steuerberatung</div></div></div>
     <div class="kpis div-kpis">
       <div><span class="mut">nächste 30 Tage netto</span><b>${eur(d.next_30.net)}</b></div>
       <div><span class="mut">12 Monate netto</span><b>${eur(t.net)}</b><span class="mut">brutto ${eur(t.gross)}</span></div>
       <div><span class="mut">Quellensteuer + Steuer</span><b>${eur(t.withholding + t.tax)}</b></div>
       <div><span class="mut">Freibetrag ${new Date().getFullYear()} übrig</span><b>${eur(d.allowance_left)}</b></div></div>
+    ${divMonths(d.months)}
+    ${d.yield_on_cost != null ? `<p class="mut small" style="margin:4px 0 0">Im Schnitt ${eur(d.net_per_month)} netto im Monat · Rendite auf den Einstand ${num(d.yield_on_cost, 2)} % brutto${d.yield_on_cost_payers != null && Math.abs(d.yield_on_cost_payers - d.yield_on_cost) > 0.05 ? ` (nur Dividendenzahler ${num(d.yield_on_cost_payers, 2)} %)` : ""}</p>` : ""}
     ${d.items.length ? `<div class="tscroll"><table class="t div-t"><thead><tr><th>Aktie</th><th>Ex-Tag</th><th>Zahltag</th><th class="opt">je Stück</th><th class="opt">Brutto</th><th class="opt">Quellenst.</th><th class="opt">Steuer</th><th>Netto</th><th class="opt"></th></tr></thead>
       <tbody>${rows}</tbody></table></div>${more}
-      <p class="mut small">Ex-Tag: Wer die Aktie am Vortag hält, bekommt die Dividende. * Betrag noch nicht angekündigt, gerechnet mit der letzten Zahlung. „geschätzt“: Termin aus dem üblichen Rhythmus fortgeschrieben. Steuer in Reihenfolge der Zahltage gegen Freibetrag und allgemeinen Verlusttopf.</p>`
+      <p class="mut small">Ex-Tag: Wer die Aktie am Vortag hält, bekommt die Dividende. * Betrag noch nicht angekündigt, gerechnet mit der letzten Zahlung. „geschätzt“: Termin aus dem üblichen Rhythmus fortgeschrieben. Steuer in Reihenfolge der Zahltage gegen Freibetrag und allgemeinen Verlusttopf.${d.items.some((r) => r.source === "sparplan") ? " Sparplan: mit den bis zum Ex-Tag noch fälligen Raten zum letzten Kurs." : ""}</p>`
       : '<div class="empty">Keine Dividenden in den nächsten 12 Monaten erwartet.</div>'}
-    ${(d.hints || []).map((h) => `<p class="mut small">${esc(h)}</p>`).join("")}</article>`;
+    ${(d.hints || []).map((h) => `<p class="mut small">${esc(h)}</p>`).join("")}
+    ${d.items.length ? `<div class="btn-row"><button class="pill-btn" data-ical>Im Kalender abonnieren</button></div><div data-ical-out></div>` : ""}</article>`;
+}
+
+// Zwölf Monate netto als Balken: angekündigt voll, geschätzt heller
+function divMonths(months) {
+  if (!months || !months.length || !months.some((m) => m.net > 0)) return "";
+  const mx = Math.max(...months.map((m) => m.net), 1);
+  return `<div class="div-months" role="img" aria-label="Dividenden netto je Monat">${months.map((m) => {
+    const lbl = new Date(m.month + "-01").toLocaleDateString("de-DE", { month: "short" }).replace(".", "");
+    const hc = (m.confirmed / mx) * 100, he = (m.estimated / mx) * 100;
+    return `<div class="dm" title="${esc(lbl)}: ${eur(m.net)} netto"><span class="dm-v">${m.net >= 1 ? nf(0).format(m.net) : ""}</span>
+      <div class="dm-bar"><i style="height:${hc.toFixed(1)}%"></i><i class="est" style="height:${he.toFixed(1)}%"></i></div><span class="dm-l">${esc(lbl)}</span></div>`;
+  }).join("")}</div><p class="mut small" style="margin:2px 0 0">Netto je Monat in €, kräftig = angekündigt, blass = geschätzt.</p>`;
+}
+
+function bindIcal(box) {
+  box.querySelectorAll("[data-ical]").forEach((b) => b.addEventListener("click", async () => {
+    const out = b.closest("article").querySelector("[data-ical-out]");
+    try {
+      const r = await api("/api/dividends/kalender", { body: { profil: S.profile } });
+      const url = location.origin + r.path;
+      out.innerHTML = `<div class="field" style="margin-top:8px"><label>Abo-Adresse (privat, nicht weitergeben)</label><input readonly value="${esc(url)}"></div>
+        <div class="btn-row"><a class="pill-btn" href="${esc(url.replace(/^https?:/, "webcal:"))}">In Kalender-App öffnen</a>
+        <button class="pill-btn" data-ical-copy>Kopieren</button><button class="pill-btn" data-ical-new>Neue Adresse</button></div>
+        <p class="mut small">Der Kalender holt Ex-Tage und Zahltage selbst, etwa alle 12 Stunden. Erreichbar überall dort, wo die App erreichbar ist (zu Hause oder über Tailscale). „Neue Adresse“ macht die alte ungültig.</p>`;
+      out.querySelector("[data-ical-copy]").addEventListener("click", () => { navigator.clipboard?.writeText(url); toast("Adresse kopiert"); });
+      out.querySelector("[data-ical-new]").addEventListener("click", async () => {
+        await api("/api/dividends/kalender", { body: { profil: S.profile, neu: true } }); toast("Neue Adresse erzeugt"); b.click();
+      });
+    } catch (e) { toast(e.message); }
+  }));
 }
 
 /* ---------- Vergleich gegen Index und Sektor ---------- */

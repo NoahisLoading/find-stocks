@@ -310,8 +310,7 @@ def watch_alerts(conn: sqlite3.Connection, profile: str, scan: dict | None, add_
 
 def refresh_dividends(conn: sqlite3.Connection, profile: str) -> int:
     """Dividenden-Daten der offenen Positionen auffrischen (yfinance, höchstens einmal pro Woche je Wert)."""
-    return dividends.refresh(conn, [p["ticker"] for p in portfolio.open_positions(conn, profile)
-                                    if p["side"] == "long" and p["instrument"] in ("aktie", "etf")])
+    return dividends.refresh(conn, dividends.held_tickers(conn, profile))
 
 
 def refresh_earnings(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 7) -> None:

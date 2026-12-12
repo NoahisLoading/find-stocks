@@ -610,3 +610,11 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 .cf summary { cursor: pointer; font-size: 13.5px; }
 .cf-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; margin-top: 10px; }
 @media (max-width: 600px) { .cf-form { grid-template-columns: 1fr; } }
+
+/* Dividenden je Monat */
+.div-months { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; align-items: end; height: 120px; margin: 10px 0 4px; }
+.dm { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 3px; min-width: 0; }
+.dm-bar { flex: 1; width: 100%; max-width: 26px; display: flex; flex-direction: column-reverse; border-radius: 6px; overflow: hidden; background: rgba(255,255,255,.04); }
+.dm-bar i { display: block; width: 100%; background: var(--green); }
+.dm-bar i.est { background: rgba(134,211,166,.35); }
+.dm-v, .dm-l { font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
