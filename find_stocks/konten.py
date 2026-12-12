@@ -100,6 +100,11 @@ def get_or_create_user(conn, email: str) -> tuple[str, bool]:
     row = user_by_email(conn, email)
     if row:
         return row["id"], False
+    gone = conn.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()
+    if gone:   # Löschantrag läuft noch (30 Tage): neue Anmeldung hebt ihn auf (datenschutz.py)
+        with conn:
+            conn.execute("UPDATE users SET deleted=NULL WHERE id=?", (gone["id"],))
+        return gone["id"], False
     uid = uuid.uuid4().hex
     with conn:
         conn.execute("INSERT INTO users (id, email, created) VALUES (?, ?, ?)", (uid, email, _iso(_now())))

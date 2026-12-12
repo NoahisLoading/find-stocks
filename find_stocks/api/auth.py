@@ -25,7 +25,7 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from .. import db, konten, mail
+from .. import datenschutz, db, konten, mail
 
 CSRF_COOKIE = "fs_csrf"
 CSRF_HEADER = "x-csrf-token"
@@ -254,6 +254,51 @@ def router() -> APIRouter:
         finally:
             conn.close()
         return {"ok": ok}
+
+    # ---------- Datenschutz (Phase H) ----------
+
+    @r.get("/export")
+    def export(request: Request):
+        """Meine Daten herunterladen: ZIP mit daten.json und einer CSV je Tabelle."""
+        from .app import MODE_SINGLE, mode
+        uid = request.state.user_id
+        if mode() != MODE_SINGLE and not uid:
+            return _err("Bitte anmelden", 401)
+        token = db.CURRENT_USER.set(uid or "local")
+        try:
+            conn = _conn()
+            try:
+                body = datenschutz.export_zip(conn, uid)
+            finally:
+                conn.close()
+        finally:
+            db.CURRENT_USER.reset(token)
+        return Response(body, media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="find-stocks-daten.zip"',
+                                 "Cache-Control": "no-store"})
+
+    @r.post("/delete")
+    async def delete(request: Request):
+        """Konto löschen: E-Mail-Adresse zur Bestätigung. Sofort gesperrt, nach 30 Tagen endgültig gelöscht."""
+        if (e := _logged_in_post(request)):
+            return e
+        data = await _json_body(request) or {}
+        uid = request.state.user_id
+        conn = _conn()
+        try:
+            u = konten.user_by_id(conn, uid)
+            if konten.normalize_email(str(data.get("confirm", ""))) != u["email"]:
+                return _err("Zum Löschen bitte die eigene E-Mail-Adresse genau eintippen.", 400)
+            datenschutz.request_delete(conn, uid)
+        finally:
+            conn.close()
+        mail.send(u["email"], "Dein find-stocks-Konto wird gelöscht",
+                  f"Dein Konto ist gesperrt und wird in {datenschutz.PURGE_DAYS} Tagen mit allen Daten endgültig "
+                  "gelöscht. Sicherungen laufen danach innerhalb von 30 Tagen aus.\n\n"
+                  "Versehen? Melde dich bis dahin einfach wieder an, dann bleibt alles erhalten.\n")
+        resp = JSONResponse({"ok": True, "endgueltig_in_tagen": datenschutz.PURGE_DAYS})
+        _clear_cookies(resp)
+        return resp
 
     # ---------- Passkey ----------
 

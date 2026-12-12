@@ -292,3 +292,58 @@ def test_push_and_calendar_belong_to_one_customer(api, multi, monkeypatch):  # n
     feed = _client().get(path)                     # Kalender-App: ohne Login
     assert feed.status_code == 200 and feed.text.startswith("BEGIN:VCALENDAR")
     assert _client().get("/kalender/" + "y" * 32 + ".ics").status_code == 404
+
+
+# ---------- Datenschutz (Phase H) ----------
+
+def test_export_contains_own_data_without_secrets(multi):
+    import io
+    import zipfile
+    c = _client()
+    _login(c, "export@example.org")
+    r = c.get("/auth/export")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    data = json.loads(z.read("daten.json"))
+    assert data["konto"]["email"] == "export@example.org" and len(data["geraete"]) == 1
+    assert "id_hash" not in json.dumps(data) and "csrf" not in json.dumps(data)
+    assert _client().get("/auth/export").status_code == 401
+
+
+def test_delete_locks_now_and_relogin_restores(multi):
+    c = _client()
+    csrf = _login(c, "weg@example.org")
+    h = {"X-CSRF-Token": csrf}
+    assert c.post("/auth/delete", json={"confirm": "falsch@example.org"}, headers=h).status_code == 400
+    assert c.post("/auth/delete", json={"confirm": "weg@example.org"}, headers=h).json()["ok"]
+    assert c.get("/auth/me").status_code == 401
+    assert any(m["Subject"].endswith("wird gelöscht") for m in mail.SENT)
+    conn = db.connect()
+    uid = conn.execute("SELECT id FROM users WHERE email='weg@example.org'").fetchone()[0]
+    conn.close()
+    c2 = _client()
+    _login(c2, "weg@example.org")                 # innerhalb der 30 Tage: Löschung aufgehoben
+    assert c2.get("/auth/me").json()["user"] == uid
+
+
+def test_purge_removes_only_that_customer(api, multi, monkeypatch):  # noqa: F811
+    if not db.database_url():
+        pytest.skip("Kunden-Zeilen gibt es nur mit Postgres")
+    from find_stocks import datenschutz
+    _as_app_role(monkeypatch)
+    a, b = _client(), _client()
+    ha, hb = {"X-CSRF-Token": _login(a, "purge-a@example.org")}, {"X-CSRF-Token": _login(b, "purge-b@example.org")}
+    for c, h in ((a, ha), (b, hb)):
+        assert c.post("/api/profile", json={"name": PROFILE, "capital": 1000}, headers=h).status_code == 200
+    a.post("/auth/delete", json={"confirm": "purge-a@example.org"}, headers=ha)
+    conn = db.connect()
+    assert datenschutz.purge(conn) == []          # noch keine 30 Tage
+    later = konten._now() + timedelta(days=datenschutz.PURGE_DAYS + 1)
+    gone = datenschutz.purge(conn, now=later)
+    assert len(gone) == 1
+    assert conn.execute("SELECT COUNT(*) FROM users WHERE email='purge-a@example.org'").fetchone()[0] == 0
+    from find_stocks import mandanten
+    with mandanten.as_customer(conn, gone[0]):
+        assert conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 0
+    conn.close()
+    assert b.get(f"/api/overview?profil={PROFILE}").json()["profile"]["name"] == PROFILE   # B bleibt
