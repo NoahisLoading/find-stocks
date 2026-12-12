@@ -2031,12 +2031,18 @@ async function bindProfileForm() {
 function pushCard(ps) {
   if (!ps) return "";
   const kinds = Object.entries(ps.labels || {});
-  const status = !ps.topic ? "nicht eingerichtet" : ps.on ? "an" : "aus";
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Push-Alarme</h3><div class="card-sub">aufs iPhone über die kostenlose App ntfy · ${status}</div></div>${ICON.arrow}</div>
-    ${!ps.topic ? `<p class="foot-note" style="margin:12px 0">1. App „ntfy“ aus dem App Store laden. 2. Hier ein Thema erzeugen. 3. In ntfy auf + tippen und das Thema abonnieren (Server ntfy.sh). Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit.</p>
+  const status = !ps.topic && !ps.devices ? "nicht eingerichtet" : ps.on ? "an" : "aus";
+  const webOk = !!(ps.vapid_public && "serviceWorker" in navigator && "PushManager" in window && window.isSecureContext);
+  const webRow = `<div class="rows" style="margin-top:12px"><div class="row"><span class="k">Auf diesem Gerät, ohne Zusatz-App<br><small class="mut">${webOk
+      ? `Benachrichtigung direkt von der App${ps.devices ? ` · ${ps.devices} ${ps.devices === 1 ? "Gerät" : "Geräte"} angemeldet` : ""}. Am iPhone zuerst zum Home-Bildschirm hinzufügen.`
+      : "geht nur über HTTPS (z. B. Tailscale-Adresse) und am iPhone als Home-Bildschirm-App"}</small></span>
+      <span class="v">${webOk ? `<button class="btn ghost" id="push-web" style="height:36px;padding:0 14px">einschalten</button>` : ""}</span></div></div>`;
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Push-Alarme</h3><div class="card-sub">direkt aufs Gerät oder über die App ntfy · ${status}</div></div>${ICON.arrow}</div>
+    ${webRow}
+    ${!ps.topic && !ps.devices ? `<p class="foot-note" style="margin:12px 0">1. App „ntfy“ aus dem App Store laden. 2. Hier ein Thema erzeugen. 3. In ntfy auf + tippen und das Thema abonnieren (Server ntfy.sh). Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit.</p>
       <div class="btn-row"><button class="btn" id="push-gen">Thema erzeugen</button></div>` : `
     <div class="rows">
-      <div class="row"><span class="k">Thema<br><small class="mut">in der ntfy-App abonnieren</small></span><span class="v" style="font-family:ui-monospace,monospace;font-size:13px;user-select:all;word-break:break-all">${esc(ps.topic)}</span></div>
+      ${ps.topic ? `<div class="row"><span class="k">Thema<br><small class="mut">in der ntfy-App abonnieren</small></span><span class="v" style="font-family:ui-monospace,monospace;font-size:13px;user-select:all;word-break:break-all">${esc(ps.topic)}</span></div>` : ""}
       <div class="row"><span class="k">Push</span><span class="v"><button class="btn ghost" id="push-on" style="height:36px;padding:0 14px">${ps.on ? "an" : "aus"}</button></span></div>
       <div class="row"><span class="k">Zugangsschlüssel<br><small class="mut">schützt das Thema zusätzlich</small></span><span class="v">${ps.token ? "hinterlegt" : "keiner (Datei ntfy_token)"}</span></div>
       ${ps.last_sent ? `<div class="row"><span class="k">Zuletzt gesendet</span><span class="v">${esc(ps.last_sent.replace("T", " ").slice(0, 16))}</span></div>` : ""}
@@ -2048,6 +2054,28 @@ function pushCard(ps) {
     <div class="btn-row"><button class="btn" id="push-test">Test senden</button><button class="btn ghost" id="push-url-save">Adresse speichern</button><button class="btn ghost" id="push-gen">Neues Thema</button></div>
     <p class="foot-note" style="margin:10px 0 0">Ruhe-Modus: Aufs Handy kommt nur, was etwas zu tun verlangt. Sofort im Handel: Stop erreicht, Kurs nahe am Stop, Ziel erreicht (Prüfung alle 10 Minuten, Xetra 9–17:45, USA 15:30–22:15 Uhr, solange der Server läuft; ersetzt keine Stop-Order beim Broker). Alles aus dem Tageslauf kommt als eine Nachricht „Heute zu tun“${ps.morning ? `, nach 21 Uhr erst um ${esc(ps.morning)} Uhr am Morgen` : ""}. Kaufsignale nur, solange der Screener unter deiner Obergrenze liegt. Nicht gewählte Arten stehen nur in der App und werden freitags in der Wochenzusammenfassung gezählt.</p>`}
   </article>`;
+}
+
+// Web-Push (webpush.py): Service Worker anmelden, Gerät beim Server eintragen oder austragen
+async function webPushState() {
+  if (!("serviceWorker" in navigator)) return false;
+  const reg = await navigator.serviceWorker.getRegistration("/");
+  return !!(reg && await reg.pushManager.getSubscription());
+}
+async function webPushToggle(ps, btn) {
+  const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  await navigator.serviceWorker.ready;
+  const old = await reg.pushManager.getSubscription();
+  if (btn.dataset.on && old) {
+    await api("/api/push/unsubscribe", { body: { endpoint: old.endpoint } });
+    await old.unsubscribe();
+    toast("Push auf diesem Gerät aus"); renderProfil(); return;
+  }
+  if (await Notification.requestPermission() !== "granted") throw new Error("Mitteilungen nicht erlaubt.");
+  const key = Uint8Array.from(atob(ps.vapid_public.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(ps.vapid_public.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+  const sub = old || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  await api("/api/push/subscribe", { body: { subscription: sub.toJSON() } });
+  toast("Push auf diesem Gerät an. Mit „Test senden“ prüfen."); renderProfil();
 }
 
 function bindPushCard(ps) {
@@ -2066,6 +2094,11 @@ function bindPushCard(ps) {
     set.has(k) ? set.delete(k) : set.add(k);
     save({ kinds: [...set] });
   }));
+  $("#push-web")?.addEventListener("click", async (ev) => {
+    const b = ev.currentTarget;
+    try { await webPushToggle(ps, b); } catch (e) { toast(e.name === "NotAllowedError" ? "Mitteilungen sind für diese App nicht erlaubt (Einstellungen › Mitteilungen)." : e.message); }
+  });
+  webPushState().then((on) => { const b = $("#push-web"); if (b && on) { b.textContent = "ausschalten"; b.dataset.on = "1"; } });
   $("#push-test")?.addEventListener("click", async () => {
     try { await api("/api/push/test", { body: {} }); toast("Test gesendet, kommt er auf dem iPhone an?"); } catch (e) { toast(e.message); }
   });

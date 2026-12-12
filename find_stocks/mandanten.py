@@ -21,7 +21,7 @@ USER_SETTING = "app.user_id"
 POLICY = "eigene_zeilen"
 
 # Tabellen, die nicht an der Spalte `profile` zu erkennen sind, aber Kunden gehören
-EXTRA_USER_TABLES = ("profiles", "user_state")
+EXTRA_USER_TABLES = ("profiles", "user_state", "push_subscriptions", "push_outbox")
 
 
 def ensure_all_schemas(conn) -> None:
@@ -41,6 +41,8 @@ def ensure_all_schemas(conn) -> None:
     from . import konten, kundenstand, wochenbericht
     conn.executescript(wochenbericht.SCHEMA)
     kundenstand.ensure(conn)
+    from . import webpush
+    webpush.ensure(conn)
     konten.ensure(conn)   # Konten/Sitzungen: ohne Spalte profile, also nicht kundengetrennt (vor dem Login gelesen)
 
 
