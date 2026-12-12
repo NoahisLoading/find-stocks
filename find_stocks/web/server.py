@@ -97,11 +97,60 @@ LIVE_POLL_SECONDS = 5
 LIVE_LARGE_LIMIT = 300
 LIVE_LARGE_SECONDS = 60
 
+class PerUser(dict):
+    """Speicher, der je Kunde getrennt ist (db.current_user), aber wie ein dict mit Profil-Schlüsseln aussieht.
+    Auf dem Server haben zwei Kunden oft beide ein Profil „Haupt“; ohne Trennung sähe einer den Scan des anderen.
+    Auf dem Mac gibt es nur den Kunden 'local'."""
+
+    def _k(self, key):
+        return (db.current_user(), key)
+
+    def __getitem__(self, key):
+        return dict.__getitem__(self, self._k(key))
+
+    def __setitem__(self, key, value):
+        dict.__setitem__(self, self._k(key), value)
+
+    def __delitem__(self, key):
+        dict.__delitem__(self, self._k(key))
+
+    def __contains__(self, key):
+        return dict.__contains__(self, self._k(key))
+
+    def get(self, key, default=None):
+        return dict.get(self, self._k(key), default)
+
+    def pop(self, key, *default):
+        return dict.pop(self, self._k(key), *default)
+
+    def _mine(self):
+        me = db.current_user()
+        return [(k[1], v) for k, v in dict.items(self) if k[0] == me]
+
+    def __iter__(self):
+        return iter([k for k, _ in self._mine()])
+
+    def keys(self):
+        return [k for k, _ in self._mine()]
+
+    def values(self):
+        return [v for _, v in self._mine()]
+
+    def items(self):
+        return self._mine()
+
+    def __len__(self):
+        return len(self._mine())
+
+    def copy(self):
+        return dict(self._mine())
+
+
 class State:
     def __init__(self):
         self.lock = threading.Lock()
-        self.scans: dict[str, dict] = {}      # Profil -> {"time", "cands", "info"}
-        self.hscans: dict[tuple[str, str], dict] = {}   # (Profil, Horizont) -> Scan aus dem Horizont-Wähler
+        self.scans: dict[str, dict] = PerUser()      # Profil -> {"time", "cands", "info"} (je Kunde)
+        self.hscans: dict[tuple[str, str], dict] = PerUser()   # (Profil, Horizont) -> Scan aus dem Horizont-Wähler
         self.job: dict = {"running": False, "step": "", "started": None, "finished": None, "error": None}
         self.price_refresh_due: dict[str, float] = {}
         self.live_quotes: dict[str, dict] = {}
@@ -186,7 +235,7 @@ def _memo_key(conn, path: str, q: dict) -> tuple:
     with STATE.lock:
         scan_t = (STATE.scans.get(prof) or {}).get("time")
     px = data.prices_version(conn)
-    return path, tuple(sorted(q.items())), scan_t, px
+    return db.current_user(), path, tuple(sorted(q.items())), scan_t, px
 
 
 def _kv_get(conn, key, default=None):
@@ -809,7 +858,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         try:
             from . import snapshot
             with STATE.lock:
-                scans = dict(STATE.scans)
+                scans = STATE.scans.copy()
             snapshot.write(conn, scans, weekly=weekly)
             snapshot.write_public(conn, scans)   # Ansicht zum Teilen, ohne Depot
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
@@ -987,7 +1036,7 @@ def _route_get(conn, path: str, q: dict, prof: str | None) -> bytes:
 def _memo_store(key: tuple, body: bytes) -> None:
     with _MEMO_LOCK:
         _MEMO[key] = (time.time(), body)
-        same = sorted((k for k in _MEMO if k[0] == key[0]), key=lambda k: _MEMO[k][0])
+        same = sorted((k for k in _MEMO if k[:2] == key[:2]), key=lambda k: _MEMO[k][0])
         for k in same[:-4]:
             _MEMO.pop(k)          # je Ansicht nur die letzten vier Antworten behalten (Speicher)
 

@@ -90,6 +90,16 @@ CREATE TABLE IF NOT EXISTS signal_journal (
 
 _PG_READY: set[str] = set()
 
+# Kunde der laufenden Anfrage (Server, find_stocks/api). None = kein Kunde gesetzt: auf dem Mac gilt dann 'local',
+# auf Postgres bleibt die Einstellung der Verbindung (Tests: options -capp.user_id=local).
+import contextvars  # noqa: E402
+
+CURRENT_USER: contextvars.ContextVar[str | None] = contextvars.ContextVar("find_stocks_user", default=None)
+
+
+def current_user() -> str:
+    return CURRENT_USER.get() or "local"
+
 
 def database_url() -> str | None:
     """Postgres statt SQLite, wenn FIND_STOCKS_DATABASE_URL gesetzt ist (Server; Tests mit --pg)."""
@@ -112,6 +122,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
             from . import mandanten
             mandanten.apply(conn)
             _PG_READY.add(url)
+        if CURRENT_USER.get() is not None:
+            conn.set_user(CURRENT_USER.get())
         return conn
     path = path or home_dir() / "find_stocks.db"
     # 30 s statt 5 s warten, wenn gerade geschrieben wird (Tageslauf, News, Stop-Wächter und App greifen parallel zu).
