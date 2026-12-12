@@ -1366,6 +1366,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/buffett":   # Buffett-Check (Runde 23), Einordnung je US-Aktie
                 from .. import buffett
                 return self._json(buffett.payload(conn, q["ticker"]))
+            if u.path == "/api/szenario":   # Was wäre gewesen: Stückzahl über N Monate aus der Kursgeschichte
+                from . import szenario
+                fnum = lambda k: float(q[k]) if q.get(k) not in (None, "") else None  # noqa: E731
+                return self._json(clean(szenario.payload(conn, prof, q["ticker"], int(q.get("monate") or 3),
+                                                         shares=fnum("stueck"), amount=fnum("betrag"),
+                                                         stop_pct=fnum("stop"))))
             if u.path == "/api/einordnung":   # Analysten-Einordnung (Runde 15: nicht belegt, nur Erklärung)
                 from .. import einordnung
                 return self._json(einordnung.payload(conn, q["ticker"]))

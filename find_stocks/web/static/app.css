@@ -637,3 +637,9 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 .rb-buy { background: rgba(255,255,255,.85); }
 .rb-hold { background: rgba(255,255,255,.4); }
 .rb-sell { background: rgba(255,255,255,.15); }
+/* Szenario aus der Kursgeschichte */
+.sz-cases { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.sz-case { display: flex; flex-direction: column; gap: 2px; padding: 10px; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; }
+.sz-case .v { font-size: 17px; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .sz-cases { grid-template-columns: 1fr; } }
+.sz-case .small { font-size: 12px; line-height: 1.4; }

@@ -2431,8 +2431,72 @@ function verlaufBlock(v) {
         ${cell("Größter Rückgang (1 J)", v.max_dd_1y)}
         <div class="stat"><span class="k">Volumen vs. Ø 30 Tage</span><span class="v">${v.vol_rel == null ? "–" : nf(2).format(v.vol_rel) + "×"}</span></div>
       </div>
-      <p class="foot-note" style="margin:10px 0 0">Schlusskurse ohne Dividenden. Größter Rückgang: tiefster Stand unter dem bis dahin höchsten Schlusskurs im letzten Jahr. Vergangene Kurse sagen nichts über künftige.</p>
+      <p class="foot-note" style="margin:10px 0 0">Schlusskurse dividendenbereinigt (Yahoo). Größter Rückgang: tiefster Stand unter dem bis dahin höchsten Schlusskurs im letzten Jahr. Vergangene Kurse sagen nichts über künftige.</p>
     </div>`;
+}
+
+// Szenario aus der Kursgeschichte: deine Stückzahl über alle bisherigen Zeiträume gleicher Länge.
+// Keine Prognose; Eingaben bleiben nur auf diesem Gerät (localStorage fs.szen).
+function szenarioBlock(t) {
+  let m = {}; try { m = JSON.parse(localStorage.getItem("fs.szen") || "{}"); } catch (e) { /* privat */ }
+  const mon = [1, 3, 6, 12].includes(+m.monate) ? +m.monate : 3;
+  return `<div class="sub" data-szenario="${esc(t)}"><div class="sub-title">Was wäre gewesen? ${ICON.arrow}</div>
+    <p class="reason" style="padding:0">Deine Stückzahl in jedem bisherigen Zeitraum gleicher Länge, mit deinem Stop, Gebühren und Steuer. Vergangenheit, keine Vorhersage.</p>
+    <div class="toolbar" style="margin:10px 0 0"><div class="segmented sz-mon">${[1, 3, 6, 12].map((x) => `<button data-m="${x}" class="${x === mon ? "on" : ""}">${x === 12 ? "1 J" : x + " M"}</button>`).join("")}</div></div>
+    <div class="form"><div class="field"><label>Betrag (€)</label><input class="sz-amt" inputmode="decimal" placeholder="z. B. 1000" value="${esc(m.betrag || "")}"></div>
+      <div class="field"><label>oder Stück</label><input class="sz-sh" inputmode="decimal" placeholder="z. B. 10" value="${esc(m.stueck || "")}"></div>
+      <div class="field"><label>Stop unter Kauf (%)</label><input class="sz-stop" inputmode="decimal" placeholder="leer = ohne" value="${esc(m.stop || "")}"></div></div>
+    <div class="sz-out"></div></div>`;
+}
+function hydrateSzenario(box) {
+  if (!box) return;
+  const t = box.dataset.szenario, out = box.querySelector(".sz-out");
+  const val = (c) => box.querySelector(c).value.trim().replace(",", ".");
+  let timer = null, seq = 0;
+  const run = async () => {
+    const mon = +(box.querySelector(".sz-mon .on")?.dataset.m || 3);
+    const betrag = val(".sz-amt"), stueck = val(".sz-sh"), stop = val(".sz-stop");
+    try { localStorage.setItem("fs.szen", JSON.stringify({ monate: mon, betrag, stueck, stop })); } catch (e) { /* privat */ }
+    if (!betrag && !stueck) { out.innerHTML = ""; return; }
+    const my = ++seq;
+    out.innerHTML = '<div class="skeleton" style="height:120px;margin-top:10px"></div>';
+    let r;
+    try {
+      r = await api(`/api/szenario?${q()}&ticker=${encodeURIComponent(t)}&monate=${mon}` + (betrag ? `&betrag=${encodeURIComponent(betrag)}` : `&stueck=${encodeURIComponent(stueck)}`) + (stop ? `&stop=${encodeURIComponent(stop)}` : ""));
+    } catch (e) { if (my === seq) out.innerHTML = `<p class="reason" style="padding:0">${esc(e.message)}</p>`; return; }
+    if (my !== seq) return;
+    out.innerHTML = szenarioOut(r);
+  };
+  const later = () => { clearTimeout(timer); timer = setTimeout(run, 450); };
+  box.querySelector(".sz-mon").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-m]"); if (!b) return;
+    box.querySelectorAll(".sz-mon button").forEach((x) => x.classList.toggle("on", x === b)); run();
+  });
+  box.querySelector(".sz-amt").addEventListener("input", () => { if (val(".sz-amt")) box.querySelector(".sz-sh").value = ""; later(); });
+  box.querySelector(".sz-sh").addEventListener("input", () => { if (val(".sz-sh")) box.querySelector(".sz-amt").value = ""; later(); });
+  box.querySelector(".sz-stop").addEventListener("input", later);
+  run();
+}
+function szenarioOut(r) {
+  if (r.leer) return `<p class="reason" style="padding:0;margin-top:10px">${esc(r.hinweis || "Keine Daten.")}</p>`;
+  const cls = (x) => (x >= 0 ? "pos" : "neg");
+  const sgn = (x) => (x > 0 ? "+" : "") + eur(x);
+  const col = (k, c) => `<div class="sz-case"><span class="k">${k}</span>
+      <span class="v ${cls(c.net)}">${sgn(c.net)}</span>
+      <span class="mut small">Kurs ${pct(c.pct)} · ${sgn(c.gross)} brutto</span>
+      <span class="mut small">− ${eur(c.costs)} Kosten · ${Math.abs(c.tax) < 0.005 ? "keine Steuer" : c.tax > 0 ? "− " + eur(c.tax) + " Steuer" : "+ " + eur(-c.tax) + " Steuer zurück"}</span></div>`;
+  const per = r.months === 12 ? "1 Jahr" : r.months === 1 ? "1 Monat" : r.months + " Monaten";
+  const e = r.etf;
+  return `<p class="reason" style="padding:0;margin-top:10px">${num(r.shares, r.fractional ? 3 : 0)} Stück zu ${eur(r.price)} = <b>${eur(r.value)}</b>${r.stop_pct ? ` · Stop ${num(r.stop_pct, 1)} % darunter bei ${eur(r.price * (1 - r.stop_pct / 100))}` : ""}. Ergebnis nach ${per}, nach Kosten und Steuer:</p>
+    <div class="sz-cases">${col("Schlecht (10 %)", r.bad)}${col("Mitte", r.mid)}${col("Gut (90 %)", r.good)}</div>
+    <div class="rows" style="margin-top:8px">
+      <div class="row"><span class="k">Im Plus geendet</span><span class="v">${num(r.pos_share, 0)} % der Zeiträume</span></div>
+      <div class="row"><span class="k">Schlechtester / bester Zeitraum</span><span class="v"><span class="neg">${pct(r.worst_pct)}</span> / <span class="${cls(r.best_pct)}">${pct(r.best_pct)}</span></span></div>
+      ${r.stop_pct ? `<div class="row"><span class="k">Stop gegriffen</span><span class="v">${num(r.stop_share, 0)} % der Zeiträume · Mitte ohne Stop ${pct(r.median_ohne_stop_pct)}</span></div>` : ""}
+      ${e ? `<div class="row"><span class="k">${esc(e.name)} gleiche Zeiträume</span><span class="v">Mitte ${pct(e.median_pct)} · ${pct(e.p10_pct)} bis ${pct(e.p90_pct)}</span></div>
+      <div class="row"><span class="k">Aktie besser als ETF</span><span class="v">${num(e.beat_share, 0)} % der Zeiträume</span></div>` : ""}
+    </div>
+    <p class="foot-note" style="margin:8px 0 0">${nf(0).format(r.windows)} Zeiträume von ${esc(r.from)} bis ${esc(r.to)} (${num(r.years, 1)} Jahre), davon nur etwa ${r.independent} ohne Überschneidung. Kurse in Euro und dividendenbereinigt. Kosten: ${esc(r.broker)} je Kauf und Verkauf plus geschätzter Spread ${num(r.spread_pct, 2)} %. Steuer mit deinem heutigen Stand (Freibetrag, Verlusttöpfe) dieses Jahres. Bei Kurslücken wird zum Eröffnungskurs unter dem Stop verkauft. Was früher war, muss nicht wieder so kommen.</p>`;
 }
 
 async function renderStock(wrap) {
@@ -2456,6 +2520,7 @@ async function renderStock(wrap) {
       <p class="foot-note" style="margin:10px 0 0">Kurse: Tagesdaten vom ${esc(p.date || "–")}, Schlusskurs. Kennzahlen von Yahoo Finance.</p>
     </div>
     ${verlaufBlock(p.verlauf)}
+    ${szenarioBlock(t)}
     <div class="sub"><div class="sub-title">Info ${ICON.arrow}</div>
       <div class="rows">${id("ISIN", p.isin)}${id("WKN", p.wkn)}${id("Ticker", p.symbol)}
         ${p.sector ? `<div class="row"><span class="k">Sektor</span><span class="v">${esc(p.sector)}${p.industry ? " · " + esc(p.industry) : ""}</span></div>` : ""}
@@ -2475,6 +2540,7 @@ async function renderStock(wrap) {
       <div class="fin-body"><div class="skeleton" style="height:140px"></div></div></div>
     <div class="sub" data-tnews="${esc(t)}"><div class="sub-title">News ${ICON.arrow}</div><div class="tn-body"><div class="skeleton" style="height:80px"></div></div></div>`;
   wrap.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => { navigator.clipboard?.writeText(b.dataset.copy); toast("kopiert"); }));
+  hydrateSzenario(wrap.querySelector("[data-szenario]"));
   const fin = wrap.querySelector("[data-fin]");
   fin.querySelector(".fin-seg").addEventListener("click", (e) => {
     const per = e.target.dataset.per; if (!per) return;
