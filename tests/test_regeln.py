@@ -59,3 +59,25 @@ def test_ziel_nur_mit_eigener_regel(home):
     pos = _pos(entry_date="2026-01-05")
     assert check_position(pos, df, features(df))[0].reason.startswith("Ziel")
     assert not any("Ziel" in r.reason for r in check_position(pos, df, features(df), dict(regeln.EMPTY)))
+
+
+def test_depotlimits_nur_mit_eigener_regel(conn, monkeypatch):
+    from find_stocks.web import extras
+    portfolio.create_profile(conn, "Alt", 10_000, "tr", "bestpreis")
+    regeln.ensure(conn)
+    portfolio.create_profile(conn, "Neu", 10_000, "tr", "bestpreis")
+    assert regeln.load(conn, "Alt")["depotlimits"] is True and regeln.load(conn, "Neu")["depotlimits"] is False
+    portfolio.buy(conn, "Neu", "SAP.DE", 1, 100, stop=90, currency="EUR")
+    # ohne Regel: keine Limits, nur der Fakt „schon im Depot“ mit Rückfrage
+    assert extras.buy_check(conn, "Neu", "SAP.DE", "long", 1, 100, 90, 1.0) == {
+        "block": [], "warn": ["SAP.DE liegt schon in diesem Depot."]}
+    assert extras.buy_check(conn, "Neu", "MBG.DE", "long", 1_000, 100, 1, 1.0) == {"block": [], "warn": []}
+
+
+def test_neue_regel_gilt_fuer_alte_gespeicherte_zeilen_wie_vorlage(conn):
+    import json
+    portfolio.create_profile(conn, "Alt", 10_000, "tr", "bestpreis")
+    regeln.ensure(conn)
+    old = {k: v for k, v in regeln.TEMPLATE.items() if k != "depotlimits"}
+    conn.execute("UPDATE user_rules SET body=? WHERE profile='Alt'", (json.dumps(old),))
+    assert regeln.load(conn, "Alt")["depotlimits"] is True
