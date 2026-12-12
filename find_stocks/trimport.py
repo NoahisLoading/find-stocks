@@ -28,6 +28,7 @@ from datetime import date, datetime
 import pandas as pd
 
 from . import config, data, dividends, portfolio, rules, tax, tradejournal, universe
+from . import sql
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tr_imports (
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS tr_isin (isin TEXT PRIMARY KEY, ticker TEXT NOT NULL,
 
 KIND_LABEL = {"kauf": "Kauf", "verkauf": "Verkauf", "sparplan": "Sparplan", "dividende": "Dividende"}
 MAX_FILE_BYTES = 5_000_000
+MAX_PDF_PAGES = 20
 MAX_CSV_ROWS = 5_000
 CSV_KINDS = {"BUY": "kauf", "SELL": "verkauf", "SAVINGS_PLAN": "sparplan",
              "SAVINGS_PLAN_EXECUTED": "sparplan", "DIVIDEND": "dividende", "DISTRIBUTION": "dividende"}
@@ -50,8 +52,8 @@ class ImportError_(ValueError):
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    for sql in SCHEMA.strip().rstrip(";").split(";"):
-        conn.execute(sql)
+    for stmt in SCHEMA.strip().rstrip(";").split(";"):
+        conn.execute(stmt)
 
 
 # ------------------------------------------------------------------ PDF -> Text
@@ -61,6 +63,8 @@ def extract_text(pdf: bytes) -> str:
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(pdf))
+    if len(reader.pages) > MAX_PDF_PAGES:   # Abrechnungen haben 1 bis 3 Seiten; große PDFs bremsen den Server
+        raise ImportError_(f"PDF hat {len(reader.pages)} Seiten, höchstens {MAX_PDF_PAGES} erlaubt")
     return "\n".join((pg.extract_text() or "") for pg in reader.pages)
 
 
@@ -402,7 +406,7 @@ def _fingerprint(it: dict, amount: str) -> tuple:
 
 def remember_ticker(conn: sqlite3.Connection, isin: str, ticker: str, name: str | None = None) -> None:
     ensure_schema(conn)
-    conn.execute("INSERT OR REPLACE INTO tr_isin VALUES (?,?,?,?)", (isin, ticker, name, date.today().isoformat()))
+    sql.upsert(conn, "tr_isin", (isin, ticker, name, date.today().isoformat()))
 
 
 def resolve_ticker(conn: sqlite3.Connection, isin: str | None, lookup=None) -> tuple[str | None, str]:
@@ -792,17 +796,17 @@ def _book_dividend(conn, profile, it, ccy) -> dict:
 
         corporate.ensure_schema(conn)
         now = datetime.now().isoformat(timespec="seconds")
-        conn.execute("INSERT OR IGNORE INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+        sql.insert_ignore(conn, "corp_actions",
                      (pos["id"], "dividende", ex, it.get("price"), net, round(qst + de_tax, 2), now))
-        conn.execute("INSERT OR REPLACE INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+        sql.upsert(conn, "corp_actions",
                      (pos["id"], "dividende_tr", it["date"], it.get("price"), net, round(qst + de_tax, 2), now))
         # Weitere Käufe derselben Aktie vor dem Ex-Tag: die Abrechnung deckt sie mit ab, der Tageslauf
         # soll für sie nichts mehr schätzen
         for (pid,) in conn.execute("SELECT id FROM positions WHERE profile=? AND ticker=? AND open=1 AND entry_date<=? "
                                    "AND id<>?", (profile, it["ticker"], ex, pos["id"])).fetchall():
-            conn.execute("INSERT OR IGNORE INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+            sql.insert_ignore(conn, "corp_actions",
                          (pid, "dividende", ex, it.get("price"), 0.0, 0.0, now))
-            conn.execute("INSERT OR IGNORE INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+            sql.insert_ignore(conn, "corp_actions",
                          (pid, "dividende_tr", it["date"], it.get("price"), 0.0, 0.0, now))
     return {"trade_ids": [trade_id], "amount": net, "replaced": bool(est), "position_id": pos["id"] if pos else None}
 

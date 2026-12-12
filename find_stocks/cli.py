@@ -15,6 +15,7 @@ from . import markets as mkts
 from .exits import calibrate_k, initial_levels, atr_col
 from .indicators import features
 from .risk import CLASS_ORDER
+from . import sql
 
 console = Console()
 HORIZONS = ["kurz", "swing", "mittel"]
@@ -132,8 +133,8 @@ def cmd_daten(args, conn) -> None:
         survivorship.fetch_sp500(conn, log=console.print)
         tickers = survivorship.removed_tickers(conn)
         for tk in tickers:   # nicht scannen, nur für den Backtest (wie aus dem Index ausgeschiedene Werte)
-            conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector, indices, updated) "
-                         "VALUES (?,?,?,?,?,?,?)", (tk, tk, "us", "USD", "", "ausgeschieden", date.today().isoformat()))
+            sql.insert_ignore(conn, "securities", (tk, tk, "us", "USD", "", "ausgeschieden", date.today().isoformat()),
+                             ("ticker", "name", "market", "currency", "sector", "indices", "updated"))
         conn.commit()
         console.print(f"Lade 20 Jahre Kurse für {len(tickers)} seit 2006 ausgeschiedene S&P-500-Firmen. Yahoo hat für "
                       "übernommene und pleitegegangene Firmen meist keine Kurse mehr, das ist normal.")
@@ -714,9 +715,9 @@ def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) ->
                   f"Mindestgröße. ETF-Reihe: {' → '.join(x['ticker'] + ' ab ' + x['from'] for x in segs)}.[/dim]")
     if save:
         variant = ("marktampel" if args.marktampel else "standard") + ("_zeitpunktgenau" if args.zeitpunktgenau else "")
-        conn.execute("INSERT OR REPLACE INTO backtest_depot VALUES (?,?,?,?)",
-                     (f"{prof['broker']}:{prof['tariff']}", variant, datetime.now().isoformat(timespec="seconds"),
-                      json.dumps(out, default=_json_default)))
+        sql.upsert(conn, "backtest_depot",
+                  (f"{prof['broker']}:{prof['tariff']}", variant, datetime.now().isoformat(timespec="seconds"),
+                   json.dumps(out, default=_json_default)))
         conn.commit()
         console.print(f"[dim]Depot-Simulation gespeichert (Variante {variant}), die App zeigt sie unter Heatmap › Backtest.[/dim]")
 

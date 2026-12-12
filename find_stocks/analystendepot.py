@@ -26,6 +26,7 @@ import pandas as pd
 from . import edgar, fees, research, runde15
 from .backtest import TradeResult
 from .gewinnwachstum import _de, _num, _per_trade, _t, sec_user_agent
+from . import sql
 
 VERSION = "S400-17b"
 MARKT = "us_mid"
@@ -67,7 +68,7 @@ def _state_get(conn: sqlite3.Connection, key: str):
 
 def _state_set(conn: sqlite3.Connection, key: str, value) -> None:
     _schema(conn)
-    conn.execute("INSERT OR REPLACE INTO ad_state VALUES (?,?)", (key, json.dumps(value, ensure_ascii=False)))
+    sql.upsert(conn, "ad_state", (key, json.dumps(value, ensure_ascii=False)))
     conn.commit()
 
 

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from . import edgar
+from . import sql
 
 VERSION = 1
 NOT_CHECKED = ("Finanzen", "Versorger", "Immobilien")
@@ -255,7 +256,7 @@ def refresh(conn: sqlite3.Connection, log=print, force: bool = False) -> int:
             rows.append((tk, st["known"], st["end"], json.dumps(st)))
     conn.execute("DELETE FROM buffett")
     conn.executemany("INSERT INTO buffett VALUES (?,?,?,?)", rows)
-    conn.execute("INSERT OR REPLACE INTO buffett_meta VALUES ('sec_stand', ?)", (f"{newest}|{VERSION}",))
+    sql.upsert(conn, "buffett_meta", ("sec_stand", f"{newest}|{VERSION}"))
     conn.commit()
     log(f"Buffett-Check: {len(rows)} US-Aktien")
     return len(rows)

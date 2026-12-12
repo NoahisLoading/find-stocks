@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from . import data, portfolio, vergleich
+from . import sql
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS weekly_history (
@@ -216,7 +217,7 @@ def record(conn: sqlite3.Connection, rep: dict) -> None:
     """Stand des Tages speichern (einer pro Tag und Profil), Grundlage für die Wochenveränderung."""
     conn.executescript(SCHEMA)
     for r in rep["profiles"]:
-        conn.execute("INSERT OR REPLACE INTO weekly_history VALUES (?,?,?,?)",
+        sql.upsert(conn, "weekly_history",
                      (rep["date"], r["profile"], r["value"], r["etf_value"]))
     conn.commit()
 

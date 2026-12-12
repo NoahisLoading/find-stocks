@@ -13,6 +13,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from datetime import date, timedelta
+from . import sql
 
 SECTORS = ["Technologie", "Kommunikation", "Zyklischer Konsum", "Basiskonsum", "Gesundheit", "Finanzen",
            "Industrie", "Grundstoffe", "Energie", "Versorger", "Immobilien"]
@@ -128,11 +129,8 @@ def store(conn: sqlite3.Connection, ticker: str, rec: dict) -> None:
     ensure_table(conn)
     cols = ["sector", "industry", "country", "market_cap", "gross_margin", "roa", "roe", "price_to_book", "forward_pe",
             "short_ratio", "short_pct_float", "beta"] + [c for c in EXTRA_COLS if c != "v"]
-    conn.execute(
-        f"INSERT OR REPLACE INTO fundamentals (ticker, updated, v, {', '.join(cols)}) "
-        f"VALUES (?,?,2,{','.join('?' * len(cols))})",
-        (ticker, date.today().isoformat(), *[rec.get(c) for c in cols]),
-    )
+    sql.upsert(conn, "fundamentals", (ticker, date.today().isoformat(), 2, *[rec.get(c) for c in cols]),
+              ["ticker", "updated", "v", *cols])
     if rec["sector"]:
         conn.execute("UPDATE securities SET sector=? WHERE ticker=?", (rec["sector"], ticker))
     conn.commit()

@@ -19,6 +19,9 @@ services:
       - FIND_STOCKS_NTFY_TOKEN=${FIND_STOCKS_NTFY_TOKEN:-}
       - FIND_STOCKS_ALLOWED_HOSTS=${FIND_STOCKS_ALLOWED_HOSTS:-}
     restart: unless-stopped
+    # Härtung: keine Linux-Sonderrechte, keine Rechte-Ausweitung im Container
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8765/', timeout=3)"]
       interval: 30s

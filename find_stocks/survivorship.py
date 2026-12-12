@@ -26,6 +26,7 @@ import sqlite3
 from datetime import date
 
 import pandas as pd
+from . import sql
 
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SP500_CHANGES_URL = "https://en.wikipedia.org/wiki/Historical_components_of_the_S%26P_500"
@@ -100,10 +101,10 @@ def fetch_sp500(conn: sqlite3.Connection, log=print) -> tuple[int, int]:
 
 def store(conn: sqlite3.Connection, added: dict[str, str], changes: list[dict]) -> None:
     conn.execute("DELETE FROM index_changes WHERE idx='sp500'")
-    conn.executemany("INSERT OR IGNORE INTO index_changes VALUES ('sp500', ?, ?, NULL, 'heute im Index')",
-                     [(d, tk) for tk, d in added.items()])
-    conn.executemany("INSERT OR IGNORE INTO index_changes VALUES ('sp500', ?, ?, ?, ?)",
-                     [(c["date"], c["added"], c["removed"], c["reason"]) for c in changes])
+    sql.insert_ignore(conn, "index_changes", [("sp500", d, tk, None, "heute im Index") for tk, d in added.items()],
+                     many=True)
+    sql.insert_ignore(conn, "index_changes", [("sp500", c["date"], c["added"], c["removed"], c["reason"])
+                                             for c in changes], many=True)
     conn.commit()
 
 
