@@ -88,6 +88,9 @@ CREATE TABLE IF NOT EXISTS signal_journal (
 """
 
 
+_PG_READY: set[str] = set()
+
+
 def database_url() -> str | None:
     """Postgres statt SQLite, wenn FIND_STOCKS_DATABASE_URL gesetzt ist (Server; Tests mit --pg)."""
     import os
@@ -105,6 +108,10 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         conn.executescript(FUNDAMENTALS_SCHEMA)
         conn.execute(sql.VERSIONS_SCHEMA)
         _migrate(conn)
+        if url not in _PG_READY:          # Kunden-Trennung einmal je Prozess und Datenbank einrichten
+            from . import mandanten
+            mandanten.apply(conn)
+            _PG_READY.add(url)
         return conn
     path = path or home_dir() / "find_stocks.db"
     # 30 s statt 5 s warten, wenn gerade geschrieben wird (Tageslauf, News, Stop-Wächter und App greifen parallel zu).

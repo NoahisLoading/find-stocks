@@ -6,9 +6,11 @@ from __future__ import annotations
 # diese Helfer INSERT … ON CONFLICT, das SQLite (ab 3.24) und Postgres gleich verstehen.
 # Unterschied zu REPLACE: die Zeile wird geändert statt gelöscht und neu angelegt, die rowid bleibt.
 
-def table_columns(conn, table: str) -> list[str]:
-    """Spalten in Tabellen-Reihenfolge."""
-    return [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+def table_columns(conn, table: str, include_user: bool = False) -> list[str]:
+    """Spalten in Tabellen-Reihenfolge. Die Kunden-Spalte user_id (nur auf dem Server, mandanten.py) setzt die
+    Datenbank selbst; sie fehlt hier, damit Code mit Werten in Tabellen-Reihenfolge auf Mac und Server gleich läuft."""
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+    return cols if include_user else [c for c in cols if c != "user_id"]
 
 
 def shift_day(day: str, days: int) -> str:

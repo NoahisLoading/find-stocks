@@ -95,25 +95,27 @@ CREATE TABLE push_subscriptions (id bigserial PRIMARY KEY, user_id uuid REFERENC
                         p256dh text, auth text, created timestamptz);
 ```
 
-Kundenbezogene Tabellen bekommen `user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE`. Schlüssel ändern sich mit:
+**Umgesetzt (12. 12. 2026, `find_stocks/mandanten.py`), einfacher als zuerst geplant:** Die Kunden-Spalte gibt es nur auf dem Server. Der App-Code bleibt bei `WHERE profile=?`; die Trennung macht Postgres.
 
-- `profiles`: heute `name` als Schlüssel. Neu: `id bigserial` plus `UNIQUE (user_id, name)`. Zwei Kunden dürfen beide ein Profil „Haupt“ haben.
-- Tabellen, die heute über den Profilnamen verbunden sind (`positions.profile`, `trades.profile`, …), bekommen `profile_id`. Der Name bleibt in der Oberfläche, die Verbindung läuft über die Nummer. Umbenennen eines Profils wird so ungefährlich.
-- `tax_state`: Schlüssel `(profile_id, year)`.
+- Jede Tabelle mit Spalte `profile` (dazu `profiles`) bekommt `user_id TEXT NOT NULL`, Standardwert ist die Kunden-Nummer der Sitzung (`app.user_id`). Ist keine gesetzt, scheitert jedes Einfügen an NOT NULL.
+- Der Primärschlüssel bekommt `user_id` vorn (`profiles`: `(user_id, name)`), Tabellen mit eigener `id` behalten ihren. Zwei Kunden dürfen beide ein Profil „Haupt“ haben. Die Verbindungs-Hülle ergänzt `user_id` in `ON CONFLICT (…)`.
+- Auf Noahs Mac (SQLite) ändert sich nichts. Statt `profile_id` bleibt der Profilname als Verbindung; ein Umbenennen von Profilen gibt es bisher nicht.
+- Später angelegte Tabellen schützt `mandanten.protect()` (macht z. B. `regeln.ensure`). `test_mandanten.py` prüft, dass jede Kunden-Tabelle geschützt ist.
 
 ### Row-Level-Security
 
 ```sql
 ALTER TABLE positions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE positions FORCE ROW LEVEL SECURITY;
-CREATE POLICY own_rows ON positions
-  USING      (user_id = current_setting('app.user_id')::uuid)
-  WITH CHECK (user_id = current_setting('app.user_id')::uuid);
+CREATE POLICY eigene_zeilen ON positions
+  USING      (user_id = NULLIF(current_setting('app.user_id', true), ''))
+  WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), ''));
 ```
 
-- Drei Datenbank-Rollen: `app_owner` (nur Migrationen), `app_user` (Web, an RLS gebunden, darf gemeinsame Tabellen nur lesen), `app_worker` (Nachtlauf, `BYPASSRLS`, läuft nur im Worker-Container).
-- Jede Web-Anfrage öffnet eine Transaktion und setzt als Erstes `SET LOCAL app.user_id = '<id>'`. Ohne gesetzte Kunden-Nummer liefert `current_setting` einen Fehler, keine Daten. Das ist gewollt.
-- Zusätzlich filtert der Code weiter selbst nach `user_id`. Zwei Sperren statt einer.
+- Drei Datenbank-Rollen: `app_owner` (nur Migrationen), `app_user` (Web, an RLS gebunden, darf gemeinsame Tabellen nur lesen), `app_worker` (Nachtlauf, setzt je Kunde dessen Nummer). Superuser umgehen RLS immer, daher läuft die App nie als Superuser.
+- Jede Web-Anfrage setzt als Erstes die Kunden-Nummer (`PgConnection.set_user`). Ohne Nummer sieht eine Sitzung nichts.
+- Bewusst **keine** zweite Sperre im Code: Statt jede der rund 300 Abfragen umzuschreiben, prüft der Pflicht-Test jeden Endpunkt.
+- Noch offen: `app_state` ist global (Push-Einstellungen, iCal-Schlüssel je Profil). Push wird in Phase F je Kunde neu gebaut; die iCal-Schlüssel ziehen in eine Kunden-Tabelle um.
 - Pflicht-Test: Kunde A legt Profil, Position, Trade, Watchlist, Import an; Kunde B ruft **jeden** Endpunkt auf und bekommt nichts davon zu sehen und kann nichts davon ändern. Der Test zählt die Endpunkte automatisch aus dem Router, damit ein neuer Endpunkt nicht vergessen wird.
 
 ## Phasen

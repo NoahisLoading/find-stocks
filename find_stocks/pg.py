@@ -32,6 +32,8 @@ _PRAGMA = re.compile(r"^\s*PRAGMA\s+(\w+)\s*(?:\(\s*[\"']?(\w+)[\"']?\s*\))?", r
 _INSERT = re.compile(r"^\s*INSERT\s+INTO\s+[\"']?(\w+)", re.I)
 _INSERT_OR = re.compile(r"^\s*INSERT\s+OR\s+(IGNORE|REPLACE)\s+INTO\s+[\"']?(\w+)[\"']?\s*(\(([^)]*)\))?", re.I)
 _SAVEPOINT_SQL = re.compile(r"^\s*(SAVEPOINT|RELEASE|ROLLBACK)\b", re.I)
+_CONFLICT = re.compile(r"ON\s+CONFLICT\s*\(([^)]*)\)", re.I)
+_CREATE_IF = re.compile(r"^\s*CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW)\s+IF\s+NOT\s+EXISTS\s+[\"']?(\w+)", re.I)
 _ROWID = re.compile(r"\browid\b", re.I)
 _BEGIN = re.compile(r"^\s*BEGIN(\s+(DEFERRED|IMMEDIATE|EXCLUSIVE))?(\s+TRANSACTION)?\s*;?\s*$", re.I)
 
@@ -113,9 +115,15 @@ class PgCursor:
         named = isinstance(params, dict)
         if not named:
             params = tuple(params) if params is not None else ()
+        create = _CREATE_IF.match(sql)
+        if create and self._conn._exists(create.group(1)):
+            # Schon da: nichts tun. Die Web-App hat auf dem Server keine Rechte zum Anlegen, und die Module rufen
+            # ihr CREATE TABLE IF NOT EXISTS bei jeder Nutzung auf.
+            return self
         if _BEGIN.match(sql):
             return self   # Transaktionen laufen über `with conn:`; BEGIN aus SQLite-Code hat hier keine Wirkung
         sql = self._conn._insert_or(sql)
+        sql = self._conn._conflict_user(sql)
         if "rowid" in sql.lower():
             # SQLite-Reihenfolge des Einfügens; in Postgres die physische Zeilenadresse. Nur für Tabellen ohne
             # eigene id (z. B. deposits), die nicht nachträglich geändert werden. Bekommt mit den Migrationen eine id.
@@ -139,7 +147,7 @@ class PgCursor:
 
     def executemany(self, sql: str, seq: Iterable[Iterable[Any]]):
         rows = [p if isinstance(p, dict) else tuple(p) for p in seq]
-        sql = self._conn._insert_or(sql)
+        sql = self._conn._conflict_user(self._conn._insert_or(sql))
         self._rows, self.description = [], None
         if not rows:
             self.rowcount = 0
@@ -210,6 +218,7 @@ class PgConnection:
         self._changes = 0
         self._identity: dict[str, bool] = {}
         self.row_factory = None   # wird ignoriert; Zeilen sind immer Row
+        self._user_tables: set[str] | None = None
         # sqlite_master für Code, der so nach Tabellen fragt (nur Tabellen und Indizes des eigenen Schemas)
         self._raw.execute(
             "CREATE TEMP VIEW sqlite_master AS "
@@ -284,9 +293,36 @@ class PgConnection:
         _, info = self._pragma("table_info", table)
         names = [c.strip().strip('"') for c in cols.split(",")] if cols else [r[1] for r in info]
         key = [r[1] for r in sorted((r for r in info if r[5]), key=lambda r: r[5])]
-        rest = [c for c in names if c not in key]
+        rest = [c for c in names if c not in key and c != "user_id"]
         action = ("DO UPDATE SET " + ", ".join(f'"{c}"=excluded."{c}"' for c in rest)) if rest else "DO NOTHING"
         return body + f" ON CONFLICT ({', '.join(key)}) {action}"
+
+    def _exists(self, name: str) -> bool:
+        return self._raw.execute("SELECT to_regclass(%s) IS NOT NULL", (name.lower(),)).fetchone()[0]
+
+    # -- Kunden (mandanten.py)
+    def set_user(self, user_id: str | None) -> None:
+        """Kunden-Nummer dieser Verbindung. Row-Level-Security zeigt danach nur dessen Zeilen; None = niemand."""
+        self._raw.execute("SELECT set_config('app.user_id', %s, false)", (user_id or "",))
+
+    def user_tables(self) -> set[str]:
+        if self._user_tables is None:
+            self._user_tables = {r[0] for r in self._raw.execute(
+                "SELECT table_name FROM information_schema.columns WHERE table_schema = current_schema() "
+                "AND column_name = 'user_id'")}
+        return self._user_tables
+
+    def _conflict_user(self, sql: str) -> str:
+        """ON CONFLICT (profile, …) einer Kunden-Tabelle braucht auf dem Server user_id im Schlüssel."""
+        m = _INSERT.match(sql)
+        if not m or "on conflict" not in sql.lower() or m.group(1).lower() not in self.user_tables():
+            return sql
+        def add(mm):
+            cols = mm.group(1)
+            if "user_id" in cols or cols.strip() == "id":
+                return mm.group(0)
+            return f"ON CONFLICT (user_id, {cols})"
+        return _CONFLICT.sub(add, sql)
 
     # -- Katalog
     def _has_identity_id(self, table: str) -> bool:
