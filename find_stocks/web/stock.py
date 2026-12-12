@@ -114,10 +114,28 @@ def _yf_profile(ticker: str) -> dict:
             "fiftyTwoWeekLow", "marketCap", "enterpriseValue", "trailingPE", "forwardPE", "trailingEps", "forwardEps",
             "dividendYield", "dividendRate", "beta", "bid", "ask", "sector", "industry", "country", "fullTimeEmployees",
             "website", "longBusinessSummary", "exchange", "quoteType", "totalRevenue", "profitMargins",
-            "targetMeanPrice", "recommendationKey", "numberOfAnalystOpinions"]
+            "targetMeanPrice", "targetLowPrice", "targetHighPrice", "recommendationKey", "numberOfAnalystOpinions"]
     out = {k: info.get(k) for k in keys}
     out["isin"] = isin
+    try:
+        out["ratings"] = ratings_split(t.recommendations)
+    except Exception:  # noqa: BLE001
+        out["ratings"] = None
     return out
+
+
+def ratings_split(df) -> dict | None:
+    """Analysten-Urteile des laufenden Monats (Yahoo, Zeile period "0m"): Anzahl Kaufen (inkl. starker Kauf),
+    Halten und Verkaufen (inkl. starker Verkauf). Meinung Dritter, von der App nicht geprüft."""
+    if df is None or getattr(df, "empty", True):
+        return None
+    r = df[df["period"] == "0m"] if "period" in df else df.head(1)
+    if r.empty:
+        r = df.head(1)
+    r = r.iloc[0]
+    g = lambda k: int(_num(r.get(k)) or 0)  # noqa: E731
+    out = {"buy": g("strongBuy") + g("buy"), "hold": g("hold"), "sell": g("sell") + g("strongSell")}
+    return out if sum(out.values()) else None
 
 
 def profile_payload(conn: sqlite3.Connection, ticker: str) -> dict:
@@ -128,7 +146,7 @@ def profile_payload(conn: sqlite3.Connection, ticker: str) -> dict:
     except Exception:  # noqa: BLE001
         p = {}
     # Kurse aus der eigenen Datenbank als Grundlage (gleich für alle Aktien, auch ohne Yahoo-Info)
-    df = data.load_prices(conn, ticker, (date.today() - timedelta(days=400)).isoformat())
+    df = data.load_prices(conn, ticker, (date.today() - timedelta(days=365 * 5 + 20)).isoformat())
     last = {}
     if len(df) >= 2:
         y = df.iloc[-252:]
@@ -158,9 +176,42 @@ def profile_payload(conn: sqlite3.Connection, ticker: str) -> dict:
         "employees": _num(p.get("fullTimeEmployees")), "website": p.get("website"),
         "summary": (p.get("longBusinessSummary") or "")[:600],
         "target": _num(p.get("targetMeanPrice")), "analysts": _num(p.get("numberOfAnalystOpinions")),
+        "target_low": _num(p.get("targetLowPrice")), "target_high": _num(p.get("targetHighPrice")),
+        "ratings": p.get("ratings"),
         "recommendation": p.get("recommendationKey"),
         "earnings": news.next_earnings(conn, ticker),
+        "verlauf": price_history_stats(df),
     }
+
+
+def price_history_stats(df: pd.DataFrame) -> dict:
+    """Kursentwicklung aus den eigenen Tageskursen: Veränderung 1 M / seit 1.1. / 1, 3, 5 J in %, größter
+    Rückgang vom Hoch im letzten Jahr (Schlusskurse) und Volumen des letzten Tags gegen den Schnitt der 30 Tage
+    davor. Zeiträume ohne genug Kurse bleiben leer (None), statt mit einem kürzeren Zeitraum zu rechnen."""
+    if df is None or len(df) < 2:
+        return {}
+    c = df["Close"].dropna()
+    if len(c) < 2:
+        return {}
+    end, last = c.index[-1], float(c.iloc[-1])
+
+    def since(start) -> float | None:
+        base = c[c.index <= start]
+        if base.empty or c.index[0] > start - pd.Timedelta(days=7):   # Historie reicht nicht bis dorthin
+            return None
+        b = float(base.iloc[-1])
+        return round((last / b - 1) * 100, 2) if b > 0 else None
+
+    out = {"m1": since(end - pd.DateOffset(months=1)),
+           "ytd": since(pd.Timestamp(end.year, 1, 1) - pd.Timedelta(days=1)),
+           "y1": since(end - pd.DateOffset(years=1)), "y3": since(end - pd.DateOffset(years=3)),
+           "y5": since(end - pd.DateOffset(years=5))}
+    y = c[c.index > end - pd.DateOffset(years=1)]
+    out["max_dd_1y"] = round(float((y / y.cummax() - 1).min()) * 100, 2) if len(y) >= 20 else None
+    v = df["Volume"].dropna() if "Volume" in df else pd.Series(dtype=float)
+    avg = float(v.iloc[-31:-1].mean()) if len(v) >= 31 else 0.0
+    out["vol_rel"] = round(float(v.iloc[-1]) / avg, 2) if avg > 0 else None
+    return out
 
 
 _ROWS = [
