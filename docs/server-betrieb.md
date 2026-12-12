@@ -45,5 +45,12 @@ Nicht geprobt: Docker-Bau und Caddy (kein Docker-Dienst in der Testumgebung), `b
 
 ## Offen
 
-Mail-Anbieter, Domain, Server-Bestellung (Noahs Freigabe), Image-Bau in GitHub Actions, Uptime-Prüfung, Sentry,
+Mail-Anbieter, Domain, Server-Bestellung (Noahs Freigabe), Uptime-Prüfung, Sentry,
 Alarm wenn der Tageslauf bis 6:00 nicht fertig ist, Web-Push statt ntfy, Kursquelle für den Server.
+
+## Image in GitHub Actions
+
+`.github/workflows/image.yml` baut bei Änderungen am Code das Mac-Image und das Server-Image, startet `db`,
+`migrate` und `web` wie auf dem Server und prüft: Anmeldeseite lädt, API ohne Login gibt 401, `web` läuft als
+App-Rolle ohne Superuser/BYPASSRLS, Kunden-Tabellen sind geschützt. Hochladen nach ghcr.io nur von Hand
+(Actions → Image → Run workflow → push). Der Server holt das Image dann mit `docker compose pull`.

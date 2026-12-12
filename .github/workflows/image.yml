@@ -1,0 +1,75 @@
+name: Image
+
+# Baut das Server-Image und startet db + migrate + web wie auf dem Server (ohne Caddy, ohne Domain).
+# Prüft, dass Rollen-Skript, migrate als Besitzer und web als App-Rolle zusammen funktionieren.
+# Hochladen nach ghcr.io nur von Hand (workflow_dispatch mit push=true), nie automatisch.
+
+on:
+  pull_request:
+    paths: ["Dockerfile", "deploy/**", "pyproject.toml", "find_stocks/**", ".github/workflows/image.yml"]
+  push:
+    branches: [main]
+    paths: ["Dockerfile", "deploy/**", "pyproject.toml", "find_stocks/**", ".github/workflows/image.yml"]
+  workflow_dispatch:
+    inputs:
+      push:
+        description: "Image nach ghcr.io hochladen"
+        type: boolean
+        default: false
+
+jobs:
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mac-Image (ohne Zusätze) baut weiter
+        run: docker build -t find-stocks:latest .
+      - name: Test-Umgebung (.env mit Zufallswerten)
+        working-directory: deploy
+        run: |
+          cp .env.example .env
+          for k in FS_DB_SUPERUSER_PASSWORD FS_OWNER_PASSWORD FS_APP_PASSWORD; do
+            sed -i "s|^$k=.*|$k=$(openssl rand -hex 24)|" .env
+          done
+          sed -i "s|^FS_DOMAIN=.*|FS_DOMAIN=localhost|; s|^FIND_STOCKS_BASE_URL=.*|FIND_STOCKS_BASE_URL=http://localhost|; s|^FIND_STOCKS_ALLOWED_HOSTS=.*|FIND_STOCKS_ALLOWED_HOSTS=localhost|" .env
+      - name: db, migrate, web starten
+        working-directory: deploy
+        run: |
+          docker compose -f docker-compose.prod.yml up -d --build --wait --wait-timeout 300 db web
+          docker compose -f docker-compose.prod.yml ps -a
+          docker compose -f docker-compose.prod.yml logs migrate | tail -5
+      - name: Anmeldeseite, Login-Schutz und Rolle prüfen
+        working-directory: deploy
+        run: |
+          set -e
+          run() { docker compose -f docker-compose.prod.yml exec -T web python -c "$1"; }
+          run "import urllib.request as u; r=u.urlopen('http://localhost:8000/anmelden.html'); assert r.status==200; print('anmelden.html 200')"
+          run "
+          import urllib.request as u, urllib.error as e
+          try:
+              u.urlopen('http://localhost:8000/api/profiles'); raise SystemExit('ohne Login offen!')
+          except e.HTTPError as x:
+              assert x.code == 401, x.code; print('API ohne Login: 401')"
+          run "
+          from find_stocks import db, betrieb
+          c = db.connect(); betrieb.check_app_role(c); print('App-Rolle ohne Superuser/BYPASSRLS')"
+          run "
+          from find_stocks import db, mandanten
+          c = db.connect(); t = mandanten.user_tables(c); assert 'profiles' in t; print(len(t), 'Kunden-Tabellen geschützt')"
+      - name: Logs bei Fehler
+        if: failure()
+        working-directory: deploy
+        run: docker compose -f docker-compose.prod.yml logs --tail 80
+      - name: Nach ghcr.io hochladen (nur von Hand)
+        if: github.event_name == 'workflow_dispatch' && inputs.push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          img=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA::12}
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag find-stocks:server "$img" && docker push "$img"
+          echo "Hochgeladen: $img"
+    permissions:
+      contents: read
+      packages: write
