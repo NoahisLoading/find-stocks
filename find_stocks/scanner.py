@@ -541,9 +541,9 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     entry_limit = price + sign * float(ent.get("limit_atr", 0.25)) * atr
     entry_max = price + sign * float(ent.get("max_gap_atr", 0.5)) * atr
     de = lambda v: f"{v:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
-    entry_note = (f"Limit-{'Kauf' if sig.side == 'long' else 'Order'} {de(entry_limit)} am nächsten Handelstag (gültig 1 Tag). "
-                  f"Eröffnet die Aktie {'über' if sig.side == 'long' else 'unter'} {de(entry_max)}, nicht hinterherkaufen "
-                  f"und den nächsten Scan abwarten. Stop bleibt bei {de(lv.stop)}.")
+    entry_note = (f"Regel: Limit-{'Kauf' if sig.side == 'long' else 'Order'} {de(entry_limit)} am nächsten Handelstag "
+                  f"(gültig 1 Tag). Eröffnet die Aktie {'über' if sig.side == 'long' else 'unter'} {de(entry_max)}, gab es "
+                  f"im Backtest keinen Einstieg; die Regel wartet dann auf den nächsten Scan. Stop bei {de(lv.stop)}.")
     if sec["market"] in ("us", "us_mid", "us_small"):
         entry_note += " US-Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
     elif sec["market"] in markets_mod.ASIA_PACIFIC:
@@ -1000,21 +1000,20 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
                                     f"Backtest: Verkauf erst, wenn er bei der nächsten Prüfung (in {to_next} "
                                     f"Handelstagen) noch darunter liegt")
             elif out_long:
-                warnings.append(f"Signal gekippt: Momentum-Rang nur noch {rk:.0%} – Verkauf erwägen")
+                warnings.append(f"Momentum-Rang nur noch {rk:.0%}, unter der Grenze des Signals")
             elif out_short:
-                warnings.append(f"Signal gekippt: Momentum-Rang {rk:.0%} – Short schließen erwägen")
+                warnings.append(f"Momentum-Rang {rk:.0%}, über der Grenze des Short-Signals")
         st = ctx.states.get(sec["market"])
         if st and pos["side"] == "short" and st.rebound:
-            warnings.append("Markt erholt sich nach Bärenmarkt: Shorts crashen in solchen Phasen oft – schließen erwägen")
+            warnings.append("Markt erholt sich nach Bärenmarkt: Shorts fielen in solchen Phasen oft stark")
         if st and pos["side"] == "short" and st.bull:
             warnings.append("Index wieder über MA200: Short-Regime vorbei")
         tko = takeover_pattern(df)
         if tko and pos["side"] == "long":
-            warnings.append(tko + " – Restchance klein, Verkauf erwägen")
+            warnings.append(tko + ": Restchance auf weitere Kursgewinne klein")
         e = news.earnings_within(conn, pos["ticker"], 5)
         if e:
-            warnings.append(f"Quartalszahlen am {e}: Kurslücken-Risiko, Stop greift evtl. nicht "
-                            f"({'vorher schließen' if pos['horizon'] == 'kurz' else 'halbieren erwägen'})")
+            warnings.append(f"Quartalszahlen am {e}: Kurslücken möglich, ein Stop greift dann evtl. erst tiefer")
         if with_news:
             veto, text = news.assess(news.fetch_news(conn, pos["ticker"]), pos["side"])
             if veto:

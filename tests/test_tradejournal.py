@@ -24,7 +24,7 @@ def test_buy_sell_store_journal_and_flags(conn):
     s = tradejournal.entry(conn, res["trade_id"])
     assert s["empfehlung"] == "halten"
     assert any("Stop nicht rechtzeitig" in f for f in s["flags"])
-    assert any("halten" in f for f in s["flags"])
+    assert any("Regeln ausgelöst" in f for f in s["flags"])
     # Notiz später ergänzen: nur die Notiz ändert sich
     tradejournal.update_note(conn, "P", res["trade_id"], {"notiz": "Panik, nächstes Mal Stop-Order setzen"})
     s = tradejournal.entry(conn, res["trade_id"])
@@ -106,7 +106,7 @@ def test_web_buy_sell_with_journal_and_note(home):
         tj = _get(port, "/api/tradejournal?profil=P")
         assert tj["summary"]["n"] == 1 and tj["summary"]["wins"] == 1
         sell = next(e for e in tj["entries"] if e["id"] == res["trade_id"])
-        assert sell["plan"] == 0 and any("halten" in f for f in sell["flags"])
+        assert sell["plan"] == 0 and any("Regeln ausgelöst" in f for f in sell["flags"])
         e = _post(port, "/api/tradejournal/note", {"profil": "P", "trade_id": pos["trade_id"], "grund": "Eigene Analyse",
                                                    "gefuehl": "ruhig", "notiz": "geändert", "plan": "ja"})
         assert e["grund"] == "Eigene Analyse" and e["notiz"] == "geändert"

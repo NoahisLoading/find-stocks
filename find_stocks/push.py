@@ -37,8 +37,8 @@ KINDS = {
     "stop_hit": "Stop erreicht (sofort)",
     "stop_nah": "Kurs nahe am Stop (sofort)",
     "ziel": "Ziel erreicht (sofort)",
-    "verkauf": "Verkaufen laut Tageslauf",
-    "stop": "Stop nachziehen",
+    "verkauf": "Eigene Regel ausgelöst (Tageslauf)",
+    "stop": "Nachzieh-Regel ergibt neuen Stop",
     "ampel": "Makro-Ampel springt um",
     "signal": "Kaufsignale im erlaubten Screener-Anteil",
     "sparplan": "Sparplan morgen fällig",
@@ -59,8 +59,8 @@ TAGS = {"stop_hit": ["rotating_light"], "stop_nah": ["warning"], "verkauf": ["re
         "ampel": ["vertical_traffic_light"], "sparplan": ["moneybag"], "rebalancing": ["scales"],
         "kursalarm": ["bell"], "woche": ["calendar"], "todo": ["clipboard"]}
 # Kurzname je Art für die Sammelnachricht und die Wochenzusammenfassung
-SHORT = {"stop_hit": "Stop erreicht", "stop_nah": "nahe am Stop", "ziel": "Ziel erreicht", "verkauf": "Verkaufen",
-         "stop": "Stop nachziehen", "ampel": "Makro-Ampel", "signal": "Kaufsignal", "sparplan": "Sparplan",
+SHORT = {"stop_hit": "Stop erreicht", "stop_nah": "nahe am Stop", "ziel": "Ziel erreicht", "verkauf": "Regel ausgelöst",
+         "stop": "Neuer Stop laut Regel", "ampel": "Makro-Ampel", "signal": "Kaufsignal", "sparplan": "Sparplan",
          "rebalancing": "Umschichten", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
          "markt": "Markt", "warnung": "Hinweise zu Positionen", "dividende": "Dividenden", "split": "Splits"}
 
@@ -392,7 +392,7 @@ def check_levels(positions: list[dict], quotes: dict[str, dict], near_pct: float
         tp1 = p.get("tp1")
         if tp1 and not p.get("tp1_done") and (q["high"] >= tp1 if long else q["low"] <= tp1):
             hits.append(("ziel", p["ticker"], f"{p['ticker']}: Ziel {_fmt(tp1)} {unit} erreicht",
-                         f"Jetzt {_fmt(q['last'])} {unit}. Plan: Teil verkaufen oder Stop nachziehen."))
+                         f"Jetzt {_fmt(q['last'])} {unit}. Was dann passiert, steht in deiner Regel."))
     return hits
 
 

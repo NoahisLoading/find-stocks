@@ -92,7 +92,7 @@ def _close(conn, order_id: int, status: str, result: str, day: str | None = None
 
 
 def _sell_reason(text: str) -> tuple[str, str]:
-    """(Journal-Grund, Empfehlung der App) zu einem Verkaufsgrund aus exits/scanner."""
+    """(Journal-Grund, Regelstand) zu einem Verkaufsgrund aus exits/scanner."""
     t = (text or "").lower()
     if t.startswith("stop"):
         return "Stop erreicht", "stop"
@@ -100,7 +100,7 @@ def _sell_reason(text: str) -> tuple[str, str]:
         return "Zeit abgelaufen", "verkaufen"
     if "ziel" in t:
         return "Ziel erreicht", "verkaufen"
-    return "Empfehlung der App", "verkaufen"
+    return "Eigene Regel ausgelöst", "verkaufen"
 
 
 def _journal(grund: str, notiz: str) -> dict:
