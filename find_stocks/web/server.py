@@ -29,7 +29,7 @@ from . import signale_oeffentlich
 from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
 from .. import regeln
-from .. import kundenstand, sql
+from .. import kundenstand, mandanten, sql
 
 STATIC = Path(__file__).parent / "static"
 
@@ -663,6 +663,108 @@ def _autopilot_alerts(conn, name: str, events: list[dict]) -> None:
                       e.get("reason") or "neues Signal", "info", name, tk, quiet=True)
 
 
+def _customer_day(conn, news: bool) -> None:
+    """Tageslauf-Teil je Profil: Splits, verwaltetes Profil, Positionen, Scan, Watchlist, News."""
+    for prof in portfolio.list_profiles(conn):
+        name = prof["name"]
+        STATE.set_job(step=f"Splits und Dividenden ({name})")
+        try:
+            corporate.process(conn, name, add_alert)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        if autopilot.enabled(prof):
+            STATE.set_job(step=f"Verwaltetes Profil: Aufträge und Stops ({name})")
+            try:
+                _autopilot_alerts(conn, name, autopilot.fill_orders(conn, name) + autopilot.check_exits(conn, name)
+                                  + autopilot.rebalance(conn, name))
+            except Exception:  # noqa: BLE001  (Papier-Profil, Tageslauf nicht abbrechen)
+                traceback.print_exc()
+        STATE.set_job(step=f"Positionen prüfen ({name})")
+        for p in positions_payload(conn, name, apply_stops=True):
+            if p["action"] in ("verkaufen", "teilverkauf"):
+                add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", p["reason"], "sell", name, p["ticker"])
+            elif p["action"] == "stop":
+                add_alert(conn, "stop", f"{p['ticker']}: Nachzieh-Regel ergibt Stop {str(round(p['new_stop'], 2)).replace('.', ',')}",
+                          "Beim Broker anpassen (Trailing-Stop)" + (
+                              f": {p['new_stop'] * p['fx']:.2f} € bei deinem Broker".replace(".", ",")
+                              if p["currency"] != "EUR" else "."), "warn", name, p["ticker"])
+            for w in p["warnings"]:
+                if w.startswith(scanner.CLUSTER_PREFIX):   # nur in der App, kein täglicher Hinweis/Push
+                    continue
+                add_alert(conn, "warnung", f"{p['ticker']}: Hinweis", w, "warn", name, p["ticker"])
+        STATE.set_job(step=f"Scan ({name})")
+        before = {c["ticker"] for c in (STATE.scans.get(name) or {}).get("cands", [])}
+        before |= {p["ticker"] for p in portfolio.open_positions(conn, name)}
+        # nach einem Neustart ist STATE.scans leer: Signale der letzten Tage nicht erneut als neu melden
+        since5 = (date.today() - timedelta(days=5)).isoformat()
+        before |= {r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM alerts WHERE kind='signal' AND profile=? AND created>=?", (name, since5))}
+        room = screener_room(conn, name)
+        res = run_scan(name, news=news)
+        with STATE.lock:   # neue Kurse: Scans der einzelnen Horizonte beim nächsten Aufruf neu rechnen
+            for key in [k for k in STATE.hscans if k[0] == name]:
+                STATE.hscans.pop(key, None)
+        if autopilot.enabled(prof):
+            try:
+                _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+        for c in res["cands"]:
+            if signale_oeffentlich.rule_ok(c) and c["ticker"] not in before:
+                # Push nur, wenn der Screener-Anteil noch unter der eigenen Obergrenze liegt
+                add_alert(conn, "signal", f"Neues Signal: {c['ticker']} {c['side']}",
+                          f"{c['setup_text']} · {c['horizon_label']}", "buy", name, c["ticker"], quiet=not room["ok"])
+        STATE.set_job(step=f"Watchlist und Termine ({name})")
+        watch = [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (name,))]
+        own = [p["ticker"] for p in portfolio.open_positions(conn, name)]
+        try:
+            extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in res["cands"]])
+        except Exception:  # noqa: BLE001  (Termine sind Zusatzinfo, Tageslauf nicht abbrechen)
+            traceback.print_exc()
+        try:
+            extras.refresh_dividends(conn, name)
+        except Exception:  # noqa: BLE001  (Dividenden sind Zusatzinfo, Tageslauf nicht abbrechen)
+            traceback.print_exc()
+        extras.watch_alerts(conn, name, res, add_alert)
+        stock.plan_reminders(conn, name, add_alert)
+        STATE.set_job(step=f"News ({name})")
+        try:
+            g = newsfeed.groups(conn, name, res)
+            newsfeed.refresh(conn, list(g["depot"] | g["watch"] | g["signal"]), general=True, max_age_min=0)
+            since = (datetime.now() - timedelta(days=1)).astimezone().isoformat()
+            for tk in g["depot"] | g["watch"]:
+                for r in conn.execute("SELECT * FROM news_items WHERE ticker=? AND strength>=3 AND published>=?",
+                                      (tk, since)):
+                    add_alert(conn, "news", f"{tk}: {r['title'][:90]}", f"{r['source']} · {r['event']}",
+                              "warn" if r["direction"] < 0 else "info", name, tk)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+
+
+def _customers_day(conn, market_alerts: list, news: bool) -> None:
+    """Mac: einmal ohne Umschalten. Server: je Kunde mit dessen Zeilen, Marktmeldungen und eigenem Push-Bündel."""
+    users = mandanten.customers(conn)
+    multi = users != [None]
+    for user in users:   # Mac: einmal ohne Umschalten; Server: je Kunde mit dessen Zeilen und Push
+        with mandanten.as_customer(conn, user):
+            if multi:
+                push.begin_batch()
+            try:
+                for a in market_alerts:
+                    add_alert(conn, *a)
+                _customer_day(conn, news)
+                if multi:
+                    from .. import wochenbericht
+                    push.weekly_digest(conn, wochenbericht.build(conn))
+            except Exception:  # noqa: BLE001  (ein Kunde darf den Lauf der anderen nicht abbrechen)
+                if not multi:
+                    raise   # Mac: wie bisher, der Lauf gilt als gescheitert und wird wiederholt
+                traceback.print_exc()
+            finally:
+                if multi:
+                    push.flush(conn)
+
+
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
     """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
     if not reserved and not STATE.start_job("daily", "Kurse laden"):
@@ -714,96 +816,24 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         STATE.set_job(step="Zinsen und Inflation (FRED, EZB)")
         have = conn.execute("SELECT COUNT(*) FROM prices WHERE ticker='FRED:ECBDFR'").fetchone()[0]
         macro_eu.update(conn, years=2 if have > 400 else 20, log=lambda *_: None)
+        market_alerts = []   # gelten für alle; auf dem Server bekommt jeder Kunde sie einzeln
         mac = macro.state(conn)
         for n in mac.notes:
-            add_alert(conn, "markt", n, mac.text(), "warn")
+            market_alerts.append(("markt", n, mac.text(), "warn"))
         for n in macro_eu.state(conn).notes:
-            add_alert(conn, "markt", n, "Quelle: FRED / EZB", "warn")
+            market_alerts.append(("markt", n, "Quelle: FRED / EZB", "warn"))
         amp = makro_ampel.state(conn)
         if amp.get("available"):
             prev, now = _kv_get(conn, "makro_ampel"), "aus" if amp["risk_off"] else "an"
             if prev and prev != now:
-                add_alert(conn, "ampel", f"Makro-Ampel: Risiko {now}", amp["text"] + ". " + makro_ampel.EVIDENCE,
-                          "warn" if now == "aus" else "info")
+                market_alerts.append(("ampel", f"Makro-Ampel: Risiko {now}", amp["text"] + ". " + makro_ampel.EVIDENCE,
+                                      "warn" if now == "aus" else "info"))
             _kv_set(conn, "makro_ampel", now)
         try:
             corporate.backup(conn)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
-        for prof in portfolio.list_profiles(conn):
-            name = prof["name"]
-            STATE.set_job(step=f"Splits und Dividenden ({name})")
-            try:
-                corporate.process(conn, name, add_alert)
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
-            if autopilot.enabled(prof):
-                STATE.set_job(step=f"Verwaltetes Profil: Aufträge und Stops ({name})")
-                try:
-                    _autopilot_alerts(conn, name, autopilot.fill_orders(conn, name) + autopilot.check_exits(conn, name)
-                                      + autopilot.rebalance(conn, name))
-                except Exception:  # noqa: BLE001  (Papier-Profil, Tageslauf nicht abbrechen)
-                    traceback.print_exc()
-            STATE.set_job(step=f"Positionen prüfen ({name})")
-            for p in positions_payload(conn, name, apply_stops=True):
-                if p["action"] in ("verkaufen", "teilverkauf"):
-                    add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", p["reason"], "sell", name, p["ticker"])
-                elif p["action"] == "stop":
-                    add_alert(conn, "stop", f"{p['ticker']}: Nachzieh-Regel ergibt Stop {str(round(p['new_stop'], 2)).replace('.', ',')}",
-                              "Beim Broker anpassen (Trailing-Stop)" + (
-                                  f": {p['new_stop'] * p['fx']:.2f} € bei deinem Broker".replace(".", ",")
-                                  if p["currency"] != "EUR" else "."), "warn", name, p["ticker"])
-                for w in p["warnings"]:
-                    if w.startswith(scanner.CLUSTER_PREFIX):   # nur in der App, kein täglicher Hinweis/Push
-                        continue
-                    add_alert(conn, "warnung", f"{p['ticker']}: Hinweis", w, "warn", name, p["ticker"])
-            STATE.set_job(step=f"Scan ({name})")
-            before = {c["ticker"] for c in (STATE.scans.get(name) or {}).get("cands", [])}
-            before |= {p["ticker"] for p in portfolio.open_positions(conn, name)}
-            # nach einem Neustart ist STATE.scans leer: Signale der letzten Tage nicht erneut als neu melden
-            since5 = (date.today() - timedelta(days=5)).isoformat()
-            before |= {r["ticker"] for r in conn.execute(
-                "SELECT ticker FROM alerts WHERE kind='signal' AND profile=? AND created>=?", (name, since5))}
-            room = screener_room(conn, name)
-            res = run_scan(name, news=news)
-            with STATE.lock:   # neue Kurse: Scans der einzelnen Horizonte beim nächsten Aufruf neu rechnen
-                for key in [k for k in STATE.hscans if k[0] == name]:
-                    STATE.hscans.pop(key, None)
-            if autopilot.enabled(prof):
-                try:
-                    _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
-                except Exception:  # noqa: BLE001
-                    traceback.print_exc()
-            for c in res["cands"]:
-                if signale_oeffentlich.rule_ok(c) and c["ticker"] not in before:
-                    # Push nur, wenn der Screener-Anteil noch unter der eigenen Obergrenze liegt
-                    add_alert(conn, "signal", f"Neues Signal: {c['ticker']} {c['side']}",
-                              f"{c['setup_text']} · {c['horizon_label']}", "buy", name, c["ticker"], quiet=not room["ok"])
-            STATE.set_job(step=f"Watchlist und Termine ({name})")
-            watch = [r["ticker"] for r in conn.execute("SELECT ticker FROM watchlist WHERE profile=?", (name,))]
-            own = [p["ticker"] for p in portfolio.open_positions(conn, name)]
-            try:
-                extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in res["cands"]])
-            except Exception:  # noqa: BLE001  (Termine sind Zusatzinfo, Tageslauf nicht abbrechen)
-                traceback.print_exc()
-            try:
-                extras.refresh_dividends(conn, name)
-            except Exception:  # noqa: BLE001  (Dividenden sind Zusatzinfo, Tageslauf nicht abbrechen)
-                traceback.print_exc()
-            extras.watch_alerts(conn, name, res, add_alert)
-            stock.plan_reminders(conn, name, add_alert)
-            STATE.set_job(step=f"News ({name})")
-            try:
-                g = newsfeed.groups(conn, name, res)
-                newsfeed.refresh(conn, list(g["depot"] | g["watch"] | g["signal"]), general=True, max_age_min=0)
-                since = (datetime.now() - timedelta(days=1)).astimezone().isoformat()
-                for tk in g["depot"] | g["watch"]:
-                    for r in conn.execute("SELECT * FROM news_items WHERE ticker=? AND strength>=3 AND published>=?",
-                                          (tk, since)):
-                        add_alert(conn, "news", f"{tk}: {r['title'][:90]}", f"{r['source']} · {r['event']}",
-                                  "warn" if r["direction"] < 0 else "info", name, tk)
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
+        _customers_day(conn, market_alerts, news)
         STATE.set_job(step="Gewinnwachstum beobachten (nur Vorwärtstest)")
         try:
             from .. import gewinnwachstum
@@ -951,26 +981,30 @@ def news_loop(stop: threading.Event) -> None:
             if STATE.job.get("running"):   # Tageslauf holt die News selbst
                 raise _Skip
             conn = _conn()
-            mine: dict[str, set[str]] = {}
+            mine: dict[tuple, set[str]] = {}   # (Kunde, Profil) → Depot- und Watchlist-Werte
             sigs: set[str] = set()
-            for prof in portfolio.list_profiles(conn):
-                with STATE.lock:
-                    scan = STATE.scans.get(prof["name"])
-                g = newsfeed.groups(conn, prof["name"], scan)
-                mine[prof["name"]] = g["depot"] | g["watch"]
-                sigs |= g["signal"]
+            users = mandanten.customers(conn)
+            for user in users:
+                with mandanten.as_customer(conn, user):
+                    for prof in portfolio.list_profiles(conn):
+                        with STATE.lock:
+                            scan = STATE.scans.get(prof["name"])
+                        g = newsfeed.groups(conn, prof["name"], scan)
+                        mine[(user, prof["name"])] = g["depot"] | g["watch"]
+                        sigs |= g["signal"]
             own = set().union(*mine.values()) if mine else set()
-            newsfeed.refresh(conn, sorted(own), general=True, max_age_min=max(1, minutes - 1))
+            newsfeed.refresh(conn, sorted(own), general=True, max_age_min=max(1, minutes - 1))   # einmal für alle
             newsfeed.refresh(conn, sorted(sigs - own), general=False, max_age_min=30)
-            for name, tks in mine.items():
+            for (user, name), tks in mine.items():
                 if not tks:
                     continue
                 q = ("SELECT * FROM news_items WHERE fetched>=? AND published>=? AND strength>=3 AND ticker IN (%s)"
                      % ",".join("?" * len(tks)))
                 recent = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
-                for r in conn.execute(q, (start, recent, *sorted(tks))):
-                    add_alert(conn, "news", f"{r['ticker']}: {r['title'][:90]}", f"{r['source']} · {r['event']}",
-                              "warn" if (r["direction"] or 0) < 0 else "info", name, r["ticker"])
+                with mandanten.as_customer(conn, user):
+                    for r in conn.execute(q, (start, recent, *sorted(tks))).fetchall():
+                        add_alert(conn, "news", f"{r['ticker']}: {r['title'][:90]}", f"{r['source']} · {r['event']}",
+                                  "warn" if (r["direction"] or 0) < 0 else "info", name, r["ticker"])
         except _Skip:
             pass
         except Exception:  # noqa: BLE001  (Netz weg o. Ä.: beim nächsten Durchlauf erneut)
@@ -990,8 +1024,10 @@ def stop_watch(stop: threading.Event) -> None:
         conn = None
         try:
             conn = _conn()
-            if push.settings(conn)["on"] and not STATE.job.get("running"):
-                push.stop_watch_once(conn, add_alert)
+            for user in mandanten.customers(conn):   # Server: je Kunde mit dessen Positionen und Push-Thema
+                with mandanten.as_customer(conn, user):
+                    if push.settings(conn)["on"] and not STATE.job.get("running"):
+                        push.stop_watch_once(conn, add_alert)
         except Exception:  # noqa: BLE001  (Netz weg o. Ä.: beim nächsten Durchlauf erneut)
             traceback.print_exc()
         finally:

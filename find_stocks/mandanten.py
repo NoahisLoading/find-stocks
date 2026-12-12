@@ -89,3 +89,38 @@ def protect(conn, t: str) -> bool:
     conn.execute(f'CREATE POLICY {POLICY} ON "{t}" USING (user_id = {me}) WITH CHECK (user_id = {me})')
     conn._user_tables = None   # Hülle soll die Liste neu lesen
     return True
+
+
+# ---------- Hintergrund-Läufe je Kunde (Phase F) ----------
+
+def customers(conn) -> list[str | None]:
+    """Für wen Tageslauf, Stop-Wächter und News laufen. Mac/Einzelbenutzer: [None] = wie bisher, ohne Umschalten.
+    Server (Mehrbenutzer-Modus mit Postgres): alle Konten, die nicht gelöscht sind."""
+    import os
+
+    from . import db, konten
+    if os.environ.get("FIND_STOCKS_MODE", "single") == "single" or not db.database_url():
+        return [None]
+    konten.ensure(conn)
+    return [r[0] for r in conn.execute("SELECT id FROM users WHERE deleted IS NULL ORDER BY created, id")]
+
+
+class as_customer:  # noqa: N801  (wird wie eine Funktion benutzt: with as_customer(conn, kunde): …)
+    """Verbindung und neue Verbindungen (db.CURRENT_USER) für die Dauer des Blocks auf einen Kunden stellen."""
+
+    def __init__(self, conn, user: str | None):
+        self.conn, self.user, self.token = conn, user, None
+
+    def __enter__(self):
+        if self.user is not None:
+            from . import db
+            self.token = db.CURRENT_USER.set(self.user)
+            self.conn.set_user(self.user)
+        return self
+
+    def __exit__(self, *exc):
+        if self.token is not None:
+            from . import db
+            db.CURRENT_USER.reset(self.token)
+            self.conn.set_user(None)
+        return False

@@ -115,7 +115,7 @@ CREATE POLICY eigene_zeilen ON positions
 - Drei Datenbank-Rollen: `app_owner` (nur Migrationen), `app_user` (Web, an RLS gebunden, darf gemeinsame Tabellen nur lesen), `app_worker` (Nachtlauf, setzt je Kunde dessen Nummer). Superuser umgehen RLS immer, daher läuft die App nie als Superuser.
 - Jede Web-Anfrage setzt als Erstes die Kunden-Nummer (`PgConnection.set_user`). Ohne Nummer sieht eine Sitzung nichts.
 - Bewusst **keine** zweite Sperre im Code: Statt jede der rund 300 Abfragen umzuschreiben, prüft der Pflicht-Test jeden Endpunkt.
-- Noch offen: `app_state` ist global (Push-Einstellungen, iCal-Schlüssel je Profil). Push wird in Phase F je Kunde neu gebaut; die iCal-Schlüssel ziehen in eine Kunden-Tabelle um.
+- Erledigt (PR 99): Push-Einstellungen und iCal-Schlüssel liegen je Kunde in `user_state`, app_state hält nur Gemeinsames.
 - Pflicht-Test: Kunde A legt Profil, Position, Trade, Watchlist, Import an; Kunde B ruft **jeden** Endpunkt auf und bekommt nichts davon zu sehen und kann nichts davon ändern. Der Test zählt die Endpunkte automatisch aus dem Router, damit ein neuer Endpunkt nicht vergessen wird.
 
 ## Phasen
@@ -190,6 +190,12 @@ ersten Start von selbst um.
 4. Alarm, wenn der Nachtlauf bis 6:00 nicht fertig ist.
 5. Stop-Wächter und Hinweise je Kunde: eine Abfrage über alle offenen Positionen, dann Web-Push je Kunde. Ruhezeiten und Häufigkeit wie heute.
 6. Kursquelle hinter einer Schnittstelle (`PriceSource`): Yahoo für Noahs Mac, der Anbieter aus dem Daten-Teil (Twelve Data) für den Server. Die Auswahl des Anbieters macht der Daten-Teil.
+
+**Teil 1 umgesetzt (12. 12. 2026):** Tageslauf, Stop-Wächter und Live-News laufen je Kunde
+(`mandanten.customers`, `mandanten.as_customer`). Kurse, Kennzahlen, Makro und News-Abruf einmal für alle; Marktmeldungen,
+Profil-Teil (`server._customer_day`), Wochen-Push und Push-Bündel je Kunde. Fehler bei einem Kunden brechen den Lauf
+der anderen nicht ab. Auf dem Mac ([None]) alles wie bisher. Noch offen: eigener Worker-Container, Advisory-Lock,
+Alarm bis 6:00, Web-Push statt ntfy, `PriceSource`.
 
 ### Phase G · Server und Betrieb (3–4 Tage, erst nach Freigabe bestellen)
 
