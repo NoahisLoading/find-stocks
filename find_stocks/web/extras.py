@@ -9,6 +9,7 @@ import pandas as pd
 
 from .. import config, data, dividends, limits, news, portfolio, rules, scanner, sectors, universe
 from .. import markets as markets_mod
+from .. import sql
 
 WATCH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -322,7 +323,7 @@ def refresh_earnings(conn: sqlite3.Connection, tickers: list[str], max_age_days:
             if row and row[0] >= (date.today() - timedelta(days=max_age_days)).isoformat():
                 continue
         news.fetch_earnings_date(conn, tk)
-        conn.execute("INSERT OR REPLACE INTO app_state VALUES (?,?)", (f"earn:{tk}", date.today().isoformat()))
+        sql.upsert(conn, "app_state", (f"earn:{tk}", date.today().isoformat()))
     conn.commit()
 
 

@@ -22,6 +22,7 @@ import pandas as pd
 
 from . import sectors as sectors_mod
 from . import universe
+from . import sql
 
 VERSION = 1
 FOR, AGAINST = 70.0, 30.0
@@ -118,7 +119,7 @@ def refresh_sec(conn: sqlite3.Connection, log=print) -> int:
                          [tuple(None if (isinstance(v, float) and not np.isfinite(v)) else v for v in r)
                           for r in df[["ticker", "known", "asset_growth", "issuance", "payout", "sue"]].itertuples(
                               index=False)])
-    conn.execute("INSERT OR REPLACE INTO einordnung_meta VALUES ('sec_stand', ?)", (newest,))
+    sql.upsert(conn, "einordnung_meta", ("sec_stand", newest))
     conn.commit()
     return len(df)
 

@@ -27,6 +27,7 @@ import pandas as pd
 from . import extras, market, newsfeed, stock
 from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
+from .. import sql
 
 STATIC = Path(__file__).parent / "static"
 
@@ -190,7 +191,7 @@ def _kv_get(conn, key, default=None):
 
 
 def _kv_set(conn, key, value):
-    conn.execute("INSERT OR REPLACE INTO app_state VALUES (?,?)", (key, str(value)))
+    sql.upsert(conn, "app_state", (key, str(value)))
     conn.commit()
 
 

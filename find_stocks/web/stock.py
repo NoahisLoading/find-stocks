@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .. import config, data, news, portfolio, universe
+from .. import sql
 
 CACHE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS json_cache (key TEXT PRIMARY KEY, fetched TEXT NOT NULL, body TEXT NOT NULL);
@@ -39,7 +40,7 @@ def cached(conn: sqlite3.Connection, key: str, max_age_h: float, fn):
         if row:
             return json.loads(row["body"])
         raise
-    conn.execute("INSERT OR REPLACE INTO json_cache VALUES (?,?,?)",
+    sql.upsert(conn, "json_cache",
                  (key, datetime.now().isoformat(timespec="seconds"), json.dumps(val, default=_json_default)))
     conn.commit()
     return val

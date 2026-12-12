@@ -20,6 +20,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import quote_plus
 
 from .. import config, news, portfolio, universe
+from .. import sql
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS news_items (
@@ -166,11 +167,11 @@ def refresh(conn: sqlite3.Connection, tickers: list[str], general: bool = True, 
             for i in items[:40]:
                 ev, d, st = news.classify(i["title"])
                 hid = hashlib.sha1(f"{tk}|{_norm_title(i['title'])}".encode()).hexdigest()[:20]
-                cur = conn.execute("INSERT OR IGNORE INTO news_items VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                cur = sql.insert_ignore(conn, "news_items",
                                    (hid, tk or None, key, _source_label(key, i["source"]), i["title"][:300],
                                     i["link"][:1000], i["published"], ev, d, st, now))
                 n += cur.rowcount
-            conn.execute("INSERT OR REPLACE INTO news_fetch VALUES (?,?)", (key, now))
+            sql.upsert(conn, "news_fetch", (key, now))
     conn.commit()
     # aufräumen: älter als 60 Tage
     conn.execute("DELETE FROM news_items WHERE published < ?",

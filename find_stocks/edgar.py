@@ -28,10 +28,12 @@ import re
 import sqlite3
 import time
 import urllib.request
+from datetime import datetime, timezone
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from . import sql
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 NAMES_URL = "https://www.sec.gov/Archives/edgar/cik-lookup-data.txt"
@@ -255,10 +257,10 @@ def fetch(conn: sqlite3.Connection, ua: str | None = None, csv_out: str | None =
         if not rows:
             stats["ohne_daten"] += 1
         conn.execute("DELETE FROM sec_facts WHERE ticker=?", (tk,))
-        conn.executemany("INSERT OR REPLACE INTO sec_facts VALUES (?,?,?,?,?,?,?,?,?)",
-                         [(tk, cik, r["item"], r["concept"], r["start"], r["end"], r["val"], r["form"], r["filed"])
-                          for r in rows])
-        conn.execute("INSERT OR REPLACE INTO sec_ciks VALUES (?,?,?,date('now'))", (tk, cik, how))
+        sql.upsert(conn, "sec_facts",
+                  [(tk, cik, r["item"], r["concept"], r["start"], r["end"], r["val"], r["form"], r["filed"])
+                   for r in rows], many=True)
+        sql.upsert(conn, "sec_ciks", (tk, cik, how, datetime.now(timezone.utc).date().isoformat()))
         stats["facts"] += len(rows)
         # Nach jedem Ticker festschreiben: sonst hält der Lauf die Schreibsperre über 50 SEC-Abrufe (Minuten)
         # hinweg, und die Web-App bekommt in der Zeit nur "database is locked".
