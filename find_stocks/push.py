@@ -30,7 +30,6 @@ from datetime import date, datetime, time as dtime, timedelta
 from typing import Callable
 
 import pandas as pd
-from . import sql
 
 DEFAULT_SERVER = "https://ntfy.sh"
 # kind des Hinweises -> Beschriftung in der App (Reihenfolge = Reihenfolge der Knöpfe)
@@ -72,13 +71,13 @@ Sender = Callable[[str, dict], None]
 # ------------------------------------------------------------------ Einstellungen
 
 def _kv(conn, key, default=None):
-    r = conn.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
-    return r[0] if r else default
+    from . import kundenstand
+    return kundenstand.get(conn, key, default)   # je Kunde (auf dem Server getrennt)
 
 
 def _kv_set(conn, key, value) -> None:
-    sql.upsert(conn, "app_state", (key, str(value)))
-    conn.commit()
+    from . import kundenstand
+    kundenstand.put(conn, key, value)
 
 
 def _migrate(conn) -> None:

@@ -21,7 +21,7 @@ USER_SETTING = "app.user_id"
 POLICY = "eigene_zeilen"
 
 # Tabellen, die nicht an der Spalte `profile` zu erkennen sind, aber Kunden gehören
-EXTRA_USER_TABLES = ("profiles",)
+EXTRA_USER_TABLES = ("profiles", "user_state")
 
 
 def ensure_all_schemas(conn) -> None:
@@ -38,8 +38,9 @@ def ensure_all_schemas(conn) -> None:
                    autopilot.ensure, kernplan.ensure_schema, newsfeed.ensure_schema, trimport.ensure_schema,
                    stock.ensure_schema, speicher.ensure_schema, extras.ensure_schema):
         ensure(conn)
-    from . import konten, wochenbericht
+    from . import konten, kundenstand, wochenbericht
     conn.executescript(wochenbericht.SCHEMA)
+    kundenstand.ensure(conn)
     konten.ensure(conn)   # Konten/Sitzungen: ohne Spalte profile, also nicht kundengetrennt (vor dem Login gelesen)
 
 

@@ -169,6 +169,11 @@ GET-Endpunkte mit zwei Kunden und gleich benanntem Profil (nur Postgres, App-Rol
 Konto-Bereich in Einstellungen (nur mit Login): Geräte, Passkey anlegen/entfernen, abmelden, überall abmelden.
 Offen: Mail-Dienst wählen, Domain für Passkeys.
 
+**Einstellungen je Kunde (12. 12. 2026):** `find_stocks/kundenstand.py`. Push-Einstellungen, Umschicht-Hinweis
+und Kalender-Geheimnis liegen in `user_state` (Server: kundengetrennt), app_state behält nur Gemeinsames (Tageslauf,
+Makro-Ampel, Datenstand). Kalender-Abo ohne Login über `ical_links` (Hash → Kunde, Depot). Alte Schlüssel ziehen beim
+ersten Start von selbst um.
+
 ### Phase E · Kunden trennen (3–4 Tage)
 
 1. `user_id`/`profile_id` in die 12 Tabellen, Migration, alle Abfragen anpassen.
