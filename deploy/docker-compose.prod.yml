@@ -1,0 +1,101 @@
+# find-stocks als Bezahl-App auf dem Server (Mehrbenutzer-Umbau, Phase G; docs/server-betrieb.md).
+# Nicht für den Mac: dort bleibt ../docker-compose.yml.
+#
+#   cp .env.example .env   # Werte eintragen
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Speichergrenzen nach Plan für 8 GB RAM (netcup RS 1000): db 2 GB, web 1 GB, worker 4 GB, caddy 128 MB, dazu Swap.
+
+x-app: &app
+  build:
+    context: ..
+    args:
+      EXTRAS: server
+  image: find-stocks:server
+  restart: unless-stopped
+  env_file: .env
+  environment: &app-env
+    TZ: Europe/Berlin
+    FIND_STOCKS_HOME: /data
+    FIND_STOCKS_MODE: multi
+    FIND_STOCKS_DB_MIGRATE: "0"            # web/worker ändern nie das Schema (das macht nur migrate)
+    FIND_STOCKS_DATABASE_URL: "host=db dbname=find_stocks user=find_stocks_app password=${FS_APP_PASSWORD}"
+  volumes:
+    - appdata:/data
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: [/tmp]
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: find_stocks
+      POSTGRES_PASSWORD: ${FS_DB_SUPERUSER_PASSWORD}
+      FS_OWNER_PASSWORD: ${FS_OWNER_PASSWORD}
+      FS_APP_PASSWORD: ${FS_APP_PASSWORD}
+    command: ["postgres", "-c", "shared_buffers=512MB", "-c", "max_connections=60",
+              "-c", "password_encryption=scram-sha-256"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-rollen.sh:/docker-entrypoint-initdb.d/10-rollen.sh:ro
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d find_stocks"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  migrate:   # läuft bei jedem Start einmal als Besitzer: Tabellen, Zeilen-Sperre, Rechte für die App-Rolle
+    <<: *app
+    restart: "no"
+    command: ["find-stocks", "server", "migrate", "--app-rolle", "find_stocks_app"]
+    environment:
+      <<: *app-env
+      FIND_STOCKS_DB_MIGRATE: "1"
+      FIND_STOCKS_DATABASE_URL: "host=db dbname=find_stocks user=find_stocks_owner password=${FS_OWNER_PASSWORD}"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    command: ["uvicorn", "find_stocks.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2",
+              "--proxy-headers", "--forwarded-allow-ips", "*"]
+    environment:
+      <<: *app-env
+      FIND_STOCKS_TRUST_PROXY: "1"
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/anmelden.html', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+
+  worker:
+    <<: *app
+    command: ["find-stocks", "server", "worker"]
+    mem_limit: 4g
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      FS_DOMAIN: ${FS_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+    depends_on: [web]
+
+volumes:
+  pgdata:
+  appdata:
+  caddy_data:
+  caddy_config:

@@ -119,8 +119,10 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         conn.execute(sql.VERSIONS_SCHEMA)
         _migrate(conn)
         if url not in _PG_READY:          # Kunden-Trennung einmal je Prozess und Datenbank einrichten
-            from . import mandanten
-            mandanten.apply(conn)
+            import os
+            if os.environ.get("FIND_STOCKS_DB_MIGRATE", "1") != "0":   # Server: web/worker als App-Rolle ohne DDL
+                from . import mandanten
+                mandanten.apply(conn)
             _PG_READY.add(url)
         if CURRENT_USER.get() is not None:
             conn.set_user(CURRENT_USER.get())
