@@ -2071,11 +2071,79 @@ function bindPushCard(ps) {
   });
 }
 
+/* ---------- Konto (nur auf dem Server mit Login; auf dem Mac gibt es keins) ---------- */
+
+async function loadAccount() {
+  try {
+    const r = await fetch("/auth/me", { credentials: "same-origin" });
+    const me = r.ok && (r.headers.get("content-type") || "").includes("json") ? await r.json() : null;
+    if (!me || me.mode === "single") return null;
+    const s = await fetch("/auth/sessions", { credentials: "same-origin" }).then((x) => x.json());
+    return { me, sessions: s.sessions || [], passkeys: s.passkeys || [] };
+  } catch { return null; }
+}
+
+const dateDe = (iso) => (iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–");
+const deviceName = (ua) => {
+  const u = ua || "";
+  const os = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac OS X/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : /Linux/.test(u) ? "Linux" : "Gerät";
+  const br = /Edg\//.test(u) ? "Edge" : /Firefox\//.test(u) ? "Firefox" : /Chrome\//.test(u) ? "Chrome" : /Safari\//.test(u) ? "Safari" : "";
+  return br ? `${os} · ${br}` : os;
+};
+
+function accountCard(acc) {
+  if (!acc) return "";
+  const { me, sessions, passkeys } = acc;
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Konto</h3><div class="card-sub">${esc(me.email)} · ${esc(me.plan)}</div></div>${ICON.arrow}</div>
+    <div class="rows">
+      ${sessions.map((x) => `<div class="row"><span class="k">${esc(deviceName(x.user_agent))}${x.current ? " (dieses Gerät)" : ""}<br><small class="mut">zuletzt ${esc(dateDe(x.last_seen))}</small></span><span class="v">${x.current ? "" : `<button class="btn ghost" data-end-session="${esc(x.id)}" style="height:36px;padding:0 14px">abmelden</button>`}</span></div>`).join("")}
+      ${passkeys.map((k) => `<div class="row"><span class="k">Passkey: ${esc(k.name || "Passkey")}<br><small class="mut">zuletzt ${esc(dateDe(k.last_used || k.created))}</small></span><span class="v"><button class="btn ghost" data-del-passkey="${esc(k.id)}" style="height:36px;padding:0 14px">entfernen</button></span></div>`).join("")}
+    </div>
+    <div class="grid" style="margin-top:12px;gap:10px">
+      <button class="btn ghost" id="pk-add">Passkey auf diesem Gerät anlegen</button>
+      <button class="btn ghost" id="acc-logout">Abmelden</button>
+      <button class="btn danger" id="acc-logout-all">Überall abmelden</button>
+    </div></article>`;
+}
+
+const b64uToBuf = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0)).buffer;
+const bufToB64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+async function addPasskey() {
+  if (!window.PublicKeyCredential) throw new Error("Dieser Browser kann keine Passkeys.");
+  const { flow, options } = await api("/auth/passkey/register/options", { body: {} });
+  options.challenge = b64uToBuf(options.challenge);
+  options.user.id = b64uToBuf(options.user.id);
+  (options.excludeCredentials || []).forEach((c) => { c.id = b64uToBuf(c.id); });
+  const cred = await navigator.credentials.create({ publicKey: options });
+  await api("/auth/passkey/register/verify", { body: { flow, name: deviceName(navigator.userAgent), credential: {
+    id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
+    response: { clientDataJSON: bufToB64u(cred.response.clientDataJSON), attestationObject: bufToB64u(cred.response.attestationObject) } } } });
+}
+
+function bindAccount(acc) {
+  if (!acc) return;
+  const again = () => renderProfil();
+  $("#pk-add")?.addEventListener("click", () => addPasskey().then(() => { toast("Passkey angelegt"); again(); })
+    .catch((e) => toast(e.name === "NotAllowedError" ? "Abgebrochen" : e.message)));
+  $("#acc-logout")?.addEventListener("click", () => api("/auth/logout", { body: {} }).then(() => { location.href = "/anmelden.html"; }).catch((e) => toast(e.message)));
+  $("#acc-logout-all")?.addEventListener("click", (e) => {
+    const b = e.currentTarget;   // zweimal tippen statt Dialog: erst nachfragen, dann abmelden
+    if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Wirklich überall? Nochmal tippen"; return; }
+    api("/auth/logout-all", { body: {} }).then(() => { location.href = "/anmelden.html"; }).catch((e) => toast(e.message));
+  });
+  view.querySelectorAll("[data-end-session]").forEach((b) => b.addEventListener("click", () =>
+    api("/auth/sessions/end", { body: { id: b.dataset.endSession } }).then(again).catch((e) => toast(e.message))));
+  view.querySelectorAll("[data-del-passkey]").forEach((b) => b.addEventListener("click", () =>
+    api("/auth/passkey/delete", { body: { id: b.dataset.delPasskey } }).then(again).catch((e) => toast(e.message))));
+}
+
 async function renderProfil() {
   const o = S.overview, p = o?.profile;
   const ps = await api("/api/push").catch(() => null);
   const ap = p?.autopilot ? await api(`/api/autopilot?${q()}`).catch(() => null) : null;
   const rg = p ? await api(`/api/regeln?${q()}`).catch(() => null) : null;
+  const acc = await loadAccount();
   view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
@@ -2096,7 +2164,9 @@ async function renderProfil() {
       <div class="rows">${SHORTCUTS.slice(0, 4).map(([k, t]) => `<div class="row"><span class="k">${esc(t)}</span><span class="v"><kbd>${esc(k)}</kbd></span></div>`).join("")}</div>
       <button class="btn ghost" id="keys-go" style="margin-top:12px">Alle Kürzel zeigen</button></article>
     ${p ? deleteProfileCard(p) : ""}</div>
+    ${accountCard(acc)}
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
+  bindAccount(acc);
   $("#keys-go")?.addEventListener("click", showShortcuts);
   bindTageslauf();
   bindRules(rg);

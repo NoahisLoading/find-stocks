@@ -35,7 +35,8 @@ def send(to: str, subject: str, text: str) -> None:
         SENT.append(msg)
         del SENT[:-50]
         with open(home_dir() / "outbox.log", "a", encoding="utf-8") as f:
-            f.write(f"--- {datetime.now(timezone.utc).isoformat()}\n{msg}\n")
+            # Klartext statt MIME (quoted-printable würde Links mit =3D zerlegen)
+            f.write(f"--- {datetime.now(timezone.utc).isoformat()}\nTo: {to}\nSubject: {subject}\n\n{text}\n")
         return
     port = int(os.environ.get("FIND_STOCKS_SMTP_PORT", "587"))
     with smtplib.SMTP(host, port, timeout=20) as s:
