@@ -56,6 +56,10 @@ def test_web_endpoints(home):
         _post(port, "/api/buy", purchase)
         ps = _get(port, "/api/positions?profil=P")
         assert ps and ps[0]["ticker"] == c["ticker"]
+        # Offenlegung: Ersteller und eigener Bestand als Interessenkonflikt am Signal
+        sc2 = _get(port, "/api/scan?profil=P")
+        assert sc2["offenlegung"]["ersteller"] and sc2["offenlegung"]["methode"]
+        assert next(x for x in sc2["cands"] if x["ticker"] == c["ticker"])["eigenbestand"] is True
         day = _get(port, "/api/depot-tag?profil=P")
         assert day["rows"][0]["ticker"] == c["ticker"]
         assert day["rows"][0]["change_pct"] is not None

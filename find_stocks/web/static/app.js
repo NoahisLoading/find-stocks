@@ -590,7 +590,7 @@ function drawSignals() {
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · Regel nicht erfüllt</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
         <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.rule_note || "Regel greift nicht")}</span></div>`).join("")}</div></article>` : "") +
-    `<div id="near"></div>` +
+    `<div id="near"></div>` + offenlegungCard(scan.offenlegung) +
     `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
   drawNearSignals();
   bindSortBar("ssort", sf, (k) => (SIGNAL_SORT.find((c) => c[0] === k) || SIGNAL_SORT[0])[3], drawSignals);
@@ -713,6 +713,7 @@ function signalCard(c, i) {
           <span class="chip ${ev}">${ICON.shield}${esc(c.evidence)}</span>
           <span class="chip ${btCol}">${ICON.layers}${bt}</span>
           <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
+          ${c.eigenbestand ? `<span class="chip orange" title="Der Ersteller der Signale hält diese Aktie selbst">Eigenbestand Ersteller</span>` : ""}
         </div>
       </div>
     </div>
@@ -722,6 +723,14 @@ function signalCard(c, i) {
         <div class="v">${c.rule_ok !== false ? esc(c.risk_class || "") : `<span style="color:var(--orange)">${esc(c.rule_note)}</span>`}</div></div>
     </div>
   </article>`;
+}
+
+// Offenlegung zu den Signalen (Art. 20 MAR): Ersteller, Methode, Stand, eigene Bestände
+function offenlegungCard(o) {
+  if (!o) return "";
+  return `<article class="card" style="margin-top:18px"><div class="card-head"><div><h3 class="card-title">Über diese Signale</h3><div class="card-sub">Erstellt von ${esc(o.ersteller)}${o.stand ? ` · Stand ${when(o.stand)}` : ""}</div></div></div>
+    <p class="reason" style="padding:0">${esc(o.methode)}</p>
+    <p class="foot-note" style="margin:8px 0 0">${esc(o.konflikte_text)}</p></article>`;
 }
 
 // Positionsgrößen-Rechner: rechnet nur mit dem, was der Nutzer selbst einträgt (kein Startkapital oder Profil-Risiko).
@@ -799,6 +808,8 @@ function openSignal(c) {
       ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
       ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
       ${(c.warnings || []).map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
+      ${c.eigenbestand ? `<div class="warn-line">Interessenkonflikt: Der Ersteller der Signale hält diese Aktie selbst.</div>` : ""}
+      <p class="foot-note" style="margin:8px 0 0">Ergebnis fester Regeln, für alle gleich, ohne Blick auf dein Depot. Keine persönliche Empfehlung.</p>
     </div>
     ${sizeCalc(c, k)}
     <div class="sub"><div class="sub-title">Kauf eintragen</div>
@@ -2076,7 +2087,7 @@ function autopilotCard(ap) {
   return `<article class="card"><div class="card-head"><div><h3 class="card-title">Aufträge der Verwaltung</h3><div class="card-sub">Großteil im Welt-ETF, Screener bis zur eigenen Grenze. Kauf und Verkauf zur nächsten Eröffnung, Stops sofort</div></div></div>
     <div class="rows">${rows.length ? rows.map((r) => `<div class="row"><span class="k">${esc(r.ticker)} · ${r.action === "kauf" ? "Kauf" : r.action === "kern" ? "Kern (ETF)" : "Verkauf"}<br><small class="mut">${esc(r.reason || "")}${r.result ? " · " + esc(r.result) : ""}</small></span><span class="v">${esc(AP_STATUS[r.status] || r.status)}</span></div>`).join("")
       : `<p class="mut">Noch keine Aufträge. Der Tageslauf legt sie nach dem Scan an.</p>`}</div>
-    <p class="foot-note" style="margin:14px 0 0">Gründe stehen auch im Trade-Journal unter Depot › Aktivität.</p></article>`;
+    <p class="foot-note" style="margin:14px 0 0">Gründe stehen auch im Trade-Journal unter Depot › Aktivität. Musterdepot nach festen Regeln mit Spielgeld, für alle gleich: kein Vorschlag für dein Depot, seine Trades werden in kein anderes Depot übernommen.</p></article>`;
 }
 
 /* Profil löschen: erst zeigen, was wegfällt, dann den Namen eintippen lassen */
@@ -2229,7 +2240,7 @@ async function renderStock(wrap) {
         ${p.country ? `<div class="row"><span class="k">Land</span><span class="v">${esc(p.country)}</span></div>` : ""}
         ${p.employees ? `<div class="row"><span class="k">Mitarbeiter</span><span class="v">${nf(0).format(p.employees)}</span></div>` : ""}
         ${p.target ? `<div class="row"><span class="k">Kursziel Analysten (Ø)</span><span class="v">${num(p.target)} ${c} ${p.close ? `<span class="mut">(${pct((p.target / p.close - 1) * 100, 0)})</span>` : ""}</span></div>` : ""}
-        ${p.recommendation && REC[p.recommendation] ? `<div class="row"><span class="k">Analysten-Urteil</span><span class="v">${REC[p.recommendation]}${p.analysts ? ` <span class="mut">(${p.analysts})</span>` : ""}</span></div>` : ""}
+        ${p.recommendation && REC[p.recommendation] ? `<div class="row"><span class="k">Analysten-Urteil</span><span class="v">${REC[p.recommendation]} <span class="mut">(Konsens${p.analysts ? ` von ${p.analysts} Analysten` : ""}, Quelle Yahoo Finance)</span></span></div>` : ""}
         ${p.earnings ? `<div class="row"><span class="k">Nächste Zahlen</span><span class="v">${esc(p.earnings)}</span></div>` : ""}
       </div>
       ${p.summary ? `<p class="reason" style="padding:0">${esc(p.summary)}${p.summary.length >= 600 ? " …" : ""}</p>` : ""}

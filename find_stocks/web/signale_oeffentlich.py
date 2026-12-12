@@ -29,18 +29,24 @@ def rule_ok(c: dict) -> bool:
     return rule_note(c) is None
 
 
-def public(c: dict) -> dict:
+def public(c: dict, held_by_author: set[str] | None = None) -> dict:
     out = {k: v for k, v in c.items() if k not in PERSONAL}
     out["rule_ok"] = rule_ok(c)
     out["rule_note"] = rule_note(c)
+    out["eigenbestand"] = c.get("ticker") in (held_by_author or set())   # Interessenkonflikt (offenlegung.py)
     return out
 
 
-def public_scan(scan: dict | None) -> dict | None:
+def public_scan(scan: dict | None, conn=None) -> dict | None:
     if not scan:
         return scan
+    from . import offenlegung
+    held = offenlegung.eigenbestand(conn) if conn is not None else set()
     info = dict(scan.get("info") or {})
     info.pop("limits", None)   # Zusammenfassung der Depot-Limits des Profils
-    ranked = sorted((public(c) for c in scan.get("cands", [])), key=lambda c: (c["rule_ok"], c.get("score") or 0),
+    ranked = sorted((public(c, held) for c in scan.get("cands", [])), key=lambda c: (c["rule_ok"], c.get("score") or 0),
                     reverse=True)
-    return {**scan, "cands": ranked, "info": info}
+    out = {**scan, "cands": ranked, "info": info}
+    if conn is not None:
+        out["offenlegung"] = offenlegung.payload(conn, scan.get("time"))
+    return out

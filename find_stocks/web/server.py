@@ -1158,8 +1158,8 @@ class Handler(BaseHTTPRequestHandler):
                     cached = STATE.hscans.get((prof, hz)) if hz else STATE.scans.get(prof)
                 # Für alle gleich: ohne Stückzahl und Depot-Limits des Profils (keine Eignungsprüfung)
                 if cached and q.get("refresh") != "1":
-                    return self._json(signale_oeffentlich.public_scan(cached))
-                return self._json(signale_oeffentlich.public_scan(run_scan(prof, news=q.get("news") == "1", horizon=hz)))
+                    return self._json(signale_oeffentlich.public_scan(cached, conn))
+                return self._json(signale_oeffentlich.public_scan(run_scan(prof, news=q.get("news") == "1", horizon=hz), conn))
             if u.path == "/api/positions":
                 return self._json(positions_payload(conn, prof))
             if u.path == "/api/autopilot":   # verwaltetes Papier-Profil: Aufträge und Ergebnis
