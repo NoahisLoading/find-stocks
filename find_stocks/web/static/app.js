@@ -530,7 +530,7 @@ async function renderSignale(force = false) {
   view.innerHTML = `${head("signale")}
     <div class="toolbar sig-tools">
       <label class="mini-sel">Horizont <select id="hzsel" class="pill-btn">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<option value="${h}" ${(S.hz || "") === h ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label class="mini-sel">Zeigen <select id="fsel" class="pill-btn">${[["alle", "Alle"], ["kaufbar", "Kaufbar"], ["long", "Long"], ["short", "Short"]].map(([f, l]) => `<option value="${f}" ${S.filter === f ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="mini-sel">Zeigen <select id="fsel" class="pill-btn">${[["alle", "Alle"], ["regel", "Regel erfüllt"], ["long", "Long"], ["short", "Short"]].map(([f, l]) => `<option value="${f}" ${S.filter === f ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
     <div class="nfilter bull-f" id="bullf" role="group" aria-label="Bullenfilter"></div>
     <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
@@ -559,7 +559,6 @@ const SIGNAL_SORT = [
   ["comp_rank", "Rang", (c) => c.comp_rank, -1],
   ["crv", "Chance-Risiko", (c) => c.crv_net ?? rr(c.entry_limit ?? c.price, c.stop, c.tp1 ?? c.tp2), -1],
   ["bt", "Backtest Ø netto", (c) => c.stats?.avg_net_pct, -1],
-  ["position", "Positionsgröße", (c) => c.position_eur, -1],
   ["name", "Name", (c) => (c.name || c.ticker).toLowerCase(), 1],
 ];
 
@@ -573,24 +572,24 @@ function drawSignals() {
   const bullHidden = before - cs.length;
   const sf = sortPref("signale", { k: "score", dir: 1 });
   const scol = SIGNAL_SORT.find((c) => c[0] === sf.k) || SIGNAL_SORT[0];
-  const ok = cs.filter((c) => c.sizing_ok);
-  const buy = scol[2] ? sortBy(ok, scol[2], sf.dir) : (sf.dir < 0 ? ok.reverse() : ok), blocked = S.filter === "kaufbar" ? [] : cs.filter((c) => !c.sizing_ok);
-  const lim = scan.info?.limits, dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0,
+  // Signale sind für alle gleich (keine Stückzahl, keine Depot-Limits): gesperrt nur, wenn die Regel heute nicht greift
+  const ok = cs.filter((c) => c.rule_ok !== false);
+  const buy = scol[2] ? sortBy(ok, scol[2], sf.dir) : (sf.dir < 0 ? ok.reverse() : ok), blocked = S.filter === "regel" ? [] : cs.filter((c) => c.rule_ok === false);
+  const dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0,
     db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
   list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
     (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben. Nur mit Absicht und kleinem Geld handeln.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
-    (lim ? `<p class="page-sub">${esc(lim.summary)}</p>` : "") +
     (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Backtest (18.000 Mittel-Trades seit 2007) lief der Kandidat mit dem höchsten Score nicht besser als die anderen. Der Vorteil entsteht über viele Signale, also lieber auf mehrere verteilen als nur den obersten kaufen.</p>` : "") +
     (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
-      : `<div class="empty"><b>Heute nichts kaufen.</b><br>${cs.length ? "Es gibt Signale, aber jedes reißt ein Limit oder wäre zu klein (siehe unten)." : "Keine passenden Signale."}</div>`) +
+      : `<div class="empty"><b>Heute keine Signale.</b><br>${cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : "Keine Aktie erfüllt heute die Regeln."}</div>`) +
     (S.filter === "short" && !cs.length ? shortEmptyNote(scan) : "") +
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · Regel nicht erfüllt</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
-        <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.sizing_note || "gesperrt")}</span></div>`).join("")}</div></article>` : "") +
+        <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.rule_note || "Regel greift nicht")}</span></div>`).join("")}</div></article>` : "") +
     `<div id="near"></div>` +
     `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
   drawNearSignals();
@@ -704,7 +703,7 @@ function signalCard(c, i) {
   const ev = c.evidence === "belegt" ? "green" : c.evidence === "nicht belegt" ? "red" : c.evidence === "Heuristik" ? "orange" : "grey";
   const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
   const idx = S.scan.cands.indexOf(c);
-  return `<article class="card tap ${c.sizing_ok ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
+  return `<article class="card tap ${c.rule_ok !== false ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
     <div class="card-head"><div><h3 class="card-title">${esc(c.ticker)}</h3><div class="card-sub">${esc(String(c.name ?? "").slice(0, 28))}</div></div>${ICON.arrow}</div>
     <div class="sig-body">
       <div data-chart="${esc(c.ticker)}" data-stop="${c.stop}" ${target ? `data-target="${target}"` : ""}><svg class="spark"></svg></div>
@@ -720,9 +719,34 @@ function signalCard(c, i) {
     <div class="sig-foot">
       <div><div class="k">${esc(c.sector || "Sektor ?")} · ${esc(c.country)}</div><div class="v">${esc(c.horizon_label)}</div></div>
       <div style="text-align:right"><div class="k">Stop ${num(c.stop)}${target ? ` · Ziel ${num(target)}` : ""} ${cur(c.currency)}${sigRR(c, true) ? ` · ${sigRR(c, true)}` : ""}</div>
-        <div class="v">${c.sizing_ok ? `${num(c.shares, c.shares % 1 ? 3 : 0)} Stk · ${eur(c.position_eur)}` : `<span style="color:var(--orange)">${esc(c.sizing_note)}</span>`}</div></div>
+        <div class="v">${c.rule_ok !== false ? esc(c.risk_class || "") : `<span style="color:var(--orange)">${esc(c.rule_note)}</span>`}</div></div>
     </div>
   </article>`;
+}
+
+// Positionsgrößen-Rechner: rechnet nur mit dem, was der Nutzer selbst einträgt (kein Startkapital oder Profil-Risiko).
+// Gemerkt wird die Eingabe nur auf diesem Gerät.
+function sizeCalc(c, k) {
+  let last = ""; try { last = localStorage.getItem("fs.calcRisk") || ""; } catch (e) { /* privat */ }
+  return `<div class="sub"><div class="sub-title">Positionsgröße selbst rechnen</div>
+    <p class="reason" style="padding:0">Wie viel willst du höchstens verlieren, wenn der Stop greift? Die App rechnet daraus die Stückzahl, ohne Gebühren und Kurslücken.</p>
+    <div class="form"><div class="field"><label>Höchstverlust bis Stop (€)</label><input id="sc-risk" inputmode="decimal" placeholder="z. B. 50" value="${esc(last)}"></div>
+      <div class="field"><label>Abstand Kauf bis Stop</label><input id="sc-gap" disabled value=""></div></div>
+    <p class="reason" id="sc-out" style="padding:0"></p>
+    <div class="btn-row"><button class="btn ghost" id="sc-take">Stückzahl übernehmen</button></div></div>`;
+}
+function bindSizeCalc(c, k, after) {
+  let shares = null;
+  const calc = () => {
+    const risk = parseDe($("#sc-risk").value), px = parseDe($("#b-price").value), stop = parseDe($("#b-stop").value);
+    const gap = Math.abs(px - stop);
+    $("#sc-gap").value = Number.isFinite(gap) && gap > 0 ? `${num(gap)} € je Stück` : "";
+    shares = Number.isFinite(risk) && risk > 0 && gap > 0 ? Math.floor((risk / gap) * 1000) / 1000 : null;
+    $("#sc-out").innerHTML = shares != null ? `Ergebnis: <b>${num(shares, 3)} Stück</b> · Ordervolumen ≈ ${eur(shares * px)}` : "";
+    try { localStorage.setItem("fs.calcRisk", $("#sc-risk").value); } catch (e) { /* privat */ }
+  };
+  ["#sc-risk", "#b-price", "#b-stop"].forEach((id) => $(id).addEventListener("input", calc)); calc();
+  $("#sc-take").addEventListener("click", () => { if (shares != null) { $("#b-shares").value = deIn(shares, 3); after(); } });
 }
 
 const FACTOR = { momentum: "Residual-Momentum", high52: "52-Wochen-Hoch", lowvol: "Niedrige Vola", quality: "Qualität", value: "Value", sector: "Sektor-Trend" };
@@ -747,7 +771,7 @@ function openSignal(c) {
     ${stockBlock(c.ticker)}
     ${compareBlock(c.ticker)}
     <div class="sub">
-      <div class="sub-title">Order-Vorschlag ${ICON.arrow}</div>
+      <div class="sub-title">Regel des Signals ${ICON.arrow}</div>
       <div class="rows">
         <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
         <div class="row"><span class="k">Schlusskurs</span><span class="v">${px2(c.price, c.currency, c.fx)}</span></div>
@@ -755,9 +779,7 @@ function openSignal(c) {
         <div class="row"><span class="k">${long ? "Grenze der Regel (oben)" : "Grenze der Regel (unten)"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>` : ""}
         <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${px2(c.stop, c.currency, c.fx)}</span></div>
         ${c.currency !== "EUR" ? `<div class="row"><span class="k">Wechselkurs</span><span class="v">${fxLine(c.currency, c.fx)} <span class="mut">(Schlusskurs, beim Broker leicht anders)</span></span></div>` : ""}
-        <div class="row"><span class="k">Stück / Position</span><span class="v">${c.sizing_ok ? `${num(c.shares, 3)} · ${eur(c.position_eur)}` : esc(c.sizing_note)}</span></div>
-        <div class="row"><span class="k">Risiko bis Stop</span><span class="v">${eur(c.risk_eur)} · ${esc(c.risk_class)}</span></div>
-        <div class="row"><span class="k">Kosten hin + zurück</span><span class="v">${eur(c.costs_eur)} (${num(c.costs_pct)} %)</span></div>
+        <div class="row"><span class="k">Risikoklasse der Aktie</span><span class="v">${esc(c.risk_class)}</span></div>
         ${c.ko_barrier ? `<div class="row"><span class="k">Knock-out-Barriere mind.</span><span class="v">${num(c.ko_barrier)}</span></div>` : ""}
         <div class="row"><span class="k">Horizont</span><span class="v">${esc(c.horizon_label)}</span></div>
       </div>
@@ -778,10 +800,11 @@ function openSignal(c) {
       ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
       ${(c.warnings || []).map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
     </div>
+    ${sizeCalc(c, k)}
     <div class="sub"><div class="sub-title">Kauf eintragen</div>
       <p class="reason" style="padding:0">Erst beim Broker kaufen, dann hier eintragen. Danach den Stop als Order beim Broker setzen.</p>
       <div class="form">
-        <div class="field"><label>Stück</label><input id="b-shares" inputmode="decimal" value="${c.shares ? deIn(c.shares, 3) : ""}"></div>
+        <div class="field"><label>Stück</label><input id="b-shares" inputmode="decimal" value=""></div>
         <div class="field"><label>Kaufkurs (${usd ? "€, wie beim Broker" : cur(c.currency)})</label><input id="b-price" inputmode="decimal" value="${deIn((c.entry_limit ?? c.price) * k)}"></div>
         <div class="field full"><label>Stop (${usd ? "€, so beim Broker setzen" : cur(c.currency)})</label><input id="b-stop" inputmode="decimal" value="${deIn(c.stop * k)}"></div>
       </div>
@@ -801,6 +824,7 @@ function openSignal(c) {
   let confirm = false;
   const resetConfirm = () => { if (!confirm) return; confirm = false; $("#b-warn").innerHTML = ""; $("#b-go").textContent = "Kauf eintragen"; };
   ["#b-shares", "#b-price"].forEach((id) => $(id).addEventListener("input", upd)); upd();
+  bindSizeCalc(c, k, upd);
   ["#b-shares", "#b-price", "#b-stop"].forEach((id) => $(id).addEventListener("input", resetConfirm));
   const body = () => ({ profil: S.profile, ticker: c.ticker, side: c.side, horizon: c.horizon, setup: c.setup,
     shares: parseDe($("#b-shares").value), price: parseDe($("#b-price").value), stop: parseDe($("#b-stop").value), tp1: c.tp1, tp2: c.tp2, k: c.k,
@@ -1935,7 +1959,7 @@ function profileForm() {
       <div class="field"><label>Name</label><input id="p-name" placeholder="Haupt"></div>
       <div class="field"><label>Startkapital (€)</label><input id="p-cap" inputmode="decimal" placeholder="1000"></div>
       <div class="field"><label>Broker / Tarif</label><select id="p-tar"></select></div>
-      <div class="field"><label>Risiko je Trade</label><select id="p-risk"><option value="auto">automatisch</option><option>0.5</option><option>1</option><option>2</option></select></div>
+      <div class="field"><label>Risiko je Trade</label><select id="p-risk"><option value="" disabled selected>selbst wählen</option><option value="0.5">0,5 %</option><option value="1">1 %</option><option value="2">2 %</option></select></div>
     </div>
     <div class="btn-row"><button class="btn" id="p-go">Profil anlegen</button></div></article>`;
 }
@@ -1945,6 +1969,7 @@ async function bindProfileForm() {
   sel.innerHTML = tars.map((t) => `<option value="${esc(t.broker)}|${esc(t.tariff)}">${esc(t.name)}</option>`).join("");
   $("#p-go").addEventListener("click", async () => {
     const [broker, tariff] = sel.value.split("|");
+    if (!$("#p-risk").value) return toast("Bitte Risiko je Trade selbst wählen");
     try {
       const p = await api("/api/profile", { body: { name: $("#p-name").value.trim(), capital: parseDe($("#p-cap").value), broker, tariff, risk: $("#p-risk").value } });
       S.profile = p.name; save(); toast("Profil angelegt"); await refreshOverview(); go("heute");

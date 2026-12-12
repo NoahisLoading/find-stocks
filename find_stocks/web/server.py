@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import extras, market, newsfeed, stock
+from . import signale_oeffentlich
 from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macro_eu, config, data, db, exits, fees, macro, makro_ampel, portfolio, rules, scanner, sectors, tax, tradejournal, universe
 from .. import markets as markets_mod
 from .. import sql
@@ -722,7 +723,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
             for c in res["cands"]:
-                if c["sizing_ok"] and c["ticker"] not in before:
+                if signale_oeffentlich.rule_ok(c) and c["ticker"] not in before:
                     # Push nur, wenn der Screener-Anteil noch unter der eigenen Obergrenze liegt
                     add_alert(conn, "signal", f"Neues Signal: {c['ticker']} {c['side']}",
                               f"{c['setup_text']} · {c['horizon_label']}", "buy", name, c["ticker"], quiet=not room["ok"])
@@ -1168,9 +1169,10 @@ class Handler(BaseHTTPRequestHandler):
                 hz = q.get("horizont") if q.get("horizont") in HORIZON_CHOICES else None
                 with STATE.lock:
                     cached = STATE.hscans.get((prof, hz)) if hz else STATE.scans.get(prof)
+                # Für alle gleich: ohne Stückzahl und Depot-Limits des Profils (keine Eignungsprüfung)
                 if cached and q.get("refresh") != "1":
-                    return self._json(cached)
-                return self._json(run_scan(prof, news=q.get("news") == "1", horizon=hz))
+                    return self._json(signale_oeffentlich.public_scan(cached))
+                return self._json(signale_oeffentlich.public_scan(run_scan(prof, news=q.get("news") == "1", horizon=hz)))
             if u.path == "/api/positions":
                 return self._json(positions_payload(conn, prof))
             if u.path == "/api/autopilot":   # verwaltetes Papier-Profil: Aufträge und Ergebnis
