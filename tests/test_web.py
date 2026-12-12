@@ -44,7 +44,9 @@ def test_web_endpoints(home):
         o = _get(port, "/api/overview?profil=P")
         assert o["profile"]["name"] == "P" and "markets" in o
         sc = _get(port, "/api/scan?profil=P")
-        assert "cands" in sc and sc["info"]["limits"]
+        assert "cands" in sc and "limits" not in sc["info"]
+        # Signale für alle gleich: keine Stückzahl oder Depot-Limits des Profils (rechtlicher Umbau)
+        assert all("shares" not in x and "sizing_ok" not in x and "rule_ok" in x for x in sc["cands"])
         c = sc["cands"][0]
         assert "land_trend" in c and "sektor_trend" in c   # Bullenfilter der App (nur Anzeige)
         purchase = {"profil": "P", "ticker": c["ticker"], "shares": 1, "price": c["price"],
