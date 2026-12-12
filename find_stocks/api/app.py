@@ -12,12 +12,14 @@ Auf dem Mac bleibt `find-stocks web` (http.server) wie bisher.
 from __future__ import annotations
 
 import io
+import json
 import os
 from email.message import Message
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from .. import db
 from ..web import server
@@ -64,6 +66,25 @@ def _user_for(request: Request) -> str | None:
     return getattr(request.state, "user_id", None)
 
 
+_ROLE_OK: dict[str, str] = {}   # je Datenbank-Adresse: "" = sicher, sonst Grund
+
+
+def _unsafe_role() -> str:
+    """Mehrbenutzer-Betrieb nie als Superuser/BYPASSRLS (sonst sähe jeder Kunde alles). Einmal je Prozess prüfen."""
+    url = db.database_url() or ""
+    if url not in _ROLE_OK:
+        from .. import betrieb
+        conn = db.connect()
+        try:
+            betrieb.check_app_role(conn)
+            _ROLE_OK[url] = ""
+        except betrieb.UnsichereRolle as exc:
+            _ROLE_OK[url] = str(exc)
+        finally:
+            conn.close()
+    return _ROLE_OK[url]
+
+
 def _call(user: str | None, method: str, path: str, headers: dict, body: bytes):
     token = db.CURRENT_USER.set(user)
     try:
@@ -93,11 +114,16 @@ def create_app() -> FastAPI:
             # Getrennte Kunden gibt es nur mit Postgres (Zeilen-Sperre); SQLite hätte eine Datei für alle.
             return Response('{"error": "Mehrbenutzer-Modus braucht Postgres (FIND_STOCKS_DATABASE_URL)."}',
                             status_code=503, media_type="application/json")
+        if user is not None and mode() != MODE_SINGLE and (why := await run_in_threadpool(_unsafe_role)):
+            return Response(json.dumps({"error": why}), status_code=503, media_type="application/json")
         if request.method == "POST" and mode() != MODE_SINGLE and not auth.csrf_ok(request):
             return Response('{"error": "Sicherheits-Token fehlt. Bitte die Seite neu laden."}', status_code=403,
                             media_type="application/json")
         path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-        body = await request.body()
+        try:
+            body = await request.body()
+        except ClientDisconnect:   # Browser hat die Seite schon verlassen (z. B. nach dem Abmelden)
+            return Response(status_code=499)
         status, headers, content = await run_in_threadpool(_call, user, request.method, path,
                                                            dict(request.headers), body)
         out = Response(content, status_code=status)

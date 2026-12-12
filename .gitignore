@@ -13,3 +13,4 @@ venv/
 # Mac-App-Build und lokaler Testdatenordner
 mac/build/
 .find_stocks_demo/
+deploy/.env

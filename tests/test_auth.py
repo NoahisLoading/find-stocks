@@ -347,3 +347,22 @@ def test_purge_removes_only_that_customer(api, multi, monkeypatch):  # noqa: F81
         assert conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 0
     conn.close()
     assert b.get(f"/api/overview?profil={PROFILE}").json()["profile"]["name"] == PROFILE   # B bleibt
+
+
+def test_multi_mode_refuses_superuser_connection(multi):
+    """Als Superuser griffe die Zeilen-Sperre nicht: dann lieber gar keine Daten ausliefern."""
+    if not db.database_url():
+        pytest.skip("nur mit Postgres")
+    from find_stocks import betrieb
+    conn = db.connect()
+    is_super = conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user").fetchone()[0]
+    conn.close()
+    if not is_super:
+        pytest.skip("Test-Datenbank läuft nicht als Superuser")
+    api_app._ROLE_OK.clear()
+    c = _client()
+    _login(c, "super@example.org")
+    r = c.get("/api/profiles")
+    assert r.status_code == 503 and "Zeilen-Sperre" in r.json()["error"]
+    with pytest.raises(betrieb.UnsichereRolle):
+        betrieb.check_app_role(db.connect())

@@ -1028,6 +1028,11 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--ohne-auto", action="store_true", help="kein täglicher Automatiklauf")
     w.add_argument("--kein-browser", action="store_true", help="Browser nicht automatisch öffnen")
     sub.add_parser("snapshot", help="Datenstand für die Ansicht im Chat schreiben (snapshot/snapshot.json)")
+    sv = sub.add_parser("server", help="Server-Betrieb mit Postgres (Mehrbenutzer): migrate, worker")
+    svs = sv.add_subparsers(dest="aktion", required=True)
+    mg = svs.add_parser("migrate", help="als Datenbank-Besitzer: Tabellen anlegen, Kunden trennen, App-Rolle berechtigen")
+    mg.add_argument("--app-rolle", default="find_stocks_app")
+    svs.add_parser("worker", help="Tageslauf, News und Stop-Wächter ohne Web-Oberfläche (je Kunde)")
     from .billing import befehle as bezahlung
     bezahlung.parser(sub)
     return ap
@@ -1044,6 +1049,16 @@ def cmd_snapshot(args, conn) -> None:
         console.print(f"Ansicht zum Teilen (ohne Depot): {pub} ({pub.stat().st_size // 1024} KB)")
 
 
+def cmd_server(args, conn) -> None:
+    from . import betrieb
+    if args.aktion == "migrate":
+        tables = betrieb.migrate(conn, args.app_rolle)
+        console.print(f"Datenbank bereit, {len(tables)} Kunden-Tabellen mit Zeilen-Sperre, Rechte für {args.app_rolle}.")
+    else:
+        conn.close()
+        betrieb.worker(log=console.print)
+
+
 def cmd_bezahlung(args, conn) -> None:
     from .billing import befehle
     from .billing.angebot import AngebotFehler
@@ -1057,7 +1072,7 @@ def cmd_bezahlung(args, conn) -> None:
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
             "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "tagebuch": cmd_tagebuch, "import": cmd_import, "vergleich": cmd_vergleich, "wochenbericht": cmd_wochenbericht, "web": cmd_web,
-            "snapshot": cmd_snapshot, "bezahlung": cmd_bezahlung}
+            "snapshot": cmd_snapshot, "bezahlung": cmd_bezahlung, "server": cmd_server}
 
 
 def main(argv: list[str] | None = None) -> int:

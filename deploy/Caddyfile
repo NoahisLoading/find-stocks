@@ -1,0 +1,12 @@
+# HTTPS mit automatischem Zertifikat (Let's Encrypt) vor der App. Content-Security-Policy & Co. setzt die App selbst.
+{$FS_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy web:8000
+}

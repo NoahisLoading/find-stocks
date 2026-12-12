@@ -1,4 +1,6 @@
 FROM python:3.12-slim
+# Mac: ohne Zusätze. Server (deploy/docker-compose.prod.yml): EXTRAS=server (Postgres, FastAPI, Login)
+ARG EXTRAS=""
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -9,7 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY find_stocks ./find_stocks
-RUN pip install . && mkdir -p /data \
+RUN pip install ".${EXTRAS:+[$EXTRAS]}" && mkdir -p /data \
     && useradd --create-home --uid 1000 --shell /usr/sbin/nologin findstocks \
     && chown findstocks /data
 # Ohne Root-Rechte: eine Lücke in der App bekommt so keinen Admin-Zugriff auf den Container.
