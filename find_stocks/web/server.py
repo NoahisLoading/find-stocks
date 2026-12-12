@@ -833,6 +833,11 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             corporate.backup(conn)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+        try:
+            from .. import datenschutz
+            datenschutz.purge(conn)   # Server: Löschanträge älter als 30 Tage endgültig löschen
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
         _customers_day(conn, market_alerts, news)
         STATE.set_job(step="Gewinnwachstum beobachten (nur Vorwärtstest)")
         try:

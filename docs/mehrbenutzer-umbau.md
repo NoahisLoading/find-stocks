@@ -213,6 +213,11 @@ Alarm bis 6:00, Web-Push statt ntfy, `PriceSource`.
 3. TR-Import: PDF nur im Speicher lesen, in einem eigenen Prozess mit Zeitlimit und 5-MB-Grenze, danach verwerfen. Gespeichert werden nur Datum, ISIN, Stück, Betrag.
 4. Protokolle ohne E-Mail-Adressen und ohne Beträge.
 
+**Punkte 1 und 2 umgesetzt (12. 12. 2026):** `find_stocks/datenschutz.py`, `/auth/export` (ZIP mit daten.json und CSV je
+Tabelle, ohne Geheimnisse wie Sitzungs-Hashes, Kalender-Adresse, Push-Thema), `/auth/delete` (E-Mail als Bestätigung,
+sofort gesperrt, Mail, Wiederanmeldung in 30 Tagen hebt auf), `datenschutz.purge` im Tageslauf. Export und Löschen
+filtern auf dem Server ausdrücklich nach `user_id`, nicht nur über die Zeilen-Sperre.
+
 ### Phase I · Probe (2–3 Tage)
 
 1. Lasttest: 300 gleichzeitige Kunden rufen Depot, Signale und Steuer ab, während der Nachtlauf läuft. Ziel: 95 % der Antworten unter 500 ms.

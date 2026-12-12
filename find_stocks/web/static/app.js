@@ -2103,7 +2103,15 @@ function accountCard(acc) {
       <button class="btn ghost" id="pk-add">Passkey auf diesem Gerät anlegen</button>
       <button class="btn ghost" id="acc-logout">Abmelden</button>
       <button class="btn danger" id="acc-logout-all">Überall abmelden</button>
-    </div></article>`;
+    </div>
+    <div class="rows" style="margin-top:14px">
+      <div class="row"><span class="k">Meine Daten<br><small class="mut">alles, was zu deinem Konto gespeichert ist, als JSON und CSV</small></span><span class="v"><a class="btn ghost" href="/auth/export" download style="height:36px;padding:0 14px;display:inline-flex;align-items:center;text-decoration:none">herunterladen</a></span></div>
+    </div>
+    <form id="acc-delete" style="display:grid;gap:10px;margin-top:14px">
+      <label class="mut" for="acc-del-mail">Konto löschen: sofort gesperrt, nach 30 Tagen mit allen Daten gelöscht. Zur Bestätigung deine E-Mail-Adresse eintippen.</label>
+      <input id="acc-del-mail" type="email" autocomplete="off" class="pill-btn" style="height:44px;padding:0 16px">
+      <button class="btn danger" type="submit">Konto löschen</button>
+    </form></article>`;
 }
 
 const b64uToBuf = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0)).buffer;
@@ -2131,6 +2139,11 @@ function bindAccount(acc) {
     const b = e.currentTarget;   // zweimal tippen statt Dialog: erst nachfragen, dann abmelden
     if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Wirklich überall? Nochmal tippen"; return; }
     api("/auth/logout-all", { body: {} }).then(() => { location.href = "/anmelden.html"; }).catch((e) => toast(e.message));
+  });
+  $("#acc-delete")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    api("/auth/delete", { body: { confirm: $("#acc-del-mail").value } })
+      .then(() => { location.href = "/anmelden.html"; }).catch((err) => toast(err.message));
   });
   view.querySelectorAll("[data-end-session]").forEach((b) => b.addEventListener("click", () =>
     api("/auth/sessions/end", { body: { id: b.dataset.endSession } }).then(again).catch((e) => toast(e.message))));
