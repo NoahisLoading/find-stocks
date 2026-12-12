@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from statistics import median
 
 import pandas as pd
@@ -240,16 +240,68 @@ def _year_state(conn: sqlite3.Connection, prof: dict, year: int, cache: dict) ->
     return st
 
 
-def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date | None = None) -> dict:
-    """Kommende Dividenden der offenen Long-Positionen (Aktien und ETFs) mit Brutto, Steuern und Netto in Euro."""
+def plan_executions(conn: sqlite3.Connection, profile: str, end: date, today: date | None = None) -> dict[str, list]:
+    """Sparplan-Ausführungen je Ticker bis `end` als (Tag, Stück, künftig?, Betrag). Vergangene zum Schlusskurs des Tages, künftige
+    zum letzten Kurs (Schätzung). Leer, wenn es keine Sparpläne gibt."""
+    from .web import stock
+    today = today or date.today()
+    out: dict[str, list] = {}
+    try:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM savings_plans WHERE profile=? AND active=1", (profile,))]
+    except sqlite3.OperationalError:
+        return out
+    for r in rows:
+        df = data.load_prices(conn, r["ticker"])
+        if df.empty:
+            continue
+        close = df["Close"]
+        cur = universe.ensure_security(conn, r["ticker"]).get("currency") or "EUR"
+        fx_now = _fx(conn, cur)
+        if fx_now is None:
+            continue
+        last = float(close.iloc[-1]) * fx_now
+        for d in stock.plan_dates(pd.Timestamp(r["start"]).date(), r["rhythm"], r["day"], end):
+            if d <= today:
+                px = close.asof(pd.Timestamp(d))
+                try:
+                    fx = data.fx_rate(conn, cur, pd.Timestamp(d)) if cur != "EUR" else 1.0
+                except RuntimeError:
+                    fx = fx_now
+                eur_px = px * fx if px == px and px > 0 else None
+            else:
+                eur_px = last
+            if eur_px:
+                out.setdefault(r["ticker"], []).append((d, r["amount"] / eur_px, d > today, float(r["amount"])))
+    return out
+
+
+def held_tickers(conn: sqlite3.Connection, profile: str) -> list[str]:
+    """Werte, für die Dividenden-Daten gebraucht werden: offene Long-Aktien und -ETFs plus Sparplan-ETFs."""
+    out = [p["ticker"] for p in portfolio.open_positions(conn, profile)
+           if p["side"] == "long" and p["instrument"] in ("aktie", "etf")]
+    try:
+        out += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM savings_plans WHERE profile=? AND active=1",
+                                                  (profile,))]
+    except sqlite3.OperationalError:
+        pass
+    return list(dict.fromkeys(out))
+
+
+def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date | None = None,
+            plans: bool = True) -> dict:
+    """Kommende Dividenden der offenen Long-Positionen (Aktien und ETFs) und, wenn `plans`, der Sparpläne (mit den
+    bis zum Ex-Tag noch ausgeführten Raten), mit Brutto, Steuern und Netto in Euro."""
     ensure_schema(conn)
     today = today or date.today()
     end = today + timedelta(days=days)
     prof = portfolio.get_profile(conn, profile)
     rows, missing = [], []
+    cost: dict[str, float] = {}
     for pos in portfolio.open_positions(conn, profile):
         if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf"):
             continue
+        cost[pos["ticker"]] = cost.get(pos["ticker"], 0.0) + pos["shares"] * pos["entry_price"] * pos["fx_entry"] \
+            + (pos.get("entry_fee") or 0.0)
         info = _load(conn, pos["ticker"])
         if info is None:
             missing.append(pos["ticker"])
@@ -260,7 +312,25 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
             if pos["entry_date"][:10] >= ev["ex_date"]:
                 continue
             rows.append({**ev, "ticker": pos["ticker"], "name": sec.get("name") or pos["ticker"],
-                         "instrument": pos["instrument"], "shares": pos["shares"], "currency": pos["currency"]})
+                         "instrument": pos["instrument"], "shares": pos["shares"], "currency": pos["currency"],
+                         "source": "depot"})
+    if plans:
+        for ticker, execs in plan_executions(conn, profile, end, today).items():
+            cost[ticker] = cost.get(ticker, 0.0) + sum(a for _, _, fut, a in execs if not fut)
+            info = _load(conn, ticker)
+            if info is None:
+                missing.append(ticker)
+                continue
+            sec = universe.ensure_security(conn, ticker)
+            for ev in upcoming(info, ticker, today, end):
+                held = [(d, sh, fut) for d, sh, fut, _ in execs if d.isoformat() < ev["ex_date"]]
+                shares = sum(sh for _, sh, _ in held)
+                if shares <= 1e-9:
+                    continue
+                future = sum(sh for _, sh, fut in held if fut)
+                rows.append({**ev, "ticker": ticker, "name": sec.get("name") or ticker, "instrument": "etf",
+                             "shares": shares, "currency": sec.get("currency") or "EUR", "source": "sparplan",
+                             "future_shares": future})
     rows.sort(key=lambda r: (r["pay_date"], r["ticker"]))
     cache: dict = {}
     for r in rows:
@@ -296,7 +366,44 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
     if missing:
         hints.append(f"Noch keine Dividenden-Daten für {', '.join(missing)}. Der Tageslauf lädt sie, oder oben auf "
                      "Aktualisieren tippen.")
-    return {"items": rows, "days": days, "total": total(rows),
+    # Monate ab dem laufenden: netto, getrennt nach angekündigt und geschätzt
+    months = []
+    y, m = today.year, today.month
+    for _ in range(max(1, min(24, round(days / 30.44)))):
+        key = f"{y:04d}-{m:02d}"
+        sel = [r for r in rows if r["fx_ok"] and r["pay_date"][:7] == key]
+        months.append({"month": key, "net": round(sum(r["net"] for r in sel), 2),
+                       "confirmed": round(sum(r["net"] for r in sel if r["confirmed"]), 2),
+                       "estimated": round(sum(r["net"] for r in sel if not r["confirmed"]), 2), "count": len(sel)})
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    # Rendite auf den Einstand: Brutto der nächsten 12 Monate aus heute gehaltenen Stücken / bezahlter Einstand
+    year_end = (today + timedelta(days=365)).isoformat()
+    by_ticker: dict[str, dict] = {}
+    for r in rows:
+        if not r["fx_ok"] or r["pay_date"] > year_end:
+            continue
+        own = r["gross"] * (1 - (r.get("future_shares") or 0.0) / r["shares"]) if r["shares"] else 0.0
+        t = by_ticker.setdefault(r["ticker"], {"ticker": r["ticker"], "name": r["name"], "gross": 0.0, "net": 0.0,
+                                               "own_gross": 0.0, "count": 0})
+        t["gross"] += r["gross"]
+        t["net"] += r["net"]
+        t["own_gross"] += own
+        t["count"] += 1
+    per_ticker = []
+    for t in by_ticker.values():
+        c = cost.get(t["ticker"])
+        per_ticker.append({"ticker": t["ticker"], "name": t["name"], "gross": round(t["gross"], 2),
+                           "net": round(t["net"], 2), "count": t["count"], "cost": round(c, 2) if c else None,
+                           "yield_on_cost": t["own_gross"] / c * 100 if c else None})
+    per_ticker.sort(key=lambda x: -x["net"])
+    paying_cost = sum(cost.get(t["ticker"]) or 0.0 for t in by_ticker.values())
+    all_cost = sum(cost.values())
+    own_gross = sum(t["own_gross"] for t in by_ticker.values())
+    year_net = sum(r["net"] for r in rows if r["fx_ok"] and r["pay_date"] <= year_end)
+    return {"items": rows, "days": days, "total": total(rows), "months": months, "per_ticker": per_ticker,
+            "yield_on_cost": own_gross / all_cost * 100 if all_cost else None,
+            "yield_on_cost_payers": own_gross / paying_cost * 100 if paying_cost else None,
+            "net_per_month": round(year_net / 12, 2), "plans_included": plans,
             "next_30": total([r for r in rows if r["pay_date"] <= (today + timedelta(days=30)).isoformat()]),
             "this_year": total([r for r in rows if r["pay_date"][:4] == str(today.year)]),
             "allowance_left": round(max(0.0, prof["allowance"] - st_now["allowance_used"]), 2),
@@ -341,3 +448,81 @@ def _fx(conn: sqlite3.Connection, currency: str) -> float | None:
         return data.fx_rate(conn, currency)
     except RuntimeError:
         return None
+
+
+# ------------------------------------------------------------------ Kalender-Abo (iCal)
+
+def ical_token(conn: sqlite3.Connection, profile: str, renew: bool = False) -> str:
+    """Geheimer Teil der Abo-Adresse je Profil. Neu erzeugen macht die alte Adresse ungültig."""
+    import secrets
+    portfolio.get_profile(conn, profile)
+    conn.execute("CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT)")
+    key = f"ical_token:{profile}"
+    row = conn.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
+    if row and not renew:
+        return row[0]
+    token = secrets.token_urlsafe(24)
+    conn.execute("INSERT OR REPLACE INTO app_state VALUES (?,?)", (key, token))
+    conn.commit()
+    return token
+
+
+def profile_for_token(conn: sqlite3.Connection, token: str) -> str | None:
+    if not token or len(token) < 20 or len(token) > 64:
+        return None
+    import hmac
+    try:
+        rows = list(conn.execute("SELECT key, value FROM app_state WHERE key LIKE 'ical_token:%'"))
+    except sqlite3.OperationalError:
+        return None
+    for key, value in rows:
+        if hmac.compare_digest(str(value), token):
+            return key.split(":", 1)[1]
+    return None
+
+
+def _ics_text(s: str) -> str:
+    return s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def ical(conn: sqlite3.Connection, profile: str, today: date | None = None) -> str:
+    """Kalender (RFC 5545) mit Ex-Tag und Zahltag je kommender Dividende. Ohne Namen des Kunden, nur Wert und Betrag."""
+    today = today or date.today()
+    d = payload(conn, profile, 365, today)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//find-stocks//Dividenden//DE", "CALSCALE:GREGORIAN",
+             "METHOD:PUBLISH", "X-WR-CALNAME:Dividenden", "X-PUBLISHED-TTL:PT12H",
+             "REFRESH-INTERVAL;VALUE=DURATION:PT12H"]
+
+    def day(v: str) -> str:
+        return v.replace("-", "")
+
+    def nxt(v: str) -> str:
+        return (date.fromisoformat(v) + timedelta(days=1)).strftime("%Y%m%d")
+
+    for r in d["items"]:
+        net = f"{tax._de(r['net'])} €" if r.get("net") is not None else "Betrag offen"
+        est = "" if r["confirmed"] else " (geschätzt)"
+        uid_base = f"{r['ticker']}-{r['ex_date']}-{r.get('source', 'depot')}"
+        desc = (f"{r['name']}: {r['shares']:.4g} Stück × {r['per_share']:g} {r['currency']}. Netto {net} nach "
+                f"Quellensteuer und Steuer{est}. Schätzung, keine Steuerberatung.")
+        for kind, when, title in (("zahl", r["pay_date"], f"Dividende {r['ticker']} {net}{est}"),
+                                  ("ex", r["ex_date"], f"Ex-Tag {r['ticker']}{est}")):
+            if when < today.isoformat():
+                continue
+            lines += ["BEGIN:VEVENT", f"UID:{uid_base}-{kind}@find-stocks", f"DTSTAMP:{stamp}",
+                      f"DTSTART;VALUE=DATE:{day(when)}", f"DTEND;VALUE=DATE:{nxt(when)}",
+                      f"SUMMARY:{_ics_text(title)}", f"DESCRIPTION:{_ics_text(desc)}", "TRANSP:TRANSPARENT",
+                      "END:VEVENT"]
+    lines.append("END:VCALENDAR")
+    out = []
+    for ln in lines:   # Zeilen über 75 Byte falten
+        b = ln.encode()
+        while len(b) > 75:
+            cut = 75
+            while (b[cut] & 0xC0) == 0x80:
+                cut -= 1
+            out.append(b[:cut].decode())
+            b = b" " + b[cut:]
+        out.append(b.decode())
+    return "\r\n".join(out) + "\r\n"

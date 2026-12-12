@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+import pytest
 
 import pandas as pd
 
@@ -124,3 +125,55 @@ def test_received_per_year_and_source(conn):
     assert y25["net"] == 4.25 and y25["per_month"] == round(4.25 / 12, 2) and y25["estimated"] == 0
     assert r["items"][0]["date"] == "2026-07-01" and r["items"][0]["source"] == "App"
     assert r["items"][0]["name"] == "Coca-Cola" and r["items"][1]["source"] == "Abrechnung"
+
+
+def _plan_setup(conn, today):
+    from find_stocks.web import stock
+    stock.ensure_schema(conn)
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    idx = pd.bdate_range(end=pd.Timestamp(today), periods=400)
+    df = pd.DataFrame({"Open": 50.0, "High": 50.0, "Low": 50.0, "Close": 50.0, "Volume": 1e6}, index=idx)
+    data.store_prices(conn, "VGWD.DE", df)
+    conn.execute("INSERT OR REPLACE INTO securities (ticker,name,market,currency) VALUES ('VGWD.DE','High Div','de','EUR')")
+    conn.execute("INSERT INTO savings_plans (profile,name,ticker,amount,rhythm,day,start,active,created) "
+                 "VALUES ('P','High Div','VGWD.DE',100,'monatlich',1,?,1,?)",
+                 ((today - timedelta(days=95)).isoformat(), today.isoformat()))
+    # quartalsweise 0,40 € je Anteil
+    hist = [((today - timedelta(days=d)).isoformat(), 0.4) for d in (300, 209, 118, 27)]
+    dividends.store(conn, "VGWD.DE", {"hist": hist, "ex_date": None, "pay_date": None})
+    conn.commit()
+
+
+def test_plan_shares_up_to_ex_date_months_and_yield_on_cost(conn):
+    today = date(2026, 12, 7)
+    _plan_setup(conn, today)
+    d = dividends.payload(conn, "P", 365, today)
+    plan = [r for r in d["items"] if r["source"] == "sparplan"]
+    assert plan, d
+    first = plan[0]
+    # bis zum nächsten Ex-Tag (in rund 64 Tagen) kommen zu den 3 gezahlten Raten noch 2 dazu, je 2 Anteile
+    assert first["shares"] > 6 and first["future_shares"] > 0
+    assert first["shares"] == sum(sh for d_, sh, _, _ in dividends.plan_executions(conn, "P", date.fromisoformat(first["ex_date"]), today)["VGWD.DE"]
+                                  if d_.isoformat() < first["ex_date"])
+    assert len(d["months"]) == 12 and d["months"][0]["month"] == "2026-12"
+    assert round(sum(m["net"] for m in d["months"]), 2) == d["total"]["net"]
+    # Einstand: 3 ausgeführte Raten à 100 € (Okt., Nov., Dez.); Rendite auf Einstand nur aus heute gehaltenen 6 Anteilen
+    assert d["per_ticker"][0]["cost"] == 300
+    assert d["yield_on_cost"] == pytest.approx(6 * 0.4 * 4 / 300 * 100, rel=0.01)
+    assert not [r for r in dividends.payload(conn, "P", 365, today, plans=False)["items"] if r["source"] == "sparplan"]
+    assert "VGWD.DE" in dividends.held_tickers(conn, "P")
+
+
+def test_ical_feed_and_token(conn):
+    today = date(2026, 12, 7)
+    _plan_setup(conn, today)
+    token = dividends.ical_token(conn, "P")
+    assert dividends.ical_token(conn, "P") == token and dividends.profile_for_token(conn, token) == "P"
+    assert dividends.profile_for_token(conn, "x" * 32) is None
+    ics = dividends.ical(conn, "P", today)
+    assert ics.startswith("BEGIN:VCALENDAR\r\n") and ics.endswith("END:VCALENDAR\r\n")
+    assert ics.count("BEGIN:VEVENT") == ics.count("END:VEVENT") > 0
+    assert "SUMMARY:Ex-Tag VGWD.DE" in ics and "DTSTART;VALUE=DATE:" in ics
+    assert all(len(line.encode()) <= 75 for line in ics.split("\r\n"))
+    new = dividends.ical_token(conn, "P", renew=True)
+    assert new != token and dividends.profile_for_token(conn, token) is None
