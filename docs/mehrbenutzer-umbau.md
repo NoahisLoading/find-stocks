@@ -166,7 +166,8 @@ Seite `anmelden.html`. Der Link in der Mail öffnet eine Seite mit Knopf, erst d
 von Mail-Programmen verbrauchen den Code sonst). Im Mehrbenutzer-Modus antwortet `/api/` nur mit Postgres (503 auf
 SQLite), jeder POST braucht `X-CSRF-Token`. Tests: `tests/test_auth.py`, darin der Trennungs-Test über alle
 GET-Endpunkte mit zwei Kunden und gleich benanntem Profil (nur Postgres, App-Rolle ohne Superuser).
-Offen: Konto-Bereich in der App (Geräte, Passkey hinzufügen), Mail-Dienst wählen, Domain für Passkeys.
+Konto-Bereich in Einstellungen (nur mit Login): Geräte, Passkey anlegen/entfernen, abmelden, überall abmelden.
+Offen: Mail-Dienst wählen, Domain für Passkeys.
 
 ### Phase E · Kunden trennen (3–4 Tage)
 
