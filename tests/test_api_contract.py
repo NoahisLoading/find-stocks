@@ -63,6 +63,7 @@ GET_CASES: list[tuple[str, str]] = [
     ("/api/push", ""),
     ("/api/profile/usage", "profil={p}"),
     ("/api/tariffs", ""),
+    ("/api/billing/angebot", "intervall=monat"),
     ("/api/gewinnwachstum", ""),
     ("/api/faktorrotation", ""),
     ("/api/trendfolge", ""),
