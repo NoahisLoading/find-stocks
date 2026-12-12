@@ -39,9 +39,12 @@ def load_settings(conn: sqlite3.Connection, profile: str) -> dict:
     out = dict(DEFAULTS)
     if row:
         try:
-            out.update({k: v for k, v in json.loads(row["body"]).items() if k in DEFAULTS})
+            body = json.loads(row["body"])
+            out.update({k: v for k, v in body.items() if k in DEFAULTS})
+            out["max_pct_own"] = "max_pct" in body
         except ValueError:
             pass
+    out.setdefault("max_pct_own", False)   # 10 % ist nur ein Startwert; Hinweise erst, wenn der Nutzer selbst eine Grenze setzt
     return out
 
 
@@ -453,11 +456,11 @@ def payload(conn: sqlite3.Connection, profile: str) -> dict:
     core_m = total_m - scr_m
     proj = projection(now["core"], now["screener"], core_m, scr_m, mu_core, mu_scr, cfg["max_pct"])
     hints = []
-    if now["screener_pct"] is not None and now["screener_pct"] > cfg["max_pct"] + 0.05:
+    if cfg["max_pct_own"] and now["screener_pct"] is not None and now["screener_pct"] > cfg["max_pct"] + 0.05:
         hints.append({"level": "gelb", "text": kerncheck.rebalance_hint(conn, prof, now, cfg["max_pct"])})
     if abs(plans["monthly"] - core_m) > 0.5 and total_m > 0:
         hints.append({"level": "info", "text": f"Deine Sparpläne summieren {_de(plans['monthly'])} € im Monat, geplant "
-                      f"sind {_de(core_m)} € für den Kern. Passe den Sparplan beim Broker an und trage ihn hier ein."})
+                      f"sind {_de(core_m)} € für den Kern. Ein geänderter Sparplan beim Broker gehört auch hier eingetragen."})
     if mu_scr < mu_core and proj["cost_p50"] >= 1:
         hints.append({"level": "info", "text": f"Mit diesen Annahmen kostet der Screener-Teil in 10 Jahren im Mittel "
                       f"rund {_de(proj['cost_p50'])} € gegenüber „alles in den ETF“. Das ist der Preis "

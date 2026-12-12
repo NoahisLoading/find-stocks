@@ -11,7 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "find_stocks"
 FILES = ["web/static/app.js", "web/static/index.html", "scanner.py", "exits.py", "push.py", "rules.py",
-         "tradejournal.py", "autopilot.py", "cli.py", "web/server.py", "web/einstieg.py", "web/kurzvorsignal.py"]
+         "tradejournal.py", "autopilot.py", "cli.py", "web/server.py", "web/einstieg.py", "web/kurzvorsignal.py", "web/kerncheck.py", "web/kernplan.py",
+         "web/signale_oeffentlich.py"]
 
 # Aufforderungen und Rat, die in Nutzertexten nicht vorkommen dürfen
 VERBOTEN = [
@@ -24,6 +25,8 @@ VERBOTEN = [
     (r"Verkaufen laut", "Verkaufsaufforderung"),
     (r"Guter Einstieg|Zu teuer", "Urteil über einen Kauf"),
     (r"\bvorher schließen\b|\bhalbieren\b", "Rat zur Positionsgröße"),
+    (r"könntest du|\blohnt\b|Nichts zu tun|in den Kern investieren|Erst im Dezember machen", "Rat statt Rechnung"),
+    (r"Wer im Dezember für rund", "Verkaufsbetrag als Aufgabe"),
 ]
 
 

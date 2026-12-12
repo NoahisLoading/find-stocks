@@ -461,7 +461,7 @@ async function renderHeute() {
       <div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${n.total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
         <b class="kmark" style="left:${100 - st.max_pct}%"></b></div>
       <div class="cmp-legend"><span><i style="background:${C_CORE}"></i>Kern ${sp != null ? num(100 - sp, 0) + " %" : "–"}</span><span><i style="background:${C_SCR}"></i>Screener ${sp != null ? num(sp, 0) + " %" : "–"}</span><span>Grenze ${num(st.max_pct, 0)} %</span></div>
-      ${sp != null && sp > st.max_pct + 0.05 ? `<p class="warn-line" style="margin-top:8px">Screener über deiner Grenze. Was zu tun ist, steht unter Kern.</p>` : ""}`;
+      ${st.max_pct_own && sp != null && sp > st.max_pct + 0.05 ? `<p class="warn-line" style="margin-top:8px">Screener über deiner Grenze. Die Rechnung dazu steht unter Kern.</p>` : ""}`;
   } else {
     $("#h-total").innerHTML = `<div class="card-head"><div><h3 class="card-title">Depot ${esc(o.profile.name)}</h3></div></div>${bigNumber(o.equity, "€", 2)}`;
   }
@@ -2492,7 +2492,7 @@ function bindDepositPlanner(profile) {
 // Kern-Check: belegte Stellschrauben (Kosten, Rhythmus, Freibetrag, Vorabpauschale), keine Kaufempfehlung.
 function kernCheck(items) {
   if (!items || !items.length) return "";
-  const col = { ok: "green", tipp: "orange", achtung: "red" }, lbl = { ok: "passt", tipp: "Tipp", achtung: "kostet Geld" };
+  const col = { ok: "green", tipp: "orange", achtung: "red" }, lbl = { ok: "im Rahmen", tipp: "Hinweis", achtung: "kostet Geld" };
   const n = items.filter((x) => x.status !== "ok").length;
   return `<article class="card" data-part="check" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Kern-Check</h3>
       <div class="card-sub">${n ? `${n} ${n === 1 ? "Stellschraube" : "Stellschrauben"} mit sicherem Effekt` : "Alles eingestellt"} · Kosten, Rhythmus, Steuern</div></div></div>
@@ -2509,7 +2509,7 @@ async function loadKern() {
   try { r = await api(`/api/kernplan?${q()}`); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if ($("#kern") !== box || S.profile !== profile) return;
   const n = r.now, a = r.assumptions, m = r.monthly, st = r.settings, pr = r.projection, h = r.history;
-  const sp = n.screener_pct, over = sp != null && sp > st.max_pct + 0.05;
+  const sp = n.screener_pct, over = st.max_pct_own && sp != null && sp > st.max_pct + 0.05;
   const src = a.source === "backtest"
     ? `aus deinem Depot-Backtest nach Steuern (${esc(a.variant.replace("_", ", ").replace("standard", "Standard").replace("marktampel", "Marktampel"))}, ${esc(a.period)}${a.screener_p10 != null ? `, Screener ${pct(a.screener_p10)} bis ${pct(a.screener_p90)} je nach Lauf` : ""})`
     : "Standardwerte, weil noch kein Depot-Backtest gespeichert ist (find-stocks backtest --depot)";
@@ -2529,7 +2529,7 @@ async function loadKern() {
       <div class="form">
         <div class="field"><label>Monatlich gesamt (€)</label><input id="k-tot" inputmode="decimal" value="${deIn(m.total)}"></div>
         <div class="field"><label>davon Screener (€)</label><input id="k-scr" inputmode="decimal" value="${deIn(m.screener)}"></div>
-        <div class="field full"><label>Screener höchstens <b id="k-maxv">${num(st.max_pct, 0)} %</b> vom Ganzen</label>
+        <div class="field full"><label>Screener höchstens <b id="k-maxv">${num(st.max_pct, 0)} %</b> vom Ganzen${st.max_pct_own ? "" : " (Startwert, selbst festlegen)"}</label>
           <input id="k-max" type="range" min="0" max="30" step="1" value="${st.max_pct}"></div>
         <div class="field"><label>Rendite Kern p. a. (%)</label><input id="k-mc" inputmode="decimal" placeholder="${deIn(a.core, 1)}" value="${st.mu_core != null ? deIn(st.mu_core, 1) : ""}"></div>
         <div class="field"><label>Rendite Screener p. a. (%)</label><input id="k-ms" inputmode="decimal" placeholder="${deIn(a.screener, 1)}" value="${st.mu_screener != null ? deIn(st.mu_screener, 1) : ""}"></div>

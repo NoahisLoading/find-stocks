@@ -565,13 +565,15 @@ def screener_room(conn, name: str, today: date | None = None) -> dict:
     try:
         prof = portfolio.get_profile(conn, name)
         now = kernplan.current_state(conn, prof, stock.plans_payload(conn, name))
-        cap = float(kernplan.load_settings(conn, name)["max_pct"])
+        cfg = kernplan.load_settings(conn, name)
+        cap = float(cfg["max_pct"])
     except Exception:  # noqa: BLE001  (im Zweifel Signale wie bisher melden)
         traceback.print_exc()
         return {"ok": True, "pct": None, "cap": None}
     pct = now["screener_pct"]
     key = f"rebalancing_last:{name}"
-    if now["core"] <= 0 or pct is None or pct <= cap + 0.05:
+    # Grenze nur, wenn der Nutzer sie selbst gesetzt hat (10 % ist nur ein Startwert)
+    if not cfg.get("max_pct_own") or now["core"] <= 0 or pct is None or pct <= cap + 0.05:
         if _kv_get(conn, key):
             conn.execute("DELETE FROM app_state WHERE key=?", (key,))
             conn.commit()
@@ -581,7 +583,7 @@ def screener_room(conn, name: str, today: date | None = None) -> dict:
         excess = now["screener"] - now["total"] * cap / 100
         de = lambda v, d=0: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
         add_alert(conn, "rebalancing", f"Screener bei {de(pct, 1)} %, Obergrenze {de(cap)} %",
-                  f"Rund {de(excess)} € könntest du in den ETF-Kern umschichten, zum Beispiel Gewinne aus Verkäufen. "
+                  f"Über deiner Grenze: rund {de(excess)} €. "
                   "Bis dahin kommen neue Kaufsignale nur in der App, nicht aufs Handy.", "warn", name)
         _kv_set(conn, key, today.isoformat())
     return {"ok": False, "pct": pct, "cap": cap}
