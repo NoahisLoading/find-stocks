@@ -57,3 +57,48 @@ def test_quellensteuer_jahresliste_nach_land(conn):
     r = dividends.withholding_year(conn, "p", 2026)
     assert [c["country"] for c in r["countries"]] == ["Niederlande"]
     assert r["withheld"] == 3.0
+
+
+# ---------------------------------------------------------------- 2. Quellensteuertopf
+
+def test_quellensteuertopf_dividende_im_freibetrag_merkt_quellensteuer():
+    st = _state(0)
+    r = dividends.net_dividend(st, 100.0, "KO", "aktie", 1000)
+    assert r["tax"] == 0 and r["withholding"] == 15.0
+    assert st["qst_pot"] == pytest.approx(15.0)          # nicht angerechnet, für später im Jahr gemerkt
+    # später im Jahr: Verkaufsgewinn, Freibetrag aufgebraucht -> Topf wird auf die Steuer angerechnet
+    st["allowance_used"] = 1000
+    res = tax.apply(st, 200.0, True, 1000)
+    assert res.tax == pytest.approx(round(200 * 0.26375 - 15 * 0.26375 / 0.25, 2))
+    assert st["qst_pot"] == pytest.approx(0.0)
+
+
+def test_quellensteuertopf_wird_auf_deutsche_dividende_angerechnet():
+    st = _state(1000, qst_pot=15.0)
+    r = dividends.net_dividend(st, 100.0, "ALV.DE", "aktie", 1000)
+    assert r["tax"] == 10.55 and st["qst_pot"] == pytest.approx(0.0)
+    # eigene Quellensteuer zuerst, Topf nur bis zur deutschen Steuer
+    st = _state(1000, qst_pot=50.0)
+    r = dividends.net_dividend(st, 100.0, "KO", "aktie", 1000)
+    assert r["tax"] == pytest.approx(0.0) and st["qst_pot"] == pytest.approx(40.0)
+
+
+def test_quellensteuertopf_im_verlusttopf():
+    st = _state(1000, pot=500.0)
+    dividends.net_dividend(st, 100.0, "NESN.SW", "aktie", 1000)
+    assert st["qst_pot"] == pytest.approx(15.0) and st["general_loss_pot"] == pytest.approx(400.0)
+
+
+def test_quellensteuertopf_gespeichert_und_verfaellt_am_jahresende(conn):
+    from find_stocks import portfolio
+    portfolio.create_profile(conn, "p", 10000, "tr", "bestpreis")
+    prof = portfolio.get_profile(conn, "p")
+    st = tax._state(conn, "p", 2026, prof["allowance"])
+    dividends.net_dividend(st, 100.0, "KO", "aktie", prof["allowance"])
+    tax._save(conn, st)
+    assert tax.summary(conn, prof, 2026)["qst_pot"] == pytest.approx(15.0)
+    assert tax.summary(conn, prof, 2027)["qst_pot"] == 0.0       # kein Vortrag
+    tax.set_state(conn, prof, 2026, allowance_used=1000.0)
+    r = tax.realize(conn, prof, 2026, 100.0, True)
+    assert r.tax == pytest.approx(round(100 * 0.26375 - 15 * 0.26375 / 0.25, 2))
+    assert tax.summary(conn, prof, 2026)["qst_pot"] == pytest.approx(0.0)

@@ -7,6 +7,8 @@
   Topf (z. B. Knock-outs; seit JStG 2024 ohne 20.000-€-Grenze, gegen alle Erträge)
 - Verluste im selben Jahr erstatten bereits gezahlte Steuer (macht der Broker automatisch)
 - Verlusttöpfe werden ins nächste Jahr vorgetragen, der Freibetrag nicht
+- Quellensteuertopf: ausländische Quellensteuer, die bei der Dividende nicht angerechnet werden konnte (Freibetrag
+  oder Verlusttopf deckte sie), rechnet der Broker später im selben Jahr auf Steuer an. Verfällt am Jahresende.
 
 Nur eine Schätzung, keine Steuerberatung. Die echte Abrechnung macht der Broker.
 Die Aktien-Verlustregel liegt beim BVerfG (2 BvL 3/21): STOCK_LOSS_RESTRICTION abschaltbar.
@@ -57,7 +59,8 @@ def _state(conn: sqlite3.Connection, profile: str, year: int, allowance: float) 
     st = {"profile": profile, "year": year, "allowance_used": 0.0,
           "stock_loss_pot": prev["stock_loss_pot"] if prev else 0.0,
           "general_loss_pot": prev["general_loss_pot"] if prev else 0.0,
-          "tax_paid": 0.0, "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "allowance_stock": 0.0}
+          "tax_paid": 0.0, "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "allowance_stock": 0.0,
+          "qst_pot": 0.0}   # Quellensteuertopf: kein Vortrag ins neue Jahr
     conn.execute("INSERT INTO tax_state (profile, year, allowance_used, stock_loss_pot, general_loss_pot, tax_paid, "
                  "taxed_stock_base, taxed_other_base, allowance_stock) VALUES (:profile,:year,:allowance_used,"
                  ":stock_loss_pot,:general_loss_pot,:tax_paid,:taxed_stock_base,:taxed_other_base,:allowance_stock)", st)
@@ -89,13 +92,29 @@ def _save(conn: sqlite3.Connection, st: dict) -> None:
 
 
 def _write(conn: sqlite3.Connection, st: dict) -> None:
+    st.setdefault("qst_pot", 0.0)
     conn.execute("UPDATE tax_state SET allowance_used=:allowance_used, stock_loss_pot=:stock_loss_pot, "
                  "general_loss_pot=:general_loss_pot, tax_paid=:tax_paid, taxed_stock_base=:taxed_stock_base, "
-                 "taxed_other_base=:taxed_other_base, allowance_stock=:allowance_stock WHERE profile=:profile AND year=:year", st)
+                 "taxed_other_base=:taxed_other_base, allowance_stock=:allowance_stock, qst_pot=:qst_pot "
+                 "WHERE profile=:profile AND year=:year", {**st, "qst_pot": float(st["qst_pot"] or 0.0)})
 
 
-def apply(st: dict, pnl: float, is_stock: bool, allowance: float, church_tax: float = 0.0) -> TaxResult:
-    """Verrechnet einen realisierten Gewinn/Verlust (nach Gebühren) mit dem Jahresstand `st` (wird geändert)."""
+def credit_qst_pot(st: dict, taxable: float, church_tax: float = 0.0, already: float = 0.0) -> float:
+    """Quellensteuertopf auf die Steuer eines Ertrags anrechnen (st wird geändert). Höchstens bis zur
+    Kapitalertragsteuer (25 % von `taxable`), abzüglich der schon angerechneten Quellensteuer `already`.
+    Liefert die Minderung der Gesamtsteuer (mit Soli und Kirchensteuer)."""
+    pot = float(st.get("qst_pot") or 0.0)
+    use = min(pot, max(0.0, taxable * 0.25 - already))
+    if use <= 0:
+        return 0.0
+    st["qst_pot"] = pot - use
+    return use * combined_rate(church_tax) / 0.25
+
+
+def apply(st: dict, pnl: float, is_stock: bool, allowance: float, church_tax: float = 0.0,
+          use_qst_pot: bool = True) -> TaxResult:
+    """Verrechnet einen realisierten Gewinn/Verlust (nach Gebühren) mit dem Jahresstand `st` (wird geändert).
+    `use_qst_pot`: Quellensteuertopf auf die Steuer anrechnen (aus bei Dividenden, die ihn selbst verrechnen)."""
     rate = combined_rate(church_tax)
     st.setdefault("allowance_stock", 0.0)   # Teil des Freibetrags, den Aktiengewinne belegen
     restricted = is_stock and STOCK_LOSS_RESTRICTION
@@ -123,6 +142,10 @@ def apply(st: dict, pnl: float, is_stock: bool, allowance: float, church_tax: fl
         if use_allow:
             notes.append(f"{_de(use_allow)} € steuerfrei (Freibetrag)")
         tax = gain * rate
+        if use_qst_pot and gain > 0 and st.get("qst_pot"):
+            cut = credit_qst_pot(st, gain, church_tax)
+            tax -= cut
+            notes.append(f"{_de(cut)} € Quellensteuertopf angerechnet")
         st["tax_paid"] += tax
         st["taxed_stock_base" if is_stock else "taxed_other_base"] += gain
         return TaxResult(round(tax, 2), round(gain, 2), round(use_allow, 2), "; ".join(notes) or "voll steuerpflichtig")
@@ -196,15 +219,15 @@ def summary(conn: sqlite3.Connection, profile: dict, year: int) -> dict:
 def set_state(conn: sqlite3.Connection, profile: dict, year: int, **values: float) -> dict:
     """Steuerstand von Hand korrigieren (z. B. Verlusttöpfe aus dem Vorjahr laut Broker-Abrechnung).
 
-    Erlaubt: allowance_used, stock_loss_pot, general_loss_pot, tax_paid. None = unverändert."""
-    allowed = {"allowance_used", "stock_loss_pot", "general_loss_pot", "tax_paid"}
+    Erlaubt: allowance_used, stock_loss_pot, general_loss_pot, tax_paid, qst_pot. None = unverändert."""
+    allowed = {"allowance_used", "stock_loss_pot", "general_loss_pot", "tax_paid", "qst_pot"}
     st = _state(conn, profile["name"], year, profile["allowance"])
     for k, v in values.items():
         if k not in allowed or v is None:
             continue
         v = float(v)
         if k != "tax_paid" and v < 0:
-            raise ValueError("Freibetrag und Verlusttöpfe dürfen nicht negativ sein")
+            raise ValueError("Freibetrag, Verlusttöpfe und Quellensteuertopf dürfen nicht negativ sein")
         st[k] = v
     st["allowance_used"] = min(st["allowance_used"], profile["allowance"])
     st["allowance_stock"] = min(st.get("allowance_stock") or 0.0, st["allowance_used"])

@@ -9,6 +9,8 @@ Steuer je Zahlung, in der Reihenfolge der Zahltage gegen den Jahresstand aus tax
   (meist 15 %). Der Rest (z. B. Schweiz 35 % − 15 %) lässt sich nur per Antrag im Ausland zurückholen.
 - Dividenden zählen als sonstige Kapitalerträge: Freibetrag und allgemeiner Verlusttopf, nicht der Aktien-Verlusttopf.
 - Ausschüttende Aktien-ETFs: 30 % Teilfreistellung, keine Quellensteuer beim Anleger.
+- Quellensteuer, die Freibetrag oder Verlusttopf ungenutzt lassen, merkt sich der Broker im Quellensteuertopf und
+  rechnet sie später im selben Jahr auf Steuer an (tax.credit_qst_pot). Er verfällt am Jahresende.
 - Steuerjahr ist das Jahr des Zahltags (Zufluss). Der Freibetrag gilt pro Jahr, Verlusttöpfe werden vorgetragen.
 Nur eine Schätzung, keine Steuerberatung.
 """
@@ -122,21 +124,34 @@ def net_dividend(st: dict, gross: float, ticker: str, instrument: str, allowance
     w, creditable = withholding(ticker, instrument, conn, isin)
     qst = gross * w
     base = tax.taxable_part(gross, instrument)
-    res = tax.apply(st, base, False, allowance, church_tax)
+    res = tax.apply(st, base, False, allowance, church_tax, use_qst_pot=False)
     rate = tax.combined_rate(church_tax)
-    # Anrechnung: höchstens der DBA-Satz und höchstens die deutsche Abgeltungssteuer (25 % des steuerpflichtigen Teils)
-    credit = min(gross * creditable, res.taxable * 0.25)
-    de_tax = max(0.0, res.tax - credit * rate / 0.25)
+    # Anrechnung: höchstens der DBA-Satz und höchstens die deutsche Abgeltungssteuer (25 % des steuerpflichtigen Teils).
+    # Was Freibetrag oder Verlusttopf ungenutzt lassen, kommt in den Quellensteuertopf (später im Jahr anrechenbar).
+    own = gross * creditable
+    credit = min(own, res.taxable * 0.25)
+    to_pot = own - credit
+    pot_before = float(st.get("qst_pot") or 0.0)
+    from_pot = tax.credit_qst_pot(st, res.taxable, church_tax, already=credit)
+    covered = credit + (pot_before - float(st.get("qst_pot") or 0.0)) >= res.taxable * 0.25 - 1e-9
+    st["qst_pot"] = float(st.get("qst_pot") or 0.0) + to_pot
+    # ganz gedeckt: auch Soli und Kirchensteuer entfallen (keine Rundungsreste)
+    de_tax = 0.0 if covered else max(0.0, res.tax - credit * rate / 0.25 - from_pot)
     st["tax_paid"] -= res.tax - de_tax
     notes = []
     if qst:
         notes.append(f"{w * 100:g} % Quellensteuer" + (f", davon {creditable * 100:g} % angerechnet" if creditable < w else ""))
-    if instrument in tax.FUND_EXEMPTION:
+    if to_pot > 0.005:
+        notes.append(f"{tax._de(to_pot)} € in den Quellensteuertopf")
+    if from_pot > 0.005:
+        notes.append(f"{tax._de(from_pot)} € Quellensteuertopf angerechnet")
+    if tax.FUND_EXEMPTION.get(instrument):
         notes.append(f"{tax.FUND_EXEMPTION[instrument] * 100:.0f} % Teilfreistellung")
     if res.allowance_used:
         notes.append(f"{tax._de(res.allowance_used)} € über Freibetrag")
     g, q, t = round(gross, 2), round(qst, 2), round(de_tax, 2)
     return {"gross": g, "withholding": q, "tax": t, "net": round(g - q - t, 2), "reclaimable": round(gross * max(0.0, w - creditable), 2),
+            "qst_pot_in": round(to_pot, 2), "qst_pot_used": round(from_pot * 0.25 / rate, 2) if rate else 0.0,
             "note": "; ".join(notes)}
 
 
@@ -270,7 +285,7 @@ def _year_state(conn: sqlite3.Connection, prof: dict, year: int, cache: dict) ->
         st = {"profile": prof["name"], "year": year, "allowance_used": 0.0, "allowance_stock": 0.0, "tax_paid": 0.0,
               "stock_loss_pot": prev["stock_loss_pot"] if prev else 0.0,
               "general_loss_pot": prev["general_loss_pot"] if prev else 0.0,
-              "taxed_stock_base": 0.0, "taxed_other_base": 0.0}
+              "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "qst_pot": 0.0}   # Quellensteuertopf verfällt
     cache[year] = st
     return st
 
@@ -442,7 +457,8 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
             "next_30": total([r for r in rows if r["pay_date"] <= (today + timedelta(days=30)).isoformat()]),
             "this_year": total([r for r in rows if r["pay_date"][:4] == str(today.year)]),
             "allowance_left": round(max(0.0, prof["allowance"] - st_now["allowance_used"]), 2),
-            "general_loss_pot": round(st_now["general_loss_pot"], 2), "missing": missing, "hints": hints,
+            "general_loss_pot": round(st_now["general_loss_pot"], 2),
+            "qst_pot": round(float(st_now.get("qst_pot") or 0.0), 2), "missing": missing, "hints": hints,
             "received": received(conn, profile, today)}
 
 
