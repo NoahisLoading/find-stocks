@@ -127,3 +127,11 @@ def test_renditeannahme_sparplan_nach_steuern_gekennzeichnet():
     js = APP.read_text(encoding="utf-8")
     assert re.search(r"Annahme 6,5 % Rendite p\. a\. nach Steuern", js)
     assert "nach Steuern" in _read("find_stocks/web/kernplan.py").split("FALLBACK_CORE, FALLBACK_GAP =")[1].splitlines()[0]
+
+
+# 7. Makro-Ampel nennt Euro-Zahlen für den Welt-ETF und den Monatsrhythmus
+def test_makro_ampel_evidenz():
+    from find_stocks import makro_ampel
+    e = makro_ampel.EVIDENCE
+    assert "Welt-ETF in Euro" in e and "8,3 %" in e and "−44 %" in e and "7,5 %" in e
+    assert "einmal im Monat" in e

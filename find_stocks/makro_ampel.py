@@ -19,7 +19,9 @@ from . import macro_eu
 
 EVIDENCE = ("Test 1990–2026 (S&P 500, nach Kosten und Steuern): größter Rückgang −35 % statt −55 %, Rendite "
             "9,4 % statt 10,1 % pro Jahr. Der Schutz kam aus 2000–2002 und 2008; 2020 kam sie zu spät, seit 2016 "
-            "kostete sie Rendite.")
+            "kostete sie Rendite. Welt-ETF in Euro 2008–2026: Rendite gleich (8,3 %), größter Rückgang −33 % statt "
+            "−44 %; 2016–2026 nur 7,5 % statt 10,1 % pro Jahr bei gleichem Rückgang (−33 %). Im Test wurde einmal "
+            "im Monat entschieden, nicht täglich.")
 
 
 def _close(conn: sqlite3.Connection, ticker: str) -> pd.Series:
