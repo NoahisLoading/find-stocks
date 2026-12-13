@@ -135,3 +135,10 @@ def test_makro_ampel_evidenz():
     e = makro_ampel.EVIDENCE
     assert "Welt-ETF in Euro" in e and "8,3 %" in e and "−44 %" in e and "7,5 %" in e
     assert "einmal im Monat" in e
+
+
+# 8. Keine ntfy-Tags: ntfy wandelt sie in Emojis um (Projektvorgabe: keine Emojis)
+def test_keine_ntfy_tags():
+    from find_stocks import push
+    assert all(not v for v in push.TAGS.values())
+    assert "rotating_light" not in _read("find_stocks/push.py")
