@@ -783,7 +783,15 @@ def _customer_day(conn, news: bool) -> None:
         STATE.set_job(step=f"Positionen prüfen ({name})")
         for p in positions_payload(conn, name, apply_stops=True):
             if p["action"] in ("verkaufen", "teilverkauf"):
-                add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", p["reason"], "sell", name, p["ticker"])
+                quiet, detail = False, p["reason"]
+                if p["reason"].lower().startswith("stop") and p.get("stop") is not None:
+                    # gleicher Stop schon gemeldet (Stop-Wächter oder Vortag): nur App, nach 3 Tagen einmal erinnern
+                    ev = push.stop_event(conn, "verkauf", name, p["id"], p["stop"])
+                    quiet = ev == "still"
+                    if ev == "erinnern":
+                        detail = "Erinnerung: Verkauf noch nicht eingetragen. " + detail
+                add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", detail, "sell", name, p["ticker"],
+                          quiet=quiet)
             elif p["action"] == "stop":
                 add_alert(conn, "stop", f"{p['ticker']}: Nachzieh-Regel ergibt Stop {str(round(p['new_stop'], 2)).replace('.', ',')}",
                           "Beim Broker anpassen (Trailing-Stop)" + (

@@ -202,3 +202,45 @@ def test_stop_mit_kursluecke_zur_eroeffnung(conn, monkeypatch):
     _bars(conn, "BBB.DE", [("2026-12-02", 80, 82, 78, 81), ("2026-12-03", 81, 83, 80, 82)])
     out = ap.check_exits(conn, "Claude")
     assert out[0]["price"] == pytest.approx(80.0) and "Kurslücke" in out[0]["reason"]
+
+
+# --- 5. Ein erreichter Stop kommt nur einmal aufs Handy ---------------------------------------------
+
+def test_stop_ereignis_nur_einmal_gepusht(home, monkeypatch):
+    from datetime import date, datetime
+    from find_stocks import push
+    from find_stocks.web import server
+    sent = []
+    monkeypatch.setattr(push, "_sender", lambda srv, payload: sent.append(payload))
+    conn = server._conn()
+    push.update(conn, {"topic": "mein-geheimes-thema"})
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    pos = portfolio.buy(conn, "P", "SAP.DE", 2, 200, stop=190, currency="EUR")
+    calls = []
+
+    def fake_alert(conn_, kind, title, detail="", level="info", profile=None, ticker=None, quiet=False):
+        calls.append((kind, quiet))
+    fetch = lambda tks: {"SAP.DE": {"low": 189.5, "high": 201, "last": 191}}  # noqa: E731
+    push.stop_watch_once(conn, fake_alert, now=datetime(2026, 12, 8, 10), fetch=fetch)
+    push.stop_watch_once(conn, fake_alert, now=datetime(2026, 12, 9, 10), fetch=fetch)   # nächster Tag
+    assert calls == [("stop_hit", False), ("stop_hit", True)]
+    # abends im Tageslauf "Regel ausgelöst" für denselben Stop: nur App
+    assert push.stop_event(conn, "verkauf", "P", pos["id"], 190.0, today=date(2026, 12, 8)) == "still"
+    assert push.stop_event(conn, "verkauf", "P", pos["id"], 190.0, today=date(2026, 12, 10)) == "still"
+    assert push.stop_event(conn, "verkauf", "P", pos["id"], 190.0, today=date(2026, 12, 11)) == "erinnern"
+    assert push.stop_event(conn, "verkauf", "P", pos["id"], 190.0, today=date(2026, 12, 12)) == "still"
+    # neuer Stop-Kurs = neues Ereignis
+    assert push.stop_event(conn, "verkauf", "P", pos["id"], 195.0, today=date(2026, 12, 12)) == "neu"
+    conn.close()
+
+
+def test_stop_ereignis_ruhemodus_zaehlt_nicht(home, monkeypatch):
+    from datetime import date
+    from find_stocks import push
+    from find_stocks.web import server
+    monkeypatch.setattr(push, "_sender", lambda srv, payload: None)
+    conn = server._conn()
+    push.update(conn, {"topic": "mein-geheimes-thema", "kinds": ["verkauf"]})   # Stop-Wächter-Push aus
+    assert push.stop_event(conn, "stop_hit", "P", 1, 190.0, today=date(2026, 12, 8)) == "still"
+    assert push.stop_event(conn, "verkauf", "P", 1, 190.0, today=date(2026, 12, 8)) == "neu"   # abends einmal
+    conn.close()
