@@ -19,7 +19,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from .. import data, fees, portfolio, tax, universe, vergleich
+from .. import data, fees, portfolio, rules, tax, universe, vergleich
 
 MONTHS = (1, 3, 6, 12)
 DAYS_PER_MONTH = 21
@@ -104,13 +104,14 @@ def payload(conn: sqlite3.Connection, profile: str, ticker: str, months: int = 3
     turnover = float((df["Close"] * df["Volume"]).iloc[-20:].mean())
     sp = fees.spread_pct(turnover, sec.get("market") or "de")
     year = date.today().year
+    instrument = rules.instrument_of(ticker, sec.get("name"))   # ETF: Teilfreistellung, allgemeiner Topf
 
     def case(q: float) -> dict:
         r = float(np.quantile(rets, q))
         gross = value * r
         cost = _costs(fm, value, r, sp)
         net = gross - cost
-        t = tax.estimate(conn, prof, year, net, True)
+        t = tax.estimate(conn, prof, year, tax.taxable_part(net, instrument), instrument == "aktie")
         return {"pct": round(r * 100, 2), "gross": round(gross, 2), "costs": round(cost, 2),
                 "tax": round(t.tax, 2) + 0.0, "net": round(net - t.tax, 2)}
 

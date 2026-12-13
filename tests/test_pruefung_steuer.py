@@ -300,3 +300,65 @@ def test_api_tax_state_pauschbetrag_kirchensteuer_jahr(home):
     finally:
         httpd.shutdown()
         conn.close()
+
+
+# ---------------------------------------------------------------- 9. Kleinkram
+
+def test_apply_ohne_minus_null():
+    st = {"allowance_used": 0.0, "stock_loss_pot": 0.0, "general_loss_pot": 0.0, "tax_paid": 0.0,
+          "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "allowance_stock": 0.0}
+    assert str(tax.apply(st, -100.0, True, 0.0).tax) == "0.0"
+
+
+def test_szenario_etf_mit_teilfreistellung(home, monkeypatch):
+    from find_stocks import data
+    from find_stocks.web import server, szenario
+    from tests.conftest import make_prices
+    conn = server._conn()
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    conn.execute("INSERT INTO securities (ticker, name, market, currency) VALUES "
+                 "('EUNL.DE','iShares Core MSCI World UCITS ETF','de','EUR')")
+    data.store_prices(conn, "EUNL.DE", make_prices(1500, drift=0.0004, seed=2))
+    calls = []
+    real = tax.estimate
+    monkeypatch.setattr(szenario.tax, "estimate", lambda c, p, y, pnl, is_stock: calls.append((pnl, is_stock))
+                        or real(c, p, y, pnl, is_stock))
+    r = szenario.payload(conn, "P", "EUNL.DE", months=3, amount=1000)
+    assert calls and all(s is False for _, s in calls)
+    good = r["good"]
+    assert calls[-1][0] == pytest.approx((good["gross"] - good["costs"]) * 0.7, abs=0.05)
+
+
+def _plan_setup(conn, close_fn):
+    import numpy as np
+    import pandas as pd
+    from find_stocks import data
+    from find_stocks.web import stock
+    portfolio.create_profile(conn, "S", 1000, "tr", "bestpreis")
+    conn.execute("INSERT INTO securities (ticker, name, market, currency) VALUES ('EUNL.DE','World','de','EUR')")
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=600)
+    jan1 = pd.Timestamp(pd.Timestamp.today().year, 1, 1)
+    px = np.array([close_fn(d >= jan1) for d in idx], dtype=float)
+    data.store_prices(conn, "EUNL.DE", pd.DataFrame({"Open": px, "High": px, "Low": px, "Close": px, "Volume": 1e5},
+                                                    index=idx))
+    start = (pd.Timestamp.today() - pd.DateOffset(months=18)).date().isoformat()
+    stock.plan_add(conn, "S", {"ticker": "EUNL.DE", "amount": "100", "rhythm": "monatlich", "day": 2, "start": start})
+    return stock.plans_payload(conn, "S")
+
+
+def test_sparplan_vorabpauschale_ohne_wertzuwachs_null(home):
+    from find_stocks.web import server
+    r = _plan_setup(server._conn(), lambda this_year: 100.0)
+    assert r["vorabpauschale_taxable"] == pytest.approx(0)
+
+
+def test_sparplan_vorabpauschale_wert_am_jahresanfang(home):
+    from find_stocks import vergleich
+    from find_stocks.web import server
+    year = dt.date.today().year
+    r = _plan_setup(server._conn(), lambda this_year: 200.0 if this_year else 100.0)
+    bz = vergleich.basiszins(year) / 100
+    assert r["basiszins_pct"] == pytest.approx(bz * 100)
+    units = sum(x["shares"] * (1.0 if int(x["date"][:4]) < year else (13 - int(x["date"][5:7])) / 12)
+                for x in r["plans"][0]["runs"])
+    assert r["vorabpauschale_taxable"] == pytest.approx(units * 100.0 * bz * 0.7 * 0.7, rel=1e-6)

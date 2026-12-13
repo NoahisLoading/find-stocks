@@ -167,7 +167,7 @@ def apply(st: dict, pnl: float, is_stock: bool, allowance: float, church_tax: fl
         note = (note + "; " if note else "") + f"{_de(freed)} € Freibetrag wieder frei"
     if rest > 0:
         note = (note + "; " if note else "") + f"{_de(rest)} € in {pot}"
-    return TaxResult(round(-refund, 2), 0.0, 0.0, note or "Verlust verrechnet")
+    return TaxResult(round(-refund, 2) + 0.0, 0.0, 0.0, note or "Verlust verrechnet")   # + 0.0: kein -0,00
 
 
 def realize(conn: sqlite3.Connection, profile: dict, year: int, pnl: float, is_stock: bool,
