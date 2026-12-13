@@ -183,3 +183,13 @@ def test_letzte_30_prozent_keine_unabhaengige_kontrolle():
     hint = "keine unabhängige Kontrolle"
     assert hint in _read("find_stocks/cli.py")
     assert hint in _fn(APP.read_text(encoding="utf-8"), "backtestCard")
+
+
+# 14. Korrekturen in docs/experimente.md
+def test_experimente_korrekturen():
+    doc = _read("docs/experimente.md")
+    r30 = doc[doc.index("# Runde 30"):doc.index("# Runde 31")]
+    assert "+0,29 / +0,26 Punkte Rendite, Rückgang gleich" not in r30
+    assert "+0,17 / +0,12" in r30 and "Korrektur (13. 12. 2026" in r30
+    r17b = doc[doc.index("# Runde 17b"):doc.index("# Runde 19:")]
+    assert "t 2,5 und 1,6" in r17b
