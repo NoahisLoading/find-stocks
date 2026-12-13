@@ -1,13 +1,13 @@
 # find-stocks
 
-Konsolen-Screener, der US- und deutsche Aktien täglich nach **Long- und Short-Signalen** durchsucht und für jedes Signal einen kompletten Trade-Plan liefert:
+Konsolen-Screener, der Aktien aus 15 Märkten (USA mit S&P 500/400/600, Deutschland, Euro-Länder, Großbritannien, Schweiz und Skandinavien, Japan, Australien, Kanada, China, Hongkong und Singapur, Indien, Südkorea, Taiwan; `signal_markets` in `config/settings.yaml`) täglich nach **Long- und Short-Signalen** seiner Regeln durchsucht und für jedes Signal den Trade-Plan nach diesen Regeln rechnet:
 
 - **Horizont**: Kurz (3–10 Tage), Swing (2–6 Wochen) oder Mittel (2–6 Monate), einstellbar oder automatisch nach Backtest
 - **Stop-Loss, Ziele und Trailing ATR Stop (Chandelier)**, der ATR-Multiplikator wird **pro Aktie kalibriert**
 - **Ordergröße** aus dem Profil (Startkapital, freies Cash, Risiko pro Trade oder `auto` nach Risikoklasse)
 - **Gebühren** von Trade Republic (Bestpreis 1 €, Direktpreis 2 €) und Scalable Capital (FREE, PRIME+, gettex/Xetra) plus geschätzter Spread
 - **Steuern** (Abgeltungssteuer, Soli, Kirchensteuer, Sparer-Pauschbetrag, Aktien- und allgemeiner Verlusttopf). In der App unter Depot → Steuer: Freibetrag und Verlusttöpfe, was jede Position heute nach Gebühren und Steuer netto bringt (ETFs mit 30 % Teilfreistellung), Live-Vorschau im Verkaufsformular, Hinweise zum Jahresende und „Steuerstand anpassen“ für Werte aus der Broker-Abrechnung
-- **Verkaufsmeldungen** für offene Positionen (Stop, Ziel, Trendbruch, Signal gekippt, Zeitstop, Earnings)
+- **Regel-Meldungen** für offene Positionen (Stop, Ziel, Trendbruch, Signal gekippt, Zeitstop, Earnings)
 - **News** als Veto, Earnings-Warnung, US-Insiderkäufe (SEC Form 4)
 - **Backtest** nach Kosten mit Trefferquote pro Setup und Horizont
 
@@ -45,7 +45,7 @@ find-stocks scan --profil Haupt
 find-stocks scan --profil Haupt --seite long --horizont swing --risiko-max mittel --news
 find-stocks scan --profil Haupt --sektoren   # Sektor-Übersicht je Land mit Trend und Zinsbeta
 
-# 5. Kauf eintragen, dann täglich prüfen, ob halten oder verkaufen
+# 5. Kauf eintragen, dann täglich prüfen, ob eine Ausstiegsregel ausgelöst hat
 find-stocks kauf SAP.DE 2 --preis 210.50 --profil Haupt --horizont swing
 find-stocks check --profil Haupt --news
 find-stocks verkauf SAP.DE --preis 230 --profil Haupt
@@ -66,11 +66,11 @@ find-stocks web          # öffnet http://localhost:8765
 find-stocks web --lan    # zusätzlich im WLAN, Adresse wird angezeigt
 ```
 
-Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Positionen mit Empfehlung (halten, Stop nachziehen, verkaufen), Sektoren, Klumpenlimits und Backtest. Käufe und Verkäufe kannst du direkt eintragen. Auf dem iPhone die angezeigte Adresse in Safari öffnen und „Teilen › Zum Home-Bildschirm“ wählen, dann startet sie wie eine App.
+Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Positionen mit dem Stand der eigenen Regeln (keine Regel ausgelöst, neuer Stop laut Regel, Regel ausgelöst), Sektoren, Klumpenlimits und Backtest. Käufe und Verkäufe kannst du direkt eintragen. Auf dem iPhone die angezeigte Adresse in Safari öffnen und „Teilen › Zum Home-Bildschirm“ wählen, dann startet sie wie eine App.
 
 Schutz ohne Passwort: Die App nimmt nur Anfragen an, deren Adresse lokal ist (localhost, IP-Adresse, Name ohne Punkt, `.local`, `.ts.net` für Tailscale). Änderungen (Kauf, Verkauf, Push, Profil löschen) gehen nur als JSON von der App selbst, damit keine fremde Webseite im selben Browser etwas über `127.0.0.1:8765` buchen kann. Eine andere Adresse (z. B. eigener DNS-Name) mit `FIND_STOCKS_ALLOWED_HOSTS=name1,name2` erlauben.
 
-Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = verkaufen, orange = Stop nachziehen oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
+Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = Ausstiegsregel ausgelöst, orange = neuer Stop laut Regel oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
 
 **Depotkurse aktualisieren** auf Start oder im Depot ruft die Kurse des ausgewählten Profils ab, einschließlich
 Sparplänen, Watchlist, Vergleichsindizes und benötigten Wechselkursen. Der vollständige Tageslauf ist separat
@@ -83,14 +83,14 @@ die Reihen der jeweiligen Ansicht. Erfolgreich geprüfte Reihen werden 15 Minute
 Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntfy.sh), ohne Konto und ohne Kosten.
 
 1. App **ntfy** aus dem App Store laden.
-2. In find-stocks unter **Profil › Push-Alarme** auf „Thema erzeugen“ tippen.
+2. In find-stocks unter **Einstellungen (Zahnrad) › Push-Alarme** auf „Thema erzeugen“ tippen.
 3. In ntfy auf + tippen, das angezeigte Thema eintragen (Server ntfy.sh) und abonnieren. Dann „Test senden“.
 
 **Ruhe-Modus:** Aufs Handy kommt nur, was etwas zu tun verlangt. Jede Meldung höchstens einmal am Tag.
 
 - **Sofort, im Handel** (alle 10 Minuten: Xetra 9–17:45 Uhr, USA 15:30–22:15 Uhr, Tagestief/-hoch aus 5-Minuten-Kursen): **Stop erreicht**, **Kurs nahe am Stop** (höchstens `push.stop_near_pct` = 2 % entfernt) und **Ziel erreicht**.
-- **Eine Nachricht nach dem Tageslauf** („Heute zu tun“, wichtigste Punkte zuerst): verkaufen, Stop nachziehen, Makro-Ampel springt um, neue Kaufsignale, Sparplan morgen fällig, Screener über der Obergrenze (Umschichten, höchstens alle 30 Tage), eigene Kursalarme der Watchlist. Endet der Tageslauf nach 21 Uhr, stellt ntfy sie erst um `push.morning` (07:30) zu.
-- **Kaufsignale nur mit Platz:** Liegt der Screener-Teil über deiner Obergrenze (Depot › Kern und Screener), stehen neue Signale nur in der App. Profile ohne ETF-Kern haben keine Grenze.
+- **Eine Nachricht nach dem Tageslauf** („Heute zu tun“, wichtigste Punkte zuerst): Ausstiegsregel ausgelöst, neuer Stop laut Regel, Makro-Ampel springt um, neue Kaufsignale, Sparplan morgen fällig, Screener über der Obergrenze (höchstens alle 30 Tage), eigene Kursalarme der Watchlist. Endet der Tageslauf nach 21 Uhr, stellt ntfy sie erst um `push.morning` (07:30) zu.
+- **Kaufsignale nur mit Platz:** Liegt der Screener-Teil über deiner Obergrenze (Kern › Stand), stehen neue Signale nur in der App. Profile ohne ETF-Kern haben keine Grenze.
 - **Freitags eine Wochenzusammenfassung:** jedes Depot gegen den Welt-ETF und wie viele Hinweise nur in der App stehen (News, Watchlist-Termine, Marktnotizen, Dividenden ...). News, Watchlist und Marktnotizen lassen sich als Einzel-Push wieder zuschalten.
 
 - Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit. „Neues Thema“ erzeugt ein anderes.
@@ -102,7 +102,7 @@ Zusätzlicher Schutz: Wer das Thema kennt, kann mitlesen. Mit einem reservierten
 
 ## Abrechnungen von Trade Republic einlesen
 
-Depot › „Abrechnungen von Trade Republic einlesen“: PDFs oder den CSV-Transaktionsexport auswählen, Vorschau prüfen, „Ausgewählte buchen“.
+Depot › Aktivität › „Abrechnungen oder CSV einlesen“: PDFs oder den CSV-Transaktionsexport auswählen, Vorschau prüfen, „Ausgewählte buchen“.
 Im Terminal: `find-stocks import ~/Downloads/TR --profil Haupt` (Vorschau), mit `--buchen` buchen.
 
 - Erkannt werden Käufe, Verkäufe, Sparplan-/Saveback-Ausführungen und Dividenden, im alten Layout und im Layout seit 2026.
@@ -153,16 +153,16 @@ Ohne Schlüssel läuft alles, nur ohne diese Extras.
 
 ## Wie die Signale entstehen
 
-Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** robust sind (Details: Recherche-Bericht im Projekt). Jede Zeile im Scan zeigt die Evidenzstufe.
+Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** beschrieben sind (Details: Recherche-Bericht im Projekt). Die eigenen Tests (docs/experimente.md) bestätigen das für keine Regel verlässlich: Mit zeitpunktgenauen Indexlisten fällt das Alpha je Trade der Standardregel auf −0,36 % (Runde 3), kein Markt ist belastbar (Runde 9). Jede Zeile im Scan zeigt die Evidenzstufe (Werte aus `signals.SETUPS`).
 
 | Setup | Seite | Horizont | Idee | Evidenz |
 |---|---|---|---|---|
-| `momentum_trend` | Long | Mittel | Composite im obersten Dezil des Marktes | belegt |
-| `insider_cluster` | Long | Swing | Mehrere Insider kaufen am Markt (US, Form 4) | belegt |
-| `breakout` | Long | Kurz | Neues 52-Wochen-Hoch bei Top-Momentum und Volumen | teilweise |
+| `momentum_trend` | Long | Mittel | Composite im obersten Dezil des Marktes | schwach |
+| `insider_cluster` | Long | Swing | Mehrere Insider kaufen am Markt (US, Form 4) | nicht belegt |
+| `breakout` | Long | Kurz | Neues 52-Wochen-Hoch bei Top-Momentum und Volumen | teilweise belegt |
 | `pullback` | Long | Swing | Rücksetzer an MA20/RSI(3) < 30 bei Top-Momentum | Heuristik |
-| `momentum_down` | Short | Mittel | Composite im untersten Dezil, halbe Größe | belegt |
-| `dtc_short` | Short | Swing | Days-to-Cover 5–15 Tage, negatives 12-1-Momentum, unter MA200 (nur US) | belegt |
+| `momentum_down` | Short | Mittel | Composite im untersten Dezil, halbe Größe | nicht belegt |
+| `dtc_short` | Short | Swing | Days-to-Cover 5–15 Tage, negatives 12-1-Momentum, unter MA200 (nur US) | nicht belegt |
 | `rebound_fail` | Short | Swing | Erholung im Abwärtstrend scheitert an MA20 | Heuristik |
 | `breakdown` | Short | Kurz | Bruch des 20-Tage-Tiefs mit Volumen | Heuristik |
 
@@ -174,19 +174,19 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** robus
 
 **Marktlage je Land**: Index über/unter MA200, 20-Tage-Volatilität (nervös ab 1,25 × Jahresmedian oder 25 %), Marktbreite (Anteil Aktien über MA200, unter 40 % = schmale Rally), Erholung nach Bärenmarkt (24 Monate negativ, letzter Monat positiv → Momentum-Crash-Gefahr, Daniel/Moskowitz). Shorts nur im Abwärtsmarkt und nicht in solchen Erholungen.
 
-**Zinsen und Kredit** (`^TNX`, `^IRX`, `HYG/IEF`, `^VIX`): Zinsrichtung (10J über MA200 und +0,25 PP in 3 Monaten), Zinskurve 10J−3M (invertiert = Rezessions-Vorlauf), Kreditstress (HYG/IEF unter MA200 und −3 % in 3 Monaten), VIX über 25. Sie wirken als Regime-Filter, nicht als Einzelaktien-Signal: vorsichtigere Limits und engere Grenzen für zinsempfindliche Sektoren (Zinsbeta je Sektor). Außerdem rechnen sie als Kosten: Knock-out-Finanzierung = Marge − Referenzzins, und der Cash-Zins ist die Mindestrendite, die ein Trade nach dem Verfall-Abschlag schlagen sollte.
+**Zinsen und Kredit** (`^TNX`, `^IRX`, `HYG/IEF`, `^VIX`): Zinsrichtung (10J über MA200 und +0,25 PP in 3 Monaten), Zinskurve 10J−3M (invertiert = Rezessions-Vorlauf), Kreditstress (HYG/IEF unter MA200 und −3 % in 3 Monaten), VIX über 25. Sie wirken als Regime-Filter, nicht als Einzelaktien-Signal: vorsichtigere Limits und engere Grenzen für zinsempfindliche Sektoren (Zinsbeta je Sektor). Außerdem rechnen sie als Kosten: Knock-out-Finanzierung = Marge − Referenzzins, und der Cash-Zins geht als Mindestrendite in die Rechnung ein, gegen die ein Trade nach dem Verfall-Abschlag verglichen wird.
 
 **Übernahme-Filter**: Sprung über 15 % in den letzten 120 Tagen, danach 20-Tage-Volatilität unter 35 % der Jahresvolatilität → der Kurs klebt am Angebotspreis, die Aktie wird ausgeschlossen.
 
 **Datenprüfung (fail closed)**: Jede Kursreihe wird gegen den Handelskalender ihres Index geprüft. Hängt sie mehr als 2 Handelstage hinterher, fehlen in den letzten 60 Handelstagen mehr als 3 Tage oder steht der Kurs 5 Tage ohne Umsatz still, meldet der Scan die Aktie nicht (mit `--alle` sichtbar, aber ohne Größe). Bei offenen Positionen erscheint eine Warnung, weil der Stop-Check sonst auf alten Kursen beruht. Sind die Indexkurse selbst älter als 2 Werktage, warnt der Scan vor dem Ergebnis.
 
-**Screener gegen Welt-ETF (`find-stocks vergleich --profil …`)**: Jeder echte Screener-Trade wird mit einem Schatten-Trade verglichen: derselbe Euro-Betrag am selben Tag in den Vanguard FTSE All-World (`vergleich.etf` in settings.yaml), beim Verkauf derselbe Anteil wieder raus. Dazu das ganze Profil mit Cash gegen „Startkapital am ersten Tag in den ETF“ und ein Urteil (vor 12 Monaten „noch zu früh“). Die App zeigt das unter Heatmap › Screener gegen ETF, auch für die Signale des Vorwärtstests. ETF-Käufe und importierte Sparpläne zählen nicht als Screener-Trade.
+**Screener gegen Welt-ETF (`find-stocks vergleich --profil …`)**: Jeder echte Screener-Trade wird mit einem Schatten-Trade verglichen: derselbe Euro-Betrag am selben Tag in den Vanguard FTSE All-World (`vergleich.etf` in settings.yaml), beim Verkauf derselbe Anteil wieder raus. Dazu das ganze Profil mit Cash gegen „Startkapital am ersten Tag in den ETF“ und ein Urteil (vor 12 Monaten „noch zu früh“). Die App zeigt das unter Screener › Lernen (Karte „Screener gegen ETF“), auch für die Signale des Vorwärtstests. ETF-Käufe und importierte Sparpläne zählen nicht als Screener-Trade.
 
-**Wochenbericht (`find-stocks wochenbericht`)**: Alle Profile (Testprofile und echtes Depot) gegen den Welt-ETF über denselben Zeitraum: Startkapital am Tag, an dem das Profil angelegt wurde, gegen denselben Betrag an diesem Tag im ETF. Tabelle mit Wert, Ergebnis, ETF, Differenz, Veränderung zur Vorwoche sowie bester und schlechtester Position im Zeitraum. Läuft im Tageslauf mit, speichert einen Stand pro Tag (für die Wochenveränderung), schreibt `~/.find_stocks/berichte/wochenbericht-JJJJ-KWnn.md` und steht im Datenstand für den Chat. Einzahlungen werden nicht erfasst: nach einer Einzahlung das Startkapital des Profils anpassen.
+**Wochenbericht (`find-stocks wochenbericht`)**: Alle Profile (Testprofile und echtes Depot) gegen den Welt-ETF über denselben Zeitraum: Startkapital am Tag, an dem das Profil angelegt wurde, gegen denselben Betrag an diesem Tag im ETF. Tabelle mit Wert, Ergebnis, ETF, Differenz, Veränderung zur Vorwoche sowie bester und schlechtester Position im Zeitraum. Läuft im Tageslauf mit, speichert einen Stand pro Tag (für die Wochenveränderung), schreibt `~/.find_stocks/berichte/wochenbericht-JJJJ-KWnn.md` und steht im Datenstand für den Chat. Ein- und Auszahlungen (Depot › Bestand › „Ein- oder Auszahlung eintragen“, `/api/cashflow`, oder aus dem PDF-Import, Tabelle `deposits`) zählen nicht als Gewinn. Von Hand geändertes Startkapital ohne Eintrag dort erkennt der Bericht nicht.
 
-**Depot-Backtest nach Steuern**: `find-stocks backtest` spielt die Trades zusätzlich mit einem kleinen Depot nach (`--kapital`, Standard Profil-Kapital, `--plaetze 3`): ganze Stücke, Gebühr je Order, Spread, Euro-Dollar-Kurs, Abgeltungsteuer mit Soli, Freibetrag und Aktien-Verlusttopf, am Ende alles verkauft und versteuert. Maßstab ist dasselbe Kapital im Welt-ETF mit Vorabpauschale. Weil mit 3 Plätzen wenige Trades entscheiden, laufen 200 Varianten mit zufälliger Auswahl unter den Signalen eines Tages (`--laeufe`). `--marktampel` rechnet mit Marktampel, `--zeitpunktgenau` nur mit den Tagen, an denen eine US-Aktie wirklich im S&P 500 war, plus ausgeschiedenen Firmen (vorher einmal `find-stocks daten ausgeschiedene`). Ergebnisse: docs/experimente.md.
+**Depot-Backtest nach Steuern**: `find-stocks backtest` spielt die Trades zusätzlich mit einem kleinen Depot nach (`--kapital`, Standard Profil-Kapital, `--plaetze 3`): ganze Stücke, Gebühr je Order, Spread, Euro-Dollar-Kurs, Abgeltungsteuer mit Soli, Freibetrag und Aktien-Verlusttopf, am Ende alles verkauft und versteuert. Maßstab ist dasselbe Kapital im Welt-ETF mit Vorabpauschale. Weil mit 3 Plätzen wenige Trades entscheiden, laufen 200 Varianten mit zufälliger Auswahl unter den Signalen eines Tages (`--laeufe`). `--marktampel` rechnet mit Marktampel, `--zeitpunktgenau` nur mit den Tagen, an denen eine US-Aktie wirklich im S&P 500 war, plus ausgeschiedenen Firmen (vorher einmal `find-stocks daten ausgeschiedene`). Ergebnisse: docs/experimente.md. Ohne `--zeitpunktgenau` wird mit heutigen Indexlisten gerechnet, das macht das Ergebnis zu gut (Überlebens-Verzerrung).
 
-**Marktampel** (Profil, Standard aus): keine neuen Käufe, solange der Index des Markts unter seiner 200-Tage-Linie liegt. Signale erscheinen dann gesperrt und zählen nicht im Vorwärtstest. Schalter in der App unter Profil oder `find-stocks profil aendern NAME --marktampel an`.
+**Marktampel** (Profil, Standard aus): keine neuen Käufe, solange der Index des Markts unter seiner 200-Tage-Linie liegt. Signale erscheinen dann gesperrt und zählen nicht im Vorwärtstest. Schalter in der App unter Einstellungen oder `find-stocks profil aendern NAME --marktampel an`.
 
 **Vorwärtstest (`find-stocks journal`)**: Jedes gemeldete Signal wird mit Kursdatum, k, Positionsgröße und Tarif gespeichert und nach Ablauf mit denselben Regeln wie der Backtest ausgewertet (Einstieg zur nächsten Eröffnung, keine Ausführung bei Lücke > 0,5 ATR, Stop, Trailing, Zeitstops), nach Gebühren, Spread und Knock-out-Kosten. Ein Signal, das mehrere Tage hintereinander erscheint, zählt einmal. Die Tabelle stellt das Live-Ergebnis neben den Backtest. Grenzen: im Mittel-Horizont fehlt der Halteband-Ausstieg, und unter etwa 30 Signalen je Setup ist das Ergebnis vor allem Zufall.
 

@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import nullcontext
 from datetime import date, datetime
 
-from . import config, fees, sql, tax, tradejournal
+from . import config, fees, rules, sql, tax, tradejournal
 from .risk import CLASS_ORDER
 
 
@@ -18,8 +18,16 @@ def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: 
                    risk: str = "auto", allow_short: bool = True, horizon: str = "auto",
                    max_risk_class: str = "sehr hoch", church_tax: float = 0.0, allowance: float = 1000.0) -> dict:
     fees.model(broker, tariff)  # prüft Broker/Tarif
-    if capital <= 0:
-        raise ProfileError("Startkapital muss größer als 0 sein")
+    if not isinstance(name, str) or not name.strip():
+        raise ProfileError("Profilname darf nicht leer sein")
+    if isinstance(capital, bool):
+        raise ProfileError("Startkapital muss eine Zahl sein")
+    try:
+        capital = float(capital)
+    except (TypeError, ValueError):
+        raise ProfileError("Startkapital muss eine Zahl sein") from None
+    if not math.isfinite(capital) or capital <= 0:
+        raise ProfileError("Startkapital muss eine endliche Zahl größer als 0 sein")
     if risk != "auto":
         r = float(risk)
         if not 0 < r <= 10:
@@ -85,27 +93,75 @@ def profile_usage(conn: sqlite3.Connection, name: str) -> dict:
             "rows": sum(counts.values()), "tables": {t: n for t, n in counts.items() if n}}
 
 
+def _profile_extras(conn: sqlite3.Connection, name: str) -> dict:
+    """Zeilen ohne Spalte 'profile', die trotzdem am Profil hängen: Einstellungen je Profil in user_state
+    (Schlüssel '<art>:<profil>', z. B. cash_zinsen, ical_token, rebalancing_last), Kalender-Links des Profils
+    und Kapitalmaßnahmen (Splits, Dividenden) seiner Positionen."""
+    from . import db
+    have = set(sql.tables(conn))
+    out: dict = {}
+    if "user_state" in have:
+        out["user_state"] = [{"key": k, "value": v} for k, v in conn.execute("SELECT key, value FROM user_state")
+                             if ":" in k and k.split(":", 1)[1] == name]
+    if "ical_links" in have:
+        out["ical_links"] = [dict(r) for r in conn.execute(
+            "SELECT * FROM ical_links WHERE owner=? AND depot=?", (db.current_user(), name))]
+    if "corp_actions" in have:
+        out["corp_actions"] = [dict(r) for r in conn.execute(
+            "SELECT * FROM corp_actions WHERE position_id IN (SELECT id FROM positions WHERE profile=?)", (name,))]
+    return out
+
+
 def delete_profile(conn: sqlite3.Connection, name: str, backup: bool = True) -> dict:
     """Löscht das Profil und alles, was daran hängt. Vorher landet eine Kopie als JSON in
-    <home>/geloeschte_profile/, damit ein Versehen nicht alles kostet."""
+    <home>/geloeschte_profile/, damit ein Versehen nicht alles kostet. Alles oder nichts (eine Transaktion)."""
     import json
+
+    from . import db
     prof = get_profile(conn, name)
     tables = _profile_tables(conn)
+    extras = _profile_extras(conn, name)
     path = None
     if backup:
         dump = {"profile": prof, "deleted": datetime.now().isoformat(timespec="seconds"),
                 "tables": {t: [dict(zip([d[0] for d in cur.description], r)) for r in cur.fetchall()]
                            for t in tables for cur in [conn.execute(f'SELECT * FROM "{t}" WHERE profile=?', (name,))]}}
-        folder = config.home_dir() / "geloeschte_profile"
+        dump["tables"].update({t: rows for t, rows in extras.items()})
+        folder = backup_folder()
         folder.mkdir(parents=True, exist_ok=True)
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name) or "profil"
         path = folder / f"{safe}-{datetime.now():%Y%m%d-%H%M%S}.json"
         path.write_text(json.dumps(dump, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    for table in tables:
-        conn.execute(f'DELETE FROM "{table}" WHERE profile=?', (name,))
-    conn.execute("DELETE FROM profiles WHERE name=?", (name,))
-    conn.commit()
-    return {"ok": True, "name": name, "backup": str(path) if path else None}
+    with db.transaction(conn):
+        if "corp_actions" in extras:   # vor den Positionen, sonst sind die ids weg
+            conn.execute("DELETE FROM corp_actions WHERE position_id IN (SELECT id FROM positions WHERE profile=?)",
+                         (name,))
+        for row in extras.get("user_state", []):
+            conn.execute("DELETE FROM user_state WHERE key=?", (row["key"],))
+        if "ical_links" in extras:
+            conn.execute("DELETE FROM ical_links WHERE owner=? AND depot=?", (db.current_user(), name))
+        for table in tables:
+            conn.execute(f'DELETE FROM "{table}" WHERE profile=?', (name,))
+        conn.execute("DELETE FROM profiles WHERE name=?", (name,))
+    # Server: kein Pfad des Servers an den Browser, nur der Dateiname
+    shown = (path.name if _multi() else str(path)) if path else None
+    return {"ok": True, "name": name, "backup": shown}
+
+
+def _multi() -> bool:
+    import os
+    return os.environ.get("FIND_STOCKS_MODE", "single") != "single"
+
+
+def backup_folder(user: str | None = None):
+    """Ordner der Sicherungen gelöschter Profile. Server: je Kunde ein Unterordner (Datenschutz: wird beim
+    endgültigen Löschen des Kontos mit entfernt, datenschutz.purge)."""
+    from . import db
+    folder = config.home_dir() / "geloeschte_profile"
+    if not _multi() and user is None:
+        return folder
+    uid = user or db.current_user()
+    return folder / ("".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in uid) or "kunde")
 
 
 def open_positions(conn: sqlite3.Connection, profile: str) -> list[dict]:
@@ -121,6 +177,13 @@ def purchase_value(shares: float, price: float, fx: float) -> float:
     if not math.isfinite(value) or value <= 0:
         raise ProfileError("Kaufwert muss eine endliche Zahl größer als 0 sein")
     return value
+
+
+def _security_name(conn: sqlite3.Connection, ticker: str) -> str | None:
+    if "securities" not in sql.tables(conn):
+        return None
+    row = conn.execute("SELECT name FROM securities WHERE ticker=?", (ticker,)).fetchone()
+    return row["name"] if row else None
 
 
 def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, price: float, *,
@@ -139,6 +202,8 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
     fm = fees.model(p["broker"], p["tariff"])
     if instrument == "aktie" and ticker in {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}:
         instrument = "etf"   # Aktien-ETF: steuerlich ein Fonds (Teilfreistellung, allgemeiner Verlusttopf)
+    if instrument in ("aktie", "etf") and rules.is_etc(_security_name(conn, ticker)):
+        instrument = "etc"   # ETC/ETN/ETP: kein Fonds, keine Teilfreistellung, allgemeiner Verlusttopf
     fee = fm.order_fee(value_eur) if fee is None else float(fee)
     cost = value_eur + fee
     if not math.isfinite(cost) or not math.isfinite(fee) or fee < 0:
@@ -173,7 +238,7 @@ def find_position(conn: sqlite3.Connection, profile: str, ticker: str, position_
                   securities_only: bool = False) -> dict:
     """Offene Position eines Tickers: mit `position_id` genau dieses Kauflos, sonst das älteste (FIFO).
     `securities_only`: nur direkt gehaltene Long-Aktien/ETFs (TR-Import)."""
-    eligible = " AND side='long' AND instrument IN ('aktie','etf')" if securities_only else ""
+    eligible = " AND side='long' AND instrument IN ('aktie','etf','etc')" if securities_only else ""
     if position_id is not None:
         row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1 AND id=?" + eligible,
                            (profile, ticker, int(position_id))).fetchone()
@@ -197,8 +262,9 @@ def _check_shares(shares: float | None, available: float) -> None:
 
 
 def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 1.0,
-                 shares: float | None = None, fee: float | None = None) -> dict:
-    """Ergebnis eines Verkaufs berechnen, ohne zu buchen. `fee`: tatsächliche Gebühr statt Tarif."""
+                 shares: float | None = None, fee: float | None = None, on: str | None = None) -> dict:
+    """Ergebnis eines Verkaufs berechnen, ohne zu buchen. `fee`: tatsächliche Gebühr statt Tarif.
+    `on`: Verkaufstag (ISO); die Steuer rechnet gegen den Jahresstand dieses Jahres (Standard: heute)."""
     p = get_profile(conn, pos["profile"])
     fm = fees.model(p["broker"], p["tariff"])
     _check_shares(shares, pos["shares"])
@@ -212,7 +278,7 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
     gross = sign * shares * (exit_eur - entry_eur)
     net_before_tax = gross - fee - pos["entry_fee"] * frac
     is_stock = pos["instrument"] == "aktie"
-    year = date.today().year
+    year = int(on[:4]) if on else date.today().year
     t = tax.estimate(conn, p, year, tax.taxable_part(net_before_tax, pos["instrument"]), is_stock)
     # Cash-Rückfluss: Long = Verkaufserlös; Short (über Zertifikat, vereinfacht) = Einsatz + Ergebnis
     cash_back = (value if pos["side"] == "long" else shares * entry_eur + gross) - fee
@@ -243,7 +309,7 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
         return _sell_lot(conn, profile, find_position(conn, profile, ticker, position_id,
                                                       securities_only=securities_only),
                          price, fx, shares, reason, on, journal, empfehlung, fee, actual_tax, commit)
-    eligible = " AND side='long' AND instrument IN ('aktie','etf')" if securities_only else ""
+    eligible = " AND side='long' AND instrument IN ('aktie','etf','etc')" if securities_only else ""
     lots = [dict(r) for r in conn.execute(
         "SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible + " ORDER BY id", (profile, ticker))]
     if not lots:
@@ -278,11 +344,22 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
 def _sell_lot(conn: sqlite3.Connection, profile: str, pos: dict, price: float, fx: float, shares: float | None,
               reason: str, on: str | None, journal: dict | None, empfehlung: str | None, fee: float | None,
               actual_tax: float | None, commit: bool = True) -> dict:
+    """Ein einzelnes Kauflos verkaufen, als eine Buchung: Steuerstand, Position, Cash, Trade und Journal gemeinsam
+    oder gar nicht. `commit=False`: der Aufrufer schreibt fest (sell mit mehreren Kauflosen)."""
+    from . import db
+    with db.transaction(conn, commit=commit):
+        return _sell_lot_buchen(conn, profile, pos, price, fx, shares, reason, on, journal, empfehlung, fee,
+                                actual_tax, False)
+
+
+def _sell_lot_buchen(conn: sqlite3.Connection, profile: str, pos: dict, price: float, fx: float, shares: float | None,
+              reason: str, on: str | None, journal: dict | None, empfehlung: str | None, fee: float | None,
+              actual_tax: float | None, commit: bool = True) -> dict:
     """Ein einzelnes Kauflos (ganz oder teilweise) verkaufen und buchen."""
     ticker = pos["ticker"]
-    pv = preview_sell(conn, pos, price, fx, shares, fee=fee)
-    p = get_profile(conn, profile)
     on = on or date.today().isoformat()
+    pv = preview_sell(conn, pos, price, fx, shares, fee=fee, on=on)
+    p = get_profile(conn, profile)
     t = tax.realize(conn, p, int(on[:4]), tax.taxable_part(pv["net_before_tax"], pos["instrument"]), pv["is_stock"],
                     commit=False)
     if actual_tax is not None:

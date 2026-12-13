@@ -142,6 +142,10 @@ class Panel:
     sector_table: pd.DataFrame       # letzter Stand je (Markt, Sektor)
     sector_of: dict[str, str] = field(default_factory=dict)
     sector_index: dict[str, pd.Series] = field(default_factory=dict)
+    # Composite-Rang ohne Qualität/Value (nur Kursbausteine). So rechnet der Backtest jede Zeile; Qualität und
+    # Value gibt es nur als heutigen Stand (letzte Zeile). Für das Halteband-Urteil an einem Prüftag nötig, damit
+    # das Urteil am Tag danach nicht kippt (None = wie comp_rank).
+    comp_rank_band: pd.DataFrame | None = None
 
     def last(self, ticker: str) -> dict:
         def _v(df):
@@ -187,6 +191,10 @@ def _sector_indices(closes: pd.DataFrame, groups: dict[str, str], markets: dict[
     return out
 
 
+# Handelstage, über die ein fehlender Kurs (Feiertag einer Börse) mit dem letzten Wert weitergeführt wird.
+FILL_DAYS = 5
+
+
 def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict[str, str],
           benchmarks: dict[str, pd.DataFrame] | None = None, fundamentals: dict[str, dict] | None = None,
           with_residual: bool = True) -> Panel:
@@ -219,6 +227,7 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
 
     # Residual-Momentum (monatlich, vorwärts gefüllt auf Handelstage)
     raw_mom = pd.DataFrame({tk: f[["mom_12_1", "mom_6_1"]].mean(axis=1, skipna=False) for tk, f in feats.items()})
+    raw_mom = raw_mom.reindex(closes.index).ffill(limit=FILL_DAYS)
     resid = pd.DataFrame(index=closes.index, columns=tickers, dtype=float)
     if with_residual:
         monthly = closes.resample("ME").last().pct_change(fill_method=None)
@@ -242,10 +251,12 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
                 resid[tk] = rm.reindex(closes.index.union(rm.index)).ffill().reindex(closes.index)
 
     def frame(col: str) -> pd.DataFrame:
-        return pd.DataFrame({tk: f[col] for tk, f in feats.items()}).reindex(closes.index)
+        # Feiertag an einer Börse: letzten Wert je Ticker begrenzt weiterführen, sonst fehlen dem Composite an
+        # dem Tag Bausteine (Rang nur aus Momentum/Qualität/Value).
+        return pd.DataFrame({tk: f[col] for tk, f in feats.items()}).reindex(closes.index).ffill(limit=FILL_DAYS)
 
     z: dict[str, pd.DataFrame] = {}
-    z_raw = zscore(raw_mom.reindex(closes.index), sectors, markets)
+    z_raw = zscore(raw_mom, sectors, markets)
     z_res = zscore(resid, sectors, markets)
     z["momentum"] = z_res.where(z_res.notna(), z_raw)
     z["high52"] = zscore(frame("near_high"), sectors, markets)
@@ -273,16 +284,23 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
 
     weights = {"momentum": w.get("momentum", 0.35), "high52": w.get("high52", 0.15), "lowvol": w.get("lowvol", 0.15),
                "quality": w.get("quality", 0.25), "value": w.get("value", 0.10), "sector": w.get("sector", 0.10)}
-    num = pd.DataFrame(0.0, index=closes.index, columns=tickers)
-    den = pd.DataFrame(0.0, index=closes.index, columns=tickers)
-    for k, zk in z.items():
-        wk = weights.get(k, 0)
-        if not wk:
-            continue
-        zk = zk.reindex(index=closes.index, columns=tickers)
-        num += zk.fillna(0) * wk
-        den += zk.notna() * wk
-    comp = (num / den.replace(0, np.nan)).where(z["momentum"].notna())
-    return Panel(rank_by_market(comp, markets), rank_by_market(z["momentum"], markets), z, sector_table,
+
+    def combine(skip: tuple[str, ...] = ()) -> pd.DataFrame:
+        num = pd.DataFrame(0.0, index=closes.index, columns=tickers)
+        den = pd.DataFrame(0.0, index=closes.index, columns=tickers)
+        for k, zk in z.items():
+            wk = weights.get(k, 0)
+            if not wk or k in skip:
+                continue
+            zk = zk.reindex(index=closes.index, columns=tickers)
+            num += zk.fillna(0) * wk
+            den += zk.notna() * wk
+        return (num / den.replace(0, np.nan)).where(z["momentum"].notna())
+
+    comp_rank = rank_by_market(combine(), markets)
+    statisch = ("quality", "value")
+    comp_rank_band = rank_by_market(combine(statisch), markets) if any(k in z for k in statisch) else comp_rank
+    return Panel(comp_rank, rank_by_market(z["momentum"], markets), z, sector_table,
                  sector_of={tk: sectors.get(tk, "") for tk in tickers},
-                 sector_index={f"{m}|{sct}": v for (m, sct), v in sidx.items()})
+                 sector_index={f"{m}|{sct}": v for (m, sct), v in sidx.items()},
+                 comp_rank_band=comp_rank_band)

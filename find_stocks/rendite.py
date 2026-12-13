@@ -178,7 +178,9 @@ def daily(conn: sqlite3.Connection, prof: dict, today: date | None = None) -> pd
     for d, a in fund:
         flow[slot(d)] += a
         cash_delta[slot(d)] += a
-    trs = [dict(r) for r in conn.execute("SELECT * FROM trades WHERE profile=? ORDER BY date, id", (prof["name"],))]
+    from . import corporate
+    trs = corporate.split_adjust(conn, [dict(r) for r in conn.execute(
+        "SELECT * FROM trades WHERE profile=? ORDER BY date, id", (prof["name"],))])
     pos = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM positions WHERE profile=?", (prof["name"],))}
     share_delta: dict[int, np.ndarray] = {}
     for tr in trs:

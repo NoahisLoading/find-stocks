@@ -50,6 +50,8 @@ SKIP_TYPES = {"interest": "Zinsen", "zinsen": "Zinsen", "zins": "Zinsen", "inter
               "fees": "Gebührenbuchung", "gebühren": "Gebührenbuchung", "cost": "Gebührenbuchung",
               "fees refund": "Gebührenbuchung", "taxes": "Steuerbuchung", "steuern": "Steuerbuchung",
               "tax refund": "Steuerbuchung", "steuerrückerstattung": "Steuerbuchung"}
+# Depotübertrag nach außen: kein Verkauf (kein Steuerereignis, kein Geld), wird übersprungen
+TRANSFER_OUT = {"auslieferung", "transferout", "transfer out", "transfer (outbound)", "delivery (outbound)"}
 FUND_WORDS = ("etf", "fund", "fonds", "etc", "etp")
 OTHER_ASSETS = ("crypto", "krypto", "bond", "anleihe", "derivat", "derivative", "option", "certificate", "zertifikat",
                 "cash", "commodity", "rohstoff", "realestate")
@@ -165,6 +167,9 @@ def parse(raw: bytes | str, file: str) -> list[dict]:
             elif kind in ("kauf", "verkauf"):
                 skip("Buchung ohne Wertpapier")
                 continue
+        if kind == "verkauf" and typ in TRANSFER_OUT:
+            skip("Depotübertrag nach außen: kein Verkauf, keine Steuer, kein Geld; die Position bleibt in der App offen")
+            continue
         cur = get("currency").upper()
         if cur and cur != "EUR":
             skip("Buchung in Fremdwährung")
@@ -189,7 +194,8 @@ def parse(raw: bytes | str, file: str) -> list[dict]:
         item = {"file": name, "kind": kind, "isin": (get("isin") or "").upper() or None, "name": get("name") or None,
                 "date": day, "ex_date": None, "pay_date": None, "price_ccy": "EUR", "withholding": 0.0, "fee": fee,
                 "errors": errors, "notes": [], "time": get("time") or "", "transaction_id": _row_id(r, ids),
-                "asset_class": "FUND" if any(w in asset for w in FUND_WORDS) else "STOCK", "source": "csv"}
+                "asset_class": "FUND" if any(w in asset for w in FUND_WORDS) else "STOCK", "asset_type": asset or None,
+                "source": "csv"}
         if kind in ("einzahlung", "auszahlung"):
             val = amount if amount is not None else gross_col
             if val is None or abs(val) < 0.005:
@@ -201,7 +207,7 @@ def parse(raw: bytes | str, file: str) -> list[dict]:
             continue
         shares = abs(shares) if shares is not None else None
         price = abs(price) if price is not None else None
-        tax_paid = taxv if kind == "verkauf" else abs(taxv)   # beim Verkauf heißt negativ: Steuer erstattet
+        tax_paid = abs(taxv)   # Quellen zeichnen Steuer unterschiedlich vor (Doku oben): immer als gezahlte Steuer
         if shares and price:
             gross = shares * price
         elif gross_col is not None:

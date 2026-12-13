@@ -26,7 +26,7 @@ import threading
 import traceback
 import urllib.request
 from collections import defaultdict
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Callable
 
 import pandas as pd
@@ -54,14 +54,11 @@ DEFAULT_KINDS = tuple(k for k in KINDS if k not in QUIET_KINDS)
 RUHE_VERSION = "1"                               # einmalig auf die neuen Standard-Arten umstellen
 PRIORITY = {"stop_hit": 5, "stop_nah": 4, "verkauf": 4, "ziel": 4, "ampel": 4, "rebalancing": 3, "signal": 3,
             "stop": 3, "sparplan": 3, "kursalarm": 3, "woche": 2}
-TAGS = {"stop_hit": ["rotating_light"], "stop_nah": ["warning"], "verkauf": ["red_circle"], "ziel": ["dart"],
-        "signal": ["chart_with_upwards_trend"], "stop": ["arrow_up"], "watch": ["eyes"], "news": ["newspaper"],
-        "ampel": ["vertical_traffic_light"], "sparplan": ["moneybag"], "rebalancing": ["scales"],
-        "kursalarm": ["bell"], "woche": ["calendar"], "todo": ["clipboard"]}
+TAGS: dict[str, list[str]] = {}   # keine ntfy-Tags: ntfy zeigt sie als Emojis (Projektvorgabe: keine Emojis)
 # Kurzname je Art für die Sammelnachricht und die Wochenzusammenfassung
 SHORT = {"stop_hit": "Stop erreicht", "stop_nah": "nahe am Stop", "ziel": "Ziel erreicht", "verkauf": "Regel ausgelöst",
          "stop": "Neuer Stop laut Regel", "ampel": "Makro-Ampel", "signal": "Kaufsignal", "sparplan": "Sparplan",
-         "rebalancing": "Umschichten", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
+         "rebalancing": "Screener über Obergrenze", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
          "markt": "Markt", "warnung": "Hinweise zu Positionen", "dividende": "Dividenden", "split": "Splits"}
 
 _local = threading.local()
@@ -192,6 +189,8 @@ def update(conn, b: dict) -> dict:
         s = str(b["server"] or "").strip()
         if s and not s.startswith(("https://", "http://")):
             raise ValueError("Server muss mit https:// beginnen")
+        if s and _multi() and (why := _blocked_server(s, resolve=False)):
+            raise ValueError(why)
         _kv_set(conn, "push_server", s)
     if "app_url" in b:
         _kv_set(conn, "push_app_url", str(b["app_url"] or "").strip())
@@ -200,13 +199,82 @@ def update(conn, b: dict) -> dict:
 
 # ------------------------------------------------------------------ Versand
 
+def _multi() -> bool:
+    return os.environ.get("FIND_STOCKS_MODE", "single") != "single"
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    from urllib.parse import urlsplit
+    u = urlsplit(url.strip())
+    port = u.port or {"https": 443, "http": 80}.get(u.scheme.lower())
+    return u.scheme.lower(), (u.hostname or "").lower().rstrip("."), port
+
+
+def operator_servers() -> list[str]:
+    """Server, an die der Zugangsschlüssel des Betreibers gehen darf: ntfy.sh und FIND_STOCKS_NTFY_SERVER."""
+    own = os.environ.get("FIND_STOCKS_NTFY_SERVER", "").strip()
+    return [DEFAULT_SERVER] + ([own] if own else [])
+
+
+def token_for(server: str) -> str | None:
+    """Zugangsschlüssel für diesen Server. Server (mehrere Kunden): nur an den Standard-/Betreiber-Server, nie an
+    eine Adresse, die ein Kunde eingetragen hat. Mac: der Schlüssel gehört dem, der auch den Server einträgt."""
+    token = access_token()
+    if token and _multi() and _origin(server) not in {_origin(s) for s in operator_servers()}:
+        return None
+    return token
+
+
+def _bad_ip(ip: str) -> bool:
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip.split("%", 1)[0])
+    except ValueError:
+        return False
+    if getattr(a, "ipv4_mapped", None):
+        a = a.ipv4_mapped
+    return (a.is_private or a.is_loopback or a.is_link_local or a.is_reserved or a.is_multicast
+            or a.is_unspecified)
+
+
+def _blocked_server(url: str, resolve: bool = True) -> str | None:
+    """Server-Betrieb: keine Adressen im eigenen Netz (Schutz vor Anfragen an interne Dienste, z. B. 169.254.169.254).
+    Gibt den Grund zurück oder None."""
+    _, host, _ = _origin(url)
+    why = "Push-Server: nur öffentliche Adressen (kein localhost, keine internen Netze)"
+    if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        return why
+    if "." not in host and ":" not in host:   # Hostname ohne Punkt (Netz-intern); IPv6 hat Doppelpunkte
+        return why
+    if _bad_ip(host):
+        return why
+    if resolve:
+        import socket
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError:
+            return None   # nicht auflösbar: der Versand scheitert ohnehin
+        if any(_bad_ip(info[4][0]) for info in infos):
+            return why
+    return None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # noqa: D102  (keine Weiterleitung an andere Adressen)
+        return None
+
+
 def _http_send(server: str, payload: dict) -> None:
     headers = {"Content-Type": "application/json", "User-Agent": "find-stocks"}
-    token = access_token()
+    multi = _multi()
+    if multi and (why := _blocked_server(server)):
+        raise ValueError(why)
+    token = token_for(server)
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(server, data=json.dumps(payload).encode(), method="POST", headers=headers)
-    with urllib.request.urlopen(req, timeout=10) as r:
+    opener = urllib.request.build_opener(_NoRedirect) if multi else None
+    with (opener.open(req, timeout=10) if opener else urllib.request.urlopen(req, timeout=10)) as r:
         r.read()
 
 
@@ -361,14 +429,21 @@ def weekly_digest(conn, report: dict | None = None, today: date | None = None, f
 # ------------------------------------------------------------------ Stop-Wächter im Handel
 
 def market_open(ticker: str, now: datetime) -> bool:
-    """Grobe Handelszeit (deutsche Zeit) des Kurses, den Yahoo liefert. Feiertage stören nicht:
+    """Handelszeit der Heimatbörse des Kurses, den Yahoo liefert (data.exchange_hours: Zeitzone je Börse,
+    Sommerzeit über zoneinfo; Kanada wie New York, London, Asien je eigene Zeit). Bis 20 Minuten nach
+    Handelsende (Schlussauktion). `now` ohne Zeitzone gilt als deutsche Zeit. Feiertage stören nicht:
     dann gibt es einfach keine neuen Kurse."""
-    if now.weekday() >= 5:
+    from zoneinfo import ZoneInfo
+    from . import data
+    hours = data.exchange_hours(ticker) or ("America/New_York", dtime(9, 30), dtime(16, 0))
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=ZoneInfo("Europe/Berlin"))
+    local = now.astimezone(ZoneInfo(hours[0]))
+    if local.weekday() >= 5:
         return False
-    t = now.time()
-    if "." in ticker:
-        return dtime(9, 0) <= t <= dtime(17, 45)        # Xetra und andere Euro-Börsen
-    return dtime(15, 30) <= t <= dtime(22, 15)          # US
+    start = datetime.combine(local.date(), hours[1], tzinfo=local.tzinfo)
+    end = datetime.combine(local.date(), hours[2], tzinfo=local.tzinfo) + data.CLOSE_BUFFER
+    return start <= local <= end
 
 
 def intraday(tickers: list[str]) -> dict[str, dict]:
@@ -430,7 +505,7 @@ def check_levels(positions: list[dict], quotes: dict[str, dict], near_pct: float
 
 def stop_watch_once(conn, add_alert, now: datetime | None = None, fetch=intraday) -> int:
     """Ein Durchlauf: offene Positionen mit Stop oder Ziel, deren Markt gerade handelt, prüfen."""
-    now = now or datetime.now()
+    now = now or datetime.now(timezone.utc)
     rows = [dict(r) for r in conn.execute(
         "SELECT * FROM positions WHERE open=1 AND (stop IS NOT NULL OR tp1 IS NOT NULL)")]
     rows = [r for r in rows if market_open(r["ticker"], now)]

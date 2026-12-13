@@ -1907,7 +1907,8 @@ python -m find_stocks.runde18 --csv etf-kurse-20261205.csv.gz
 # Runde 17b: Analysten-Score-Depot S&P 400 als Vorwärtstest (festgelegt 9. 12. 2026, vor dem Start)
 
 **Anlass:** In Runde 17 war B3 (eigenes Score-Depot) im S&P 400 je Trade auffällig (zeitpunktgenau +3,1 PP gegen die
-Basis, t 2,7), bestand aber das Depot-Kriterium nicht. Noah wollte es anpassen; auf denselben Daten wäre das
+Basis in beiden Hälften, t 2,7 über den ganzen Zeitraum; in den Hälften t 2,5 und 1,6, siehe Tabelle Runde 17),
+bestand aber das Depot-Kriterium nicht. Noah wollte es anpassen; auf denselben Daten wäre das
 Überanpassung (Lehre aus Runde 14). Stattdessen läuft die Regel **unverändert** ab 9. 12. 2026 als Beobachtung mit
 (`find_stocks/analystendepot.py`, Tageslauf-Schritt „Analysten-Depot Mittelwerte beobachten“, Karte im Heatmap-Tab).
 Kein Kaufsignal, Scan und Signale unverändert.
@@ -2924,7 +2925,7 @@ Gold-Hoch) und die rollierenden 10-Jahres-Fenster kamen nach dem ersten Lauf als
 
 | Modell | Ergebnis | Urteil |
 |---|---|---|
-| E1 Umschichten nur bei ±10 Punkten Abweichung statt jährlich | +0,29 / +0,26 Punkte Rendite, Rückgang gleich, ein Drittel weniger Umschlag | kleiner Vorteil, besteht knapp |
+| E1 Umschichten nur bei ±10 Punkten Abweichung statt jährlich | +0,17 / +0,12 Punkte Rendite gegen die statische Mischung mit gleichem Ø-Aktienanteil (Korrektur 13. 12. 2026, siehe unten), Rückgang 2,9 / 1,4 Punkte kleiner, ein Drittel weniger Umschlag | kleiner Vorteil, besteht knapp |
 | E2 Crash-Reserve (55/45, nach −25 % +15 Punkte Aktien) | −0,35 / −0,27 Punkte, Rückgang größer | durchgefallen |
 | E3 Bewertung (CAPE-Rang, 60 ± 15) | 1926–75 +0,07, 1976–2026 −0,01 Punkte; Rückgang einmal 2 Punkte größer, einmal 2 kleiner | durchgefallen (kein Effekt) |
 | E4 Trend 10 Monate (Aktienteil halbieren) | +0,48 / −0,17 Punkte, Rückgang 5 / 2 Punkte kleiner, 36 % Umschlag | durchgefallen (zweite Hälfte, Datenglättung) |
@@ -2939,6 +2940,14 @@ Runde 4 und 29. Was hilft, ist Struktur: Bandregel statt Kalender, Anleihen als 
 10–15 % Gold als Risikobremse (nicht als Renditequelle), im Ruhestand eine feste Mischung mit jährlichem Zurücksetzen
 statt starrer Töpfe (Töpfe nur für 1–2 Jahre Entnahmen als Puffer). Nichts in die App; Ergebnis im Dokument
 „Anlagemodelle nach Vermögensstufe“.
+
+**Korrektur (13. 12. 2026, Gesamtprüfung):** Die ursprünglich genannten +0,29 / +0,26 Punkte für E1 waren der
+Vorsprung gegen 60/40 mit jährlichem Zurücksetzen, nicht gegen die statische Mischung mit gleichem Ø-Aktienanteil,
+die das Kriterium verlangt. E1 hält im Schnitt 62,3 % (1926–1975) bzw. 62,6 % (1976–2026) Aktien. Gegen diese
+Mischung: 4,36 statt 4,19 % (+0,17 Punkte, Rückgang −48,1 statt −51,0 %) und 5,64 statt 5,52 % (+0,12 Punkte,
+Rückgang −28,6 statt −30,0 %). Das Kriterium (höhere Rendite bei nicht größerem Rückgang, beide Hälften) ist
+weiter erfüllt, das Urteil „besteht knapp“ bleibt. Nachrechnung: `runde30.simulate` mit `band({"eq": .6, "bd": .4}, .10)`
+gegen `static` mit dem Ø-Aktienanteil von E1, je Hälfte.
 
 # Runde 31: Dollar-Index als Warnsignal (festgelegt 13. 12. 2026, vor dem ersten Lauf)
 

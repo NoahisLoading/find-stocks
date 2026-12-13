@@ -489,10 +489,12 @@ def _estimated_dividends(conn: sqlite3.Connection, profile: str, it: dict) -> li
     if not it.get("ticker"):
         return []
     ex = it.get("ex_date")
-    lo, hi = (ex, ex) if ex else (None, it["date"])
+    # Die Schätzung steht auf dem Ex-Tag oder, wenn der Zahltag bekannt war, auf dem Zahltag (bis 45 Tage danach)
     q = ("SELECT * FROM trades WHERE profile=? AND ticker=? AND action='dividende' AND reason='Dividende' AND "
-         + "date BETWEEN ? AND ? ORDER BY date DESC, id")
-    lo, hi = (sql.shift_day(ex, -5), sql.shift_day(ex, 5)) if ex else (sql.shift_day(hi, -45), hi)
+         + "date BETWEEN ? AND ? ORDER BY date " + ("ASC" if ex else "DESC") + ", id")
+    hi = it["date"]
+    lo, hi = (sql.shift_day(ex, -5), max(sql.shift_day(ex, 5), min(sql.shift_day(ex, 45), sql.shift_day(hi, 5)))) if ex \
+        else (sql.shift_day(hi, -45), hi)
     rows = [dict(r) for r in conn.execute(q, (profile, it["ticker"], lo, hi)).fetchall()]
     return [r for r in rows if r["date"] == rows[0]["date"]] if rows else []
 
@@ -545,7 +547,7 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
         seen_by_format[key.startswith("csv:")].add(_fingerprint(row, "amount"))
     held: dict[str, float] = {}
     for p in portfolio.open_positions(conn, profile):
-        if p["side"] == "long" and p["instrument"] in ("aktie", "etf"):
+        if p["side"] == "long" and p["instrument"] in ("aktie", "etf", "etc"):
             held[p["ticker"]] = held.get(p["ticker"], 0.0) + p["shares"]
     seen: set[str] = set()
     # Bei gleichem Vorgang in derselben Auswahl hat die detailliertere PDF-Abrechnung Vorrang.
@@ -659,7 +661,7 @@ def book(conn: sqlite3.Connection, profile: str, items: list[dict], lookup=None)
         raise ImportError_("Bitte weniger Einträge auf einmal buchen")
     fields = ("file", "kind", "order_type", "isin", "name", "date", "ex_date", "pay_date", "shares", "price", "price_ccy",
               "gross_eur", "fee", "tax", "withholding", "fx_rate", "net", "doc_id", "errors", "skip",
-              "transaction_id", "asset_class", "time", "pdf_required")
+              "transaction_id", "asset_class", "asset_type", "time", "pdf_required")
     chosen = []
     for raw in items:
         if not raw.get("on"):
@@ -733,9 +735,10 @@ def _book_cash(conn, profile, it) -> dict:
 def _book_buy(conn, profile, it, journal, sec, ccy) -> dict:
     fx = 1.0 if ccy == "EUR" else _fx_at(conn, ccy, it["date"])
     price = it["gross_eur"] / it["shares"] / fx          # Kurs in Handelswährung des Tickers
-    instrument = "etf" if it.get("asset_class") == "FUND" or rules.is_fund(it["ticker"], it.get("name") or sec.get("name")) else "aktie"
+    instrument = rules.instrument_of(it["ticker"], it.get("name") or sec.get("name"), it.get("asset_class"),
+                                     it.get("asset_type"))
     sig = _signal(conn, it["ticker"], it["date"]) if instrument == "aktie" else None
-    if it["kind"] == "sparplan" or instrument == "etf":
+    if it["kind"] == "sparplan" or instrument in ("etf", "etc"):
         horizon, setup, stop, tp1, k = "kern", "manuell", None, None, None
     elif sig:
         horizon, setup, stop, tp1, k = sig["horizon"], sig["setup"], sig["stop"], sig["tp1"], sig.get("k")
@@ -796,7 +799,7 @@ def _book_dividend(conn, profile, it, ccy) -> dict:
     pos = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND entry_date<=? ORDER BY open DESC, id DESC "
                        "LIMIT 1", (profile, it["ticker"], ex)).fetchone()
     pos = dict(pos) if pos else None
-    instrument = pos["instrument"] if pos else ("etf" if rules.is_fund(it["ticker"], it.get("name")) else "aktie")
+    instrument = pos["instrument"] if pos else rules.instrument_of(it["ticker"], it.get("name"), it.get("asset_class"))
     gross, qst, de_tax, net = it["gross_eur"], it["withholding"], it["tax"], it["net"]
     year = int(it["date"][:4])
     ests = _estimated_dividends(conn, profile, it)
@@ -808,7 +811,22 @@ def _book_dividend(conn, profile, it, ccy) -> dict:
         w, _ = dividends.withholding(it["ticker"], instrument)
         est_de = sum((e["tax"] or 0.0) - (e["gross_pnl"] or 0.0) * w for e in ests)
         est_net = sum(e["net_pnl"] or 0.0 for e in ests)
-        st["tax_paid"] += de_tax - est_de
+        est_year = int(str(est["date"])[:4])
+        if est_year != year:
+            # Schätzung lag in einem anderen Steuerjahr (Ex-Tag im Dezember, Zahltag im Januar): dort zurückdrehen
+            # (Freibetrag und Topf wie eine Stornobuchung, gezahlte Steuer genau um die geschätzte Steuer) und die
+            # Abrechnung im Jahr des Zahltags neu verrechnen
+            old = tax._state(conn, profile, est_year, prof["allowance"])
+            paid = old["tax_paid"]
+            base = sum(tax.taxable_part(e["gross_pnl"] or 0.0, instrument) for e in ests)
+            tax.apply(old, -base, False, prof["allowance"], prof.get("church_tax", 0.0))
+            old["tax_paid"] = paid - est_de
+            tax._save(conn, old)
+            st = tax._state(conn, profile, year, prof["allowance"])
+            r = dividends.net_dividend(st, gross, it["ticker"], instrument, prof["allowance"], prof.get("church_tax", 0.0))
+            st["tax_paid"] += de_tax - r["tax"]
+        else:
+            st["tax_paid"] += de_tax - est_de
         tax._save(conn, st)
         conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net - est_net, profile))
         conn.execute("UPDATE trades SET date=?, gross_pnl=?, tax=?, net_pnl=?, shares=?, reason='Dividende (TR-Abrechnung)' "

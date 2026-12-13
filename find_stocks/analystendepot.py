@@ -93,23 +93,36 @@ def refresh_sec(conn: sqlite3.Connection, log=print, force: bool = False, today:
 
 # ------------------------------------------------------------------ Tageslauf
 
-def _logged_tickers(conn: sqlite3.Connection) -> set[str]:
-    _schema(conn)
-    return {r[0] for r in conn.execute("SELECT DISTINCT ticker FROM ad_trades WHERE verworfen IS NULL")}
+def _bis_heute_fortschreiben(df: pd.DataFrame, kalender: pd.DatetimeIndex) -> pd.DataFrame:
+    """Kurse eines ausgeschiedenen Werts, die vor dem letzten Kurstag enden (z. B. Übernahme), mit dem letzten Kurs
+    fortschreiben (ohne Umsatz). So kann der Trade wie vorab festgelegt am nächsten Monatsende verkauft werden."""
+    neu = kalender[kalender > df.index[-1]]
+    if not len(neu):
+        return df
+    c = float(df["Close"].iloc[-1])
+    ext = pd.DataFrame({"Open": c, "High": c, "Low": c, "Close": c, "Volume": 0.0}, index=neu)
+    return pd.concat([df, ext[df.columns.intersection(ext.columns)]])
 
 
 def _prepare(conn: sqlite3.Connection, start: str, log=print):
-    from . import data, sectors
+    from . import universe
+    from .gewinnwachstum import _ehemalige_laden, ehemalige_aus_protokoll, mitglieder_reihen, mitglieder_stand
+    _schema(conn)
     dfs, mk, sc, bench, shares = research.load(conn, [MARKT], scan_only=False)
-    members_now = set(dfs)
-    # Aktien mit protokolliertem Trade, die nicht mehr im Index sind: Kurse weiter laden, damit der Trade am
-    # nächsten Monatsende regulär endet (Mitglied = nein, also kein Rang)
-    funda = sectors.load(conn)
-    for tk in _logged_tickers(conn) - members_now:
-        df = data.load_prices(conn, tk)
-        if len(df) > 300:
-            dfs[tk], mk[tk] = df, MARKT
-            sc[tk] = sectors.normalize((funda.get(tk) or {}).get("sector") or "")
+    jetzt = {x["ticker"] for x in universe.load_markets(conn, [MARKT])} | set(dfs)
+    # Ausgeschiedene Werte (mit protokolliertem Trade oder früher als Mitglied gesehen): Kurse weiter laden. Ihre
+    # Mitgliedschaft endet mit dem Austritt, am nächsten Monatsende haben sie keinen Rang mehr und werden verkauft.
+    alt = _state_get(conn, "mitglieder")
+    ehemalige = ehemalige_aus_protokoll(conn, "ad_trades", jetzt)
+    frueher = {tk for tk in (alt or {}).get("ticker", {}) if tk not in jetzt}
+    vorher = set(dfs)
+    _ehemalige_laden(conn, set(ehemalige) | frueher, MARKT, dfs, mk, sc)
+    b = bench.get(MARKT)
+    kalender = (b.index if b is not None and not b.empty
+                else pd.DatetimeIndex(sorted(set().union(*[d.index for d in dfs.values()]))) if dfs
+                else pd.DatetimeIndex([]))
+    for tk in set(dfs) - vorher:
+        dfs[tk] = _bis_heute_fortschreiben(dfs[tk], kalender)
     cut = pd.Timestamp(start) - pd.DateOffset(years=HIST_JAHRE)
     dfs = {tk: df[df.index >= cut] for tk, df in dfs.items()}
     dfs = {tk: df for tk, df in dfs.items() if len(df) > 300}
@@ -122,9 +135,11 @@ def _prepare(conn: sqlite3.Connection, start: str, log=print):
         raise RuntimeError("Keine SEC-Zahlen für die Mittelwerte. Zuerst: python -m find_stocks.analystendepot sec")
     T, _ = runde15.build_themes(prep, facts, sc, mk, shares, log=lambda *_: None)
     idx = prep.panel.comp_rank.index
-    members = {tk: pd.Series(tk in members_now, index=idx) for tk in cols}
+    # Neue Mitglieder erst ab dem Tag der Aufnahme (keine rückwirkenden Trades mit bekanntem Ergebnis)
+    stand = mitglieder_stand(alt, jetzt, str(idx[-1].date()), ehemalige)
+    members = mitglieder_reihen(stand, idx, cols)
     log(f"Analysten-Depot: {len(cols)} Mittelwerte, {facts['ticker'].nunique()} mit SEC-Zahlen")
-    return prep, T, members, bench.get(MARKT), facts["ticker"].nunique()
+    return prep, T, members, bench.get(MARKT), facts["ticker"].nunique(), stand
 
 
 def protokoll(conn: sqlite3.Connection, res: list[TradeResult], stamp: str) -> tuple[int, int]:
@@ -183,13 +198,14 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
     _schema(conn)
     now = now or datetime.now()
     stamp = now.isoformat(timespec="seconds")
-    prep, T, members, bench, n_sec = _prepare(conn, start, log)
+    prep, T, members, bench, n_sec, stand = _prepare(conn, start, log)
     fm = fees.model("tr", "bestpreis")
     res = runde15.score_depot(prep, T["S"], fm, POSITION_EUR, bench, start, members, market=MARKT)
     n_new, n_open = protokoll(conn, res, stamp)
     day = str(prep.panel.comp_rank.index[-1].date())
     info = {"lauf": stamp, "start": start, "kurse_bis": day, "neue_trades": n_new, "offen": n_open,
             "aktien": len(prep.feats), "mit_sec": int(n_sec), "rangliste": rangliste(T, members)}
+    _state_set(conn, "mitglieder", stand)
     _state_set(conn, "letzter_lauf", info)
     log(f"Analysten-Depot: {n_new} neue Trades, {n_open} offen, Kurse bis {day}")
     return info
@@ -202,6 +218,8 @@ def tageslauf(conn: sqlite3.Connection, log=print) -> dict:
         note = f"SEC-Zahlen nicht aktualisiert: {exc}"
     log(note)
     _state_set(conn, "sec_hinweis", note)
+    from .gewinnwachstum import kurse_ehemaliger_auffrischen
+    kurse_ehemaliger_auffrischen(conn, "ad_trades", log)
     update(conn, log=log)
     rep = auswertung(conn)
     _state_set(conn, "auswertung", rep)

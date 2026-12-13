@@ -40,11 +40,34 @@ EVENT_RULES: list[tuple[str, int, int, tuple[str, ...]]] = [
 ]
 
 
+# Endungen, die ein Stichwort am Wortende haben darf (Mehrzahl, Zeitformen, deutsche Endungen).
+_ENDUNGEN = r"(?:s|es|d|ed|ing|n|en|e|er)?"
+
+
+def _muster(wort: str) -> re.Pattern:
+    """Stichwort nur an Wortgrenzen: "sued" trifft "sued"/"Sued", nicht "issued".
+
+    Mehrwortige Stichwörter dürfen beliebigen Leerraum zwischen den Wörtern haben. Python-Regex
+    arbeitet mit Unicode, Umlaute zählen also als Buchstaben (\b vor "ü" funktioniert)."""
+    teile = [re.escape(w) for w in wort.split()]
+    if wort in _DEUTSCH_ZUSAMMEN:   # deutsche Komposita: "Sammelklage", "Insolvenzantrag", "Übernahmeofferte"
+        return re.compile(r"\w*" + teile[0] + r"\w*")
+    return re.compile(r"(?<!\w)" + r"\s+".join(teile) + _ENDUNGEN + r"(?!\w)")
+
+
+# Deutsche Einzelwörter, die oft in zusammengesetzten Wörtern stehen: dort ohne Wortgrenze suchen.
+_DEUTSCH_ZUSAMMEN = {"klage", "ermittlung", "razzia", "übernahme", "übernahmeangebot", "insolvenz", "gewinnwarnung",
+                     "kapitalerhöhung", "aktienrückkauf", "rekordumsatz", "hochgestuft", "abgestuft"}
+
+
+_REGELN = [(e, d, s, tuple(_muster(w) for w in words)) for e, d, s, words in EVENT_RULES]
+
+
 def classify(title: str) -> tuple[str, int, int]:
     """Einfache, kostenlose Stichwort-Einordnung. Gibt (Ereignis, Richtung, Stärke)."""
     t = (title or "").lower()
-    for event, direction, strength, words in EVENT_RULES:
-        if any(w in t for w in words):
+    for event, direction, strength, muster in _REGELN:
+        if any(m.search(t) for m in muster):
             return event, direction, strength
     return "sonstiges", 0, 0
 

@@ -47,7 +47,9 @@ def _close(conn, ticker: str) -> pd.Series:
 
 def core_lots(conn: sqlite3.Connection, profile: str, today: date) -> dict[str, list[tuple[date, float, float]]]:
     """ETF-Bestand des Kerns je Ticker als (Kaufdatum, Stück, Einsatz in €): Sparpläne plus ETF-Käufe im Profil."""
+    from .. import corporate
     lots: dict[str, list] = {}
+    known_splits = corporate.splits(conn)
     stock.ensure_schema(conn)
     for r in conn.execute("SELECT * FROM savings_plans WHERE profile=? AND active=1", (profile,)):
         close = _close(conn, r["ticker"])
@@ -61,8 +63,9 @@ def core_lots(conn: sqlite3.Connection, profile: str, today: date) -> dict[str, 
         if p["instrument"] != "etf" or p["side"] != "long":
             continue
         # Kaufdaten aus den Buchungen, damit Sparplan-Importe (viele kleine Käufe) richtig zählen
-        buys = [dict(t) for t in conn.execute(
-            "SELECT date, shares, price FROM trades WHERE position_id=? AND action='kauf' ORDER BY date", (p["id"],))]
+        buys = corporate.split_adjust(conn, [dict(t) for t in conn.execute(
+            "SELECT date, shares, price FROM trades WHERE position_id=? AND action='kauf' ORDER BY date", (p["id"],))],
+            p["id"], known_splits)
         bought = sum(t["shares"] for t in buys)
         scale = p["shares"] / bought if bought > 0 else 0.0   # Teilverkäufe anteilig abziehen
         fx = float(p.get("fx_entry") or 1.0)
@@ -187,8 +190,8 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                                 "„am 16.“, wenn das Geld zum Monatsanfang da ist (es wartet nicht ungenutzt)."})
     if plans["plans"] and not any(x["key"] == "rhythmus" for x in out):
         out.append({"key": "rhythmus", "status": "ok", "title": "Sparplan-Rhythmus",
-                    "text": "Monatlich kurz nach Geldeingang ist im Test am besten. Wöchentlich oder zweimal im Monat bringt "
-                            "nichts (unter 0,3 % Unterschied), einmal im Jahr kostet 2 bis 5 %."})
+                    "text": "Monatlich kurz nach Geldeingang lag im Test vorn. Gegen „monatlich am 2.“ lagen über 10 Jahre "
+                            "zweimal im Monat 0,26 % und wöchentlich 0,50 % zurück, einmal im Jahr 2 bis 5 %."})
     if is_tr and plans["plans"] and monthly_core < SAVEBACK_MIN:
         out.append({"key": "saveback", "status": "tipp", "title": "Saveback",
                     "text": f"Deine Sparpläne summieren {_de(monthly_core)} € im Monat. Saveback (1 % der Kartenzahlungen, "
@@ -199,8 +202,8 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
     if allowance <= 0:
         out.append({"key": "fsa", "status": "achtung", "title": "Freistellungsauftrag",
                     "text": "Für dieses Profil ist kein Freibetrag eingetragen. Ohne Freistellungsauftrag beim Broker zieht er "
-                            "auf jeden Gewinn und die Vorabpauschale sofort Steuer ab. Bis zu 1.000 € (Paare 2.000 €) "
-                            "auf alle Banken verteilen, den größten Teil dorthin, wo der Kern liegt."})
+                            "auf jeden Gewinn und die Vorabpauschale sofort Steuer ab. Der Freibetrag von 1.000 € (Paare 2.000 €) "
+                            "lässt sich auf mehrere Banken aufteilen; die App rechnet je Depot mit dem hier eingetragenen Betrag."})
 
     # 5. Vorabpauschale
     st = tax.summary(conn, prof, today.year)
@@ -213,10 +216,10 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                     "title": f"Vorabpauschale Anfang {today.year + 1}",
                     "text": f"Geschätzt {_de(vap['vap'], 2)} € für {today.year} (Basiszins {_de(vap['basiszins_pct'], 2)} %), "
                             f"davon {_de(vap['taxable'], 2)} € steuerpflichtig. "
-                            + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an. Sie zählt später beim "
-                               "Verkauf als schon versteuert." if covered else
-                               f"Rund {_de(t, 2)} € Steuer: Lass Anfang Januar so viel Geld auf dem Verrechnungskonto, "
-                               "sonst belastet der Broker es trotzdem.")})
+                            + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an. Beim Verkauf zieht "
+                               "der Broker sie vom Gewinn ab; die App rechnet das in der Vorschau noch nicht." if covered else
+                               f"Rund {_de(t, 2)} € Steuer. Der Broker zieht sie Anfang Januar vom Verrechnungskonto ein, "
+                               "reicht das Guthaben nicht, belastet er das Konto trotzdem.")})
 
     # 6. Freibetrag nutzen: Gewinne mitnehmen und sofort zurückkaufen
     gain, value = etf_gain(conn, profile, today)
@@ -231,8 +234,9 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                         "text": f"Im ETF-Kern stecken {_de(gain)} € Buchgewinn, steuerfrei realisierbar sind dieses Jahr noch "
                                 f"{_de(room['etf'])} €. Das entspricht heute rund {_de(sell)} € Verkaufswert. Ein Verkauf mit "
                                 f"sofortigem Rückkauf in dieser Höhe hätte später etwa {_de(saved)} € Steuer gespart, bei rund "
-                                f"{_de(cost, 2)} € Kosten (Gebühr und Spread). Der Freibetrag verfällt am 31.12. Im Test brachte "
-                                "das jährlich gemacht 1 bis 5 % mehr Endvermögen (50 €/Monat über 22 Jahre: +2.300 €)."
+                                f"{_de(cost, 2)} € Kosten (Gebühr und Spread). Der Freibetrag verfällt am 31.12. Im Test 2004–2025 "
+                                "brachte das jährlich gemacht +0,3 % (500 €/Monat) bis +5,5 % (50 €/Monat) mehr Endvermögen "
+                                "(50 €/Monat über 22 Jahre: +2.300 €)."
                                 + ("" if december else " Was vom Freibetrag übrig bleibt, steht erst im Dezember fest.")})
     elif gain > 0 and room["etf"] < 20 and allowance > 0:
         out.append({"key": "freibetrag", "status": "ok", "title": "Freibetrag nutzen",

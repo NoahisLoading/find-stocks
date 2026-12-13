@@ -56,12 +56,34 @@ def _vapid():
     from py_vapid import Vapid
     path = _key_file()
     if not path.exists():
-        v = Vapid()
-        v.generate_keys()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        v.save_key(str(path))
-        os.chmod(path, 0o600)
+        _create_key(path)
     return Vapid.from_file(str(path))
+
+
+def _create_key(path: Path) -> None:
+    """Neuen Schlüssel anlegen, ohne je einen vorhandenen zu überschreiben: erst vollständig in eine eigene
+    Datei (nur für den Besitzer lesbar), dann per Hardlink an den Zielnamen. Legen zwei Prozesse gleichzeitig an,
+    gewinnt der erste; der zweite nimmt dessen Schlüssel (sonst wären angemeldete Geräte stumm)."""
+    from py_vapid import Vapid
+    v = Vapid()
+    v.generate_keys()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(v.private_pem())
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass   # ein anderer Prozess war schneller: dessen Schlüssel gilt
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def public_key() -> str | None:

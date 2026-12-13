@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, time as dtime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from . import sql
 
@@ -115,6 +116,92 @@ def quality_issue(df: pd.DataFrame, bench_index: pd.Index | None, max_lag: int =
     return None
 
 
+# ---------------------------------------------------------------- Handelszeiten der Heimatbörse
+
+# Yahoo-Endung -> (Zeitzone, Handelsbeginn, Handelsende) in Ortszeit der Börse. Grob, ohne Feiertage und
+# Halbtage: dient nur dazu, die laufende Tageskerze nicht als Schlusskurs zu speichern.
+_NY = ("America/New_York", dtime(9, 30), dtime(16, 0))
+_XETRA = ("Europe/Berlin", dtime(9, 0), dtime(17, 30))
+_EURONEXT = ("Europe/Paris", dtime(9, 0), dtime(17, 30))
+EXCHANGE_HOURS: dict[str, tuple[str, dtime, dtime]] = {
+    ".DE": _XETRA,
+    # deutsche Regionalbörsen (Frankfurt, München, Stuttgart, …) handeln bis 22 Uhr
+    ".F": ("Europe/Berlin", dtime(8, 0), dtime(22, 0)), ".MU": ("Europe/Berlin", dtime(8, 0), dtime(22, 0)),
+    ".SG": ("Europe/Berlin", dtime(8, 0), dtime(22, 0)), ".DU": ("Europe/Berlin", dtime(8, 0), dtime(22, 0)),
+    ".HM": ("Europe/Berlin", dtime(8, 0), dtime(22, 0)), ".BE": ("Europe/Berlin", dtime(8, 0), dtime(22, 0)),
+    ".HA": ("Europe/Berlin", dtime(8, 0), dtime(22, 0)),
+    ".PA": _EURONEXT, ".AS": _EURONEXT, ".BR": _EURONEXT, ".LS": ("Europe/Lisbon", dtime(8, 0), dtime(16, 30)),
+    ".MI": ("Europe/Rome", dtime(9, 0), dtime(17, 30)), ".MC": ("Europe/Madrid", dtime(9, 0), dtime(17, 30)),
+    ".VI": ("Europe/Vienna", dtime(9, 0), dtime(17, 30)), ".HE": ("Europe/Helsinki", dtime(10, 0), dtime(18, 30)),
+    ".IR": ("Europe/Dublin", dtime(8, 0), dtime(16, 30)),
+    ".L": ("Europe/London", dtime(8, 0), dtime(16, 30)), ".SW": ("Europe/Zurich", dtime(9, 0), dtime(17, 30)),
+    ".ST": ("Europe/Stockholm", dtime(9, 0), dtime(17, 30)), ".CO": ("Europe/Copenhagen", dtime(9, 0), dtime(17, 0)),
+    ".OL": ("Europe/Oslo", dtime(9, 0), dtime(16, 20)),
+    ".TO": ("America/Toronto", dtime(9, 30), dtime(16, 0)), ".V": ("America/Toronto", dtime(9, 30), dtime(16, 0)),
+    ".NYB": ("America/New_York", dtime(0, 0), dtime(17, 0)),
+    ".T": ("Asia/Tokyo", dtime(9, 0), dtime(15, 30)), ".AX": ("Australia/Sydney", dtime(10, 0), dtime(16, 10)),
+    ".HK": ("Asia/Hong_Kong", dtime(9, 30), dtime(16, 10)), ".SI": ("Asia/Singapore", dtime(9, 0), dtime(17, 16)),
+    ".NS": ("Asia/Kolkata", dtime(9, 15), dtime(15, 30)), ".BO": ("Asia/Kolkata", dtime(9, 15), dtime(15, 30)),
+    ".KS": ("Asia/Seoul", dtime(9, 0), dtime(15, 30)), ".KQ": ("Asia/Seoul", dtime(9, 0), dtime(15, 30)),
+    ".TW": ("Asia/Taipei", dtime(9, 0), dtime(13, 30)), ".TWO": ("Asia/Taipei", dtime(9, 0), dtime(13, 30)),
+    ".SS": ("Asia/Shanghai", dtime(9, 30), dtime(15, 0)), ".SZ": ("Asia/Shanghai", dtime(9, 30), dtime(15, 0)),
+}
+# Indizes nach ihrer Heimatbörse; unbekannte ^-Kürzel (VIX, Zinsen, US-Indizes) laufen über New York.
+INDEX_HOURS: dict[str, tuple[str, dtime, dtime]] = {
+    "^GDAXI": _XETRA, "^STOXX": _XETRA, "^STOXX50E": _XETRA, "^FTSE": EXCHANGE_HOURS[".L"],
+    "^N225": EXCHANGE_HOURS[".T"], "^AXJO": EXCHANGE_HOURS[".AX"], "^GSPTSE": EXCHANGE_HOURS[".TO"],
+    "^HSI": EXCHANGE_HOURS[".HK"], "^HSCE": EXCHANGE_HOURS[".HK"], "^NSEI": EXCHANGE_HOURS[".NS"],
+    "^KS11": EXCHANGE_HOURS[".KS"], "^TWII": EXCHANGE_HOURS[".TW"], "^VIX": ("America/New_York", dtime(9, 30), dtime(16, 15)),
+}
+# Devisen (=X) handeln rund um die Uhr; Yahoo schließt die Tageskerze um Mitternacht London.
+FX_HOURS = ("Europe/London", dtime(0, 0), dtime(23, 59))
+# Terminkontrakte (=F, CME): Tagesende 17 Uhr New York
+FUTURES_HOURS = ("America/New_York", dtime(0, 0), dtime(17, 0))
+# Puffer nach Handelsende, bis Yahoo den Schlusskurs (Schlussauktion) liefert
+CLOSE_BUFFER = timedelta(minutes=20)
+
+
+def exchange_hours(ticker: str) -> tuple[str, dtime, dtime] | None:
+    """(Zeitzone, Beginn, Ende) der Heimatbörse eines Yahoo-Kürzels; None für eigene Reihen (FRED:/EZB:)."""
+    t = ticker.upper()
+    if ":" in t:
+        return None
+    if t.endswith("=X"):
+        return FX_HOURS
+    if t.endswith("=F"):
+        return FUTURES_HOURS
+    if t.startswith("^"):
+        return INDEX_HOURS.get(t, _NY)
+    if "." in t:
+        suffix = t[t.rindex("."):]
+        return EXCHANGE_HOURS.get(suffix, _NY)
+    return _NY
+
+
+def session_closed(ticker: str, day: date, now: datetime | None = None) -> bool:
+    """Ist der Handel des Kalendertags `day` (Ortsdatum der Börse) an der Heimatbörse beendet?"""
+    hours = exchange_hours(ticker)
+    if hours is None:
+        return True
+    tz = ZoneInfo(hours[0])
+    now = (now or datetime.now(timezone.utc)).astimezone(tz)
+    ende = datetime.combine(day, hours[2], tzinfo=tz) + CLOSE_BUFFER
+    return now >= ende
+
+
+def drop_running_candle(ticker: str, df: pd.DataFrame, now: datetime | None = None) -> pd.DataFrame:
+    """Tageskerzen weglassen, deren Handelstag an der Heimatbörse noch läuft (yfinance liefert während der
+    Handelszeit die laufende Kerze; gespeichert würde sie später als Schlusskurs gelesen). Der Live-Kurs der
+    App kommt nicht aus dieser Tabelle (push.intraday)."""
+    if df is None or df.empty or exchange_hours(ticker) is None:
+        return df
+    hours = exchange_hours(ticker)
+    heute = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(hours[0])).date()
+    days = pd.to_datetime(df.index).date
+    keep = [d < heute or (d == heute and session_closed(ticker, d, now)) for d in days]
+    return df[keep]
+
+
 def _price_rows(ticker: str, df: pd.DataFrame) -> list[tuple]:
     df = df.dropna(subset=["Close"])
     if ":" not in ticker and not ticker.startswith("^"):
@@ -196,7 +283,8 @@ def download(tickers: list[str], start: str, retries: int = 3, log=print) -> dic
                 tickers, start=start, auto_adjust=True, progress=False,
                 group_by="ticker", threads=True,
             )
-            return _split(raw, tickers)
+            # Laufende Tageskerze nicht als Schlusskurs übernehmen (Heimatbörse noch offen)
+            return {tk: drop_running_candle(tk, df) for tk, df in _split(raw, tickers).items()}
         except Exception as exc:  # noqa: BLE001
             if attempt + 1 == retries:
                 log(f"[yellow]Download fehlgeschlagen ({exc})[/yellow]")

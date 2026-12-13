@@ -11,7 +11,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from .. import config, data, indicators, universe
+from .. import config, data, indicators, markets, universe
 
 GREEN, ORANGE, RED = "green", "orange", "red"
 
@@ -84,7 +84,9 @@ def payload(conn: sqlite3.Connection, ticker: str) -> dict:
     if df.empty or len(df) < 60:
         return {"ticker": sec["ticker"], "lights": [], "note": "Zu wenig Kursdaten für die Ampel."}
     f = indicators.features(df)
-    bt = config.settings()["benchmarks"].get(sec.get("market") or "us")
+    mkt = sec.get("market") or "us"
+    # Vergleichsindex des Markts (markets.benchmark: settings.yaml, sonst Index des Markts wie ^N225)
+    bt = markets.benchmark(mkt) if mkt in markets.MARKETS else (config.settings().get("benchmarks") or {}).get(mkt)
     bench = None
     if bt:
         bdf = data.load_prices(conn, bt, start)

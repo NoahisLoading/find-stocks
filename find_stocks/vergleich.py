@@ -125,12 +125,15 @@ def depot_vs_etf(conn: sqlite3.Connection, profile: str, today: pd.Timestamp | N
     today = today or pd.Timestamp(date.today())
     pos_rows = [dict(r) for r in conn.execute("SELECT * FROM positions WHERE profile=? ORDER BY entry_date, id",
                                               (profile,))]
+    from . import corporate
+    known_splits = corporate.splits(conn)
     fx_cache: dict[str, float] = {}
     rows = []
     for pos in pos_rows:
         if not _is_screener(pos):
             continue
-        trs = [dict(r) for r in conn.execute("SELECT * FROM trades WHERE position_id=? ORDER BY date, id", (pos["id"],))]
+        trs = corporate.split_adjust(conn, [dict(r) for r in conn.execute(
+            "SELECT * FROM trades WHERE position_id=? ORDER BY date, id", (pos["id"],))], pos["id"], known_splits)
         buys = [t for t in trs if t["action"] == "kauf"]
         sells = [t for t in trs if t["action"] == "verkauf"]
         if not buys:
@@ -230,10 +233,11 @@ def verdict(total: dict, months_needed: list[int]) -> dict:
         return {"level": "orange", "text": f"{lead} um {amount} nach {m:.0f} Monaten, aber erst "
                                            f"{total.get('closed', 0)} abgeschlossene Trades. Ergebnis noch wackelig."}
     if diff > 0:
-        return {"level": "grün", "text": f"Screener schlägt den ETF nach {m:.0f} Monaten um {amount} (vor Steuer). "
-                                         "Weitermachen lohnt sich, solange der Vorsprung bleibt."}
-    return {"level": "rot", "text": f"ETF schlägt den Screener nach {m:.0f} Monaten um {amount} (vor Steuer). "
-                                    "Ehrliche Folgerung: ETF-Sparplan ist die einfachere und bessere Wahl."}
+        return {"level": "grün", "text": f"Screener vor dem ETF nach {m:.0f} Monaten: {amount} (vor Steuer). "
+                                         "Rechnung über den bisherigen Zeitraum, keine Aussage über die Zukunft."}
+    return {"level": "rot", "text": f"ETF vor dem Screener nach {m:.0f} Monaten: {amount} (vor Steuer). "
+                                    "Rechnung über den bisherigen Zeitraum: Ein ETF-Sparplan hätte hier mehr gebracht, "
+                                    "mit weniger Aufwand."}
 
 
 def whole_depot_vs_etf(conn: sqlite3.Connection, profile: str, etf: pd.Series, today: pd.Timestamp) -> dict | None:
@@ -262,11 +266,18 @@ def whole_depot_vs_etf(conn: sqlite3.Connection, profile: str, etf: pd.Series, t
     r = ret_between(etf, max(start, etf.index[0]), today)
     if r is None:
         return None
+    from . import wochenbericht
     cfg = settings()
-    etf_val = float(p["capital"]) * (1 + r) * (1 - cfg["spread_pct"] / 100) - cfg["kauf_gebuehr"]
-    return {"start": str(start.date()), "capital": float(p["capital"]), "equity": equity, "etf_value": etf_val,
-            "diff": equity - etf_val, "pct": (equity / float(p["capital"]) - 1) * 100,
-            "etf_pct": (etf_val / float(p["capital"]) - 1) * 100}
+    capital = float(p["capital"])   # enthält spätere Einzahlungen
+    # Startkapital ab Start im ETF, jede Einzahlung erst ab ihrem Tag (wie im Wochenbericht)
+    deps = [(pd.Timestamp(d), a) for d, a in wochenbericht.deposits(conn, profile) if pd.Timestamp(d) >= start]
+    etf_val = 0.0
+    for d, a in [(start, capital - sum(a for _, a in deps))] + deps:
+        rr = ret_between(etf, max(d, etf.index[0]), today) if d <= today else 0.0
+        etf_val += a * (1 + (rr or 0.0)) * (1 - cfg["spread_pct"] / 100) - cfg["kauf_gebuehr"]
+    return {"start": str(start.date()), "capital": capital, "equity": equity, "etf_value": etf_val,
+            "diff": equity - etf_val, "pct": (equity / capital - 1) * 100 if capital else None,
+            "etf_pct": (etf_val / capital - 1) * 100 if capital else None}
 
 
 # ------------------------------------------------------------------ Vorwärtstest der Signale gegen ETF

@@ -26,7 +26,7 @@ SCHEMA = "CREATE TABLE IF NOT EXISTS kern_plan (profile TEXT PRIMARY KEY, body T
 
 DEFAULTS = {"monthly_total": None, "screener_monthly": 0.0, "max_pct": 10.0, "mu_core": None, "mu_screener": None}
 SIGMA_CORE, SIGMA_SCREENER, CORR = 0.16, 0.24, 0.8   # Schwankung p. a.: Welt-ETF, kleines Depot mit 3 bis 5 Aktien
-FALLBACK_CORE, FALLBACK_GAP = 6.5, 1.5                # ohne Backtest: ETF 6,5 %, Screener 1,5 Punkte darunter
+FALLBACK_CORE, FALLBACK_GAP = 6.5, 1.5                # ohne Backtest: ETF 6,5 % nach Steuern, Screener 1,5 Punkte darunter
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -147,7 +147,9 @@ def _core_history(conn: sqlite3.Connection, profile: str, points: list[pd.Timest
 def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Timestamp],
                      funding: list[tuple[pd.Timestamp, float]]) -> tuple[list, list]:
     """Profil Monat für Monat aus den Trades: (Screener-Teil, ETF-Käufe im Profil). Short vereinfacht zum Einstand."""
-    trs = [dict(r) for r in conn.execute("SELECT * FROM trades WHERE profile=? ORDER BY date, id", (prof["name"],))]
+    from .. import corporate
+    trs = corporate.split_adjust(conn, [dict(r) for r in conn.execute(
+        "SELECT * FROM trades WHERE profile=? ORDER BY date, id", (prof["name"],))])
     pos = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM positions WHERE profile=?", (prof["name"],))}
     closes: dict[str, pd.Series] = {}
     scr, etf = [], []

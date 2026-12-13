@@ -193,7 +193,8 @@ EVIDENCE_TEXT = {
     "belastbar": "Im Rückblick belastbar: verdient mehr als der eigene Index und schlägt den Welt-ETF nach Steuern "
                  "in beiden Hälften (Runde 9).",
     "schwach": "Schwach belegt: die Signale verdienen im Rückblick mehr als der eigene Index, schlagen aber im Depot "
-               "nach Kosten und Steuern den Welt-ETF nicht verlässlich (Runde 9).",
+               "nach Kosten und Steuern den Welt-ETF nicht verlässlich (Runde 9). Mit heutigen Indexlisten gerechnet, "
+               "das macht das Ergebnis zu gut.",
     "nicht belegt": "Nicht belegt: in diesem Markt verdienten die Signale im Rückblick nicht verlässlich mehr als der "
                     "eigene Index (Runde 9; Shorts Runde 11: Verlust je Trade). Kein Vorteil gegenüber einem "
                     "Index-ETF zu erwarten.",

@@ -28,15 +28,35 @@ def _message(to: str, subject: str, text: str) -> EmailMessage:
     return msg
 
 
+OUTBOX_MAX_BYTES = 256 * 1024   # Anmelde-Links und Adressen nicht unbegrenzt aufheben (Datenschutz, Plattenplatz)
+
+
+def _trim(path) -> None:
+    """outbox.log auf die jüngsten Mails kürzen, sobald sie größer als OUTBOX_MAX_BYTES ist."""
+    try:
+        if path.stat().st_size <= OUTBOX_MAX_BYTES:
+            return
+        text = path.read_text(encoding="utf-8", errors="replace")
+        tail = text[-OUTBOX_MAX_BYTES // 2:]
+        cut = tail.find("\n--- ")   # an einer Mail-Grenze beginnen
+        tmp = path.with_suffix(".log.tmp")
+        tmp.write_text(tail[cut + 1:] if cut >= 0 else "", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def send(to: str, subject: str, text: str) -> None:
     msg = _message(to, subject, text)
     host = os.environ.get("FIND_STOCKS_SMTP_HOST")
     if not host:
         SENT.append(msg)
         del SENT[:-50]
-        with open(home_dir() / "outbox.log", "a", encoding="utf-8") as f:
+        path = home_dir() / "outbox.log"
+        with open(path, "a", encoding="utf-8") as f:
             # Klartext statt MIME (quoted-printable würde Links mit =3D zerlegen)
             f.write(f"--- {datetime.now(timezone.utc).isoformat()}\nTo: {to}\nSubject: {subject}\n\n{text}\n")
+        _trim(path)
         return
     port = int(os.environ.get("FIND_STOCKS_SMTP_PORT", "587"))
     with smtplib.SMTP(host, port, timeout=20) as s:

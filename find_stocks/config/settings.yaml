@@ -272,8 +272,9 @@ vergleich:
 # Experiment N1 (12/2026): schlechtestes Jahr −28 % statt −51 %, aber rund 2 bis 7 Prozentpunkte weniger Rendite im Jahr.
 
 # Offenlegung der Signale (Art. 20 MAR, Delegierte VO 2016/958): wer sie erstellt und welche eigenen Bestände
-# einen Interessenkonflikt sein können. profile: leer = alle Profile dieser Installation (auf Noahs Mac alle seine);
-# auf dem Kunden-Server die Profile des Betreibers eintragen.
+# einen Interessenkonflikt sein können. profile: Namen der Profile mit echten Beständen des Erstellers (Papier- und
+# verwaltete Profile zählen nie); leer = nicht eingerichtet, es werden keine Bestände genannt. Auf dem Kunden-Server
+# zusätzlich konto: Kunden-Nummer oder E-Mail des Erstellers (sonst sieht ein Kunde nie fremde Bestände).
 offenlegung:
   ersteller: "find-stocks (Betreiber laut Impressum)"
   profile: []

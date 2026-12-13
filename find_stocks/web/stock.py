@@ -381,7 +381,9 @@ def plan_remove(conn: sqlite3.Connection, profile: str, plan_id: int) -> dict:
 
 
 def _projection(monthly: float, years: int = 10, mu: float = 0.065, sigma: float = 0.16) -> dict:
-    """Hochrechnung mit Spanne: lognormal, 10./50./90. Perzentil je Jahr (grobe Näherung, keine Garantie)."""
+    """Hochrechnung mit Spanne: lognormal, 10./50./90. Perzentil je Jahr (grobe Näherung, keine Garantie).
+
+    mu = 6,5 % ist eine Rendite nach Steuern, dieselbe Annahme wie kernplan.FALLBACK_CORE (App-Text sagt das)."""
     out = {"years": list(range(0, years + 1)), "paid": [], "p10": [], "p50": [], "p90": []}
     rng = np.random.default_rng(7)
     n = 2000
@@ -403,9 +405,11 @@ def _projection(monthly: float, years: int = 10, mu: float = 0.065, sigma: float
 def plans_payload(conn: sqlite3.Connection, profile: str) -> dict:
     ensure_schema(conn)
     today = date.today()
-    s = config.settings().get("savings", {})
+    from .. import tax, vergleich
     plans = []
-    total_paid = total_value = monthly = 0.0
+    total_paid = total_value = monthly = vap_total = 0.0
+    basis = vergleich.basiszins(today.year) / 100
+    jan1 = pd.Timestamp(today.year, 1, 1)
     for r in conn.execute("SELECT * FROM savings_plans WHERE profile=? AND active=1 ORDER BY id", (profile,)):
         r = dict(r)
         start = pd.Timestamp(r["start"]).date()
@@ -415,7 +419,7 @@ def plans_payload(conn: sqlite3.Connection, profile: str) -> dict:
         df = data.load_prices(conn, r["ticker"])
         close = df["Close"] if not df.empty else pd.Series(dtype=float)
         fx_now = data.fx_rate(conn, universe.ensure_security(conn, r["ticker"])["currency"])
-        shares = paid = 0.0
+        shares = paid = units = 0.0
         runs = []   # einzelne Ausführungen für die Zeitleiste unter Depot › Aktivität
         for d in done:
             px = close.asof(pd.Timestamp(d)) if len(close) else np.nan
@@ -424,7 +428,15 @@ def plans_payload(conn: sqlite3.Connection, profile: str) -> dict:
                 shares += r["amount"] / (px * fx)
                 paid += r["amount"]
                 runs.append({"date": d.isoformat(), "amount": r["amount"], "shares": r["amount"] / (px * fx)})
+                # Anteile für die Vorabpauschale: im laufenden Jahr gekaufte je vollem Monat vor dem Kauf 1/12 weniger
+                units += r["amount"] / (px * fx) * (1.0 if d.year < today.year else (13 - d.month) / 12)
         value = shares * float(close.iloc[-1]) * fx_now if len(close) and shares else 0.0
+        before = close[close.index < jan1] if len(close) else close
+        if units and len(before):
+            # je Anteil: min(Kurs 1.1. × Basiszins × 0,7; Wertzuwachs seit 1.1.)
+            p0 = float(before.iloc[-1]) * data.fx_rate(conn, universe.ensure_security(conn, r["ticker"])["currency"], jan1)
+            p1 = float(close.iloc[-1]) * fx_now
+            vap_total += units * max(0.0, min(p0 * basis * 0.7, p1 - p0))
         per_month = r["amount"] * {"woechentlich": 52 / 12, "zweiwoechentlich": 26 / 12, "monatlich": 1,
                                    "vierteljaehrlich": 1 / 3}[r["rhythm"]]
         monthly += per_month
@@ -434,9 +446,9 @@ def plans_payload(conn: sqlite3.Connection, profile: str) -> dict:
                       "value": value, "shares": shares, "gain_pct": (value / paid - 1) * 100 if paid else None,
                       "next": nxt[0].isoformat() if nxt else None, "per_month": per_month, "runs": runs[-24:],
                       "price": float(close.iloc[-1]) if len(close) else None})
-    # Vorabpauschale grob (thesaurierende Aktien-ETFs): Wert Jahresanfang × Basiszins × 0,7, davon 70 % steuerpflichtig
-    basis = float(s.get("basiszins_pct", 2.53)) / 100
-    vap = total_value * basis * 0.7 * 0.7
+    # Vorabpauschale grob (thesaurierende Aktien-ETFs): Wert 1.1. × Basiszins × 0,7, höchstens der Wertzuwachs seit
+    # 1.1., davon 70 % steuerpflichtig (Teilfreistellung)
+    vap = vap_total * (1 - tax.FUND_EXEMPTION["etf"])
     return {"plans": plans, "monthly": monthly, "paid": total_paid, "value": total_value,
             "gain_pct": (total_value / total_paid - 1) * 100 if total_paid else None,
             "projection": _projection(monthly) if monthly else None,
