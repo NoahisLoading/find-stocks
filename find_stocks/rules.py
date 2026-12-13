@@ -34,6 +34,10 @@ _FUND = re.compile(r"(\betf\b|\betc\b|\bucits\b|ishares|vanguard|xtrackers|amund
                    r"wisdomtree|msci|ftse|s&p 500|stoxx|\bindex\b)", re.I)
 
 
+# ETC, ETN, ETP: Schuldverschreibungen, keine Fonds (keine Teilfreistellung, Verluste in den allgemeinen Topf)
+_ETC = re.compile(r"(\bet[cnp]s?\b|xetra[- ]gold|euwax gold)", re.I)
+
+
 def is_leveraged(ticker: str, name: str | None) -> bool:
     txt = name or ""
     # "3GOL", "3LUS", "2NVD": Kürzel mit führender Hebelzahl (WisdomTree/GraniteShares/Leverage Shares)
@@ -46,6 +50,21 @@ def is_fund(ticker: str, name: str | None, instrument: str = "aktie") -> bool:
     if ticker in {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}:
         return True
     return bool(_FUND.search(name or ""))
+
+
+def is_etc(name: str | None, asset_type: str | None = None) -> bool:
+    """ETC/ETN/ETP laut Name oder Wertpapierart (z. B. "WisdomTree Physical Gold ETC")."""
+    return bool(_ETC.search(name or "")) or bool(_ETC.search(asset_type or ""))
+
+
+def instrument_of(ticker: str, name: str | None, asset_class: str | None = None,
+                  asset_type: str | None = None) -> str:
+    """Instrument für Steuer und Depot: "etc" (ETC/ETN/ETP), "etf" (Fonds) oder "aktie"."""
+    if is_etc(name, asset_type):
+        return "etc"
+    if asset_class == "FUND" or is_fund(ticker, name):
+        return "etf"
+    return "aktie"
 
 
 def dust_limit_eur(fm: FeeModel) -> float:

@@ -21,8 +21,9 @@ from . import config
 STOCK_LOSS_RESTRICTION = True
 
 # Teilfreistellung nach § 20 InvStG: bei Aktienfonds (mind. 51 % Aktien) sind 30 % der Gewinne steuerfrei,
-# entsprechend zählen auch Verluste nur zu 70 %. ETFs und ETPs (z. B. Gold-ETCs) fallen nicht unter die
-# Aktien-Verlustverrechnung, ihre Verluste gehen in den allgemeinen Topf (is_stock=False).
+# entsprechend zählen auch Verluste nur zu 70 %. Instrument "etf" = Aktien-ETF. ETCs/ETNs/ETPs (instrument "etc",
+# z. B. Gold-ETCs) sind Schuldverschreibungen, keine Fonds: keine Teilfreistellung. ETFs und ETCs fallen nicht unter
+# die Aktien-Verlustverrechnung, ihre Verluste gehen in den allgemeinen Topf (is_stock=False).
 FUND_EXEMPTION = {"etf": 0.30}
 
 

@@ -189,7 +189,8 @@ def parse(raw: bytes | str, file: str) -> list[dict]:
         item = {"file": name, "kind": kind, "isin": (get("isin") or "").upper() or None, "name": get("name") or None,
                 "date": day, "ex_date": None, "pay_date": None, "price_ccy": "EUR", "withholding": 0.0, "fee": fee,
                 "errors": errors, "notes": [], "time": get("time") or "", "transaction_id": _row_id(r, ids),
-                "asset_class": "FUND" if any(w in asset for w in FUND_WORDS) else "STOCK", "source": "csv"}
+                "asset_class": "FUND" if any(w in asset for w in FUND_WORDS) else "STOCK", "asset_type": asset or None,
+                "source": "csv"}
         if kind in ("einzahlung", "auszahlung"):
             val = amount if amount is not None else gross_col
             if val is None or abs(val) < 0.005:

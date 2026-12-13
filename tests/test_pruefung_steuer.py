@@ -108,3 +108,56 @@ def test_split_wochenbericht_nicht_doppelt(conn):
     r = wochenbericht._position_result(conn, dict(conn.execute("SELECT * FROM positions WHERE id=?",
                                                                (pos["id"],)).fetchone()), pd.Timestamp("2026-01-01"))
     assert r["pnl"] == pytest.approx(100 * 10.0 - 1000 - 1)
+
+
+# ---------------------------------------------------------------- 3. ETC: kein Fonds, keine Teilfreistellung
+
+def test_etc_erkennung():
+    from find_stocks import rules
+    assert rules.instrument_of("4GLD.DE", "WisdomTree Physical Gold ETC") == "etc"
+    assert rules.instrument_of("XAD5.DE", "Xtrackers Physical Gold ETC (EUR)") == "etc"
+    assert rules.instrument_of("X.DE", "Gold", asset_type="etc") == "etc"
+    assert rules.instrument_of("EUNL.DE", "iShares Core MSCI World UCITS ETF") == "etf"
+    assert rules.instrument_of("SAP.DE", "SAP SE") == "aktie"
+
+
+def test_etc_steuer_ohne_teilfreistellung_allgemeiner_topf():
+    assert tax.taxable_part(100.0, "etc") == 100.0
+    st = {"allowance_used": 0.0, "stock_loss_pot": 0.0, "general_loss_pot": 0.0, "tax_paid": 0.0,
+          "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "allowance_stock": 0.0}
+    v = tax.depot_view(st, 0.0, [{"ticker": "4GLD.DE", "name": "Gold", "instrument": "etc", "pnl": 100.0}],
+                       today=dt.date(2026, 6, 1))
+    row = v["positions"][0]
+    assert row["is_stock"] is False and row["taxable"] == 100.0
+    assert "Teilfreistellung" not in row["note"]
+
+
+def test_etc_kauf_und_verlust_in_allgemeinen_topf(conn):
+    conn.execute("INSERT INTO securities (ticker, name, market, currency) VALUES ('4GLD.DE', "
+                 "'WisdomTree Physical Gold ETC', 'de', 'EUR')")
+    conn.commit()
+    portfolio.create_profile(conn, "p", 10000, "tr", "bestpreis")
+    pos = portfolio.buy(conn, "p", "4GLD.DE", 10, 100.0, fee=0.0)
+    assert pos["instrument"] == "etc"
+    r = portfolio.sell(conn, "p", "4GLD.DE", 90.0, fee=0.0, securities_only=True)
+    assert r["is_stock"] is False
+    s = tax.summary(conn, portfolio.get_profile(conn, "p"), dt.date.today().year)
+    assert s["general_loss_pot"] == pytest.approx(100) and s["stock_loss_pot"] == 0
+
+
+def test_csv_etc_wertpapierart_wird_weitergegeben():
+    from find_stocks import csvimport
+    csv_ = "Datum;Typ;ISIN;Name;Stück;Kurs;Gebühren;Steuern;Wertpapierart\n" \
+           "02.12.2026;Kauf;GB00BS840F36;Gold;1;150,00;1,00;0;ETC\n"
+    (it,) = csvimport.parse(csv_, "x.csv")
+    assert it["asset_type"] == "etc"
+
+
+def test_trimport_kauf_etc(conn):
+    from find_stocks import trimport
+    portfolio.create_profile(conn, "p", 10000, "tr", "bestpreis")
+    it = {"kind": "kauf", "ticker": "4GLD.DE", "name": "WisdomTree Physical Gold ETC", "asset_class": "FUND",
+          "date": "2026-12-01", "shares": 10.0, "gross_eur": 1000.0, "fee": 1.0}
+    r = trimport._book_buy(conn, "p", it, {}, {"name": "WisdomTree Physical Gold", "currency": "EUR"}, "EUR")
+    assert conn.execute("SELECT instrument, horizon FROM positions WHERE id=?",
+                        (r["position_id"],)).fetchone()["instrument"] == "etc"

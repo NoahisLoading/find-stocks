@@ -545,7 +545,7 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
         seen_by_format[key.startswith("csv:")].add(_fingerprint(row, "amount"))
     held: dict[str, float] = {}
     for p in portfolio.open_positions(conn, profile):
-        if p["side"] == "long" and p["instrument"] in ("aktie", "etf"):
+        if p["side"] == "long" and p["instrument"] in ("aktie", "etf", "etc"):
             held[p["ticker"]] = held.get(p["ticker"], 0.0) + p["shares"]
     seen: set[str] = set()
     # Bei gleichem Vorgang in derselben Auswahl hat die detailliertere PDF-Abrechnung Vorrang.
@@ -659,7 +659,7 @@ def book(conn: sqlite3.Connection, profile: str, items: list[dict], lookup=None)
         raise ImportError_("Bitte weniger Einträge auf einmal buchen")
     fields = ("file", "kind", "order_type", "isin", "name", "date", "ex_date", "pay_date", "shares", "price", "price_ccy",
               "gross_eur", "fee", "tax", "withholding", "fx_rate", "net", "doc_id", "errors", "skip",
-              "transaction_id", "asset_class", "time", "pdf_required")
+              "transaction_id", "asset_class", "asset_type", "time", "pdf_required")
     chosen = []
     for raw in items:
         if not raw.get("on"):
@@ -733,9 +733,10 @@ def _book_cash(conn, profile, it) -> dict:
 def _book_buy(conn, profile, it, journal, sec, ccy) -> dict:
     fx = 1.0 if ccy == "EUR" else _fx_at(conn, ccy, it["date"])
     price = it["gross_eur"] / it["shares"] / fx          # Kurs in Handelswährung des Tickers
-    instrument = "etf" if it.get("asset_class") == "FUND" or rules.is_fund(it["ticker"], it.get("name") or sec.get("name")) else "aktie"
+    instrument = rules.instrument_of(it["ticker"], it.get("name") or sec.get("name"), it.get("asset_class"),
+                                     it.get("asset_type"))
     sig = _signal(conn, it["ticker"], it["date"]) if instrument == "aktie" else None
-    if it["kind"] == "sparplan" or instrument == "etf":
+    if it["kind"] == "sparplan" or instrument in ("etf", "etc"):
         horizon, setup, stop, tp1, k = "kern", "manuell", None, None, None
     elif sig:
         horizon, setup, stop, tp1, k = sig["horizon"], sig["setup"], sig["stop"], sig["tp1"], sig.get("k")
@@ -796,7 +797,7 @@ def _book_dividend(conn, profile, it, ccy) -> dict:
     pos = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND entry_date<=? ORDER BY open DESC, id DESC "
                        "LIMIT 1", (profile, it["ticker"], ex)).fetchone()
     pos = dict(pos) if pos else None
-    instrument = pos["instrument"] if pos else ("etf" if rules.is_fund(it["ticker"], it.get("name")) else "aktie")
+    instrument = pos["instrument"] if pos else rules.instrument_of(it["ticker"], it.get("name"), it.get("asset_class"))
     gross, qst, de_tax, net = it["gross_eur"], it["withholding"], it["tax"], it["net"]
     year = int(it["date"][:4])
     ests = _estimated_dividends(conn, profile, it)
