@@ -28,8 +28,16 @@ ROLE_TEXT = {
 # Rollen, die für Positionszahl, Sektor-/Länderlimit und Trading-Kapital zählen
 TRADING_ROLES = {"trade", "hebel", "ohne_stop"}
 
-_LEV = re.compile(r"(\b[2-9]x\b|\bx[2-9]\b|\blev(erage[d]?)?\b|\bfaktor\b|\bfactor\b|\bshort\b|\bturbo\b|"
-                  r"\bdaily\b|\bbull\b|\bbear\b|\bultra(pro)?\b|knock)", re.I)
+# Hebel-ETPs und Hebelzertifikate. Bewusst eng: "Daily Journal", "Bear Creek Mining", "Ultra Clean" oder
+# "Short Treasury" sind keine Hebelprodukte.
+_LEV = re.compile(r"(\b[2-9]x\b|\bx[2-9]\b|\(-?[2-9]x\)|\bleveraged?\b|\bultra(pro|short)\b|"
+                  r"\bproshares\b.*\b(ultra|short)\b|\bdirexion\b.*\b(bull|bear)\b|"
+                  r"\bdaily\b.*\b(bull|bear|inverse)\b|\b(bull|bear)\b.*\bdaily\b|"
+                  r"\bknock[- ]?out\b|\bturbo\b.*\b(long|short|call|put|open[- ]end)\b|\bmini[- ]?future\b|"
+                  r"\bfaktor[- ]?(zertifikat|optionsschein)?\b.*\b(long|short)\b|\b(long|short)\b.*\bfaktor\b)",
+                  re.I)
+# Emittenten von Hebel-ETPs: nur bei ihnen zählt ein Kürzel mit führender Hebelzahl ("3GOL", "3LUS", "2NVD")
+_LEV_ISSUER = re.compile(r"(wisdomtree|leverage shares|graniteshares|\betp\b|\betc\b|\betn\b)", re.I)
 _FUND = re.compile(r"(\betf\b|\betc\b|\bucits\b|ishares|vanguard|xtrackers|amundi|spdr|lyxor|invesco|"
                    r"wisdomtree|msci|ftse|s&p 500|stoxx|\bindex\b)", re.I)
 
@@ -40,8 +48,12 @@ _ETC = re.compile(r"(\bet[cnp]s?\b|xetra[- ]gold|euwax gold)", re.I)
 
 def is_leveraged(ticker: str, name: str | None) -> bool:
     txt = name or ""
-    # "3GOL", "3LUS", "2NVD": Kürzel mit führender Hebelzahl (WisdomTree/GraniteShares/Leverage Shares)
-    return bool(_LEV.search(txt)) or bool(re.match(r"^[2-9][A-Z]{2,5}(\.[A-Z]{1,3})?$", ticker))
+    if _LEV.search(txt):
+        return True
+    # "3GOL", "3LUS", "2NVD": Kürzel mit führender Hebelzahl (WisdomTree/GraniteShares/Leverage Shares). Nur ohne
+    # Namen oder bei einem ETP-Emittenten, sonst trifft es Aktien wie 8TRA.DE (Traton) oder 3IN.L (3i Infrastructure).
+    lead = bool(re.match(r"^[2-9][A-Z]{2,5}(\.[A-Z]{1,3})?$", ticker))
+    return lead and (not txt.strip() or bool(_LEV_ISSUER.search(txt)))
 
 
 def is_fund(ticker: str, name: str | None, instrument: str = "aktie") -> bool:

@@ -951,17 +951,23 @@ def with_sell_target(pos: dict, target_r: float) -> dict:
 
 def band_check(panel, pos: dict, df: pd.DataFrame, hz: dict) -> tuple[pd.Timestamp | None, float | None, int]:
     """Letzte Halteband-Prüfung wie im Backtest: an Handelstag 21, 42, … nach dem Einstieg (held % check_days == 0,
-    ab rank_min_days). Gibt (Prüftag, Composite-Rang an dem Tag, Handelstage bis zur nächsten Prüfung) zurück."""
+    ab rank_min_days). Gibt (Prüftag, Composite-Rang an dem Tag, Handelstage bis zur nächsten Prüfung) zurück.
+
+    Der Rang am Prüftag kommt aus panel.comp_rank_band (ohne Qualität/Value, wie im Backtest getestet). Qualität und
+    Value liegen nur für den heutigen Tag vor; mit ihnen kippte das Urteil am Tag nach dem Prüftag."""
     every = int(hz.get("rank_check_days", 21))
     min_days = int(hz.get("rank_min_days") or 0)
     since = df.index[df.index >= pd.Timestamp(pos["entry_date"])]
     held = len(since) - 1
     to_next = every - held % every if held >= 0 else every
     last = (held // every) * every if held > 0 else 0
-    if last <= 0 or last < min_days or pos["ticker"] not in panel.comp_rank.columns:
+    ranks = getattr(panel, "comp_rank_band", None)
+    if ranks is None:
+        ranks = panel.comp_rank
+    if last <= 0 or last < min_days or pos["ticker"] not in ranks.columns:
         return None, None, to_next
     day = since[last]
-    s = panel.comp_rank[pos["ticker"]].loc[:day].dropna()
+    s = ranks[pos["ticker"]].loc[:day].dropna()
     if s.empty:
         return day, None, to_next
     return day, float(s.iloc[-1]), to_next
