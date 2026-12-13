@@ -159,5 +159,5 @@ def test_regeln_ohne_test_gekennzeichnet():
     from find_stocks import regeln
     texts = {k: x for k, _t, x in regeln.RULES}
     for key in ("trendbruch", "zeitstop", "depotlimits"):
-        assert "nicht" in texts[key] and "getestet" in texts[key], key
+        assert "nicht" in texts[key].lower() and "getestet" in texts[key], key
     assert "oder dass sie nicht getestet ist" in APP.read_text(encoding="utf-8")
