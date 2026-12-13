@@ -122,6 +122,16 @@ def risk_flags(days: pd.DatetimeIndex, cache: Path, realtime: bool = False) -> p
 
 # ---------------- Teil A ----------------
 
+def _rate_available(rate_pa: pd.Series) -> pd.Series:
+    """Monatszinsen (FRED: Monatsmittel, datiert auf den 1. des Monats) stehen erst nach Monatsende fest; sie gelten
+    daher ab dem Folgemonat (vorher ab dem 1. des eigenen Monats, eine kleine Vorausschau). Tägliche Reihen bleiben."""
+    r = rate_pa.dropna()
+    if len(r) >= 2 and pd.Series(r.index).diff().dt.days.median() >= 25:
+        r = r.copy()
+        r.index = r.index + pd.offsets.MonthBegin(1)
+    return r
+
+
 def switch_sim(px: pd.Series, risk_off: pd.Series, rate_pa: pd.Series, decision_k: int, a: pd.Timestamp,
                b: pd.Timestamp) -> dict:
     """Ganz im Index oder ganz in Bargeld. Entscheidung am decision_k-ten Handelstag jedes Monats, Wechsel zum
@@ -130,7 +140,8 @@ def switch_sim(px: pd.Series, risk_off: pd.Series, rate_pa: pd.Series, decision_
     p = px[(px.index >= a) & (px.index <= b)]
     days = p.index
     ro = risk_off.reindex(days).fillna(False).to_numpy()
-    rate = rate_pa.reindex(rate_pa.index.union(days)).ffill().reindex(days).fillna(0).to_numpy() / 100
+    ra = _rate_available(rate_pa)
+    rate = ra.reindex(ra.index.union(days)).ffill().reindex(days).fillna(0).to_numpy() / 100
     month = days.to_period("M")
     pos_in_month = pd.Series(1, index=days).groupby(month).cumsum().to_numpy()
     decide = pos_in_month == decision_k

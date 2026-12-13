@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import data, fees, markets, research, runde4, universe
+from . import backtest, data, fees, markets, research, runde4, universe
 from .backtest import TradeResult
 from .research import Variant
 
@@ -84,12 +84,14 @@ def per_trade(name: str, res: list[TradeResult], periods: list[tuple[str, str | 
         sel = _period(res, a, b)
         alpha = np.array([r.net_pct - r.bench_pct for r in sel])
         n = len(sel)
-        t = (alpha.mean() / (alpha.std(ddof=1) / math.sqrt(n))) if n > 2 and alpha.std(ddof=1) > 0 else float("nan")
+        t_naiv = (alpha.mean() / (alpha.std(ddof=1) / math.sqrt(n))) if n > 2 and alpha.std(ddof=1) > 0 else float("nan")
+        # t mit Monats-Clustern: Trades je Einstiegsmonat mitteln, t über die Monatsmittel (backtest.t_cluster)
+        t, _ = backtest.t_cluster(alpha, [r.entry_date for r in sel]) if n else (float("nan"), 0)
         rows.append({"markt": name, "zeitraum": _label(a, b), "trades": n,
                      "aktien": len({r.ticker for r in sel}),
                      "netto_pct": _r(np.mean([r.net_pct for r in sel]) if n else None, 2),
                      "index_pct": _r(np.mean([r.bench_pct for r in sel]) if n else None, 2),
-                     "alpha_pct": _r(alpha.mean() if n else None, 2), "t_alpha": _r(t, 1),
+                     "alpha_pct": _r(alpha.mean() if n else None, 2), "t_alpha": _r(t, 1), "t_alpha_naiv": _r(t_naiv, 1),
                      "trefferquote": _r(np.mean([r.net_pct > 0 for r in sel]) * 100 if n else None, 0),
                      "kosten_pct": _r(np.mean([r.cost_pct for r in sel]) if n else None, 2),
                      "haltetage": _r(np.mean([r.days for r in sel]) if n else None, 0)})

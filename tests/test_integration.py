@@ -204,7 +204,7 @@ def test_mittel_exits_on_rank_band(home):
     days, _ret, reason, _ = backtest.simulate(df, f, i, "long", "mittel", rank=rank)
     assert reason in ("Halteband verlassen", "Stop")
     if reason == "Halteband verlassen":
-        assert days == 21
+        assert days == 22   # Signal mit dem Schluss von Tag 21, Verkauf zur Eröffnung von Tag 22
 
 
 def test_db_migration_adds_column(home):

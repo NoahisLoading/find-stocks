@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from . import config, factors, fees
+from . import backtest, config, factors, fees
 from . import markets as markets_mod
 from .backtest import TradeResult, deflated_sharpe, select_top, simulate
 from .indicators import features
@@ -209,7 +209,8 @@ def market_flags(benchmarks: dict[str, pd.DataFrame], ma: int = 200, vol_q: floa
         c = b["Close"]
         v20 = c.pct_change().rolling(20).std()
         thr = v20.rolling(252, min_periods=200).quantile(vol_q)
-        out[mkt] = pd.DataFrame({"ma200": c > c.rolling(ma).mean(), "ruhig": ~(v20 > thr), "close": c})
+        out[mkt] = pd.DataFrame({"ma200": c > c.rolling(ma).mean(), "ruhig": ~(v20 > thr), "close": c,
+                                 "open": b["Open"] if "Open" in b.columns else np.nan})
     return out
 
 
@@ -234,20 +235,30 @@ class Prepared:
 
 
 def prepare(data: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict[str, str],
-            benchmarks: dict[str, pd.DataFrame], shares: dict[str, float] | None = None) -> Prepared:
+            benchmarks: dict[str, pd.DataFrame], shares: dict[str, float] | None = None,
+            members: dict[str, pd.Series] | None = None) -> Prepared:
+    """members (zeitpunktgenaue Indexliste): Ränge und Zusatz-z-Werte nur über die Mitglieder des Tages. Wer
+    run_variant(members=...) zeitpunktgenau rechnet, sollte dieselben members hier übergeben; sonst ranken spätere
+    Mitglieder mit (Prüfer-Fund 6). run_variant(members=...) bleibt zusätzlich der Einstiegsfilter."""
     feats = {tk: features(df) for tk, df in data.items() if len(df) > 260}
-    panel = factors.build(feats, markets, sectors, benchmarks)
+    panel = factors.build(feats, markets, sectors, benchmarks, members=members)
     idx = panel.comp_rank.index
+    mask = factors.member_mask(members, idx, list(feats))
+
+    def zm(X: pd.DataFrame) -> pd.DataFrame:
+        X = X if mask is None else X.where(mask.reindex(index=X.index, columns=X.columns).fillna(True).astype(bool))
+        return factors.zscore(X, sectors, markets)
+
     close = pd.DataFrame({tk: f["close"] for tk, f in feats.items()}).reindex(idx)
     vol = pd.DataFrame({tk: data[tk]["Volume"] for tk in feats}).reindex(idx)
     fip = pd.DataFrame({tk: information_discreteness(f["close"]) for tk, f in feats.items()}).reindex(idx)
     extra = {
-        "fip": factors.zscore(-fip, sectors, markets),  # hoch = gleichmäßiger
-        "stm": factors.zscore(short_term_momentum(close, vol, shares or {}, markets), sectors, markets),
-        "season": factors.zscore(same_month_seasonality(close), sectors, markets),
-        "riskmom": factors.zscore(pd.DataFrame({tk: f["mom_12_1"] / f["vol_ann"].replace(0, np.nan)
-                                                for tk, f in feats.items()}).reindex(idx), sectors, markets),
-        "news": factors.zscore(news_jumps(data, feats, idx), sectors, markets),
+        "fip": zm(-fip),  # hoch = gleichmäßiger
+        "stm": zm(short_term_momentum(close, vol, shares or {}, markets)),
+        "season": zm(same_month_seasonality(close)),
+        "riskmom": zm(pd.DataFrame({tk: f["mom_12_1"] / f["vol_ann"].replace(0, np.nan)
+                                    for tk, f in feats.items()}).reindex(idx)),
+        "news": zm(news_jumps(data, feats, idx)),
     }
     return Prepared(data, feats, markets, panel, extra, market_flags(benchmarks))
 
@@ -292,6 +303,7 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
             mflag = (mf[v.market_filter].reindex(idx, method="ffill").fillna(True).to_numpy()
                      if v.market_filter and mf is not None else None)
             bclose = mf["close"] if mf is not None else None
+            bopen = mf["open"] if mf is not None and "open" in mf.columns else None
             low = p.data[tk]["Low"].reindex(idx).to_numpy()
             ma20 = f["ma20"].to_numpy()
             atr14 = f["atr14"].to_numpy()
@@ -354,11 +366,10 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                     score = float(cr) * 100
                 else:
                     score = round(100 * (0.6 * cr + 0.4 * mr), 1)
-                bench_ret = 0.0
-                if bclose is not None:
-                    b0, b1 = bclose.asof(idx[sim_i + 1]), bclose.asof(idx[min(n - 1, sim_i + 1 + days)])
-                    if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
-                        bench_ret = (b1 / b0 - 1) * 100
+                x_i = min(n - 1, sim_i + 1 + days)
+                bench_ret = backtest.bench_return(bclose, bopen, idx[sim_i + 1], idx[x_i], "long",
+                                                  exit_at_open=reason not in backtest.INTRADAY_EXITS
+                                                  and sim_i + 1 + days < n - 1)
                 out.append(TradeResult(tk, "momentum_trend", "long", "mittel", idx[sim_i], days, gross * 100,
                                        gross * 100 - c, reason, c, bench_ret, score, mkt, sp, idx[sim_i + 1],
                                        idx[min(n - 1, sim_i + 1 + days)], float(d0["Open"].iat[sim_i + 1]), "mittel"))
@@ -375,11 +386,18 @@ def _summary(res: list[TradeResult], slots: int) -> dict:
     df = pd.DataFrame([r.__dict__ for r in res])
     net = df["net_pct"]
     sd = net.std(ddof=1)
-    t = float(net.mean() / (sd / math.sqrt(len(net)))) if len(net) > 1 and sd > 0 else 0.0
+    # t mit Monats-Clustern (gleichzeitig laufende Trades sind nicht unabhängig), alter t-Wert je Trade zum Vergleich
+    t, n_months = backtest.t_cluster(net, df["entry_date"])
+    m = backtest.month_means(net, df["entry_date"])
+    msd = float(m.std(ddof=1)) if len(m) > 1 else 0.0
     taken = pd.DataFrame([r.__dict__ for r in select_top(res, slots)])
     years = taken.groupby(taken["entry_date"].dt.year)["net_pct"].sum() / slots if len(taken) else pd.Series(dtype=float)
     return {
-        "trades": len(df), "avg_net_pct": float(net.mean()), "t_stat": t, "sharpe": float(net.mean() / sd) if sd else 0.0,
+        "trades": len(df), "avg_net_pct": float(net.mean()), "t_stat": t if np.isfinite(t) else 0.0,
+        "t_stat_naiv": backtest.t_naive(net), "months": n_months,
+        "sharpe": float(net.mean() / sd) if sd else 0.0,
+        "sharpe_m": float(m.mean() / msd) if msd > 0 else 0.0,
+        "skew_m": float(m.skew()) if len(m) > 2 else 0.0, "kurt_m": float(m.kurt()) + 3 if len(m) > 3 else 3.0,
         "avg_days": float(df["days"].mean()), "avg_cost_pct": float(df["cost_pct"].mean()),
         "alpha_pct": float((df["net_pct"] - df["bench_pct"]).mean()),
         "port_alpha_pct": (float((taken["net_pct"] - taken["bench_pct"]).groupby(taken["entry_date"].dt.year).sum().mean()
@@ -414,7 +432,7 @@ def evaluate(results: dict[str, list[TradeResult]], split: str, slots: int = 4) 
     for part in ("dev", "lockbox"):
         sel = {k: [r for r in v if (r.entry_date < cut) == (part == "dev")] for k, v in results.items()}
         summ = {k: _summary(v, slots) for k, v in sel.items()}
-        sharpes = [x.get("sharpe", 0.0) for x in summ.values() if x.get("trades")]
+        sharpes = [x.get("sharpe_m", 0.0) for x in summ.values() if x.get("trades")]
         for k, x in summ.items():
             if not x.get("trades"):
                 rows.append({"part": part, "variant": k, "trades": 0})
@@ -423,10 +441,11 @@ def evaluate(results: dict[str, list[TradeResult]], split: str, slots: int = 4) 
                                                                             "months": None}
             rows.append({
                 "part": part, "variant": k, "trades": x["trades"], "avg_net_pct": round(x["avg_net_pct"], 2),
-                "t_stat": round(x["t_stat"], 2), "avg_days": round(x["avg_days"], 0),
+                "t_stat": round(x["t_stat"], 2), "t_stat_naiv": round(x["t_stat_naiv"], 2), "avg_days": round(x["avg_days"], 0),
                 "avg_cost_pct": round(x["avg_cost_pct"], 2),
                 "diff_vs_basis_pct": round(pd_["diff_pct"], 2), "t_diff": round(pd_["t_diff"], 2),
-                "dsr": round(deflated_sharpe(x["sharpe"], x["trades"], x["skew"], x["kurt"], sharpes), 3),
+                # DSR auf den Monatsmitteln mit effektivem n = Zahl der Einstiegsmonate
+                "dsr": round(deflated_sharpe(x["sharpe_m"], x["months"], x["skew_m"], x["kurt_m"], sharpes), 3),
                 "alpha_pct": round(x["alpha_pct"], 2),
                 "port_trades": x["port_trades"], "port_pa_pct": round(x["port_pa_pct"], 1),
                 "port_alpha_pct": round(x["port_alpha_pct"], 1),
