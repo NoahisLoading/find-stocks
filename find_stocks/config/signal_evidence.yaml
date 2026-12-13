@@ -1,12 +1,14 @@
 # Erzeugt von python -m find_stocks.runde9 --etiketten (momentum_down aus Runde 11 bleibt dabei erhalten).
 # Runde 12 (8. 12. 2026): cn, asien (ohne H-Aktien), in, kr, tw mit --markt neu eingestuft und hier nachgetragen.
-stand: '2026-12-08'
+# 13. 12. 2026 (PR 114, t mit Monats-Clustern, Kurse bis 6. 12.): de schwach -> nicht belegt (t Alpha 2,3 -> 1,9).
+# Übrige Märkte unverändert; cn/in/kr/tw waren in der Datenkopie nicht enthalten und sind nicht neu geprüft.
+stand: '2026-12-13'
 quelle: Runde 9 und Runde 12 (cn, asien neu, in, kr, tw), docs/experimente.md
 trend_variante: null
 trend_k: null
 momentum_trend:
   us: schwach
-  de: schwach
+  de: nicht belegt
   us_mid: schwach
   us_small: nicht belegt
   eu: schwach
