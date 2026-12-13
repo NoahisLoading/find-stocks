@@ -97,3 +97,72 @@ def test_makro_ampel_nimmt_gspc_wenn_vorhanden(tmp_path):
     conn = _ampel_db(tmp_path, ticker="^GSPC")
     assert makro_ampel.pick_index(conn) == "^GSPC"
     assert makro_ampel.state(conn, today=date(2026, 1, 15))["index_ticker"] == "^GSPC"
+
+
+# --- 3. Verwaltetes Profil: News-Veto und Quartalszahlen vor dem Anlegen der Aufträge -------------
+
+def _ap(conn, monkeypatch):
+    from find_stocks import autopilot
+    from find_stocks.web import extras
+    portfolio.create_profile(conn, "Claude", 4000, "tr", "bestpreis")
+    autopilot.enable(conn, "Claude")
+    monkeypatch.setattr(extras, "buy_check", lambda *a, **k: {"block": [], "warn": []})
+    return autopilot
+
+
+AP_CAND = {"ticker": "AAA.DE", "side": "long", "sizing_ok": True, "news_veto": False, "warnings": [], "shares": 4,
+           "entry_max": 101.0, "stop": 90.0, "k": 5.0, "horizon": "mittel", "setup": "momentum_trend",
+           "setup_text": "Momentum", "bar_date": "2026-12-01", "position_eur": 300, "risk_eur": 30, "reasons": []}
+
+
+def test_autopilot_news_veto_vor_auftrag(conn, monkeypatch):
+    import time
+    ap = _ap(conn, monkeypatch)
+    now = int(time.time())
+    monkeypatch.setattr(ap, "_news_raw", lambda tk: [{"content": {
+        "title": "Company AAA faces fraud investigation", "pubDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+        "provider": {"displayName": "X"}, "canonicalUrl": {"url": "https://x/1"}}, "id": "n1"}]
+                        if tk == "AAA.DE" else [])
+    monkeypatch.setattr(ap, "_calendar_raw", lambda tk: {})
+    cands = ap.vet_candidates(conn, "Claude", [AP_CAND, {**AP_CAND, "ticker": "BBB.DE"}])
+    assert cands[0]["news_veto"] and not cands[1]["news_veto"]
+    ap.queue_buys(conn, "Claude", cands)
+    assert [o["ticker"] for o in ap.orders(conn, "Claude")] == ["BBB.DE"]
+
+
+def test_autopilot_news_fehler_kein_veto_aber_hinweis(conn, monkeypatch):
+    ap = _ap(conn, monkeypatch)
+
+    def boom(tk):
+        raise OSError("kein Netz")
+    monkeypatch.setattr(ap, "_news_raw", boom)
+    monkeypatch.setattr(ap, "_calendar_raw", lambda tk: {})
+    cands = ap.vet_candidates(conn, "Claude", [AP_CAND])
+    ap.queue_buys(conn, "Claude", cands)
+    o = ap.orders(conn, "Claude")
+    assert len(o) == 1 and "News nicht geladen" in o[0]["note"]
+
+
+def test_autopilot_news_zeitlimit(conn, monkeypatch):
+    import time
+    ap = _ap(conn, monkeypatch)
+    monkeypatch.setattr(ap, "_news_raw", lambda tk: time.sleep(2) or [])
+    monkeypatch.setattr(ap, "_calendar_raw", lambda tk: {})
+    t0 = time.monotonic()
+    cands = ap.vet_candidates(conn, "Claude", [AP_CAND], timeout=0.2)
+    assert time.monotonic() - t0 < 1.5
+    assert "News nicht geladen" in cands[0]["autopilot_hint"] and not cands[0]["news_veto"]
+
+
+def test_autopilot_quartalszahlen_halbe_groesse_und_sperre(conn, monkeypatch):
+    from datetime import date, timedelta
+    ap = _ap(conn, monkeypatch)
+    soon = date.today() + timedelta(days=3)
+    monkeypatch.setattr(ap, "_news_raw", lambda tk: [])
+    monkeypatch.setattr(ap, "_calendar_raw", lambda tk: {"Earnings Date": [soon]})
+    cands = ap.vet_candidates(conn, "Claude", [AP_CAND, {**AP_CAND, "ticker": "KKK.DE", "horizon": "kurz"}])
+    assert cands[0]["shares"] == 2 and cands[0]["position_eur"] == 150 and cands[0]["earnings"] == soon.isoformat()
+    assert not cands[1]["sizing_ok"]
+    ap.queue_buys(conn, "Claude", cands)
+    o = ap.orders(conn, "Claude")
+    assert [x["ticker"] for x in o] == ["AAA.DE"] and o[0]["shares"] == 2

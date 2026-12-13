@@ -807,7 +807,10 @@ def _customer_day(conn, news: bool) -> None:
                 STATE.hscans.pop(key, None)
         if autopilot.enabled(prof):
             try:
-                _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
+                # News-Veto und Quartalszahlen nur für die Kandidaten laden, für die Aufträge entstehen würden
+                # (der automatische Lauf lädt sonst keine News, Termine erst nach dem Scan)
+                cands = autopilot.vet_candidates(conn, name, res["cands"])
+                _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, cands))
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
                 _rollback(conn)
