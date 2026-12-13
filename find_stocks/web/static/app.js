@@ -1361,14 +1361,14 @@ function taxExtraCards(t) {
       ${w.countries.map((c) => `<tr><td>${esc(c.country)}<br><small class="mut">${num(c.rate * 100, c.rate * 100 % 1 ? 3 : 0)} %, DBA ${num(c.creditable * 100, 0)} %</small></td><td>${eur(c.withheld)}</td><td>${eur(c.credited)}</td><td>${eur(c.reclaimable)}</td></tr>`).join("")}
     </tbody></table></div>
     <div class="rows"><div class="row"><span class="k">Zusammen<br><small class="mut">auf ${eur(w.gross)} Bruttodividenden</small></span><span class="v">${eur(w.withheld)}</span></div></div>
-    <p class="reason" style="padding:0">Anrechenbar ist höchstens der Satz aus dem Doppelbesteuerungsabkommen und nur, soweit deutsche Steuer anfällt: Liegt die Dividende im Freibetrag, verfällt die Anrechnung. ${w.reclaimable > 0 ? `Die ${eur(w.reclaimable)} über dem Abkommenssatz erstattet nur das Finanzamt des Herkunftslands auf Antrag (mit Wohnsitzbescheinigung des deutschen Finanzamts).` : ""}</p></article>` : "";
+    <p class="reason" style="padding:0">Anrechenbar ist höchstens der Satz aus dem Doppelbesteuerungsabkommen und nur, soweit deutsche Steuer anfällt. Liegt die Dividende im Freibetrag, führt die Bank die Quellensteuer in einem Quellensteuertopf und rechnet sie im selben Jahr auf spätere steuerpflichtige Erträge an; was am Jahresende übrig bleibt, geht in der Regel verloren. Die App rechnet diesen Topf nicht nach. ${w.reclaimable > 0 ? `Die ${eur(w.reclaimable)} über dem Abkommenssatz erstattet nur das Finanzamt des Herkunftslands auf Antrag (mit Wohnsitzbescheinigung des deutschen Finanzamts).` : ""}</p></article>` : "";
   const vap = v.vap > 0.005 ? `<article class="card"><div class="card-head"><div><h3 class="card-title">Vorabpauschale Anfang ${(v.year || t.year) + 1}</h3><div class="card-sub">thesaurierende ETFs dieses Depots, Basiszins ${num(v.basiszins_pct, 2)} %</div></div></div>
     <div class="rows">
       <div class="row"><span class="k">Vorabpauschale ${v.year}<br><small class="mut">Wert 1.1. × Basiszins × 0,7, höchstens der Wertzuwachs</small></span><span class="v">${eur(v.vap)}</span></div>
       <div class="row"><span class="k">Davon steuerpflichtig<br><small class="mut">nach 30 % Teilfreistellung</small></span><span class="v">${eur(v.taxable)}</span></div>
       <div class="row"><span class="k">Steuer, wenn der Freibetrag ${(v.year || t.year) + 1} nicht reicht<br><small class="mut">gegen den vollen Freistellungsauftrag dieses Depots, ${num(t.state.rate * 100, 2)} %</small></span><span class="v">${eur(v.tax)}</span></div>
     </div>
-    <p class="reason" style="padding:0">Der Broker bucht sie am ersten Werktag des neuen Jahres vom Verrechnungskonto. Beim Verkauf zählt sie als schon versteuert. Kurs zum Jahresende geschätzt mit dem letzten Kurs.</p></article>` : "";
+    <p class="reason" style="padding:0">Der Broker bucht sie am ersten Werktag des neuen Jahres vom Verrechnungskonto. Der Broker zieht sie beim Verkauf vom Gewinn ab; die App rechnet das in der Vorschau noch nicht. Kurs zum Jahresende geschätzt mit dem letzten Kurs.</p></article>` : "";
   const ft = (se.fund_types || []).map(([l, p]) => `<div class="row"><span class="k">${esc(l)}</span><span class="v">${num(p * 100, 0)} % steuerfrei</span></div>`).join("");
   const more = `<article class="card"><div class="card-head"><div><h3 class="card-title">Was sonst noch dazukommen kann</h3><div class="card-sub">Regeln, die die App nicht einzeln rechnet</div></div></div>
     <div class="rows">
@@ -1376,7 +1376,7 @@ function taxExtraCards(t) {
       <div class="row"><span class="k">NV-Bescheinigung<br><small class="mut">Liegt das gesamte zu versteuernde Einkommen unter dem Grundfreibetrag (2026: 12.348 €), stellt das Finanzamt sie auf Antrag aus. Der Broker behält dann keine Abgeltungsteuer ein, auch über den Pauschbetrag hinaus. Die Rechnungen der App gehen von Steuerabzug aus.</small></span></div>
       <div class="row"><span class="k">Günstigerprüfung<br><small class="mut">Ist der persönliche Steuersatz unter 25 %, rechnet das Finanzamt Kapitalerträge auf Antrag (Anlage KAP) mit diesem Satz und erstattet die Differenz. Braucht das ganze Einkommen, deshalb nicht in der App.</small></span></div>
       <div class="row"><span class="k">Verlustbescheinigung<br><small class="mut">Bis 15.12. beim Broker beantragt, lassen sich Verluste aus diesem Depot in der Steuererklärung mit Gewinnen bei einer anderen Bank verrechnen. Der Topf startet dort im neuen Jahr dann leer.</small></span></div>
-      <div class="row"><span class="k">Ehegatten<br><small class="mut">Bei gemeinsamem Freistellungsauftrag verrechnet die Bank zum Jahresende Verluste des einen mit Gewinnen des anderen. Die App rechnet je Depot.</small></span></div>
+      <div class="row"><span class="k">Ehegatten<br><small class="mut">Bei gemeinsamem Freistellungsauftrag verrechnet die Bank zum Jahresende Verluste des einen mit Gewinnen des anderen, nur für Depots bei derselben Bank. Die App rechnet je Depot.</small></span></div>
     </div></article>`;
   return qst + vap + more;
 }

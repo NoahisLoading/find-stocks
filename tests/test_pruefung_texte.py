@@ -142,3 +142,12 @@ def test_keine_ntfy_tags():
     from find_stocks import push
     assert all(not v for v in push.TAGS.values())
     assert "rotating_light" not in _read("find_stocks/push.py")
+
+
+# 9. Steuer-Hinweise ehrlich und vorsichtig
+def test_steuer_hinweise():
+    fn = _fn(APP.read_text(encoding="utf-8"), "taxExtraCards")
+    assert "zählt sie als schon versteuert" not in fn
+    assert "rechnet das in der Vorschau noch nicht" in fn
+    assert "derselben Bank" in fn
+    assert "verfällt die Anrechnung" not in fn and "Quellensteuertopf" in fn
