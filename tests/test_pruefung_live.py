@@ -166,3 +166,39 @@ def test_autopilot_quartalszahlen_halbe_groesse_und_sperre(conn, monkeypatch):
     ap.queue_buys(conn, "Claude", cands)
     o = ap.orders(conn, "Claude")
     assert [x["ticker"] for x in o] == ["AAA.DE"] and o[0]["shares"] == 2
+
+
+# --- 4. Papier-Depot: Stop über alle Kerzen seit der letzten Prüfung ------------------------------
+
+def _bars(conn, ticker, rows):
+    from find_stocks import sql
+    sql.upsert(conn, "securities", (ticker, ticker, "de", "EUR"), ("ticker", "name", "market", "currency"))
+    for d, o, h, l, c in rows:
+        sql.upsert(conn, "prices", (ticker, d, o, h, l, c, 1e6))
+    conn.commit()
+
+
+def test_stop_auf_frueherer_kerze_wird_erkannt(conn, monkeypatch):
+    import pytest
+    ap = _ap(conn, monkeypatch)
+    _bars(conn, "AAA.DE", [("2026-12-01", 100, 101, 99, 100), ("2026-12-02", 100, 101, 99, 100)])
+    pos = portfolio.buy(conn, "Claude", "AAA.DE", 3, 100.0, stop=90, on="2026-12-01", horizon="mittel")
+    assert ap.check_stops(conn, "Claude") == []          # erste Prüfung: letzte Kerze, merkt sich 02.12.
+    _bars(conn, "AAA.DE", [("2026-12-03", 95, 96, 85, 92), ("2026-12-04", 93, 101, 92, 100)])
+    out = ap.check_stops(conn, "Claude")
+    assert out and out[0]["price"] == pytest.approx(90.0)
+    assert not portfolio.open_positions(conn, "Claude")
+    sell = conn.execute("SELECT * FROM trades WHERE profile='Claude' AND action='verkauf'").fetchone()
+    assert sell["date"] == "2026-12-03" and sell["price"] == pytest.approx(90.0)
+    assert pos["id"]
+
+
+def test_stop_mit_kursluecke_zur_eroeffnung(conn, monkeypatch):
+    import pytest
+    ap = _ap(conn, monkeypatch)
+    _bars(conn, "BBB.DE", [("2026-12-01", 100, 101, 99, 100)])
+    portfolio.buy(conn, "Claude", "BBB.DE", 3, 100.0, stop=90, on="2026-12-01", horizon="mittel")
+    ap.check_stops(conn, "Claude")
+    _bars(conn, "BBB.DE", [("2026-12-02", 80, 82, 78, 81), ("2026-12-03", 81, 83, 80, 82)])
+    out = ap.check_exits(conn, "Claude")
+    assert out[0]["price"] == pytest.approx(80.0) and "Kurslücke" in out[0]["reason"]

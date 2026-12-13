@@ -59,6 +59,13 @@ CREATE TABLE IF NOT EXISTS autopilot_orders (
     done_date TEXT,
     result TEXT
 );
+-- Letzter Kursbalken, gegen den der Stop einer Position geprüft wurde (Stop über alle Kerzen seit dieser Prüfung)
+CREATE TABLE IF NOT EXISTS autopilot_checked (
+    profile TEXT NOT NULL,
+    position_id INTEGER NOT NULL,
+    bar_date TEXT NOT NULL,
+    PRIMARY KEY (profile, position_id)
+);
 """
 
 
@@ -177,6 +184,7 @@ def fill_orders(conn: sqlite3.Connection, name: str, today: date | None = None, 
                                              f"Stop {_de(o['stop'])}."))
             _close(conn, o["id"], "ausgefuehrt", f"gekauft zu {_de(opn)}", day)
             done.append({"ticker": o["ticker"], "action": "kauf", "price": opn})
+            _set_checked(conn, name, pos["id"], day)   # Kauftag: Stop wird gleich hier geprüft
             # Stop schon am Kauftag unterschritten? Dann wie im Backtest gleich zum Stop raus.
             if float(bar["Low"]) <= float(o["stop"]):
                 _stop_out(conn, name, pos, float(o["stop"]), fx, day, f"Stop bei {_de(o['stop'])} am Kauftag erreicht")
@@ -199,12 +207,62 @@ def _stop_out(conn, name: str, pos: dict, price: float, fx: float, day: str, why
                           empfehlung="stop", position_id=pos["id"], commit=False)
 
 
+def _checked(conn, name: str, position_id: int) -> str | None:
+    r = conn.execute("SELECT bar_date FROM autopilot_checked WHERE profile=? AND position_id=?",
+                     (name, position_id)).fetchone()
+    return r["bar_date"] if r else None
+
+
+def _set_checked(conn, name: str, position_id: int, day: str) -> None:
+    from . import sql
+    sql.upsert(conn, "autopilot_checked", (name, position_id, day), ("profile", "position_id", "bar_date"))
+
+
+def stop_scan(df: pd.DataFrame, stop: float, side: str = "long") -> tuple[str, float] | None:
+    """Erste Kerze in df, die den Stop erreicht, mit Ausführung wie im Backtest (backtest.simulate): zum Stop,
+    bei einer Kurslücke darüber hinaus zur Eröffnung."""
+    for ts, bar in df.iterrows():
+        if side == "long" and float(bar["Low"]) <= stop:
+            return ts.strftime("%Y-%m-%d"), min(stop, float(bar["Open"]))
+        if side == "short" and float(bar["High"]) >= stop:
+            return ts.strftime("%Y-%m-%d"), max(stop, float(bar["Open"]))
+    return None
+
+
+def check_stops(conn: sqlite3.Connection, name: str) -> list[dict]:
+    """Stop gegen alle Kerzen seit der letzten Prüfung (fiel ein Tageslauf aus oder kamen mehrere Kurstage auf
+    einmal, wurde früher nur die letzte Kerze geprüft). Ohne gespeicherte Prüfung: nur die letzte Kerze, denn der
+    heutige Stop kann nachgezogen sein und galt für ältere Kerzen noch nicht."""
+    ensure(conn)
+    out = []
+    for p in portfolio.open_positions(conn, name):
+        if p.get("stop") is None:
+            continue
+        df = data.load_prices(conn, p["ticker"], p["entry_date"])
+        df = df[df.index >= pd.Timestamp(p["entry_date"])]
+        if df.empty:
+            continue
+        last_ck = _checked(conn, name, p["id"])
+        bars = df[df.index > pd.Timestamp(last_ck)] if last_ck else df.iloc[-1:]
+        hit = stop_scan(bars, float(p["stop"]), p["side"])
+        if hit:
+            day, fill = hit
+            fx = data.fx_rate(conn, p["currency"])
+            why = f"Stop bei {_de(p['stop'])} am {day} erreicht" + (
+                f" (Kurslücke: Eröffnung {_de(fill)})" if abs(fill - float(p["stop"])) > 1e-9 else "")
+            _stop_out(conn, name, p, fill, fx, day, why)
+            out.append({"ticker": p["ticker"], "action": "verkauf", "price": fill, "reason": why})
+        _set_checked(conn, name, p["id"], df.index[-1].strftime("%Y-%m-%d"))
+    conn.commit()
+    return out
+
+
 def check_exits(conn: sqlite3.Connection, name: str, log=print) -> list[dict]:
     """Schritt 2: Stop gerissen = sofort verkaufen; andere Verkaufsgründe = Auftrag zur nächsten Eröffnung.
     Läuft vor dem normalen Positions-Check des Tageslaufs, damit der Stop nicht vorher nachgezogen wird."""
     from . import scanner
     ensure(conn)
-    out = []
+    out = check_stops(conn, name)
     pending = {r[0] for r in conn.execute(
         "SELECT position_id FROM autopilot_orders WHERE profile=? AND status='offen' AND action='verkauf'", (name,))}
     for c in scanner.check(conn, name, apply_stops=False):
