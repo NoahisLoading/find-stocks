@@ -450,15 +450,20 @@ def tax_payload(conn, profile: str) -> dict:
         pv = portfolio.preview_sell(conn, p, px, data.fx_rate(conn, p["currency"]))
         sec = universe.ensure_security(conn, p["ticker"])
         items.append({"ticker": p["ticker"], "name": sec.get("name"), "instrument": p["instrument"],
-                      "pnl": pv["net_before_tax"], "value": pv["value"], "fee": pv["fee"]})
+                      "pnl": pv["net_before_tax"], "value": pv["value"], "fee": pv["fee"],
+                      "vap": pv.get("vorabpauschale") or 0.0})
     summ = tax.summary(conn, prof, year)
     view = tax.depot_view(summ, prof["allowance"], items, prof.get("church_tax", 0.0))
     real = conn.execute(
         "SELECT action, COUNT(*) n, COALESCE(SUM(gross_pnl),0) gross, COALESCE(SUM(tax),0) tax, "
         "COALESCE(SUM(net_pnl),0) net FROM trades WHERE profile=? AND substr(date,1,4)=? "
-        "AND action IN ('verkauf','dividende','zinsen') GROUP BY action", (prof["name"], str(year))).fetchall()
+        "AND action IN ('verkauf','dividende','zinsen','vorabpauschale') GROUP BY action",
+        (prof["name"], str(year))).fetchall()
     from . import kerncheck
+    from .. import vorabpauschale
+    vorabpauschale.ensure(conn)
     vap = kerncheck.vorabpauschale(conn, prof["name"])
+    vap["booked"] = vorabpauschale.year_booked(conn, prof["name"], year)
     # Fällig am ersten Werktag des Folgejahres gegen den vollen Freibetrag des neuen Jahres
     vap["tax"] = round(max(0.0, vap["taxable"] - prof["allowance"]) * summ["rate"], 2)
     return clean({"year": year, "allowance": prof["allowance"], "church_tax": prof.get("church_tax", 0.0),
@@ -761,6 +766,21 @@ def _customer_day(conn, news: bool) -> None:
         STATE.set_job(step=f"Splits und Dividenden ({name})")
         try:
             corporate.process(conn, name, add_alert)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            _rollback(conn)
+        try:   # Vorabpauschale des Vorjahres am ersten Werktag (einmal je Position und Jahr)
+            from .. import vorabpauschale
+            vr = vorabpauschale.run(conn, name)
+            if vr["booked"]:
+                s_vap = sum(b["vap"] for b in vr["booked"])
+                s_tax = sum(b["tax"] for b in vr["booked"])
+                add_alert(conn, "steuer", f"{name}: Vorabpauschale {vr['year']} gebucht",
+                          f"{s_vap:.2f} € für {', '.join(sorted({b['ticker'] for b in vr['booked']}))}, "
+                          f"Steuer {s_tax:.2f} €".replace(".", ","), "info", name, None, quiet=True)
+            if vr.get("hint_new"):
+                add_alert(conn, "steuer", f"{name}: Vorabpauschale {vr['year']} nicht gebucht", vr["hint"], "warn",
+                          name, None)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
             _rollback(conn)

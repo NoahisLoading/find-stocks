@@ -228,7 +228,8 @@ def depot_view(st: dict, allowance: float, items: list[dict], church_tax: float 
                today: "date | None" = None) -> dict:
     """Steuer-Vorschau für offene Positionen gegen den Jahresstand `st` (wird nicht verändert).
 
-    items: {"ticker", "name", "instrument", "pnl"} mit pnl = Gewinn/Verlust nach Kauf- und Verkaufsgebühr in Euro.
+    items: {"ticker", "name", "instrument", "pnl"} mit pnl = Gewinn/Verlust nach Kauf- und Verkaufsgebühr in Euro,
+    optional "vap" = schon versteuerte Vorabpauschalen der Position (mindern den steuerpflichtigen Gewinn).
     Je Position: Steuer, wenn nur sie heute verkauft würde. Gesamt: alles heute verkaufen (der Broker
     verrechnet innerhalb eines Jahres alles miteinander, deshalb zuerst Verluste, dann Gewinne)."""
     from datetime import date as _date
@@ -237,9 +238,12 @@ def depot_view(st: dict, allowance: float, items: list[dict], church_tax: float 
     for it in items:
         instr = it.get("instrument", "aktie")
         is_stock = instr == "aktie"
-        taxable = taxable_part(it["pnl"], instr)
+        # vap: schon versteuerte Vorabpauschalen der Anteile mindern den Gewinn (§ 19 Abs. 1 Satz 3 InvStG)
+        taxable = taxable_part(it["pnl"] - float(it.get("vap") or 0.0), instr)
         r = apply(dict(st), taxable, is_stock, allowance, church_tax)
         note = r.note
+        if it.get("vap"):
+            note = f"{_de(it['vap'])} € Vorabpauschale abgezogen; " + note
         if instr in FUND_EXEMPTION and it["pnl"]:
             note = f"{FUND_EXEMPTION[instr] * 100:.0f} % Teilfreistellung; " + note
         rows.append({**it, "is_stock": is_stock, "taxable": round(taxable, 2), "tax": r.tax,

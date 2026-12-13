@@ -581,6 +581,33 @@ def cmd_steuer(args, conn) -> None:
     _show_tax(conn, portfolio.get_profile(conn, args.profil), args.jahr or date.today().year)
 
 
+def cmd_vorabpauschale(args, conn) -> None:
+    """Vorabpauschale prüfen (--trocken) oder nachholen. Bucht je Position und Jahr höchstens einmal."""
+    from . import vorabpauschale
+    names = [args.profil] if args.profil else [p["name"] for p in portfolio.list_profiles(conn)]
+    for name in names:
+        r = vorabpauschale.run(conn, name, year=args.jahr, dry=args.trocken, force=True)
+        t = Table(title=f"Vorabpauschale {r['year']} – {name} (fällig {r['due']})")
+        for col in ("ETF", "Anteile 31.12.", "davon zählend", "Kurs 1.1.", "Kurs Ende", "Ausschüttung", "je Anteil",
+                    "Vorabpauschale", "Hinweis"):
+            t.add_column(col)
+        for x in r["rows"]:
+            t.add_row(x["ticker"], _num(x["shares"], 3), _num(x["counted"], 3), _num(x["p0"]), _num(x["p1"]),
+                      _num(x["dist"]), _num(x["per_unit"], 4), _eur(x["vap"]), x["missing"] or "")
+        console.print(t)
+        if r["rows"]:
+            console.print(f"Basiszins {r['year']}: {_num(r['rows'][0]['basiszins_pct'])} %")
+        for b in r["booked"]:
+            console.print(f"Gebucht {b['date']}: {b['ticker']} {_eur(b['vap'])}, steuerpflichtig {_eur(b['taxable'])}, "
+                          f"Steuer {_eur(b['tax'])}" + (f" ({b['note']})" if b["note"] else ""))
+        if r["status"] != "ok":
+            console.print(f"[dim]{r['status']}[/dim]")
+        elif not r["booked"]:
+            console.print("[dim]Nichts neu gebucht (schon gebucht oder keine ETF-Position am Jahresende).[/dim]")
+        if r["hint"]:
+            console.print(f"[yellow]{r['hint']}[/yellow]")
+
+
 def cmd_trades(args, conn) -> None:
     t = Table(title=f"Trades – {args.profil}")
     for col in ("Datum", "Aktie", "Aktion", "Stück", "Kurs", "Gebühr", "Steuer", "Netto", "Grund"):
@@ -972,6 +999,11 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--profil", required=True)
     st.add_argument("--jahr", type=int)
 
+    vp = sub.add_parser("vorabpauschale", help="Vorabpauschale der ETFs prüfen oder nachholen (bucht je Jahr einmal)")
+    vp.add_argument("--profil", help="ohne: alle Profile")
+    vp.add_argument("--jahr", type=int, help="Jahr der Vorabpauschale (Standard: Vorjahr)")
+    vp.add_argument("--trocken", action="store_true", help="nur rechnen, nichts buchen")
+
     tr = sub.add_parser("trades", help="Trade-Historie")
     tr.add_argument("--profil", required=True)
     tr.add_argument("--anzahl", type=int, default=30)
@@ -1072,6 +1104,7 @@ def cmd_bezahlung(args, conn) -> None:
 
 COMMANDS = {"profil": cmd_profil, "tarife": cmd_tarife, "daten": cmd_daten, "scan": cmd_scan, "pruefe": cmd_pruefe,
             "kauf": cmd_kauf, "verkauf": cmd_verkauf, "check": cmd_check, "depot": cmd_depot, "steuer": cmd_steuer,
+            "vorabpauschale": cmd_vorabpauschale,
             "trades": cmd_trades, "backtest": cmd_backtest, "experiment": cmd_experiment, "journal": cmd_journal, "tagebuch": cmd_tagebuch, "import": cmd_import, "vergleich": cmd_vergleich, "wochenbericht": cmd_wochenbericht, "web": cmd_web,
             "snapshot": cmd_snapshot, "bezahlung": cmd_bezahlung, "server": cmd_server}
 

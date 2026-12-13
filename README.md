@@ -118,7 +118,14 @@ Im Terminal: `find-stocks import ~/Downloads/TR --profil Haupt` (Vorschau), mit 
 - Sparpläne, die in der App schon als Sparplan laufen, sind nicht angekreuzt (sonst doppelt gezählt).
 - Reicht das Cash im Profil für einen Kauf nicht, gilt der Rest als Einzahlung und das Startkapital steigt mit.
 - Kürzel: aus der ETF-Liste, der TR-Liste, früheren Importen oder der Yahoo-Suche; sonst in der Vorschau eintragen.
-- Nicht eingelesen: Kosteninformationen, Stornos, Zinsen, Steuerkorrekturen, Vorabpauschale, Kapitalmaßnahmen.
+- Nicht eingelesen: Kosteninformationen, Stornos, Zinsen, Steuerkorrekturen, Kapitalmaßnahmen. Vorabpauschalen
+  bucht die App selbst (siehe unten), die Abrechnung wird übersprungen und nicht zusätzlich gebucht.
+
+**Vorabpauschale** (§ 18 InvStG): Am ersten Tageslauf ab dem ersten Werktag des Jahres bucht die App je ETF-Position
+die Vorabpauschale des Vorjahres (Kurs 1.1. × Basiszins × 0,7, höchstens Wertzuwachs plus Ausschüttungen, minus
+Ausschüttungen, Zwölftel für im Jahr gekaufte Anteile). Steuer im neuen Jahr (70 % steuerpflichtig, Freibetrag,
+allgemeiner Topf), vom Cash abgezogen. Beim Verkauf mindert sie den Gewinn der verkauften Anteile (§ 19 InvStG),
+in Vorschau und Buchung. Prüfen oder nachholen: `find-stocks vorabpauschale [--profil P] [--jahr 2026] [--trocken]`.
 
 ## Mac-App mit Docker (dauerhaft im Hintergrund)
 

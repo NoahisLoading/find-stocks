@@ -9,7 +9,7 @@ Welt-ETF in Euro 2004–2026). Status: "ok" (passt), "tipp" (lohnt sich), "achtu
 2. Laufende Kosten (TER) des Kerns gegen den günstigsten Welt-ETF der Liste
 3. Sparplan-Rhythmus und Ausführungstag, Saveback-Mindestrate bei Trade Republic
 4. Freistellungsauftrag eingetragen?
-5. Vorabpauschale im Januar: Schätzung und ob der Freibetrag sie deckt
+5. Vorabpauschale im Januar: Schätzung und ob der Freibetrag sie deckt (gebucht wird sie in vorabpauschale.py)
 6. Freibetrag im Dezember nutzen: ETF-Gewinne bis zum Freibetrag verkaufen und sofort zurückkaufen
 """
 from __future__ import annotations
@@ -216,10 +216,11 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                     "title": f"Vorabpauschale Anfang {today.year + 1}",
                     "text": f"Geschätzt {_de(vap['vap'], 2)} € für {today.year} (Basiszins {_de(vap['basiszins_pct'], 2)} %), "
                             f"davon {_de(vap['taxable'], 2)} € steuerpflichtig. "
-                            + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an. Beim Verkauf zieht "
-                               "der Broker sie vom Gewinn ab; die App rechnet das in der Vorschau noch nicht." if covered else
+                            + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an." if covered else
                                f"Rund {_de(t, 2)} € Steuer. Der Broker zieht sie Anfang Januar vom Verrechnungskonto ein, "
-                               "reicht das Guthaben nicht, belastet er das Konto trotzdem.")})
+                               "reicht das Guthaben nicht, belastet er das Konto trotzdem.")
+                            + " Die App bucht sie am ersten Werktag des neuen Jahres wie der Broker (Depot › Steuer) und "
+                              "zieht sie beim Verkauf vom Gewinn ab, in der Vorschau und in der Buchung."})
 
     # 6. Freibetrag nutzen: Gewinne mitnehmen und sofort zurückkaufen
     gain, value = etf_gain(conn, profile, today)
