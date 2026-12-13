@@ -77,22 +77,31 @@ def _returns(conn: sqlite3.Connection) -> pd.DataFrame:
                            parse_dates=["date"])
     if df.empty:
         return pd.DataFrame(columns=list(PERIODS))
-    px = df.pivot_table(index="date", columns="ticker", values="close").sort_index().ffill(limit=5)
-    lastp = px.iloc[-1]
+    # Jede Reihe auf ihrem eigenen Kalender: "1T" ist der Schritt zum vorigen eigenen Handelstag, "1J" sind
+    # 252 eigene Handelstage. Ein gemeinsamer Kalender (mit Devisen und Börsen anderer Länder) setzte an fremden
+    # Handelstagen den Vortageskurs fort, dann war z. B. "1T" am Montag nach einem US-Feiertag 0 %.
+    df = df.dropna(subset=["close"]).sort_values(["ticker", "date"])
+    last_day = df["date"].max()
+    df["k"] = df.groupby("ticker").cumcount(ascending=False)   # 0 = letzter eigener Handelstag
+    by_k = df.pivot_table(index="ticker", columns="k", values="close", aggfunc="last")
 
-    def back(n):
-        return px.iloc[-1 - n] if len(px) > n else pd.Series(np.nan, index=px.columns)
+    def back(k):
+        return by_k[k] if k in by_k.columns else pd.Series(np.nan, index=by_k.index)
 
-    jan = px[px.index < pd.Timestamp(px.index[-1].year, 1, 1)]
+    lastp = back(0)
+    g = df.groupby("ticker")
+    before = df[df["date"] < pd.Timestamp(last_day.year, 1, 1)].groupby("ticker")["close"].last()
+    jan = before.reindex(lastp.index).fillna(g["close"].first())
     out = pd.DataFrame({
         "1T": lastp / back(1) - 1, "1W": lastp / back(5) - 1, "1M": lastp / back(21) - 1, "3M": lastp / back(63) - 1,
-        "YTD": lastp / (jan.iloc[-1] if len(jan) else px.iloc[0]) - 1, "1J": lastp / back(252) - 1,
-        "12-1": back(21) / back(252) - 1,
+        "YTD": lastp / jan - 1, "1J": lastp / back(252) - 1, "12-1": back(21) / back(252) - 1,
     }) * 100
     # Aktien ohne aktuellen Kurs (älter als 7 Tage) nicht zeigen
-    fresh = px.apply(lambda s: s.last_valid_index()) >= px.index[-1] - pd.Timedelta(days=7)
+    fresh = g["date"].max() >= last_day - pd.Timedelta(days=7)
     out = out[fresh.reindex(out.index).fillna(False)]
     out.loc[:, "price"] = lastp
+    out.columns.name = None
+    out.index.name = None
     with _LOCK:
         _CACHE.update(t=time.time(), key=last, val=out)
     return out

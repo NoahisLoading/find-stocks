@@ -241,3 +241,27 @@ def test_ampel_vergleichsindex_ausserhalb_us_de(monkeypatch):
     monkeypatch.setattr(ampel.data, "load_prices", load)
     out = ampel.payload(None, "7203.T")
     assert out["benchmark"] == "^N225" and "^N225" in geladen
+
+
+# --- 7. Heatmap-Renditen je Reihe auf eigenem Kalender ---------------------------------------
+
+def test_heatmap_rendite_eigener_kalender():
+    import sqlite3
+    from datetime import date
+    import pandas as pd
+    from find_stocks.web import market
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE prices (ticker TEXT, date TEXT, close REAL)")
+    tage = pd.bdate_range(end=pd.Timestamp(date.today()) - pd.Timedelta(days=1), periods=300)
+    feiertag = tage[-2]                      # US-Börse zu, Devisen handeln
+    us = [t for t in tage if t != feiertag]
+    conn.executemany("INSERT INTO prices VALUES (?,?,?)",
+                     [("AAA", t.strftime("%Y-%m-%d"), 100.0 + i) for i, t in enumerate(us)])
+    conn.executemany("INSERT INTO prices VALUES (?,?,?)",
+                     [("EURUSD=X", t.strftime("%Y-%m-%d"), 1.1) for t in tage])
+    market._CACHE.update(t=0.0, key=None, val=None)
+    out = market._returns(conn)
+    n = len(us)
+    assert abs(out.loc["AAA", "1T"] - ((99.0 + n) / (98.0 + n) - 1) * 100) < 1e-9
+    assert abs(out.loc["AAA", "1J"] - ((99.0 + n) / (99.0 + n - 252) - 1) * 100) < 1e-9
+    assert out.loc["AAA", "price"] == 99.0 + n
