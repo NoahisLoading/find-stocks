@@ -197,8 +197,9 @@ def _check_shares(shares: float | None, available: float) -> None:
 
 
 def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 1.0,
-                 shares: float | None = None, fee: float | None = None) -> dict:
-    """Ergebnis eines Verkaufs berechnen, ohne zu buchen. `fee`: tatsächliche Gebühr statt Tarif."""
+                 shares: float | None = None, fee: float | None = None, on: str | None = None) -> dict:
+    """Ergebnis eines Verkaufs berechnen, ohne zu buchen. `fee`: tatsächliche Gebühr statt Tarif.
+    `on`: Verkaufstag (ISO); die Steuer rechnet gegen den Jahresstand dieses Jahres (Standard: heute)."""
     p = get_profile(conn, pos["profile"])
     fm = fees.model(p["broker"], p["tariff"])
     _check_shares(shares, pos["shares"])
@@ -212,7 +213,7 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
     gross = sign * shares * (exit_eur - entry_eur)
     net_before_tax = gross - fee - pos["entry_fee"] * frac
     is_stock = pos["instrument"] == "aktie"
-    year = date.today().year
+    year = int(on[:4]) if on else date.today().year
     t = tax.estimate(conn, p, year, tax.taxable_part(net_before_tax, pos["instrument"]), is_stock)
     # Cash-Rückfluss: Long = Verkaufserlös; Short (über Zertifikat, vereinfacht) = Einsatz + Ergebnis
     cash_back = (value if pos["side"] == "long" else shares * entry_eur + gross) - fee
@@ -280,9 +281,9 @@ def _sell_lot(conn: sqlite3.Connection, profile: str, pos: dict, price: float, f
               actual_tax: float | None, commit: bool = True) -> dict:
     """Ein einzelnes Kauflos (ganz oder teilweise) verkaufen und buchen."""
     ticker = pos["ticker"]
-    pv = preview_sell(conn, pos, price, fx, shares, fee=fee)
-    p = get_profile(conn, profile)
     on = on or date.today().isoformat()
+    pv = preview_sell(conn, pos, price, fx, shares, fee=fee, on=on)
+    p = get_profile(conn, profile)
     t = tax.realize(conn, p, int(on[:4]), tax.taxable_part(pv["net_before_tax"], pos["instrument"]), pv["is_stock"],
                     commit=False)
     if actual_tax is not None:

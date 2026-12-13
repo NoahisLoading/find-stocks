@@ -63,7 +63,31 @@ def _state(conn: sqlite3.Connection, profile: str, year: int, allowance: float) 
     return st
 
 
+POT_KEYS = ("stock_loss_pot", "general_loss_pot")
+
+
 def _save(conn: sqlite3.Connection, st: dict) -> None:
+    """Jahresstand speichern. Ändern sich die Verlusttöpfe eines Jahres, für das schon spätere Jahre angelegt sind
+    (nachgetragener Verkauf, Korrektur am Vorjahr), wird die Änderung in diese Jahre vorgetragen."""
+    old = conn.execute("SELECT stock_loss_pot, general_loss_pot FROM tax_state WHERE profile=? AND year=?",
+                       (st["profile"], st["year"])).fetchone()
+    _write(conn, st)
+    if old is None:
+        return
+    delta = {k: float(st[k] or 0.0) - float(old[k] or 0.0) for k in POT_KEYS}
+    if not any(abs(v) > 1e-9 for v in delta.values()):
+        return
+    later = [dict(r) for r in conn.execute("SELECT * FROM tax_state WHERE profile=? AND year>? ORDER BY year",
+                                           (st["profile"], st["year"]))]
+    for row in later:
+        for k in POT_KEYS:
+            before = float(row[k] or 0.0)
+            row[k] = max(0.0, before + delta[k])
+            delta[k] = row[k] - before   # was ein Jahr nicht aufnehmen kann, fehlt auch den folgenden
+        _write(conn, row)
+
+
+def _write(conn: sqlite3.Connection, st: dict) -> None:
     conn.execute("UPDATE tax_state SET allowance_used=:allowance_used, stock_loss_pot=:stock_loss_pot, "
                  "general_loss_pot=:general_loss_pot, tax_paid=:tax_paid, taxed_stock_base=:taxed_stock_base, "
                  "taxed_other_base=:taxed_other_base, allowance_stock=:allowance_stock WHERE profile=:profile AND year=:year", st)
