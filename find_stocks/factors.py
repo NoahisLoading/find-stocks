@@ -142,6 +142,10 @@ class Panel:
     sector_table: pd.DataFrame       # letzter Stand je (Markt, Sektor)
     sector_of: dict[str, str] = field(default_factory=dict)
     sector_index: dict[str, pd.Series] = field(default_factory=dict)
+    # Composite-Rang ohne Qualität/Value (nur Kursbausteine). So rechnet der Backtest jede Zeile; Qualität und
+    # Value gibt es nur als heutigen Stand (letzte Zeile). Für das Halteband-Urteil an einem Prüftag nötig, damit
+    # das Urteil am Tag danach nicht kippt (None = wie comp_rank).
+    comp_rank_band: pd.DataFrame | None = None
 
     def last(self, ticker: str) -> dict:
         def _v(df):
@@ -273,16 +277,23 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
 
     weights = {"momentum": w.get("momentum", 0.35), "high52": w.get("high52", 0.15), "lowvol": w.get("lowvol", 0.15),
                "quality": w.get("quality", 0.25), "value": w.get("value", 0.10), "sector": w.get("sector", 0.10)}
-    num = pd.DataFrame(0.0, index=closes.index, columns=tickers)
-    den = pd.DataFrame(0.0, index=closes.index, columns=tickers)
-    for k, zk in z.items():
-        wk = weights.get(k, 0)
-        if not wk:
-            continue
-        zk = zk.reindex(index=closes.index, columns=tickers)
-        num += zk.fillna(0) * wk
-        den += zk.notna() * wk
-    comp = (num / den.replace(0, np.nan)).where(z["momentum"].notna())
-    return Panel(rank_by_market(comp, markets), rank_by_market(z["momentum"], markets), z, sector_table,
+
+    def combine(skip: tuple[str, ...] = ()) -> pd.DataFrame:
+        num = pd.DataFrame(0.0, index=closes.index, columns=tickers)
+        den = pd.DataFrame(0.0, index=closes.index, columns=tickers)
+        for k, zk in z.items():
+            wk = weights.get(k, 0)
+            if not wk or k in skip:
+                continue
+            zk = zk.reindex(index=closes.index, columns=tickers)
+            num += zk.fillna(0) * wk
+            den += zk.notna() * wk
+        return (num / den.replace(0, np.nan)).where(z["momentum"].notna())
+
+    comp_rank = rank_by_market(combine(), markets)
+    statisch = ("quality", "value")
+    comp_rank_band = rank_by_market(combine(statisch), markets) if any(k in z for k in statisch) else comp_rank
+    return Panel(comp_rank, rank_by_market(z["momentum"], markets), z, sector_table,
                  sector_of={tk: sectors.get(tk, "") for tk in tickers},
-                 sector_index={f"{m}|{sct}": v for (m, sct), v in sidx.items()})
+                 sector_index={f"{m}|{sct}": v for (m, sct), v in sidx.items()},
+                 comp_rank_band=comp_rank_band)
