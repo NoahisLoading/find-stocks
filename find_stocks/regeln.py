@@ -26,14 +26,16 @@ RULES = [
     ("nachziehen", "Stop nachziehen", "Break-even und Chandelier-Trailing je Horizont. Der Stop wird nur in "
                                       "Gewinnrichtung nachgezogen. Im Mittel-Horizont getestet schlechter (Runde 8)."),
     ("trendbruch", "Trendbruch", "Meldung, wenn der Schluss unter der 50-Tage-Linie und unter dem Einstieg liegt "
-                                 "(nur Horizonte, deren Vorlage das vorsieht)."),
+                                 "(nur Horizonte, deren Vorlage das vorsieht). Nicht getestet."),
     ("zeitstop", "Zeitstop", "Meldung nach der Höchstdauer des Horizonts oder wenn die Position nach einer Frist "
-                             "keinen Fortschritt zeigt."),
+                             "keinen Fortschritt zeigt. Nicht einzeln getestet, läuft im Backtest als Teil "
+                             "der Standardregel mit."),
     ("halteband", "Halteband", "Meldung, wenn der Composite-Rang bei der Monatsprüfung unter die Grenze fällt "
                                "(Mittel-Horizont, Runde E2: 60 %)."),
     ("depotlimits", "Depot-Limits beim Kauf", "Sperrt einen eingetragenen Kauf, der Positionszahl, Sektor-Grenze "
                                               "oder Gesamtrisiko bis zu den Stops überschreitet, und fragt bei stark "
-                                              "gleichlaufenden Aktien nach. Die Grenzen wachsen mit dem Depot."),
+                                              "gleichlaufenden Aktien nach. Die Grenzen wachsen mit dem Depot. "
+                                              "Nicht getestet."),
 ]
 TEMPLATE = {"ziel": True, "nachziehen": True, "trendbruch": True, "zeitstop": True, "halteband": True,
             "depotlimits": True, "halteband_grenze": None}          # None = Grenze aus der Vorlage des Horizonts

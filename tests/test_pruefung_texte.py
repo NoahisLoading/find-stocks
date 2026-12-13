@@ -152,3 +152,12 @@ def test_steuer_hinweise():
     assert "rechnet das in der Vorschau noch nicht" in fn
     assert "derselben Bank" in fn
     assert "verfällt die Anrechnung" not in fn and "Quellensteuertopf" in fn
+
+
+# 10. Regeln ohne eigenen Test sind so gekennzeichnet
+def test_regeln_ohne_test_gekennzeichnet():
+    from find_stocks import regeln
+    texts = {k: x for k, _t, x in regeln.RULES}
+    for key in ("trendbruch", "zeitstop", "depotlimits"):
+        assert "nicht" in texts[key] and "getestet" in texts[key], key
+    assert "oder dass sie nicht getestet ist" in APP.read_text(encoding="utf-8")
