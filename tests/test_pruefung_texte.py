@@ -102,3 +102,13 @@ def test_pfade_in_cli_und_docs():
     assert "Heatmap › Backtest" not in cli
     assert "halten oder verkaufen?" not in cli
     assert "Depot › Kern und Screener" not in _read("docs/kern-optimierung.md")
+
+
+# 5. Methodentext der Offenlegung
+def test_offenlegung_methode_vollstaendig():
+    from find_stocks.web import offenlegung
+    m = offenlegung.METHODE
+    assert "Qualität" in m and "Value" in m and "nicht getestet" in m
+    assert "Kursdaten ab 2004" not in m
+    assert "12/2006" in m and "2012" in m
+    assert "heutigen Indexlisten" in m
