@@ -722,6 +722,15 @@ def _autopilot_alerts(conn, name: str, events: list[dict]) -> None:
                       e.get("reason") or "neues Signal", "info", name, tk, quiet=True)
 
 
+def _rollback(conn) -> None:
+    """Nach einem abgefangenen Fehler im Tageslauf: offene, nicht festgeschriebene Änderungen verwerfen (SQLite),
+    damit das nächste commit() einer anderen Stelle keine halbe Buchung festschreibt."""
+    try:
+        conn.rollback()
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+
+
 def _customer_day(conn, news: bool) -> None:
     """Tageslauf-Teil je Profil: Splits, verwaltetes Profil, Positionen, Scan, Watchlist, News."""
     for prof in portfolio.list_profiles(conn):
@@ -731,6 +740,7 @@ def _customer_day(conn, news: bool) -> None:
             corporate.process(conn, name, add_alert)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+            _rollback(conn)
         try:   # Zinsen auf Cash (nur wenn im Profil eingeschaltet)
             for z in cashzinsen.accrue(conn, name):
                 add_alert(conn, "zinsen", f"{name}: Zinsen {z['month']} gutgeschrieben",
@@ -738,6 +748,7 @@ def _customer_day(conn, news: bool) -> None:
                           "info", name, None, quiet=True)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+            _rollback(conn)
         if autopilot.enabled(prof):
             STATE.set_job(step=f"Verwaltetes Profil: Aufträge und Stops ({name})")
             try:
@@ -745,6 +756,7 @@ def _customer_day(conn, news: bool) -> None:
                                   + autopilot.rebalance(conn, name))
             except Exception:  # noqa: BLE001  (Papier-Profil, Tageslauf nicht abbrechen)
                 traceback.print_exc()
+                _rollback(conn)
         STATE.set_job(step=f"Positionen prüfen ({name})")
         for p in positions_payload(conn, name, apply_stops=True):
             if p["action"] in ("verkaufen", "teilverkauf"):
@@ -775,6 +787,7 @@ def _customer_day(conn, news: bool) -> None:
                 _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
+                _rollback(conn)
         for c in res["cands"]:
             if signale_oeffentlich.rule_ok(c) and c["ticker"] not in before:
                 # Push nur, wenn der Screener-Anteil noch unter der eigenen Obergrenze liegt
@@ -787,10 +800,12 @@ def _customer_day(conn, news: bool) -> None:
             extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in res["cands"]])
         except Exception:  # noqa: BLE001  (Termine sind Zusatzinfo, Tageslauf nicht abbrechen)
             traceback.print_exc()
+            _rollback(conn)
         try:
             extras.refresh_dividends(conn, name)
         except Exception:  # noqa: BLE001  (Dividenden sind Zusatzinfo, Tageslauf nicht abbrechen)
             traceback.print_exc()
+            _rollback(conn)
         extras.watch_alerts(conn, name, res, add_alert)
         stock.plan_reminders(conn, name, add_alert)
         STATE.set_job(step=f"News ({name})")
@@ -805,6 +820,7 @@ def _customer_day(conn, news: bool) -> None:
                               "warn" if r["direction"] < 0 else "info", name, tk)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+            _rollback(conn)
 
 
 def _customers_day(conn, market_alerts: list, news: bool) -> None:
@@ -823,6 +839,7 @@ def _customers_day(conn, market_alerts: list, news: bool) -> None:
                     from .. import wochenbericht
                     push.weekly_digest(conn, wochenbericht.build(conn))
             except Exception:  # noqa: BLE001  (ein Kunde darf den Lauf der anderen nicht abbrechen)
+                _rollback(conn)
                 if not multi:
                     raise   # Mac: wie bisher, der Lauf gilt als gescheitert und wird wiederholt
                 traceback.print_exc()

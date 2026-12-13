@@ -85,26 +85,56 @@ def profile_usage(conn: sqlite3.Connection, name: str) -> dict:
             "rows": sum(counts.values()), "tables": {t: n for t, n in counts.items() if n}}
 
 
+def _profile_extras(conn: sqlite3.Connection, name: str) -> dict:
+    """Zeilen ohne Spalte 'profile', die trotzdem am Profil hängen: Einstellungen je Profil in user_state
+    (Schlüssel '<art>:<profil>', z. B. cash_zinsen, ical_token, rebalancing_last), Kalender-Links des Profils
+    und Kapitalmaßnahmen (Splits, Dividenden) seiner Positionen."""
+    from . import db
+    have = set(sql.tables(conn))
+    out: dict = {}
+    if "user_state" in have:
+        out["user_state"] = [{"key": k, "value": v} for k, v in conn.execute("SELECT key, value FROM user_state")
+                             if ":" in k and k.split(":", 1)[1] == name]
+    if "ical_links" in have:
+        out["ical_links"] = [dict(r) for r in conn.execute(
+            "SELECT * FROM ical_links WHERE owner=? AND depot=?", (db.current_user(), name))]
+    if "corp_actions" in have:
+        out["corp_actions"] = [dict(r) for r in conn.execute(
+            "SELECT * FROM corp_actions WHERE position_id IN (SELECT id FROM positions WHERE profile=?)", (name,))]
+    return out
+
+
 def delete_profile(conn: sqlite3.Connection, name: str, backup: bool = True) -> dict:
     """Löscht das Profil und alles, was daran hängt. Vorher landet eine Kopie als JSON in
-    <home>/geloeschte_profile/, damit ein Versehen nicht alles kostet."""
+    <home>/geloeschte_profile/, damit ein Versehen nicht alles kostet. Alles oder nichts (eine Transaktion)."""
     import json
+
+    from . import db
     prof = get_profile(conn, name)
     tables = _profile_tables(conn)
+    extras = _profile_extras(conn, name)
     path = None
     if backup:
         dump = {"profile": prof, "deleted": datetime.now().isoformat(timespec="seconds"),
                 "tables": {t: [dict(zip([d[0] for d in cur.description], r)) for r in cur.fetchall()]
                            for t in tables for cur in [conn.execute(f'SELECT * FROM "{t}" WHERE profile=?', (name,))]}}
+        dump["tables"].update({t: rows for t, rows in extras.items()})
         folder = config.home_dir() / "geloeschte_profile"
         folder.mkdir(parents=True, exist_ok=True)
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name) or "profil"
         path = folder / f"{safe}-{datetime.now():%Y%m%d-%H%M%S}.json"
         path.write_text(json.dumps(dump, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    for table in tables:
-        conn.execute(f'DELETE FROM "{table}" WHERE profile=?', (name,))
-    conn.execute("DELETE FROM profiles WHERE name=?", (name,))
-    conn.commit()
+    with db.transaction(conn):
+        if "corp_actions" in extras:   # vor den Positionen, sonst sind die ids weg
+            conn.execute("DELETE FROM corp_actions WHERE position_id IN (SELECT id FROM positions WHERE profile=?)",
+                         (name,))
+        for row in extras.get("user_state", []):
+            conn.execute("DELETE FROM user_state WHERE key=?", (row["key"],))
+        if "ical_links" in extras:
+            conn.execute("DELETE FROM ical_links WHERE owner=? AND depot=?", (db.current_user(), name))
+        for table in tables:
+            conn.execute(f'DELETE FROM "{table}" WHERE profile=?', (name,))
+        conn.execute("DELETE FROM profiles WHERE name=?", (name,))
     return {"ok": True, "name": name, "backup": str(path) if path else None}
 
 
@@ -276,6 +306,17 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
 
 
 def _sell_lot(conn: sqlite3.Connection, profile: str, pos: dict, price: float, fx: float, shares: float | None,
+              reason: str, on: str | None, journal: dict | None, empfehlung: str | None, fee: float | None,
+              actual_tax: float | None, commit: bool = True) -> dict:
+    """Ein einzelnes Kauflos verkaufen, als eine Buchung: Steuerstand, Position, Cash, Trade und Journal gemeinsam
+    oder gar nicht. `commit=False`: der Aufrufer schreibt fest (sell mit mehreren Kauflosen)."""
+    from . import db
+    with db.transaction(conn, commit=commit):
+        return _sell_lot_buchen(conn, profile, pos, price, fx, shares, reason, on, journal, empfehlung, fee,
+                                actual_tax, False)
+
+
+def _sell_lot_buchen(conn: sqlite3.Connection, profile: str, pos: dict, price: float, fx: float, shares: float | None,
               reason: str, on: str | None, journal: dict | None, empfehlung: str | None, fee: float | None,
               actual_tax: float | None, commit: bool = True) -> dict:
     """Ein einzelnes Kauflos (ganz oder teilweise) verkaufen und buchen."""

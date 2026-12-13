@@ -1,0 +1,183 @@
+"""Prüfung 13. 12. 2026 (Bereich Server/Sicherheit/Daten): Profil löschen, atomare Buchungen, Kunden-Trennung,
+Push-Adresse, Nachtlauf, Webhook, Offenlegung, Datenschutz, Login, kleine Eingabeprüfungen."""
+import json
+import math
+import os
+from datetime import date
+
+import pytest
+
+from find_stocks import cashzinsen, corporate, db, dividends, kundenstand, portfolio
+
+
+class Flaky:
+    """Verbindung, die bei einer bestimmten Anweisung abbricht (z. B. Verbindung weg)."""
+
+    def __init__(self, c, start: str):
+        self.c, self.start = c, start
+
+    def execute(self, sql, *a):
+        if sql.lstrip().startswith(self.start):
+            raise RuntimeError("simulierter Abbruch")
+        return self.c.execute(sql, *a)
+
+    def __getattr__(self, n):
+        return getattr(self.c, n)
+
+
+# ---------- 1. Profil löschen nimmt alles mit ----------
+
+def test_delete_profile_removes_profile_settings_links_and_corp_actions(conn, home):
+    portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
+    portfolio.create_profile(conn, "B", 10000.0, "tr", "bestpreis")
+    cashzinsen.configure(conn, "A", True, 3.0, today=date(2026, 1, 1))
+    cashzinsen.configure(conn, "B", True, 2.0, today=date(2026, 1, 1))
+    tok = dividends.ical_token(conn, "A")
+    kundenstand.put(conn, "rebalancing_last:A", "2026-01-01")
+    pos = portfolio.buy(conn, "A", "SAP.DE", 10, 100.0, stop=90.0)
+    assert corporate.apply_split(conn, pos, "2026-06-01", 2.0)
+
+    res = portfolio.delete_profile(conn, "A")
+    dump = json.loads(open(res["backup"], encoding="utf-8").read())
+    assert {r["key"] for r in dump["tables"]["user_state"]} >= {"cash_zinsen:A", "cash_zinsen_lauf:A",
+                                                                "ical_token:A", "rebalancing_last:A"}
+    assert len(dump["tables"]["corp_actions"]) == 1 and len(dump["tables"]["ical_links"]) == 1
+
+    keys = {r[0] for r in conn.execute("SELECT key FROM user_state")}
+    assert not {k for k in keys if k.endswith(":A")}
+    assert "cash_zinsen:B" in keys   # anderes Profil bleibt
+    assert kundenstand.token_owner(conn, tok) is None
+    assert conn.execute("SELECT COUNT(*) FROM corp_actions").fetchone()[0] == 0
+
+    # Szenario der Prüfung: neues Profil gleichen Namens erbt keine Zins-Einstellung
+    portfolio.create_profile(conn, "A", 50000.0, "tr", "bestpreis")
+    assert cashzinsen.get(conn, "A")["on"] is False
+    assert cashzinsen.accrue(conn, "A", today=date(2026, 12, 13)) == []
+    assert portfolio.get_profile(conn, "A")["cash"] == 50000.0
+
+
+# ---------- 2. Atomare Buchungen ----------
+
+def test_transaction_rolls_back_and_nests(conn):
+    portfolio.create_profile(conn, "A", 1000.0, "tr", "bestpreis")
+    with pytest.raises(RuntimeError):
+        with db.transaction(conn):
+            conn.execute("UPDATE profiles SET cash=1 WHERE name='A'")
+            raise RuntimeError("x")
+    assert portfolio.get_profile(conn, "A")["cash"] == 1000.0
+    with db.transaction(conn):
+        conn.execute("UPDATE profiles SET cash=2 WHERE name='A'")
+        with pytest.raises(RuntimeError):
+            with db.transaction(conn):
+                conn.execute("UPDATE profiles SET cash=3 WHERE name='A'")
+                raise RuntimeError("innen")
+    other = db.connect(conn_path(conn))
+    assert other.execute("SELECT cash FROM profiles WHERE name='A'").fetchone()[0] == 2
+    other.close()
+
+
+def conn_path(conn):
+    from find_stocks import pg
+    if pg.is_pg(conn):
+        return None
+    return conn.execute("PRAGMA database_list").fetchone()[2]
+
+
+def _reopen(conn):
+    p = conn_path(conn)
+    conn.close()
+    return db.connect(p) if p else db.connect()
+
+
+def test_split_is_atomic_even_if_later_commit(conn):
+    portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
+    pos = portfolio.buy(conn, "A", "SAP.DE", 10, 100.0, stop=90.0)
+    with pytest.raises(RuntimeError):
+        corporate.apply_split(Flaky(conn, "UPDATE positions SET shares=shares*"), pos, "2026-06-01", 2.0)
+    conn.commit()   # spätere Stelle im Tageslauf schreibt fest
+    conn = _reopen(conn)
+    assert conn.execute("SELECT COUNT(*) FROM corp_actions").fetchone()[0] == 0
+    assert conn.execute("SELECT shares FROM positions").fetchone()[0] == 10
+    assert corporate.apply_split(conn, pos, "2026-06-01", 2.0)
+    assert conn.execute("SELECT shares FROM positions").fetchone()[0] == 20
+    conn.close()
+
+
+def test_dividend_is_atomic(conn):
+    portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
+    pos = portfolio.buy(conn, "A", "SAP.DE", 10, 100.0, stop=90.0)
+    cash = portfolio.get_profile(conn, "A")["cash"]
+    with pytest.raises(RuntimeError):
+        corporate.credit_dividend(Flaky(conn, "INSERT INTO trades"), pos, "2026-06-01", 1.0)
+    conn.commit()
+    conn = _reopen(conn)
+    assert portfolio.get_profile(conn, "A")["cash"] == cash
+    assert conn.execute("SELECT COUNT(*) FROM corp_actions").fetchone()[0] == 0
+    assert corporate.credit_dividend(conn, pos, "2026-06-01", 1.0)
+    assert conn.execute("SELECT COUNT(*) FROM trades WHERE action='dividende'").fetchone()[0] == 1
+    conn.close()
+
+
+def test_sell_lot_is_atomic(conn):
+    portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
+    portfolio.buy(conn, "A", "SAP.DE", 10, 100.0, stop=90.0)
+    cash = portfolio.get_profile(conn, "A")["cash"]
+    with pytest.raises(RuntimeError):
+        portfolio.sell(Flaky(conn, "INSERT INTO trades"), "A", "SAP.DE", 110.0)
+    conn.commit()
+    conn = _reopen(conn)
+    assert portfolio.get_profile(conn, "A")["cash"] == cash
+    assert conn.execute("SELECT shares, open FROM positions").fetchone()[0] == 10
+    assert conn.execute("SELECT COUNT(*) FROM trades WHERE action='verkauf'").fetchone()[0] == 0
+    portfolio.sell(conn, "A", "SAP.DE", 110.0)
+    assert conn.execute("SELECT open FROM positions").fetchone()[0] == 0
+    conn.close()
+
+
+def test_sell_several_lots_still_commits_together(conn):
+    portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
+    portfolio.buy(conn, "A", "SAP.DE", 5, 100.0, stop=90.0)
+    portfolio.buy(conn, "A", "SAP.DE", 5, 100.0, stop=90.0)
+    r = portfolio.sell(conn, "A", "SAP.DE", 110.0, shares=8)
+    assert r["lots"] == 2
+    conn = _reopen(conn)
+    assert conn.execute("SELECT COUNT(*) FROM trades WHERE action='verkauf'").fetchone()[0] == 2
+    conn.close()
+
+
+def test_delete_profile_is_atomic(conn):
+    portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
+    portfolio.buy(conn, "A", "SAP.DE", 10, 100.0, stop=90.0)
+    with pytest.raises(RuntimeError):
+        portfolio.delete_profile(Flaky(conn, "DELETE FROM profiles"), "A")
+    conn.commit()
+    conn = _reopen(conn)
+    assert conn.execute("SELECT COUNT(*) FROM positions WHERE profile='A'").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM trades WHERE profile='A'").fetchone()[0] == 1
+    conn.close()
+
+
+def test_customer_day_rolls_back_after_error(conn, monkeypatch):
+    from find_stocks.web import server
+    conn.executescript(server.ALERTS_SCHEMA)
+    portfolio.create_profile(conn, "A", 1000.0, "tr", "bestpreis")
+
+    def half(c, name, add_alert=None):
+        c.execute("UPDATE profiles SET cash=1 WHERE name=?", (name,))   # halbe Buchung, nicht festgeschrieben
+        raise RuntimeError("Abbruch mitten in der Buchung")
+
+    class Stop(Exception):
+        pass
+
+    def later(c, name, **kw):
+        c.commit()   # eine spätere Stelle schreibt fest
+        raise Stop
+
+    monkeypatch.setattr(server.corporate, "process", half)
+    monkeypatch.setattr(server, "positions_payload", later)
+    monkeypatch.setattr(server.cashzinsen, "accrue", lambda c, n: [])
+    with pytest.raises(Stop):
+        server._customer_day(conn, False)
+    conn = _reopen(conn)
+    assert portfolio.get_profile(conn, "A")["cash"] == 1000.0
+    conn.close()
