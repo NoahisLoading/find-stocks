@@ -281,8 +281,10 @@ def book_cash_flow(conn: sqlite3.Connection, profile: str, amount: float, on: st
 
 
 def cash_flows(conn: sqlite3.Connection, profile: str, limit: int = 50) -> list[dict]:
+    # Ohne SQLite-Zeilennummer (Postgres kennt sie nicht, ctid ist keine Einfüge-Reihenfolge): am selben Tag fest nach Betrag
+    # und Quelle sortiert
     return [{"date": r["date"], "amount": r["amount"], "source": r["source"]} for r in conn.execute(
-        "SELECT date, amount, source FROM deposits WHERE profile=? ORDER BY date DESC, rowid DESC LIMIT ?",
+        "SELECT date, amount, source FROM deposits WHERE profile=? ORDER BY date DESC, amount DESC, source LIMIT ?",
         (profile, limit))]
 
 

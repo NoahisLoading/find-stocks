@@ -235,3 +235,17 @@ def test_corp_actions_altbestand_bekommt_kunden_der_position(home):
 def portfolio_open(conn):
     from find_stocks import portfolio
     return portfolio.open_positions(conn, "Haupt")
+
+
+# ---------------------------------------------------------------- 5. Einzahlungen ohne rowid
+
+def test_cash_flows_ohne_rowid(conn):
+    import inspect
+
+    from find_stocks import portfolio, rendite
+    assert "rowid" not in inspect.getsource(rendite.cash_flows)
+    portfolio.create_profile(conn, "p", 1000, "tr", "bestpreis")
+    for d, a in (("2026-03-01", 100.0), ("2026-03-01", 250.0), ("2026-01-15", 50.0)):
+        conn.execute("INSERT INTO deposits (profile, date, amount, source) VALUES ('p',?,?,'x')", (d, a))
+    assert [(r["date"], r["amount"]) for r in rendite.cash_flows(conn, "p")] == [
+        ("2026-03-01", 250.0), ("2026-03-01", 100.0), ("2026-01-15", 50.0)]
