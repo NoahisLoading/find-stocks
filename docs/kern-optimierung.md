@@ -76,7 +76,7 @@ Freibetrag reicht. Liegt der Screener mehr als 5 Punkte über der Grenze, auch m
 
 ## Was die App jetzt zeigt
 
-Depot › Kern und Screener › **Kern-Check** (`find_stocks/web/kerncheck.py`): Einzelkäufe mit Gebühr, laufende
+Kern › Check › **Kern-Check** (`find_stocks/web/kerncheck.py`): Einzelkäufe mit Gebühr, laufende
 Kosten gegen den günstigsten Welt-ETF der Liste, Rhythmus und Ausführungstag, Saveback-Mindestrate (TR, 50 €),
 fehlender Freistellungsauftrag, geschätzte Vorabpauschale fürs laufende Jahr und ob der Freibetrag sie deckt,
 und im Dezember „Freibetrag nutzen“ mit Verkaufsbetrag, gesparter Steuer und Kosten. Basiszins 2026 = 3,20 %

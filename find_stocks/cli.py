@@ -719,7 +719,7 @@ def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) ->
                   (f"{prof['broker']}:{prof['tariff']}", variant, datetime.now().isoformat(timespec="seconds"),
                    json.dumps(out, default=_json_default)))
         conn.commit()
-        console.print(f"[dim]Depot-Simulation gespeichert (Variante {variant}), die App zeigt sie unter Heatmap › Backtest.[/dim]")
+        console.print(f"[dim]Depot-Simulation gespeichert (Variante {variant}), die App zeigt sie unter Screener › Lernen.[/dim]")
 
 
 def _json_default(o):
@@ -960,7 +960,7 @@ def build_parser() -> argparse.ArgumentParser:
     im.add_argument("--profil", required=True)
     im.add_argument("--buchen", action="store_true", help="ohne: nur Vorschau")
 
-    c = sub.add_parser("check", help="offene Positionen prüfen: halten oder verkaufen?")
+    c = sub.add_parser("check", help="offene Positionen gegen die eigenen Ausstiegsregeln prüfen")
     c.add_argument("--profil", required=True)
     c.add_argument("--news", action="store_true")
 

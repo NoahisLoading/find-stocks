@@ -77,3 +77,28 @@ def test_kein_rat_in_app_scanner_kerncheck_push():
         assert bad not in kc, bad
     from find_stocks import push
     assert "umschicht" not in push.SHORT["rebalancing"].lower()
+
+
+# 4. README und Navigationspfade
+def test_readme_evidenz_tabelle_wie_signals():
+    from find_stocks.signals import SETUPS
+    readme = _read("README.md")
+    rows = dict(re.findall(r"^\| `(\w+)` \|.*\| ([^|]+) \|$", readme, re.M))
+    for name, spec in SETUPS.items():
+        assert rows.get(name, "").strip() == spec[3], name
+
+
+def test_readme_ohne_empfehlung_und_alte_pfade():
+    readme = _read("README.md")
+    for bad in ("US- und deutsche Aktien", "Empfehlung (halten", "rot = verkaufen", "ob halten oder verkaufen",
+                "Profil › Push-Alarme", "Depot › Kern und Screener", "Heatmap › Screener gegen ETF",
+                "Einzahlungen werden nicht erfasst", "(Umschichten"):
+        assert bad not in readme, bad
+    assert "15 Märkte" in readme
+
+
+def test_pfade_in_cli_und_docs():
+    cli = _read("find_stocks/cli.py")
+    assert "Heatmap › Backtest" not in cli
+    assert "halten oder verkaufen?" not in cli
+    assert "Depot › Kern und Screener" not in _read("docs/kern-optimierung.md")
