@@ -858,7 +858,7 @@ def cmd_journal(args, conn) -> None:
     console.print(t)
     console.print("[dim]Kosten: Gebühren des Profils, Spread und bei Short Knock-out-Kosten für die beim Signal geplante "
                   f"Größe (alte Einträge ohne Größe: {scanner.JOURNAL_FALLBACK_POSITION_EUR:.0f} €). Im Mittel-Horizont "
-                  "fehlt im Vorwärtstest der Halteband-Ausstieg (Rang-Historie wird nicht gespeichert). Unter etwa 30 "
+                  "gilt das Halteband wie im Backtest (Rang am Prüftag, ohne Qualität/Value). Unter etwa 30 "
                   "Signalen je Zeile ist das Ergebnis vor allem Zufall.[/dim]")
 
 

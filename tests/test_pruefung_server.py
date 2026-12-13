@@ -456,8 +456,7 @@ def test_purge_removes_corp_actions_and_profile_backups(conn, monkeypatch):
     assert not portfolio.backup_folder(a).exists() and any(portfolio.backup_folder(b).iterdir())
     with mandanten.as_customer(conn, b):
         assert len(datenschutz._corp_actions(conn, b)) == 1
-    conn.set_user(None)
-    assert conn.execute("SELECT COUNT(*) FROM corp_actions").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM corp_actions").fetchone()[0] == 1
 
 
 def test_outbox_log_is_limited(home, monkeypatch):

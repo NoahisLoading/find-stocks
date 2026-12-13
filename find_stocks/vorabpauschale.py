@@ -127,7 +127,7 @@ def per_unit(p0: float, p1: float, basiszins_pct: float, dist: float = 0.0) -> f
 def _positions(conn, profile: str, year: int) -> list[dict]:
     end = f"{year + 1}-01-01"
     return [dict(r) for r in conn.execute(
-        "SELECT * FROM positions WHERE profile=? AND instrument='etf' AND side='long' AND entry_date<? ORDER BY id",
+        "SELECT * FROM positions WHERE profile=? AND instrument IN ('etf','fonds') AND side='long' AND entry_date<? ORDER BY id",
         (profile, end))]
 
 
@@ -239,7 +239,8 @@ def run(conn, profile: str, today: date | None = None, year: int | None = None, 
 def _book(conn, prof: dict, r: dict, due: date, replace: bool, now: str) -> dict:
     """Eine Position buchen: Steuer im Zuflussjahr, Cash, Trade und Merker gemeinsam oder gar nicht."""
     profile, vap = prof["name"], round(r["vap"], 2)
-    pos = conn.execute("SELECT shares, open FROM positions WHERE id=?", (r["position_id"],)).fetchone()
+    pos = conn.execute("SELECT shares, open, instrument FROM positions WHERE id=?", (r["position_id"],)).fetchone()
+    instr = (pos["instrument"] if pos else None) or "etf"
     # Anteile, die seit dem Jahresende schon verkauft sind, tragen ihren Teil nicht mehr in einen späteren Verkauf
     cur = float(pos["shares"]) if pos and pos["open"] else 0.0
     left_share = min(cur, r["shares"])
@@ -250,13 +251,13 @@ def _book(conn, prof: dict, r: dict, due: date, replace: bool, now: str) -> dict
             conn.execute("DELETE FROM vorabpauschale WHERE profile=? AND position_id=? AND year=?",
                          (profile, r["position_id"], r["year"]))
         if vap >= 0.01:
-            t = tax.realize(conn, prof, due.year, tax.taxable_part(vap, "etf"), False, commit=False)
+            t = tax.realize(conn, prof, due.year, tax.taxable_part(vap, instr), False, commit=False)
             t_tax, note = round(t.tax, 2), t.note
             conn.execute("UPDATE profiles SET cash=cash-? WHERE name=?", (t_tax, profile))
             tr = conn.execute(
                 "INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
                 "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (profile, r["position_id"], r["ticker"], "long", "etf", "vorabpauschale", r["shares"],
+                (profile, r["position_id"], r["ticker"], "long", instr, "vorabpauschale", r["shares"],
                  round(vap / r["shares"], 6) if r["shares"] else 0.0, 0.0, due.isoformat(), vap, t_tax, -t_tax,
                  f"Vorabpauschale {r['year']}"))
             trade_id = tr.lastrowid
@@ -265,7 +266,7 @@ def _book(conn, prof: dict, r: dict, due: date, replace: bool, now: str) -> dict
                      (profile, r["position_id"], r["ticker"], r["year"], r["shares"], vap, t_tax, due.isoformat(),
                       left_share, round(left_amount, 6), "gebucht", trade_id, now))
     return {"position_id": r["position_id"], "ticker": r["ticker"], "year": r["year"], "shares": r["shares"],
-            "vap": vap, "taxable": round(tax.taxable_part(vap, "etf"), 2), "tax": t_tax, "date": due.isoformat(),
+            "vap": vap, "taxable": round(tax.taxable_part(vap, instr), 2), "tax": t_tax, "date": due.isoformat(),
             "note": note}
 
 
@@ -283,7 +284,7 @@ def deduction(conn, pos: dict, shares: float) -> float:
     """Bereits versteuerte Vorabpauschalen der verkauften Anteile (anteilig am heutigen Bestand der Position).
 
     Anteilig am Bestand statt Stück für Stück: Splits ändern die Stückzahl der Position, der Anteil bleibt gleich."""
-    if pos.get("instrument") != "etf" or pos.get("side", "long") != "long" or not pos.get("shares"):
+    if pos.get("instrument") not in ("etf", "fonds") or pos.get("side", "long") != "long" or not pos.get("shares"):
         return 0.0
     rows = _rows_for(conn, pos["id"])
     if not rows:
@@ -310,7 +311,7 @@ def consume(conn, pos: dict, shares: float) -> None:
 def year_booked(conn, profile: str, year: int) -> dict:
     """Im Jahr `year` gebuchte Vorabpauschale (für das Vorjahr), Summe und je Ticker."""
     rows = [dict(r) for r in conn.execute(
-        "SELECT ticker, date, gross_pnl, tax FROM trades WHERE profile=? AND action='vorabpauschale' "
+        "SELECT ticker, date, gross_pnl, tax, instrument FROM trades WHERE profile=? AND action='vorabpauschale' "
         "AND substr(date,1,4)=? ORDER BY id", (profile, str(year)))]
     by: dict[str, dict] = {}
     for r in rows:
@@ -319,7 +320,8 @@ def year_booked(conn, profile: str, year: int) -> dict:
         b["tax"] += r["tax"] or 0.0
     vap = sum(r["gross_pnl"] or 0.0 for r in rows)
     out = {"year": year - 1, "booked_in": year, "date": rows[0]["date"] if rows else None, "n": len(rows),
-           "vap": round(vap, 2), "taxable": round(tax.taxable_part(vap, "etf"), 2),
+           "vap": round(vap, 2), "taxable": round(sum(tax.taxable_part(r["gross_pnl"] or 0.0, r["instrument"] or "etf")
+                                                     for r in rows), 2),
            "tax": round(sum(r["tax"] or 0.0 for r in rows), 2),
            "rows": [{**b, "vap": round(b["vap"], 2), "tax": round(b["tax"], 2)} for b in by.values()]}
     missing = []

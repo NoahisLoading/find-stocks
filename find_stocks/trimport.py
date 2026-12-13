@@ -554,7 +554,7 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
         seen_by_format[key.startswith("csv:")].add(_fingerprint(row, "amount"))
     held: dict[str, float] = {}
     for p in portfolio.open_positions(conn, profile):
-        if p["side"] == "long" and p["instrument"] in ("aktie", "etf", "etc"):
+        if p["side"] == "long" and p["instrument"] in ("aktie", "etf", "etc", "fonds"):
             held[p["ticker"]] = held.get(p["ticker"], 0.0) + p["shares"]
     seen: set[str] = set()
     # Bei gleichem Vorgang in derselben Auswahl hat die detailliertere PDF-Abrechnung Vorrang.
@@ -758,7 +758,7 @@ def _book_buy(conn, profile, it, journal, sec, ccy) -> dict:
     instrument = rules.instrument_of(it["ticker"], it.get("name") or sec.get("name"), it.get("asset_class"),
                                      it.get("asset_type"))
     sig = _signal(conn, it["ticker"], it["date"]) if instrument == "aktie" else None
-    if it["kind"] == "sparplan" or instrument in ("etf", "etc"):
+    if it["kind"] == "sparplan" or instrument in ("etf", "etc", "fonds"):
         horizon, setup, stop, tp1, k = "kern", "manuell", None, None, None
     elif sig:
         horizon, setup, stop, tp1, k = sig["horizon"], sig["setup"], sig["stop"], sig["tp1"], sig.get("k")
