@@ -270,3 +270,32 @@ def test_push_token_only_to_operator_server(monkeypatch):
     monkeypatch.setattr("socket.getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", ("10.1.2.3", 0))])
     with pytest.raises(ValueError):
         push._http_send("https://zeigt-nach-innen.example.org", {"topic": "x"})
+
+
+# ---------- 5. Nachtlauf ohne Kunde: Kurse und Wochenstand aller Kunden ----------
+
+@needs_pg
+def test_nightly_sees_open_positions_and_records_week_per_customer(conn, monkeypatch):
+    from find_stocks import konten, mandanten, push, wochenbericht
+    from find_stocks.web import server
+    from tests.test_mandanten import _as_app
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    conn.executescript(server.ALERTS_SCHEMA)
+    conn.executescript(wochenbericht.SCHEMA)
+    konten.ensure(conn)
+    a, _ = konten.get_or_create_user(conn, "a@example.org")
+    b, _ = konten.get_or_create_user(conn, "b@example.org")
+    _as_app(conn, None)
+    for user, prof, tk in ((a, "Depot A", "SAP.DE"), (b, "Depot B", "ADS.DE")):
+        with mandanten.as_customer(conn, user):
+            portfolio.create_profile(conn, prof, 1000, "tr", "bestpreis")
+            portfolio.buy(conn, prof, tk, 1, 10.0, stop=9.0)
+    conn.set_user(None)   # wie im Worker: kein Kunde gesetzt
+    assert set(server.open_tickers_all(conn)) == {"SAP.DE", "ADS.DE"}
+
+    monkeypatch.setattr(server, "_customer_day", lambda c, news: None)
+    monkeypatch.setattr(push, "weekly_digest", lambda c, w: None)
+    server._customers_day(conn, [], False)
+    for user, prof in ((a, "Depot A"), (b, "Depot B")):
+        with mandanten.as_customer(conn, user):
+            assert [r[0] for r in conn.execute("SELECT profile FROM weekly_history")] == [prof]

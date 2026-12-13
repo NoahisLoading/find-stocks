@@ -855,9 +855,11 @@ def _customers_day(conn, market_alerts: list, news: bool) -> None:
                 for a in market_alerts:
                     add_alert(conn, *a)
                 _customer_day(conn, news)
-                if multi:
+                if multi:   # Wochenstand je Kunde speichern (Grundlage der Wochenveränderung), dann Zusammenfassung
                     from .. import wochenbericht
-                    push.weekly_digest(conn, wochenbericht.build(conn))
+                    weekly = wochenbericht.build(conn)
+                    wochenbericht.record(conn, weekly)
+                    push.weekly_digest(conn, weekly)
             except Exception:  # noqa: BLE001  (ein Kunde darf den Lauf der anderen nicht abbrechen)
                 _rollback(conn)
                 if not multi:
@@ -866,6 +868,15 @@ def _customers_day(conn, market_alerts: list, news: bool) -> None:
             finally:
                 if multi:
                     push.flush(conn)
+
+
+def open_tickers_all(conn) -> list[str]:
+    """Ticker aller offenen Positionen. Server: je Kunde (ohne gesetzten Kunden zeigt die Zeilen-Sperre keine)."""
+    out: list[str] = []
+    for user in mandanten.customers(conn):
+        with mandanten.as_customer(conn, user):
+            out += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
+    return list(dict.fromkeys(out))
 
 
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
@@ -893,7 +904,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             _kv_set(conn, "signal_history_markets", sig_keys)
         tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + markets_mod.fx_tickers()
                    + macro.all_tickers())
-        tickers += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
+        tickers += open_tickers_all(conn)   # Server: offene Positionen aller Kunden (ohne Kunde zeigt RLS keine)
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
         data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
         # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
@@ -982,9 +993,10 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         weekly = None
         try:
             from .. import wochenbericht
-            weekly = wochenbericht.build(conn)
-            wochenbericht.record(conn, weekly)
-            wochenbericht.write_file(weekly)
+            if mandanten.customers(conn) == [None]:   # Server: je Kunde schon in _customers_day gespeichert
+                weekly = wochenbericht.build(conn)
+                wochenbericht.record(conn, weekly)
+                wochenbericht.write_file(weekly)
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
         try:
