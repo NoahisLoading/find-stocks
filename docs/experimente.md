@@ -2995,3 +2995,35 @@ misst den Dollar gegen sechs Währungen, Euro mit 58 %. Monatliche Entscheidung 
 python -m find_stocks.runde31 kern --aus runde31
 python -m find_stocks.runde31 aktien --db KOPIE.db --zeitpunktgenau --aus runde31
 ```
+
+**Lauf Runde 31, 13. 12. 2026** (Mac, Kern mit Yahoo/FRED; Depot mit DB-Kopie runde8c/slim, US + DE,
+zeitpunktgenau, 200 Läufe). **Keine der 13 Prüfungen besteht**, auch nicht mit Sharpe.
+
+Teil A, Median der 20 Läufe, Rendite % p. a. nach Kosten und Steuern / größter Rückgang / Sharpe:
+
+| Regel | USD 1990–2026 | Euro 1999–2026 | Risiko aus (Tage) |
+|---|---|---|---|
+| Kaufen und Halten | 9,98 % / −55 / 0,78 | 8,01 % / −64 / 0,61 | 0 % |
+| T0_trend (Vergleich) | 7,14 % / −31 / 0,69 | 7,47 % / −32 / 0,67 | 25 % |
+| D1_dollar_6m | 8,87 % / −43 / 0,75 | 7,32 % / −50 / 0,59 | 15 % |
+| D2_dollar_trend | 6,52 % / −34 / 0,75 | 5,09 % / −41 / 0,53 | 51 % |
+| D3_dollar_3m | 7,88 % / −46 / 0,66 | 6,60 % / −55 / 0,52 | 16 % |
+| D4_dollar_und_trend | 8,65 % / −47 / 0,72 | 7,29 % / −45 / 0,59 | 12 % |
+| D5_dollar6m_und_trend | 9,94 % / −53 / 0,78 | 8,73 % / −53 / 0,66 | 5 % |
+
+Teil B, Depot 2012–2026 (Median % p. a. / Rückgang / Sharpe; Welt-ETF 11,7 % / −19 / 1,0):
+basis 13,3 / −31 / 0,7; S1_sperre_dollar_6m 13,1 / −27 / 0,8; S2_sperre_dollar_trend 7,1 / −31 / 0,5;
+A1_absichern_dollar_6m 10,4 / −32 / 0,6. S1 verkleinert den Rückgang nur gesamt (2012–2018 gleich, 2019–2026 −1
+Punkt) und bleibt unter der Sharpe des ETF.
+
+**Einordnung:**
+- Die Dollar-Regeln senken den Rückgang, kosten aber Rendite, und die Sharpe wird nirgends verlässlich besser als
+  beim Halten. Die reine Dollar-Bewegung (D1, D3) ist schlechter als die alte 200-Tage-Linie des Index.
+- D5 (Dollar 6 M > +6 % **und** S&P unter 200-Tage-Linie) hat dieselbe bzw. bessere Sharpe (USD 0,78 = 0,78; Euro
+  0,66 gegen 0,61), ist aber nur an 5–6 % der Tage an und macht 1990–2007 den Rückgang größer (−53 gegen −47). Wenn
+  D5 an ist, war die Rendite der nächsten 3 Monate im Schnitt −0,8 % (USD) bzw. −2,8 % (Euro), 55–64 % der Fälle im
+  Minus, sonst +3 %. Als Warnzeichen also nicht nichts, als Regel zu selten und zu unbeständig.
+- Aus Euro-Sicht hilft der Dollar-Filter noch weniger: Steigt der Dollar, gewinnt der ETF in Euro dazu.
+
+**Folge laut Vorab-Karte:** Nichts kommt als Signal, Kaufsperre oder Ampel in die App. Eine Info-Anzeige des
+Dollar-Trends nur, wenn Noah sie will. Logs: Mac, .find_stocks_demo/runde31/.
