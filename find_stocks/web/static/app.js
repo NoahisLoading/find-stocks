@@ -2501,14 +2501,15 @@ async function renderEinordnung(box) {
   if (!box.isConnected) return;
   if (d.leer || !d.themen || !d.themen.length) { box.remove(); return; }
   const col = { "dafür": "green", "neutral": "grey", "dagegen": "red" };
+  const lage = { "dafür": "Rang hoch", "neutral": "Rang mittel", "dagegen": "Rang niedrig" };
   const list = (a) => (a && a.length ? a.map(esc).join(", ") : "–");
-  const rows = d.themen.map((t) => `<details class="row einordnung-row"><summary><span class="k"><i class="amp ${col[t.urteil]}" aria-label="${esc(t.urteil)}"></i>${esc(t.name)}<br><small class="mut">${esc(t.was)}</small></span><span class="v">${t.urteil === "neutral" ? "neutral" : "spricht " + esc(t.urteil)}<br><small class="mut">Rang ${t.rang} von 100</small></span></summary>
+  const rows = d.themen.map((t) => `<details class="row einordnung-row"><summary><span class="k"><i class="amp ${col[t.urteil]}" aria-label="${esc(t.urteil)}"></i>${esc(t.name)}<br><small class="mut">${esc(t.was)}</small></span><span class="v">${esc(lage[t.urteil] || t.urteil)}<br><small class="mut">Rang ${t.rang} von 100</small></span></summary>
       <div class="einordnung-detail">${t.kennzahlen.map((k) => `<div><span>${esc(k.label)}</span><span>${esc(k.wert)} <small class="mut">· ${esc(d.vergleich)} ${esc(k.sektor)} · Rang ${k.rang}</small></span></div>`).join("")}</div></details>`).join("");
   box.innerHTML = `<div class="sub-title">Analysten-Einordnung ${ICON.arrow}</div>
     <div class="ampel-sum">${status("nicht belegt · kein Kaufsignal", "grey")}</div>
-    <div class="rows"><div class="row"><span class="k">Spricht dafür</span><span class="v">${list(d.dafuer)}</span></div><div class="row"><span class="k">Spricht dagegen</span><span class="v">${list(d.dagegen)}</span></div></div>
+    <div class="rows"><div class="row"><span class="k">Rang ab 70</span><span class="v">${list(d.dafuer)}</span></div><div class="row"><span class="k">Rang bis 30</span><span class="v">${list(d.dagegen)}</span></div></div>
     <div class="rows ampel-rows">${rows}</div>
-    <p class="foot-note" style="margin:8px 0 0">Rang 100 = beste Aktie im ${d.vergleich === "Sektor" ? "Sektor " + esc(d.sektor) : "Markt"} (${esc(d.markt.toUpperCase())}), ab 70 spricht das Thema dafür, bis 30 dagegen. ${esc(d.hinweis)} Stand ${esc((d.date || "").split("-").reverse().join("."))}.</p>`;
+    <p class="foot-note" style="margin:8px 0 0">Rang 100 = beste Aktie im ${d.vergleich === "Sektor" ? "Sektor " + esc(d.sektor) : "Markt"} (${esc(d.markt.toUpperCase())}), ab 70 gilt als hoher Rang, bis 30 als niedriger. Das ist nur der Rang im Vergleich: In Runde 15 trug im Test kein Baustein, auch der Analysten-Score nicht. ${esc(d.hinweis)} Stand ${esc((d.date || "").split("-").reverse().join("."))}.</p>`;
 }
 
 /* Buffett-Check: 13 Faustregeln aus den SEC-Zahlen (Runde 23), nur US-Aktien */

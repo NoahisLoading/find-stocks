@@ -161,3 +161,11 @@ def test_regeln_ohne_test_gekennzeichnet():
     for key in ("trendbruch", "zeitstop", "depotlimits"):
         assert "nicht" in texts[key].lower() and "getestet" in texts[key], key
     assert "oder dass sie nicht getestet ist" in APP.read_text(encoding="utf-8")
+
+
+# 11. Analysten-Einordnung ohne Wertung
+def test_einordnung_neutral():
+    fn = _fn(APP.read_text(encoding="utf-8"), "renderEinordnung")
+    assert "spricht das Thema dafür" not in fn
+    assert '"spricht " +' not in fn and "Spricht dafür" not in fn and "Spricht dagegen" not in fn
+    assert "Runde 15" in fn and "kein Baustein" in fn
