@@ -87,6 +87,89 @@ def _state_set(conn: sqlite3.Connection, key: str, value) -> None:
     conn.commit()
 
 
+# ------------------------------------------------------------------ Indexmitgliedschaft im Vorwärtstest
+
+FRUEH = "1900-01-01"          # Mitglied schon vor dem ersten Lauf mit Mitgliedschafts-Stand
+KURSE_VERALTET_TAGE = 7       # Kurse eines ausgeschiedenen Werts enden so viele Kalendertage vor dem letzten Kurstag
+
+
+def mitglieder_stand(alt: dict | None, jetzt: set[str], tag: str, ehemalige: dict[str, str] | None = None) -> dict:
+    """Mitgliedschaft je Ticker als Zeiträume [[seit, bis oder None], ...] (Kalendertage als Text).
+
+    Die Indexlisten sind nur als heutiger Stand gespeichert. Damit der Vorwärtstest weder Trades ausgeschiedener
+    Werte verliert noch für neue Mitglieder rückwirkend Trades mit bekanntem Ergebnis erzeugt, merkt sich jeder Lauf,
+    wer wann dazukam und wer ging. Beim ersten Lauf gelten alle heutigen Mitglieder als schon immer dabei, ebenso
+    Werte mit protokolliertem Trade (`ehemalige`: Ticker -> letzter Tag, an dem der Lauf sie noch sah)."""
+    ehemalige = ehemalige or {}
+    if not alt or "ticker" not in alt:
+        t = {tk: [[FRUEH, None]] for tk in sorted(jetzt)}
+        for tk, bis in ehemalige.items():
+            if tk not in t:
+                t[tk] = [[FRUEH, bis]]
+        return {"tag": tag, "ticker": t}
+    t = {tk: [list(iv) for iv in ivs] for tk, ivs in alt["ticker"].items()}
+    vorher = alt.get("tag") or tag
+    for tk, ivs in t.items():
+        if tk not in jetzt and ivs and ivs[-1][1] is None:
+            ivs[-1][1] = vorher                     # ausgeschieden: zuletzt beim vorigen Lauf gesehen
+    for tk in jetzt:
+        ivs = t.get(tk)
+        if not ivs:
+            t[tk] = [[tag, None]]                   # neu im Index: erst ab heute
+        elif ivs[-1][1] is not None:
+            ivs.append([tag, None])                 # wieder aufgenommen
+    for tk, bis in ehemalige.items():
+        if tk not in t:
+            t[tk] = [[FRUEH, bis]]
+    return {"tag": max(tag, vorher), "ticker": t}
+
+
+def ist_mitglied(stand: dict, ticker: str, tag) -> bool:
+    d = str(pd.Timestamp(tag).date())
+    return any(a <= d and (b is None or d <= b) for a, b in stand["ticker"].get(ticker, []))
+
+
+def aktuell_mitglied(stand: dict, ticker: str) -> bool:
+    ivs = stand["ticker"].get(ticker) or []
+    return bool(ivs) and ivs[-1][1] is None
+
+
+def mitglieder_reihen(stand: dict, idx: pd.DatetimeIndex, tickers) -> dict[str, pd.Series]:
+    """Mitgliedschaft je Handelstag (für research.run_variant und runde15.score_depot)."""
+    tage = pd.Series(idx.strftime("%Y-%m-%d"), index=idx)
+    out = {}
+    for tk in tickers:
+        m = pd.Series(False, index=idx)
+        for a, b in stand["ticker"].get(tk, []):
+            m |= (tage >= a) & (tage <= (b or "9999-12-31"))
+        out[tk] = m
+    return out
+
+
+def kurse_ehemaliger_auffrischen(conn: sqlite3.Connection, tabelle: str, log=print) -> None:
+    """Der Kurs-Update des Tageslaufs lädt nur heutige Indexwerte. Ausgeschiedene Werte mit offenem Trade hier
+    nachladen, damit ihr Trade nach der Regel endet (sonst endet er mit dem letzten gespeicherten Kurs)."""
+    from . import data
+    tks = [r[0] for r in conn.execute(
+        f"SELECT DISTINCT t.ticker FROM {tabelle} t LEFT JOIN securities s ON s.ticker = t.ticker "
+        "WHERE t.status != 'beendet' AND COALESCE(s.indices, '') IN ('', 'ausgeschieden')").fetchall()]
+    if not tks:
+        return
+    try:
+        data.update(conn, tks, log=lambda *_: None)
+    except Exception as exc:  # noqa: BLE001  (Kursanbieter nicht erreichbar: mit gespeicherten Kursen weiter)
+        log(f"Kurse ausgeschiedener Werte nicht geladen: {exc}")
+
+
+def ehemalige_aus_protokoll(conn: sqlite3.Connection, tabelle: str, jetzt: set[str]) -> dict[str, str]:
+    """Ticker mit protokolliertem Trade, die nicht mehr im Index sind -> letzter Lauf, der den Trade fortschrieb."""
+    out = {}
+    for tk, upd in conn.execute(f"SELECT ticker, MAX(updated) FROM {tabelle} GROUP BY ticker").fetchall():
+        if tk not in jetzt:
+            out[tk] = str(upd or FRUEH)[:10]
+    return out
+
+
 # ------------------------------------------------------------------ SEC-Zahlen aktuell halten
 
 def sec_user_agent() -> str | None:
@@ -130,8 +213,28 @@ def refresh_sec(conn: sqlite3.Connection, log=print, force: bool = False, today:
 
 # ------------------------------------------------------------------ Tageslauf
 
+def _ehemalige_laden(conn: sqlite3.Connection, tickers, markt: str, dfs: dict, mk: dict, sc: dict) -> None:
+    """Kurse ausgeschiedener Werte dazuladen (aus der Datenbank), damit ihre Trades nach der Regel enden und die
+    Ränge vergangener Tage mit der damaligen Mitgliederliste gerechnet werden."""
+    from . import data, sectors
+    funda = sectors.load(conn)
+    for tk in sorted(tickers):
+        if tk in dfs:
+            continue
+        df = data.load_prices(conn, tk)
+        if len(df) > 300:
+            dfs[tk], mk[tk] = df, markt
+            sc[tk] = sectors.normalize((funda.get(tk) or {}).get("sector") or "")
+
+
 def _prepare(conn: sqlite3.Connection, start: str, log=print):
+    from . import universe
     dfs, mk, sc, bench, shares = research.load(conn, ["us"])
+    jetzt = {x["ticker"] for x in universe.load(conn, ["us"])} | set(dfs)
+    alt = _state_get(conn, "mitglieder")
+    ehemalige = ehemalige_aus_protokoll(conn, "gw_trades", jetzt)
+    frueher = {tk for tk in (alt or {}).get("ticker", {}) if tk not in jetzt}
+    _ehemalige_laden(conn, set(ehemalige) | frueher, "us", dfs, mk, sc)
     cut = pd.Timestamp(start) - pd.DateOffset(years=HIST_JAHRE)
     dfs = {tk: df[df.index >= cut] for tk, df in dfs.items()}
     dfs = {tk: df for tk, df in dfs.items() if len(df) > 300}
@@ -147,7 +250,8 @@ def _prepare(conn: sqlite3.Connection, start: str, log=print):
     growth = frames["ni_growth"]
     prep.extra_z["growth"] = factors.zscore(growth.reindex(index=idx, columns=cols), sc, mk)
     log(f"Gewinnwachstum: {len(cols)} US-Aktien, {metrics['ticker'].nunique() if len(metrics) else 0} mit SEC-Zahlen")
-    return prep, dfs, growth, metrics
+    stand = mitglieder_stand(alt, jetzt, str(idx[-1].date()), ehemalige)
+    return prep, dfs, growth, metrics, stand
 
 
 def _is_open(r: TradeResult, last_day: pd.Timestamp, max_days: int) -> bool:
@@ -155,7 +259,8 @@ def _is_open(r: TradeResult, last_day: pd.Timestamp, max_days: int) -> bool:
             and r.days < max_days)
 
 
-def _today_hits(prep, growth: pd.DataFrame, metrics: pd.DataFrame, open_by_var: dict[str, set]) -> list[dict]:
+def _today_hits(prep, growth: pd.DataFrame, metrics: pd.DataFrame, open_by_var: dict[str, set],
+                mitglieder: set | None = None) -> list[dict]:
     """Aktien, deren Einstiegsbedingung am letzten Tag erfüllt ist (würden am nächsten Handelstag gekauft)."""
     s = config.settings()
     entry_rank = float(s.get("entry_rank", 0.90))
@@ -169,7 +274,7 @@ def _today_hits(prep, growth: pd.DataFrame, metrics: pd.DataFrame, open_by_var: 
         filed = {r.ticker: str(pd.Timestamp(r.known).date()) for r in last.itertuples()}
     out = []
     for tk, f in prep.feats.items():
-        if f.index[-1] != day:
+        if f.index[-1] != day or (mitglieder is not None and tk not in mitglieder):
             continue
         last = f.iloc[-1]
         close, ma200 = float(last["close"]), float(last["ma200"])
@@ -242,7 +347,7 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
     _schema(conn)
     now = now or datetime.now()
     stamp = now.isoformat(timespec="seconds")
-    prep, dfs, growth, metrics = _prepare(conn, start, log)
+    prep, dfs, growth, metrics, stand = _prepare(conn, start, log)
     fm = fees.model("tr", "bestpreis")
     max_days = int(config.horizon("mittel")["max_days"])
     last_day = prep.panel.comp_rank.index[-1]
@@ -250,11 +355,24 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
     open_by_var: dict[str, set] = {}
     n_new = 0
     last_by_ticker = {tk: df.index[-1] for tk, df in dfs.items()}
+    # Neue Indexmitglieder erst ab dem Tag der Aufnahme (keine rückwirkenden Trades mit bekanntem Ergebnis);
+    # Ausgeschiedene behalten ihre Trades, die nach der Regel (Stop, Halteband, Zeitstop) weiterlaufen.
+    members = mitglieder_reihen(stand, prep.panel.comp_rank.index, prep.feats)
+    # Enden die Kurse eines Ausgeschiedenen (z. B. Übernahme), endet sein Trade mit dem letzten Kurs, statt mit
+    # altem Ergebnis offen zu bleiben.
+    veraltet = {tk for tk, d in last_by_ticker.items()
+                if d < last_day - pd.Timedelta(days=KURSE_VERALTET_TAGE) and not aktuell_mitglied(stand, tk)}
+    for tk in veraltet:
+        last_by_ticker[tk] = last_day
     for key, v in VARIANTEN.items():
-        res = research.run_variant(prep, v, fm, POSITION_EUR, start=start)
+        res = research.run_variant(prep, v, fm, POSITION_EUR, start=start, members=members)
+        for r in res:
+            if r.ticker in veraltet and r.reason == "Zeitstop" and r.days < max_days:
+                r.reason = "Kursdaten enden"
         seen[key], open_by_var[key], n = protokoll(conn, key, res, last_by_ticker, max_days, stamp)
         n_new += n
-    hits = _today_hits(prep, growth, metrics, open_by_var)
+    hits = _today_hits(prep, growth, metrics, open_by_var,
+                       {tk for tk in prep.feats if aktuell_mitglied(stand, tk)})
     day = str(last_day.date())
     conn.execute("DELETE FROM gw_hits WHERE date=?", (day,))
     conn.executemany("INSERT INTO gw_hits VALUES (?,?,?,?,?,?,?,?,?)",
@@ -264,6 +382,7 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
     info = {"lauf": stamp, "start": start, "kurse_bis": day, "neue_trades": n_new, "treffer": len(hits),
             "sec_stand": sec_stand(conn), "aktien": len(prep.feats),
             "mit_sec": int(metrics["ticker"].nunique()) if len(metrics) else 0}
+    _state_set(conn, "mitglieder", stand)
     _state_set(conn, "letzter_lauf", info)
     log(f"Gewinnwachstum: {n_new} neue Trades, {len(hits)} Treffer am {day}")
     return info
@@ -278,6 +397,7 @@ def tageslauf(conn: sqlite3.Connection, log=print) -> dict:
         note = f"SEC-Zahlen nicht aktualisiert: {exc}"
     log(note)
     _state_set(conn, "sec_hinweis", note)
+    kurse_ehemaliger_auffrischen(conn, "gw_trades", log)
     update(conn, log=log)
     rep = auswertung(conn)
     _state_set(conn, "auswertung", rep)

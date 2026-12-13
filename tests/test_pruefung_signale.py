@@ -303,3 +303,79 @@ def test_runde25_rotation_gleich_welt_sparplan():
     assert abs(a["steuer"] - b["steuer"]) < 0.05      # Cent-Rundung der Steuer je Buchung
     assert abs(a["endwert"] - b["endwert"]) < 0.05
     assert abs(a["irr"] - b["irr"]) < 1e-6
+
+
+# --- 11. Vorwärtstests: Indexaustritt und neue Mitglieder ------------------------------------
+
+def test_mitglieder_stand_zeitraeume():
+    from find_stocks import gewinnwachstum as gw
+    st = gw.mitglieder_stand(None, {"A", "B"}, "2026-12-10", {"X": "2026-12-01"})
+    assert st["ticker"]["A"] == [[gw.FRUEH, None]] and st["ticker"]["X"] == [[gw.FRUEH, "2026-12-01"]]
+    st = gw.mitglieder_stand(st, {"A", "C"}, "2026-12-11")          # B geht, C kommt
+    assert st["ticker"]["B"] == [[gw.FRUEH, "2026-12-10"]]
+    assert st["ticker"]["C"] == [["2026-12-11", None]]
+    st = gw.mitglieder_stand(st, {"A", "B", "C"}, "2026-12-14")     # B kommt wieder
+    assert st["ticker"]["B"] == [[gw.FRUEH, "2026-12-10"], ["2026-12-14", None]]
+    assert gw.ist_mitglied(st, "B", "2026-12-09") and not gw.ist_mitglied(st, "B", "2026-12-11")
+    assert not gw.ist_mitglied(st, "C", "2026-12-10") and gw.ist_mitglied(st, "C", "2026-12-11")
+
+
+def _us_db(conn, n=10, end="2026-12-11", markt="us", indices="sp500", bench="SPY"):
+    from find_stocks import data
+    from tests.conftest import make_prices
+    for k in range(n):
+        tk = f"U{k}"
+        conn.execute("INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) "
+                     "VALUES (?,?,?,?,?,?,?)", (tk, tk, markt, "USD", "Tech" if k % 2 else "Bank", indices, end))
+        data.store_prices(conn, tk, make_prices(n=1300, drift=0.0015 * (k - 3) / 4, seed=k, volume=5_000_000,
+                                                end=end))
+    data.store_prices(conn, bench, make_prices(n=1300, drift=0.0005, seed=99, end=end))
+    conn.commit()
+
+
+def _ausscheiden(conn, tk):
+    conn.execute("UPDATE securities SET indices='ausgeschieden' WHERE ticker=?", (tk,))
+    conn.commit()
+
+
+def test_gewinnwachstum_austritt_verwirft_offenen_trade_nicht(conn):
+    from find_stocks import gewinnwachstum as gw
+    _us_db(conn)
+    gw.update(conn, start="2026-06-01", log=lambda *_: None)
+    offen = conn.execute("SELECT variante, ticker, signal_date FROM gw_trades WHERE status='offen'").fetchall()
+    assert offen
+    var, tk, sig = offen[0]
+    _ausscheiden(conn, tk)
+    gw.update(conn, start="2026-06-01", log=lambda *_: None)
+    row = conn.execute("SELECT status, verworfen FROM gw_trades WHERE variante=? AND ticker=? AND signal_date=?",
+                       (var, tk, sig)).fetchone()
+    assert row[1] is None                         # nicht verworfen, läuft nach der Regel weiter
+
+
+def test_gewinnwachstum_neues_mitglied_ohne_rueckwirkende_trades(conn):
+    from find_stocks import data, gewinnwachstum as gw
+    from tests.conftest import make_prices
+    _us_db(conn)
+    gw.update(conn, start="2026-06-01", log=lambda *_: None)
+    # neues Mitglied mit langer Kurshistorie und starkem Trend: hätte seit Juni Signale gehabt
+    conn.execute("INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) "
+                 "VALUES ('NEU','NEU','us','USD','Tech','sp500','2026-12-11')")
+    data.store_prices(conn, "NEU", make_prices(n=1300, drift=0.004, seed=42, volume=5_000_000, end="2026-12-11"))
+    conn.commit()
+    gw.update(conn, start="2026-06-01", log=lambda *_: None)
+    sigs = [r[0] for r in conn.execute("SELECT signal_date FROM gw_trades WHERE ticker='NEU'")]
+    assert all(s >= "2026-12-11" for s in sigs)
+
+
+def test_gewinnwachstum_ausgeschiedener_ohne_neue_kurse_endet(conn):
+    from find_stocks import gewinnwachstum as gw
+    _us_db(conn)
+    gw.update(conn, start="2026-06-01", log=lambda *_: None)
+    var, tk, sig = conn.execute("SELECT variante, ticker, signal_date FROM gw_trades WHERE status='offen'").fetchone()
+    _ausscheiden(conn, tk)
+    conn.execute("DELETE FROM prices WHERE ticker=? AND date > '2026-11-30'", (tk,))   # z. B. übernommen
+    conn.commit()
+    gw.update(conn, start="2026-06-01", log=lambda *_: None)
+    row = conn.execute("SELECT status, reason, exit_date, verworfen FROM gw_trades WHERE variante=? AND ticker=? "
+                       "AND signal_date=?", (var, tk, sig)).fetchone()
+    assert tuple(row) == ("beendet", "Kursdaten enden", "2026-11-30", None)
