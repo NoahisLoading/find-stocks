@@ -646,7 +646,7 @@ def cmd_backtest(args, conn) -> None:
     if not args.nicht_speichern:
         backtest.save_stats(conn, table, f"{prof['broker']}:{prof['tariff']}")
     t = Table(title="Backtest nach Gebühren und Spread")
-    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø brutto", "Ø netto", "t", "DSR", "Alpha",
+    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø brutto", "Ø netto", "t", "t naiv", "DSR", "Alpha",
                 "Kosten ×2", "Jahre +", "Ø Tage", "letzte 30 %", "Urteil"):
         t.add_column(col)
     for r in table.to_dict("records"):
@@ -655,10 +655,12 @@ def cmd_backtest(args, conn) -> None:
         verdict = "[green]robust[/green]" if ok else ("[yellow]unsicher[/yellow]" if r["avg_net_pct"] > 0 else "[red]verliert[/red]")
         t.add_row(r["setup"], r["side"], r["horizon"], str(r["trades"]), f"{r['win_rate']:.0f} %",
                   _pct(r["avg_gross_pct"]), f"[{color}]{_pct(r['avg_net_pct'])}[/{color}]", _num(r["t_stat"]),
-                  _num(r["dsr"]), _pct(r["alpha_pct"]), _pct(r["net_2x_pct"]), r["pos_years"],
+                  _num(r.get("t_stat_naiv")), _num(r["dsr"]), _pct(r["alpha_pct"]), _pct(r["net_2x_pct"]), r["pos_years"],
                   _num(r["avg_days"], 0), f"{_pct(r['oos_avg_net_pct'])} (n={r['oos_trades']})", verdict)
     console.print(t)
-    console.print("[dim]robust = netto > 0, t ≥ 3, Deflated Sharpe (DSR) > 0,95, genug Trades, Mehrheit der Jahre positiv "
+    console.print("[dim]robust = netto > 0, t ≥ 3 (t mit Monats-Clustern: Trades je Einstiegsmonat gemittelt, "
+                  "gleichzeitig laufende Trades zählen nicht als unabhängig; t naiv = alter Wert je Trade), "
+                  "Deflated Sharpe (DSR, n = Monate) > 0,95, genug Trades, Mehrheit der Jahre positiv "
                   "und letzte 30 % positiv. Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % sind "
                   "daher keine unabhängige Kontrolle. Alpha = Rendite minus Index im selben Zeitraum (vor Kosten). "
                   "Kosten ×2 = netto bei doppelten Kosten. Veröffentlichte Effekte verlieren danach im Schnitt rund die "

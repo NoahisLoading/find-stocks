@@ -109,7 +109,8 @@ def trend_trades(dfs: dict[str, pd.DataFrame], mk: dict[str, str], bench: dict[s
 # ---------------------------------------------------------------- Einstufung
 
 def label(name: str, pt: pd.DataFrame, dep: pd.DataFrame, full: str, halves: list[str]) -> dict:
-    """Vorab festgelegte Skala (docs/experimente.md, Runde 9)."""
+    """Vorab festgelegte Skala (docs/experimente.md, Runde 9). t_alpha kommt aus runde7.per_trade und ist seit dem
+    13. 12. 2026 der t-Wert mit Monats-Clustern (backtest.t_cluster); die Schwelle t ≥ 2 bleibt."""
     t = pt[pt["markt"] == name].set_index("zeitraum")
     d = dep[dep["markt"] == name].set_index("zeitraum")
     num = lambda v: float(v) if v is not None and pd.notna(v) else float("-inf")  # noqa: E731

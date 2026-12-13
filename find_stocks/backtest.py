@@ -6,8 +6,10 @@ Methodik (gegen Selbsttäuschung):
 - k = Standardwert des Horizonts (die Kalibrierung pro Aktie würde Zukunftsdaten nutzen)
 - Kosten: Ordergebühren des Profils + geschätzter Spread (+ Knock-out-Kosten für Short)
 - Kennzahlen getrennt für die letzten 30 % des Zeitraums (Out-of-Sample-Kontrolle)
-- t-Statistik der Netto-Rendite: erst ab t > 3 gilt ein Setup als belastbar (Harvey/Liu/Zhu)
-- Deflated Sharpe Ratio, Mindest-Tradezahl, Alpha gegen den Index, doppelte Kosten, Jahres-Stabilität
+- t-Statistik der Netto-Rendite mit Monats-Clustern (t_cluster): Trades, die im selben Monat starten, laufen
+  gleichzeitig und hängen am selben Markt; sie zählen nicht als unabhängig. Erst ab t > 3 gilt ein Setup als
+  belastbar (Harvey/Liu/Zhu). Der alte t-Wert je Trade steht zum Vergleich in t_stat_naiv.
+- Deflated Sharpe Ratio (auf den Monatsmitteln, n = Zahl der Monate), Mindest-Tradezahl, Alpha gegen den Index, doppelte Kosten, Jahres-Stabilität
 - Veröffentlichte Effekte verlieren nach Publikation ~58 % (McLean/Pontiff): Erwartung halbieren
 
 Grenzen: Die Indexlisten enthalten nur heutige Mitglieder (Überlebens-Verzerrung), daher
@@ -339,6 +341,36 @@ def timing_ok(row, side: str, mode: str) -> bool:
     return True
 
 
+def month_means(values, dates) -> pd.Series:
+    """Mittel je Einstiegsmonat (die Beobachtungen für den t-Wert mit Monats-Clustern)."""
+    s = pd.Series(np.asarray(values, dtype=float), index=pd.to_datetime(pd.Series(list(dates)))).dropna()
+    if s.empty:
+        return pd.Series(dtype=float)
+    return s.groupby(s.index.to_period("M")).mean()
+
+
+def t_cluster(values, dates) -> tuple[float, int]:
+    """t-Wert mit Monats-Clustern: erst die Werte je Einstiegsmonat mitteln, dann t über die Monatsmittel
+    (wie runde15.alpha_t / runde19._tclust). Gleichzeitig laufende Trades teilen Markt- und Faktorbewegungen und
+    sind keine unabhängigen Beobachtungen; der t-Wert je Trade wäre dann zu groß (Prüfer-Fund 5: ohne echten
+    Effekt |t| > 3 in rund jedem dritten Lauf statt 0,3 %).
+
+    Gibt (t, Zahl der Monate) zurück; t = nan bei weniger als 3 Monaten oder ohne Streuung."""
+    m = month_means(values, dates)
+    n = len(m)
+    sd = float(m.std(ddof=1)) if n > 1 else 0.0
+    if n < 3 or not np.isfinite(sd) or sd <= 0:
+        return float("nan"), n
+    return float(m.mean() / (sd / math.sqrt(n))), n
+
+
+def t_naive(values) -> float:
+    """Bisheriger t-Wert je Trade (jeder Trade eine unabhängige Beobachtung); nur noch zum Vergleich."""
+    x = pd.Series(np.asarray(values, dtype=float)).dropna()
+    sd = float(x.std(ddof=1)) if len(x) > 1 else 0.0
+    return float(x.mean() / (sd / math.sqrt(len(x)))) if len(x) > 1 and sd > 0 else 0.0
+
+
 def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: list[float],
                     same_basis: bool = False) -> float:
     """Deflated Sharpe Ratio (Bailey & López de Prado 2014): Wahrscheinlichkeit, dass die echte Sharpe Ratio
@@ -372,8 +404,10 @@ def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: 
 def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
     """Kennzahlen je Setup/Horizont nach dem Backtest-Protokoll der Recherche.
 
-    - t-Statistik (Harvey/Liu/Zhu: erst t > 3 gilt als belastbar)
-    - Deflated Sharpe Ratio mit ehrlichem N (alle getesteten Setup/Horizont-Kombinationen)
+    - t-Statistik mit Monats-Clustern (t_cluster; Harvey/Liu/Zhu: erst t > 3 gilt als belastbar),
+      t_stat_naiv = alter t-Wert je Trade zum Vergleich
+    - Deflated Sharpe Ratio mit ehrlichem N (alle getesteten Setup/Horizont-Kombinationen), gerechnet auf den
+      Monatsmitteln mit effektivem n = Zahl der Einstiegsmonate (statt Zahl der Trades)
     - Mindestzahl Trades n ≥ 9·(sd/Ø)² (eigene Ableitung: t ≈ 3)
     - Alpha = Ø (Rendite − Indexrendite im selben Zeitraum)
     - Netto bei doppelten Kosten (Kostensensitivität)
@@ -385,34 +419,40 @@ def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
     df = pd.DataFrame([r.__dict__ for r in results])
     cut = df["entry_date"].quantile(1 - oos_frac)
     groups = list(df.groupby(["setup", "side", "horizon"]))
-    sharpes = []
+    sharpes, msharpes, months = [], [], []
     for _, g in groups:
         sd = g["net_pct"].std(ddof=1)
         sharpes.append(float(g["net_pct"].mean() / sd) if len(g) > 1 and sd > 0 else 0.0)
+        m = month_means(g["net_pct"], g["entry_date"])
+        msd = m.std(ddof=1) if len(m) > 1 else 0.0
+        months.append(m)
+        msharpes.append(float(m.mean() / msd) if len(m) > 1 and msd > 0 else 0.0)
     rows = []
-    for ((setup, side, hz), g), sr in zip(groups, sharpes):
+    for ((setup, side, hz), g), sr, msr, m in zip(groups, sharpes, msharpes, months):
         net = g["net_pct"]
         sd = net.std(ddof=1)
         mean = float(net.mean())
-        t = float(mean / (sd / math.sqrt(len(net)))) if len(net) > 1 and sd > 0 else 0.0
+        t, n_months = t_cluster(net, g["entry_date"])
+        t = t if np.isfinite(t) else 0.0
         oos = g[g["entry_date"] >= cut]["net_pct"]
         years = g.groupby(g["entry_date"].dt.year)["net_pct"].mean()
         wins, losses = net[net > 0], net[net <= 0]
-        skew = float(net.skew()) if len(net) > 2 else 0.0
-        kurt = float(net.kurt()) + 3 if len(net) > 3 else 3.0
+        mskew = float(m.skew()) if len(m) > 2 else 0.0
+        mkurt = float(m.kurt()) + 3 if len(m) > 3 else 3.0
         n_min = 9 * (sd / mean) ** 2 if mean and np.isfinite(sd) else float("inf")
         rows.append({
             "setup": setup, "side": side, "horizon": hz, "trades": len(g),
             "win_rate": round(float((net > 0).mean() * 100), 1),
             "avg_gross_pct": round(float(g["gross_pct"].mean()), 2),
             "avg_net_pct": round(mean, 2), "median_net_pct": round(float(net.median()), 2),
-            "t_stat": round(t, 2), "avg_days": round(float(g["days"].mean()), 1),
+            "t_stat": round(t, 2), "t_stat_naiv": round(t_naive(net), 2), "months": n_months,
+            "avg_days": round(float(g["days"].mean()), 1),
             "oos_trades": len(oos), "oos_avg_net_pct": round(float(oos.mean()), 2) if len(oos) else None,
             "first_date": str(g["entry_date"].min().date()), "last_date": str(g["entry_date"].max().date()),
             "alpha_pct": round(float((g["gross_pct"] - g["bench_pct"]).mean()), 2),
             "net_2x_pct": round(float((g["gross_pct"] - 2 * g["cost_pct"]).mean()), 2),
             "sharpe": round(sr, 3),
-            "dsr": round(deflated_sharpe(sr, len(net), skew, kurt, sharpes), 3),
+            "dsr": round(deflated_sharpe(msr, n_months, mskew, mkurt, msharpes), 3),
             "n_min": round(min(n_min, 1e7), 0),
             "pos_years": f"{int((years > 0).sum())}/{len(years)}",
             "avg_win_pct": round(float(wins.mean()), 2) if len(wins) else 0.0,
@@ -422,7 +462,7 @@ def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
 
 
 def robust(r: dict) -> bool:
-    """Annahmekriterien: positiv, t ≥ 3, DSR > 0,95, genug Trades, Mehrheit der Jahre positiv, OOS positiv."""
+    """Annahmekriterien: positiv, t ≥ 3 (mit Monats-Clustern), DSR > 0,95, genug Trades, Mehrheit der Jahre positiv, OOS positiv."""
     try:
         pos, total = (int(x) for x in str(r.get("pos_years") or "0/0").split("/"))
     except ValueError:

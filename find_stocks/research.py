@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from . import config, factors, fees
+from . import backtest, config, factors, fees
 from . import markets as markets_mod
 from .backtest import TradeResult, deflated_sharpe, select_top, simulate
 from .indicators import features
@@ -375,11 +375,18 @@ def _summary(res: list[TradeResult], slots: int) -> dict:
     df = pd.DataFrame([r.__dict__ for r in res])
     net = df["net_pct"]
     sd = net.std(ddof=1)
-    t = float(net.mean() / (sd / math.sqrt(len(net)))) if len(net) > 1 and sd > 0 else 0.0
+    # t mit Monats-Clustern (gleichzeitig laufende Trades sind nicht unabhängig), alter t-Wert je Trade zum Vergleich
+    t, n_months = backtest.t_cluster(net, df["entry_date"])
+    m = backtest.month_means(net, df["entry_date"])
+    msd = float(m.std(ddof=1)) if len(m) > 1 else 0.0
     taken = pd.DataFrame([r.__dict__ for r in select_top(res, slots)])
     years = taken.groupby(taken["entry_date"].dt.year)["net_pct"].sum() / slots if len(taken) else pd.Series(dtype=float)
     return {
-        "trades": len(df), "avg_net_pct": float(net.mean()), "t_stat": t, "sharpe": float(net.mean() / sd) if sd else 0.0,
+        "trades": len(df), "avg_net_pct": float(net.mean()), "t_stat": t if np.isfinite(t) else 0.0,
+        "t_stat_naiv": backtest.t_naive(net), "months": n_months,
+        "sharpe": float(net.mean() / sd) if sd else 0.0,
+        "sharpe_m": float(m.mean() / msd) if msd > 0 else 0.0,
+        "skew_m": float(m.skew()) if len(m) > 2 else 0.0, "kurt_m": float(m.kurt()) + 3 if len(m) > 3 else 3.0,
         "avg_days": float(df["days"].mean()), "avg_cost_pct": float(df["cost_pct"].mean()),
         "alpha_pct": float((df["net_pct"] - df["bench_pct"]).mean()),
         "port_alpha_pct": (float((taken["net_pct"] - taken["bench_pct"]).groupby(taken["entry_date"].dt.year).sum().mean()
@@ -414,7 +421,7 @@ def evaluate(results: dict[str, list[TradeResult]], split: str, slots: int = 4) 
     for part in ("dev", "lockbox"):
         sel = {k: [r for r in v if (r.entry_date < cut) == (part == "dev")] for k, v in results.items()}
         summ = {k: _summary(v, slots) for k, v in sel.items()}
-        sharpes = [x.get("sharpe", 0.0) for x in summ.values() if x.get("trades")]
+        sharpes = [x.get("sharpe_m", 0.0) for x in summ.values() if x.get("trades")]
         for k, x in summ.items():
             if not x.get("trades"):
                 rows.append({"part": part, "variant": k, "trades": 0})
@@ -423,10 +430,11 @@ def evaluate(results: dict[str, list[TradeResult]], split: str, slots: int = 4) 
                                                                             "months": None}
             rows.append({
                 "part": part, "variant": k, "trades": x["trades"], "avg_net_pct": round(x["avg_net_pct"], 2),
-                "t_stat": round(x["t_stat"], 2), "avg_days": round(x["avg_days"], 0),
+                "t_stat": round(x["t_stat"], 2), "t_stat_naiv": round(x["t_stat_naiv"], 2), "avg_days": round(x["avg_days"], 0),
                 "avg_cost_pct": round(x["avg_cost_pct"], 2),
                 "diff_vs_basis_pct": round(pd_["diff_pct"], 2), "t_diff": round(pd_["t_diff"], 2),
-                "dsr": round(deflated_sharpe(x["sharpe"], x["trades"], x["skew"], x["kurt"], sharpes), 3),
+                # DSR auf den Monatsmitteln mit effektivem n = Zahl der Einstiegsmonate
+                "dsr": round(deflated_sharpe(x["sharpe_m"], x["months"], x["skew_m"], x["kurt_m"], sharpes), 3),
                 "alpha_pct": round(x["alpha_pct"], 2),
                 "port_trades": x["port_trades"], "port_pa_pct": round(x["port_pa_pct"], 1),
                 "port_alpha_pct": round(x["port_alpha_pct"], 1),
