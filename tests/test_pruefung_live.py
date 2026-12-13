@@ -270,3 +270,27 @@ def test_journal_spread_nach_umsatz_in_euro(conn, monkeypatch):
     raw = float(features(data.load_prices(conn, "X.T"))["turnover20"].iloc[i])
     assert np.isfinite(raw)
     assert seen[0] == pytest.approx(raw * markets_mod.approx_eur("JPY"))
+
+
+# --- 7. Signal-Journal: Halteband im Mittel-Horizont ------------------------------------------------
+
+def test_journal_mittel_mit_halteband(conn, monkeypatch):
+    import types
+
+    import numpy as np
+    import pandas as pd
+    from find_stocks import data
+    from tests.conftest import make_prices
+    from tests.test_data_journal import _insert
+    df = make_prices(600, drift=0.0005, vol=0.01, seed=7, end=pd.Timestamp("2026-06-30"))
+    data.store_prices(conn, "Y.DE", df)
+    i = 300
+    _insert(conn, "Y.DE", df.index[i].strftime("%Y-%m-%d"), horizon="mittel", setup="momentum_trend", k=50.0)
+    conn.commit()
+    rank = pd.DataFrame({"Y.DE": np.r_[np.full(i + 15, 0.95), np.full(len(df) - i - 15, 0.30)]}, index=df.index)
+    ctx = types.SimpleNamespace(panel=types.SimpleNamespace(comp_rank_band=rank))
+    monkeypatch.setattr(scanner, "last_context", lambda conn_, mk: ctx)
+    res = scanner.evaluate_journal(conn)
+    row = res.iloc[0]
+    assert row["exit_reason"] == "Halteband verlassen"
+    assert int(row["days"]) == 21            # erste Monatsprüfung nach dem Einstieg
