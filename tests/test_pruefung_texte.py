@@ -148,6 +148,7 @@ def test_keine_ntfy_tags():
 def test_steuer_hinweise():
     fn = _fn(APP.read_text(encoding="utf-8"), "taxExtraCards")
     assert "zählt sie als schon versteuert" not in fn
+    assert "schon versteuert" not in _read("find_stocks/web/kerncheck.py")
     assert "rechnet das in der Vorschau noch nicht" in fn
     assert "derselben Bank" in fn
     assert "verfällt die Anrechnung" not in fn and "Quellensteuertopf" in fn

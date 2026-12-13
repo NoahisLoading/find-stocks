@@ -213,8 +213,8 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                     "title": f"Vorabpauschale Anfang {today.year + 1}",
                     "text": f"Geschätzt {_de(vap['vap'], 2)} € für {today.year} (Basiszins {_de(vap['basiszins_pct'], 2)} %), "
                             f"davon {_de(vap['taxable'], 2)} € steuerpflichtig. "
-                            + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an. Sie zählt später beim "
-                               "Verkauf als schon versteuert." if covered else
+                            + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an. Beim Verkauf zieht "
+                               "der Broker sie vom Gewinn ab; die App rechnet das in der Vorschau noch nicht." if covered else
                                f"Rund {_de(t, 2)} € Steuer. Der Broker zieht sie Anfang Januar vom Verrechnungskonto ein, "
                                "reicht das Guthaben nicht, belastet er das Konto trotzdem.")})
 
