@@ -61,7 +61,7 @@ TAGS = {"stop_hit": ["rotating_light"], "stop_nah": ["warning"], "verkauf": ["re
 # Kurzname je Art für die Sammelnachricht und die Wochenzusammenfassung
 SHORT = {"stop_hit": "Stop erreicht", "stop_nah": "nahe am Stop", "ziel": "Ziel erreicht", "verkauf": "Regel ausgelöst",
          "stop": "Neuer Stop laut Regel", "ampel": "Makro-Ampel", "signal": "Kaufsignal", "sparplan": "Sparplan",
-         "rebalancing": "Umschichten", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
+         "rebalancing": "Screener über Obergrenze", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
          "markt": "Markt", "warnung": "Hinweise zu Positionen", "dividende": "Dividenden", "split": "Splits"}
 
 _local = threading.local()

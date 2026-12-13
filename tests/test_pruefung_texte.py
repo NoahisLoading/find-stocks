@@ -55,3 +55,25 @@ def test_backtest_karten_nennen_ueberlebens_verzerrung():
     for name in ("gewinnwachstumCard", "trendfolgeCard", "backtestCard", "loadKern"):
         assert "SURV" in _fn(js, name), name
     assert re.search(r"Backtest \(\$\{SURV\}\): \$\{num\(st\.win_rate", js)
+
+
+# 3. Kein Beratungston
+def test_vergleich_urteil_ist_rechnung():
+    from find_stocks import vergleich
+    for diff in (50.0, -50.0):
+        t = vergleich.verdict({"months": 20, "diff": diff, "closed": 12}, [12, 18])["text"]
+        assert not re.search(r"lohnt|bessere Wahl|Weitermachen|Folgerung", t), t
+
+
+def test_kein_rat_in_app_scanner_kerncheck_push():
+    js = APP.read_text(encoding="utf-8")
+    for bad in ("lieber auf mehrere", "18.000 Mittel-Trades", "Nur mit Absicht", "Kaufe über"):
+        assert bad not in js, bad
+    sc = _read("find_stocks/scanner.py")
+    for bad in ("am besten ab 15:30", "am besten vormittags", "deshalb nur mit Limit kaufen"):
+        assert bad not in sc, bad
+    kc = _read("find_stocks/web/kerncheck.py")
+    for bad in ("Lass Anfang Januar", "den größten Teil dorthin"):
+        assert bad not in kc, bad
+    from find_stocks import push
+    assert "umschicht" not in push.SHORT["rebalancing"].lower()

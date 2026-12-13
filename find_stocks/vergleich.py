@@ -230,10 +230,11 @@ def verdict(total: dict, months_needed: list[int]) -> dict:
         return {"level": "orange", "text": f"{lead} um {amount} nach {m:.0f} Monaten, aber erst "
                                            f"{total.get('closed', 0)} abgeschlossene Trades. Ergebnis noch wackelig."}
     if diff > 0:
-        return {"level": "grün", "text": f"Screener schlägt den ETF nach {m:.0f} Monaten um {amount} (vor Steuer). "
-                                         "Weitermachen lohnt sich, solange der Vorsprung bleibt."}
-    return {"level": "rot", "text": f"ETF schlägt den Screener nach {m:.0f} Monaten um {amount} (vor Steuer). "
-                                    "Ehrliche Folgerung: ETF-Sparplan ist die einfachere und bessere Wahl."}
+        return {"level": "grün", "text": f"Screener vor dem ETF nach {m:.0f} Monaten: {amount} (vor Steuer). "
+                                         "Rechnung über den bisherigen Zeitraum, keine Aussage über die Zukunft."}
+    return {"level": "rot", "text": f"ETF vor dem Screener nach {m:.0f} Monaten: {amount} (vor Steuer). "
+                                    "Rechnung über den bisherigen Zeitraum: Ein ETF-Sparplan hätte hier mehr gebracht, "
+                                    "mit weniger Aufwand."}
 
 
 def whole_depot_vs_etf(conn: sqlite3.Connection, profile: str, etf: pd.Series, today: pd.Timestamp) -> dict | None:

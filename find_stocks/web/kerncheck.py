@@ -199,8 +199,8 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
     if allowance <= 0:
         out.append({"key": "fsa", "status": "achtung", "title": "Freistellungsauftrag",
                     "text": "Für dieses Profil ist kein Freibetrag eingetragen. Ohne Freistellungsauftrag beim Broker zieht er "
-                            "auf jeden Gewinn und die Vorabpauschale sofort Steuer ab. Bis zu 1.000 € (Paare 2.000 €) "
-                            "auf alle Banken verteilen, den größten Teil dorthin, wo der Kern liegt."})
+                            "auf jeden Gewinn und die Vorabpauschale sofort Steuer ab. Der Freibetrag von 1.000 € (Paare 2.000 €) "
+                            "lässt sich auf mehrere Banken aufteilen; die App rechnet je Depot mit dem hier eingetragenen Betrag."})
 
     # 5. Vorabpauschale
     st = tax.summary(conn, prof, today.year)
@@ -215,8 +215,8 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                             f"davon {_de(vap['taxable'], 2)} € steuerpflichtig. "
                             + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an. Sie zählt später beim "
                                "Verkauf als schon versteuert." if covered else
-                               f"Rund {_de(t, 2)} € Steuer: Lass Anfang Januar so viel Geld auf dem Verrechnungskonto, "
-                               "sonst belastet der Broker es trotzdem.")})
+                               f"Rund {_de(t, 2)} € Steuer. Der Broker zieht sie Anfang Januar vom Verrechnungskonto ein, "
+                               "reicht das Guthaben nicht, belastet er das Konto trotzdem.")})
 
     # 6. Freibetrag nutzen: Gewinne mitnehmen und sofort zurückkaufen
     gain, value = etf_gain(conn, profile, today)
