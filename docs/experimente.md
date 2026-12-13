@@ -3091,3 +3091,10 @@ ihre Tabellen weiter mit dem alten t; die Runden, die `research.prepare` zeitpun
 19–24, 29, gewinnwachstum, spezial), geben `members` noch nicht an `prepare` weiter; `t_stat_naiv` wird nicht in
 `backtest_stats` gespeichert (Spalte fehlt in db.py); die Sektor-Indizes in factors.build bleiben über alle geladenen
 Aktien.
+
+**Neurechnung mit neuer Methodik (13. 12. 2026, Mac, Kurse bis 6. 12. 2026).** App-Statistik (tr:bestpreis, 18
+Setup/Horizont-Zeilen): Urteile unverändert. Robust bleiben nur long/mittel breakout (t naiv 6,7 → Cluster 4,8),
+momentum_trend (9,1 → 6,1) und pullback (9,0 → 5,1); alle Shorts und alle long kurz/swing verlieren weiter nach Kosten.
+Das Universum ist seit 1. 12. etwa dreimal so groß, alt/neu vermischt daher Methodik und Universum. Markt-Etiketten
+(runde9, Standardregel): einzige Änderung de schwach → nicht belegt (t Alpha 2,3 → 1,9); us 1,9 → 2,4, „alle“ 6,9 → 6,1
+weiter schwach; cn/in/kr/tw nicht in der Datenkopie. Logs: ~/.find_stocks/neu-rechnen-20261213-2208/host auf dem Mac.
