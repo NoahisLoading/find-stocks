@@ -26,6 +26,9 @@ from ..web import server
 from . import auth
 
 MODE_SINGLE = "single"   # ein Kunde 'local' (Noahs Mac, Tests)
+# Ohne Sitzung und ohne CSRF erreichbar: Stripe ruft hier selbst an (kein Browser, kein Login). Schutz ist die
+# Signaturprüfung im Handler (billing/webhook.pruefe); der Handler arbeitet ohne Kunden.
+PUBLIC_POST = {"/api/billing/webhook"}
 
 
 def mode() -> str:
@@ -107,8 +110,9 @@ def create_app() -> FastAPI:
 
     @app.api_route("/{rest:path}", methods=["GET", "POST"])
     async def bridge(request: Request, rest: str):
-        user = _user_for(request)
-        if user is None and request.url.path.startswith("/api/"):
+        public = request.method == "POST" and request.url.path in PUBLIC_POST
+        user = None if public else _user_for(request)
+        if user is None and request.url.path.startswith("/api/") and not public:
             return Response('{"error": "Bitte anmelden"}', status_code=401, media_type="application/json")
         if user is not None and mode() != MODE_SINGLE and not db.database_url():
             # Getrennte Kunden gibt es nur mit Postgres (Zeilen-Sperre); SQLite hätte eine Datei für alle.
@@ -116,7 +120,7 @@ def create_app() -> FastAPI:
                             status_code=503, media_type="application/json")
         if user is not None and mode() != MODE_SINGLE and (why := await run_in_threadpool(_unsafe_role)):
             return Response(json.dumps({"error": why}), status_code=503, media_type="application/json")
-        if request.method == "POST" and mode() != MODE_SINGLE and not auth.csrf_ok(request):
+        if request.method == "POST" and mode() != MODE_SINGLE and not public and not auth.csrf_ok(request):
             return Response('{"error": "Sicherheits-Token fehlt. Bitte die Seite neu laden."}', status_code=403,
                             media_type="application/json")
         path = request.url.path + (f"?{request.url.query}" if request.url.query else "")

@@ -299,3 +299,28 @@ def test_nightly_sees_open_positions_and_records_week_per_customer(conn, monkeyp
     for user, prof in ((a, "Depot A"), (b, "Depot B")):
         with mandanten.as_customer(conn, user):
             assert [r[0] for r in conn.execute("SELECT profile FROM weekly_history")] == [prof]
+
+
+# ---------- 6. Stripe-Webhook ohne Sitzung und ohne CSRF ----------
+
+def test_stripe_webhook_reachable_without_session(home, monkeypatch):
+    pytest.importorskip("fastapi")
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from find_stocks.api import app as api_app
+    from find_stocks.billing import webhook
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_test")
+    c = TestClient(api_app.create_app(), base_url="https://testserver")
+    h = {"Content-Type": "application/json"}
+    bad = c.post("/api/billing/webhook", content=b"{}", headers={**h, "Stripe-Signature": "t=1,v1=x"})
+    assert bad.status_code == 400   # Signatur geprüft, nicht 401/403
+    body = json.dumps({"id": "evt_1", "type": "ping", "data": {"object": {}}}).encode()
+    t = int(time.time())
+    ok = c.post("/api/billing/webhook", content=body,
+                headers={**h, "Stripe-Signature": f"t={t},v1={webhook.signatur(body, 'whsec_test', t)}"})
+    assert ok.status_code == 200 and ok.json()["ok"] is True
+    # andere POSTs brauchen weiter eine Sitzung
+    assert c.post("/api/profile", json={"name": "x", "capital": 1}).status_code == 401
