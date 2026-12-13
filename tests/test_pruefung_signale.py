@@ -72,3 +72,33 @@ def test_halteband_rang_am_prueftag_kippt_nicht_am_folgetag():
         assert abs(r2 - float(ohne.comp_rank.loc[idx[-2], t])) < 1e-12
     # Kaufsignal-Rang (letzte Zeile) enthält weiter Qualität/Value
     assert not full.comp_rank.iloc[-1].equals(full.comp_rank_band.iloc[-1])
+
+
+# --- 3. Feiertag an einer Börse am letzten Panel-Tag ---------------------------------------
+
+def test_feiertag_letzte_zeile_behaelt_alle_bausteine():
+    import numpy as np
+    import pandas as pd
+    from find_stocks import factors
+    from find_stocks.indicators import features
+    rng = np.random.default_rng(2)
+    idx = pd.bdate_range("2021-01-01", periods=900)
+    feats, mk, sec = {}, {}, {}
+    for m in ("us", "jp"):
+        for i in range(10):
+            c = 100 * np.exp(np.cumsum(rng.normal(0.0004, 0.02, len(idx))))
+            df = pd.DataFrame({"Open": c, "High": c * 1.01, "Low": c * 0.99, "Close": c, "Volume": 1e6}, index=idx)
+            if m == "jp":
+                df = df.iloc[:-1]  # Feiertag in Tokio am letzten Tag
+            t = f"{m}{i}"
+            feats[t] = features(df)
+            mk[t] = m
+            sec[t] = "Tech" if i % 2 else "Bank"
+    p = factors.build(feats, mk, sec, {}, None, with_residual=False)
+    jp = [t for t in feats if t.startswith("jp")]
+    for k, z in p.z.items():
+        vor = int(z.reindex(columns=jp).iloc[-2].notna().sum())
+        assert int(z.reindex(columns=jp).iloc[-1].notna().sum()) == vor, k
+    assert p.comp_rank[jp].iloc[-1].notna().sum() == 10
+    # Kurswerte unverändert weitergeführt: 52W- und LowVol-Baustein wie am Vortag
+    assert np.allclose(p.z["high52"][jp].iloc[-1], p.z["high52"][jp].iloc[-2])

@@ -191,6 +191,10 @@ def _sector_indices(closes: pd.DataFrame, groups: dict[str, str], markets: dict[
     return out
 
 
+# Handelstage, über die ein fehlender Kurs (Feiertag einer Börse) mit dem letzten Wert weitergeführt wird.
+FILL_DAYS = 5
+
+
 def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict[str, str],
           benchmarks: dict[str, pd.DataFrame] | None = None, fundamentals: dict[str, dict] | None = None,
           with_residual: bool = True) -> Panel:
@@ -223,6 +227,7 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
 
     # Residual-Momentum (monatlich, vorwärts gefüllt auf Handelstage)
     raw_mom = pd.DataFrame({tk: f[["mom_12_1", "mom_6_1"]].mean(axis=1, skipna=False) for tk, f in feats.items()})
+    raw_mom = raw_mom.reindex(closes.index).ffill(limit=FILL_DAYS)
     resid = pd.DataFrame(index=closes.index, columns=tickers, dtype=float)
     if with_residual:
         monthly = closes.resample("ME").last().pct_change(fill_method=None)
@@ -246,10 +251,12 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
                 resid[tk] = rm.reindex(closes.index.union(rm.index)).ffill().reindex(closes.index)
 
     def frame(col: str) -> pd.DataFrame:
-        return pd.DataFrame({tk: f[col] for tk, f in feats.items()}).reindex(closes.index)
+        # Feiertag an einer Börse: letzten Wert je Ticker begrenzt weiterführen, sonst fehlen dem Composite an
+        # dem Tag Bausteine (Rang nur aus Momentum/Qualität/Value).
+        return pd.DataFrame({tk: f[col] for tk, f in feats.items()}).reindex(closes.index).ffill(limit=FILL_DAYS)
 
     z: dict[str, pd.DataFrame] = {}
-    z_raw = zscore(raw_mom.reindex(closes.index), sectors, markets)
+    z_raw = zscore(raw_mom, sectors, markets)
     z_res = zscore(resid, sectors, markets)
     z["momentum"] = z_res.where(z_res.notna(), z_raw)
     z["high52"] = zscore(frame("near_high"), sectors, markets)
