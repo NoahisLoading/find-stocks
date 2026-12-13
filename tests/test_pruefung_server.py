@@ -228,3 +228,45 @@ def test_customer_cannot_start_daily_run_and_sees_neutral_job(api, monkeypatch):
     assert not server.STATE.job["running"]
     server.STATE.set_job(step="Positionen prüfen (Geheim-a)", error="Fehler bei Kunde a")
     assert "Geheim-a" not in c.get("/api/job").text and "Kunde a" not in c.get("/api/job").text
+
+
+# ---------- 4. Push: Betreiber-Schlüssel und interne Adressen ----------
+
+@pytest.mark.parametrize("url", ["http://169.254.169.254/latest", "http://127.0.0.1:8080", "http://10.0.0.5",
+                                 "http://172.20.1.1", "http://192.168.1.1", "http://[::1]:80", "http://localhost",
+                                 "http://intern", "https://metadata.google.internal"])
+def test_push_server_rejects_internal_addresses_in_multi_mode(conn, monkeypatch, url):
+    from find_stocks import push
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    with pytest.raises(ValueError):
+        push.update(conn, {"server": url})
+    assert push._blocked_server(url, resolve=False)
+    monkeypatch.setenv("FIND_STOCKS_MODE", "single")
+    push.update(conn, {"server": url})   # Mac: eigener Server im Heimnetz bleibt möglich
+
+
+def test_push_token_only_to_operator_server(monkeypatch):
+    from find_stocks import push
+    monkeypatch.setenv("FIND_STOCKS_NTFY_TOKEN", "BETREIBER-GEHEIM")
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    monkeypatch.setattr("socket.getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))])
+    sent = []
+
+    class Opener:
+        def open(self, req, timeout=None):
+            sent.append((req.full_url, req.get_header("Authorization")))
+            raise OSError("kein Netz im Test")
+
+    monkeypatch.setattr(push.urllib.request, "build_opener", lambda *a: Opener())
+    for url in ("https://ntfy.sh", "https://kunde.example.org"):
+        with pytest.raises(OSError):
+            push._http_send(url, {"topic": "x"})
+    assert sent == [("https://ntfy.sh", "Bearer BETREIBER-GEHEIM"), ("https://kunde.example.org", None)]
+    monkeypatch.setenv("FIND_STOCKS_NTFY_SERVER", "https://push.betreiber.example")
+    assert push.token_for("https://push.betreiber.example/") == "BETREIBER-GEHEIM"
+    # gespeicherte interne Adresse (vor der Prüfung eingetragen) wird beim Versand abgelehnt
+    with pytest.raises(ValueError):
+        push._http_send("http://169.254.169.254/latest", {"topic": "x"})
+    monkeypatch.setattr("socket.getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", ("10.1.2.3", 0))])
+    with pytest.raises(ValueError):
+        push._http_send("https://zeigt-nach-innen.example.org", {"topic": "x"})
