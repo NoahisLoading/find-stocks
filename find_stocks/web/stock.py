@@ -381,7 +381,9 @@ def plan_remove(conn: sqlite3.Connection, profile: str, plan_id: int) -> dict:
 
 
 def _projection(monthly: float, years: int = 10, mu: float = 0.065, sigma: float = 0.16) -> dict:
-    """Hochrechnung mit Spanne: lognormal, 10./50./90. Perzentil je Jahr (grobe Näherung, keine Garantie)."""
+    """Hochrechnung mit Spanne: lognormal, 10./50./90. Perzentil je Jahr (grobe Näherung, keine Garantie).
+
+    mu = 6,5 % ist eine Rendite nach Steuern, dieselbe Annahme wie kernplan.FALLBACK_CORE (App-Text sagt das)."""
     out = {"years": list(range(0, years + 1)), "paid": [], "p10": [], "p50": [], "p90": []}
     rng = np.random.default_rng(7)
     n = 2000

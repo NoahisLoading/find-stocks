@@ -187,8 +187,8 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                                 "„am 16.“, wenn das Geld zum Monatsanfang da ist (es wartet nicht ungenutzt)."})
     if plans["plans"] and not any(x["key"] == "rhythmus" for x in out):
         out.append({"key": "rhythmus", "status": "ok", "title": "Sparplan-Rhythmus",
-                    "text": "Monatlich kurz nach Geldeingang ist im Test am besten. Wöchentlich oder zweimal im Monat bringt "
-                            "nichts (unter 0,3 % Unterschied), einmal im Jahr kostet 2 bis 5 %."})
+                    "text": "Monatlich kurz nach Geldeingang lag im Test vorn. Gegen „monatlich am 2.“ lagen über 10 Jahre "
+                            "zweimal im Monat 0,26 % und wöchentlich 0,50 % zurück, einmal im Jahr 2 bis 5 %."})
     if is_tr and plans["plans"] and monthly_core < SAVEBACK_MIN:
         out.append({"key": "saveback", "status": "tipp", "title": "Saveback",
                     "text": f"Deine Sparpläne summieren {_de(monthly_core)} € im Monat. Saveback (1 % der Kartenzahlungen, "
@@ -231,8 +231,9 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                         "text": f"Im ETF-Kern stecken {_de(gain)} € Buchgewinn, steuerfrei realisierbar sind dieses Jahr noch "
                                 f"{_de(room['etf'])} €. Das entspricht heute rund {_de(sell)} € Verkaufswert. Ein Verkauf mit "
                                 f"sofortigem Rückkauf in dieser Höhe hätte später etwa {_de(saved)} € Steuer gespart, bei rund "
-                                f"{_de(cost, 2)} € Kosten (Gebühr und Spread). Der Freibetrag verfällt am 31.12. Im Test brachte "
-                                "das jährlich gemacht 1 bis 5 % mehr Endvermögen (50 €/Monat über 22 Jahre: +2.300 €)."
+                                f"{_de(cost, 2)} € Kosten (Gebühr und Spread). Der Freibetrag verfällt am 31.12. Im Test 2004–2025 "
+                                "brachte das jährlich gemacht +0,3 % (500 €/Monat) bis +5,5 % (50 €/Monat) mehr Endvermögen "
+                                "(50 €/Monat über 22 Jahre: +2.300 €)."
                                 + ("" if december else " Was vom Freibetrag übrig bleibt, steht erst im Dezember fest.")})
     elif gain > 0 and room["etf"] < 20 and allowance > 0:
         out.append({"key": "freibetrag", "status": "ok", "title": "Freibetrag nutzen",

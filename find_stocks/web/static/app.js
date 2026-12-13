@@ -2798,7 +2798,7 @@ async function loadPlans() {
       <p class="foot-note" style="margin:10px 0 0">Wähle denselben Tag wie beim Broker. Fällt er auf ein Wochenende oder einen Feiertag, rechnet die App mit dem nächsten Handelstag. Bei wöchentlich und alle 2 Wochen zählt der Wochentag der ersten Ausführung.</p>
     </article>
     ${pr ? `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Hochrechnung 10 Jahre</h3>
-      <div class="card-sub">${eur(r.monthly)} im Monat · Annahme 6,5 % Rendite p. a., Schwankung wie ein Welt-Aktien-ETF</div></div>${ICON.arrow}</div>
+      <div class="card-sub">${eur(r.monthly)} im Monat · Annahme 6,5 % Rendite p. a. nach Steuern (wie im Kern-Plan), Schwankung wie ein Welt-Aktien-ETF</div></div>${ICON.arrow}</div>
       <div class="proj" id="proj"></div>
       <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.5)"></i>Eingezahlt ${eur(pr.paid.at(-1))}</span><span><i style="background:var(--green)"></i>Mittel ${eur(pr.p50.at(-1))}</span>
         <span><i style="background:rgba(134,211,166,.35)"></i>Spanne ${eur(pr.p10.at(-1))} bis ${eur(pr.p90.at(-1))}</span></div>

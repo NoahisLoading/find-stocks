@@ -112,3 +112,18 @@ def test_offenlegung_methode_vollstaendig():
     assert "Kursdaten ab 2004" not in m
     assert "12/2006" in m and "2012" in m
     assert "heutigen Indexlisten" in m
+
+
+# 6. Kern-Check-Zahlen wie docs/kern-optimierung.md, Renditeannahme gekennzeichnet
+def test_kerncheck_zahlen_wie_doku():
+    kc = _read("find_stocks/web/kerncheck.py")
+    assert "unter 0,3 % Unterschied" not in kc
+    assert "0,50 %" in kc                      # wöchentlich, 10 Jahre
+    assert "1 bis 5 % mehr Endvermögen" not in kc
+    assert "+0,3 %" in kc and "+5,5 %" in kc   # 500 € bzw. 50 € im Monat
+
+
+def test_renditeannahme_sparplan_nach_steuern_gekennzeichnet():
+    js = APP.read_text(encoding="utf-8")
+    assert re.search(r"Annahme 6,5 % Rendite p\. a\. nach Steuern", js)
+    assert "nach Steuern" in _read("find_stocks/web/kernplan.py").split("FALLBACK_CORE, FALLBACK_GAP =")[1].splitlines()[0]
