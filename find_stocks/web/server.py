@@ -492,7 +492,8 @@ def overview(conn, profile: str | None) -> dict:
     ampel = _shared(conn, "ampel", lambda: makro_ampel.state(conn))
     return clean({
         "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name,
-        "equity": equity, "invested": invested, "pnl_pct": (equity / prof["capital"] - 1) * 100,
+        "equity": equity, "invested": invested,
+        "pnl_pct": (equity / prof["capital"] - 1) * 100 if prof["capital"] else None,
         "positions": len(pos), "tax": tax.summary(conn, prof, year),
         "depot": {"core_eur": dsplit.core_eur, "dust_eur": dsplit.dust_eur, "trading_eur": dsplit.trading_eur,
                   "trading_positions": len(dsplit.trading), "trading_equity": dsplit.trading_equity(prof["cash"]),

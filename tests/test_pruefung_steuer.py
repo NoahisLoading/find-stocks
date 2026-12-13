@@ -235,3 +235,35 @@ def test_csv_auslieferung_kein_verkauf_und_steuer_positiv():
     assert sells[0]["tax"] == 12.5 and sells[0]["fee"] == 1.0
     assert sells[0]["net"] == pytest.approx(150 - 1 - 12.5)
     assert any("Depotübertrag" in (i.get("skip") or "") for i in items)
+
+
+# ---------------------------------------------------------------- 6./7. Kapital 0, Einzahlungen im ETF-Vergleich
+
+def test_kapital_null_kein_absturz(conn):
+    import pandas as pd
+    from find_stocks import rendite, vergleich
+    from find_stocks.web import server
+    portfolio.create_profile(conn, "p", 1000, "tr", "bestpreis")
+    rendite.book_cash_flow(conn, "p", -1000)
+    assert portfolio.get_profile(conn, "p")["capital"] == 0
+    conn.executescript(server.ALERTS_SCHEMA)
+    assert server.overview(conn, "p")["pnl_pct"] is None
+    etf = pd.Series([100.0, 110.0], index=pd.to_datetime(["2020-01-02", "2030-01-02"]))
+    conn.execute("UPDATE profiles SET created='2020-01-02' WHERE name='p'")
+    w = vergleich.whole_depot_vs_etf(conn, "p", etf, pd.Timestamp("2030-01-02"))
+    assert w["pct"] is None and w["etf_pct"] is None
+
+
+def test_ganzes_depot_einzahlung_erst_ab_ihrem_tag(conn):
+    import pandas as pd
+    from find_stocks import rendite, vergleich
+    portfolio.create_profile(conn, "p", 1000, "tr", "bestpreis")
+    conn.execute("UPDATE profiles SET created='2026-01-02' WHERE name='p'")
+    conn.commit()
+    rendite.book_cash_flow(conn, "p", 1000, on="2026-07-01")
+    etf = pd.Series([100.0, 200.0, 200.0], index=pd.to_datetime(["2026-01-02", "2026-07-01", "2026-12-01"]))
+    cfg = vergleich.settings()
+    w = vergleich.whole_depot_vs_etf(conn, "p", etf, pd.Timestamp("2026-12-01"))
+    keep = 1 - cfg["spread_pct"] / 100
+    # 1000 ab Start (verdoppelt), 1000 erst ab Juli (unverändert)
+    assert w["etf_value"] == pytest.approx(2000 * keep + 1000 * keep - 2 * cfg["kauf_gebuehr"])
