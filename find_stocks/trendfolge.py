@@ -25,6 +25,8 @@ import pandas as pd
 
 from . import config, data, fees, markets, runde9, universe
 from .backtest import TradeResult
+from .gewinnwachstum import (KURSE_VERALTET_TAGE, aktuell_mitglied, ehemalige_aus_protokoll, ist_mitglied,
+                             kurse_ehemaliger_auffrischen, mitglieder_stand)
 from . import sql
 
 VERSION = "TF10-9b"
@@ -92,23 +94,48 @@ def _load(conn: sqlite3.Connection, start: str):
         if len(df) > 300:
             dfs[sec["ticker"]] = df
             mk[sec["ticker"]] = sec["market"]
-    bench = {m: data.load_prices(conn, markets.benchmark(m)) for m in set(mk.values())}
-    return dfs, mk, bench
+    jetzt = {sec["ticker"] for sec in universe.load(conn)}
+    # Ausgeschiedene Werte (mit protokolliertem Trade oder früher als Mitglied gesehen): Kurse weiter laden, damit
+    # ihr Trade nach der Regel (Nachzieh-Stop) endet und nicht mit altem Ergebnis offen bleibt.
+    alt = _state_get(conn, "mitglieder")
+    ehemalige = ehemalige_aus_protokoll(conn, "tf_trades", jetzt)
+    frueher = {tk for tk in (alt or {}).get("ticker", {}) if tk not in jetzt}
+    for tk in sorted(set(ehemalige) | frueher):
+        if tk in dfs:
+            continue
+        df = data.load_prices(conn, tk)
+        if df.empty or not isinstance(df.index, pd.DatetimeIndex):
+            continue
+        df = df[df.index >= cut]
+        if len(df) > 300:
+            row = conn.execute("SELECT market FROM securities WHERE ticker=?", (tk,)).fetchone()
+            dfs[tk], mk[tk] = df, (row[0] if row and row[0] else markets.market_of_suffix(tk))
+    bench = {m: data.load_prices(conn, markets.benchmark(m)) for m in set(mk.values()) if m in markets.MARKETS}
+    tage = [df.index[-1] for tk, df in dfs.items() if tk in jetzt]
+    tag = str(max(tage).date()) if tage else str(date.today())
+    stand = mitglieder_stand(alt, jetzt, tag, ehemalige)
+    return dfs, mk, bench, stand
 
 
 def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetime | None = None) -> dict:
     """Spielt die Regel ab `start` nach, schreibt das Protokoll fort und speichert die Treffer des Tages."""
     _schema(conn)
     stamp = (now or datetime.now()).isoformat(timespec="seconds")
-    dfs, mk, bench = _load(conn, start)
+    dfs, mk, bench, stand = _load(conn, start)
     fm = fees.model("tr", "bestpreis")
+    # Neue Indexmitglieder erst ab dem Tag der Aufnahme: keine rückwirkenden Trades mit bekanntem Ergebnis.
+    # Ausgeschiedene: keine neuen Käufe, laufende Trades folgen weiter dem Nachzieh-Stop.
     res = [r for r in runde9.trend_trades(dfs, mk, bench, fm, POSITION_EUR, K)
-           if pd.Timestamp(r.entry_date) >= pd.Timestamp(start)]
+           if pd.Timestamp(r.entry_date) >= pd.Timestamp(start) and ist_mitglied(stand, r.ticker, r.entry_date)]
+    letzter = pd.Timestamp(stand["tag"])
+    # Enden die Kurse eines Ausgeschiedenen (z. B. Übernahme), endet sein Trade mit dem letzten Kurs
+    veraltet = {tk for tk, df in dfs.items() if not aktuell_mitglied(stand, tk)
+                and df.index[-1] < letzter - pd.Timedelta(days=KURSE_VERALTET_TAGE)}
     n_new = 0
     open_now = set()
     for r in res:
         sig = str(pd.Timestamp(r.entry_date).date())
-        status = "offen" if r.reason == "offen" else "beendet"
+        status = "offen" if r.reason == "offen" and r.ticker not in veraltet else "beendet"
         if status == "offen":
             open_now.add(r.ticker)
         cur = sql.insert_ignore(conn, "tf_trades", (r.ticker, sig, str(pd.Timestamp(r.entry_day).date()),
@@ -130,6 +157,8 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
     from .indicators import features
     last_day, hits = None, []
     for tk, df in dfs.items():
+        if not aktuell_mitglied(stand, tk):
+            continue
         f = features(df)
         if not len(f) or tk in open_now:
             continue
@@ -145,6 +174,7 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
     conn.commit()
     info = {"lauf": stamp, "start": start, "kurse_bis": day, "neue_trades": n_new, "treffer": len(hits),
             "aktien": len(dfs)}
+    _state_set(conn, "mitglieder", stand)
     _state_set(conn, "letzter_lauf", info)
     log(f"Trendfolge: {n_new} neue Trades, {len(hits)} Treffer am {day}")
     return info
@@ -291,6 +321,8 @@ def treffer(conn: sqlite3.Connection) -> dict:
 
 
 def tageslauf(conn: sqlite3.Connection, log=print) -> dict:
+    _schema(conn)
+    kurse_ehemaliger_auffrischen(conn, "tf_trades", log)
     update(conn, log=log)
     rep = auswertung(conn)
     _state_set(conn, "auswertung", rep)

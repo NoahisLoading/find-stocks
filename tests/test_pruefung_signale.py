@@ -440,3 +440,47 @@ def test_analystendepot_neues_mitglied_ohne_rueckwirkende_trades(conn, monkeypat
     conn.commit()
     ad.update(conn, start="2026-06-01", log=lambda *_: None)
     assert [r[0] for r in conn.execute("SELECT signal_date FROM ad_trades WHERE ticker='NEU'")] == []
+
+
+def _tf_db(conn):
+    from find_stocks import data
+    from tests.conftest import make_prices
+    for k in range(4):
+        tk = f"U{k}"
+        conn.execute("INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) "
+                     "VALUES (?,?,?,?,?,?,?)", (tk, tk, "us", "USD", "", "sp500", "2026-12-11"))
+        data.store_prices(conn, tk, make_prices(n=900, drift=0.002, vol=0.01, seed=3 + k, end="2026-12-11"))
+    data.store_prices(conn, "SPY", make_prices(n=900, drift=0.0005, seed=4, end="2026-12-11"))
+    conn.commit()
+
+
+def test_trendfolge_austritt_endet_nicht_mit_altem_ergebnis(conn):
+    from find_stocks import trendfolge
+    _tf_db(conn)
+    trendfolge.update(conn, start="2025-06-01", log=lambda *_: None)
+    tk, sig = conn.execute("SELECT ticker, signal_date FROM tf_trades WHERE status='offen'").fetchone()
+    _ausscheiden(conn, tk)
+    # Kurse laufen weiter (Tageslauf lädt sie nach): Trade folgt weiter dem Stop, wird nicht vergessen
+    trendfolge.update(conn, start="2025-06-01", log=lambda *_: None)
+    assert conn.execute("SELECT status FROM tf_trades WHERE ticker=? AND signal_date=?",
+                        (tk, sig)).fetchone()[0] == "offen"
+    # Kurse enden (z. B. Übernahme): Trade endet mit dem letzten Kurs statt offen mit altem Ergebnis
+    conn.execute("DELETE FROM prices WHERE ticker=? AND date > '2026-11-20'", (tk,))
+    conn.commit()
+    trendfolge.update(conn, start="2025-06-01", log=lambda *_: None)
+    row = conn.execute("SELECT status, exit_date FROM tf_trades WHERE ticker=? AND signal_date=?", (tk, sig)).fetchone()
+    assert tuple(row) == ("beendet", "2026-11-20")
+
+
+def test_trendfolge_neues_mitglied_ohne_rueckwirkende_trades(conn):
+    from find_stocks import data, trendfolge
+    from tests.conftest import make_prices
+    _tf_db(conn)
+    trendfolge.update(conn, start="2024-08-01", log=lambda *_: None)
+    conn.execute("INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) "
+                 "VALUES ('NEU','NEU','us','USD','','sp500','2026-12-11')")
+    data.store_prices(conn, "NEU", make_prices(n=900, drift=0.0015, vol=0.02, seed=10, end="2026-12-11"))
+    conn.commit()
+    trendfolge.update(conn, start="2024-08-01", log=lambda *_: None)
+    assert [r[0] for r in conn.execute("SELECT signal_date FROM tf_trades WHERE ticker='NEU' "
+                                       "AND signal_date < '2026-12-11'")] == []
