@@ -265,3 +265,24 @@ def test_heatmap_rendite_eigener_kalender():
     assert abs(out.loc["AAA", "1T"] - ((99.0 + n) / (98.0 + n) - 1) * 100) < 1e-9
     assert abs(out.loc["AAA", "1J"] - ((99.0 + n) / (99.0 + n - 252) - 1) * 100) < 1e-9
     assert out.loc["AAA", "price"] == 99.0 + n
+
+
+# --- 9. Backtest: Spread-Stufe nach Umsatz in Euro -----------------------------------------
+
+def test_backtest_spread_nach_euro_umsatz(home):
+    from find_stocks import backtest, fees, markets
+    from find_stocks.indicators import features
+    from tests.conftest import make_prices
+    data_, mk = {}, {}
+    for k in range(8):
+        data_[f"{1000 + k}.T"] = make_prices(n=700, drift=0.001 * (k - 4) / 4, seed=k, volume=5_000_000)
+        mk[f"{1000 + k}.T"] = "jp"
+    bench = make_prices(n=700, drift=0.0005, seed=98)
+    fm = fees.model("tr", "bestpreis")
+    res = backtest.run(data_, mk, {"jp": bench}, fm, 500.0, horizons=["mittel"])
+    assert res
+    eur = markets.approx_eur("JPY")
+    for r in res:
+        turn = features(data_[r.ticker])["turnover20"].loc[r.entry_date]
+        assert r.spread_pct == fees.spread_pct(turn * eur, "jp")
+        assert r.spread_pct != fees.spread_pct(turn, "jp")

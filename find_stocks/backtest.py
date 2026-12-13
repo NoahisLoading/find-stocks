@@ -264,14 +264,17 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                     days, gross, reason, partial = sim
                     busy_until[key] = i + days + 1
                     rate = float(irx.asof(d)) if irx is not None and len(irx) and mkt == "us" else None
-                    c = cost_pct(fm, position_eur, f["turnover20"].iloc[i], mkt, sig.side, days, partial, rate)
+                    # Spread-Stufe nach Umsatz in Euro (turn_arr), wie research.run_variant; in Handelswährung
+                    # wären Yen-, Won- und Pence-Werte viel zu günstig eingestuft.
+                    turn_eur = float(turn_arr[i]) if np.isfinite(turn_arr[i]) else None
+                    c = cost_pct(fm, position_eur, turn_eur, mkt, sig.side, days, partial, rate)
                     bench_ret = 0.0
                     if bc is not None:
                         e_d, x_d = idx[i + 1], idx[min(len(idx) - 1, i + 1 + days)]
                         b0, b1 = bc.asof(e_d), bc.asof(x_d)
                         if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
                             bench_ret = (1 if sig.side == "long" else -1) * (b1 / b0 - 1) * 100
-                    sp = fees.spread_pct(f["turnover20"].iloc[i], mkt)
+                    sp = fees.spread_pct(turn_eur, mkt)
                     results.append(TradeResult(tk, sig.setup, sig.side, hz, d, days, gross * 100,
                                                gross * 100 - c, reason, c, bench_ret, float(sig.score), mkt, sp,
                                                idx[i + 1], idx[min(len(idx) - 1, i + 1 + days)],
