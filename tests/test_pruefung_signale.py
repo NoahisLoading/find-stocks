@@ -190,3 +190,34 @@ def test_stop_waechter_handelszeiten():
     # beginnt der Handel um 14:30 deutscher Zeit
     assert push.market_open("AAPL", datetime(2026, 3, 10, 14, 45))
     assert not push.market_open("AAPL", datetime(2026, 3, 10, 21, 45))
+
+
+# --- 5. Hebelprodukte erkennen ohne Fehlalarme ---------------------------------------------
+
+def test_is_leveraged_positiv():
+    from find_stocks import rules
+    for tk, name in [("3GOL.MI", "WisdomTree Gold 3x Daily Leveraged"),
+                     ("SOXL", "Direxion Daily Semiconductor Bull 3X Shares"),
+                     ("SOXS", "Direxion Daily Semiconductor Bear 3X Shares"),
+                     ("TQQQ", "ProShares UltraPro QQQ"),
+                     ("SSO", "ProShares Ultra S&P500"),
+                     ("SDS", "ProShares UltraShort S&P500"),
+                     ("QQQ3.L", "Leverage Shares 3x Long QQQ ETP"),
+                     ("NVDL", "GraniteShares 2x Long NVDA Daily ETF"),
+                     ("DE000XX", "Turbo Long Open End auf DAX"),
+                     ("DE000YY", "Knock-Out Call Tesla"),
+                     ("DE000ZZ", "Faktor-Zertifikat 4x Long Siemens"),
+                     ("LQQ.PA", "Amundi Nasdaq-100 Daily (2x) Leveraged UCITS ETF"),
+                     ("3LUS", None)]:
+        assert rules.is_leveraged(tk, name), (tk, name)
+
+
+def test_is_leveraged_negativ():
+    from find_stocks import rules
+    for tk, name in [("8TRA.DE", "Traton SE"), ("3IN.L", "3i Infrastructure plc"), ("III.L", "3i Group plc"),
+                     ("DJCO", "Daily Journal Corporation"), ("BCM.V", "Bear Creek Mining Corporation"),
+                     ("UCTT", "Ultra Clean Holdings, Inc."), ("BULL", "Webull Corp"),
+                     ("LEVI", "Levi Strauss & Co."), ("SHV", "iShares Short Treasury Bond ETF"),
+                     ("IWMO.L", "iShares Edge MSCI World Momentum Factor UCITS ETF"),
+                     ("BMBL", "Bumble Inc."), ("SHOP", "Shopify Inc.")]:
+        assert not rules.is_leveraged(tk, name), (tk, name)
