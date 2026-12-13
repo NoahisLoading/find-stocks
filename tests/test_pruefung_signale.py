@@ -286,3 +286,20 @@ def test_backtest_spread_nach_euro_umsatz(home):
         turn = features(data_[r.ticker])["turnover20"].loc[r.entry_date]
         assert r.spread_pct == fees.spread_pct(turn * eur, "jp")
         assert r.spread_pct != fees.spread_pct(turn, "jp")
+
+
+# --- 10. Runde 25: Steuer auf Vorabpauschale vom Endwert abziehen ---------------------------
+
+def test_runde25_rotation_gleich_welt_sparplan():
+    import numpy as np
+    import pandas as pd
+    from find_stocks import runde16 as r16, runde25 as r25
+    idx = pd.date_range("1991-11-30", "2026-10-31", freq="ME")
+    w = pd.Series(np.random.default_rng(2).normal(0.0075, 0.045, len(idx)), index=idx)
+    r = pd.DataFrame({"w": w, "scv": w, "value": w, "mom": w, "quality": w})
+    z = pd.DataFrame({"w": 1.0, "scv": 0.0, "value": 0.0, "mom": 0.0, "quality": 0.0}, index=idx)
+    a = r16.sparplan({"w": w}, {"w": 1.0})
+    b = r25.sparplan_rotation(r, z)
+    assert abs(a["steuer"] - b["steuer"]) < 0.05      # Cent-Rundung der Steuer je Buchung
+    assert abs(a["endwert"] - b["endwert"]) < 0.05
+    assert abs(a["irr"] - b["irr"]) < 1e-6

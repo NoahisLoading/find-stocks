@@ -108,6 +108,7 @@ def sparplan_rotation(r: pd.DataFrame, z: pd.DataFrame, anteil: float = r16.ANTE
     paid = dict.fromkeys(keys, 0.0)
     state: dict = {}
     tax_paid = 0.0
+    vap_tax = 0.0
     flows: list[float] = []
     orders = 0
 
@@ -165,12 +166,15 @@ def sparplan_rotation(r: pd.DataFrame, z: pd.DataFrame, anteil: float = r16.ANTE
                 if vap > 0:
                     res = tax.apply(st(d.year + 1), tax.taxable_part(vap, "etf"), False, r16.FREIBETRAG)
                     tax_paid += res.tax
+                    vap_tax += res.tax
                     vap_taxed[k] += vap
     gross = sum(val.values())
     gain = sum(val[k] - cost[k] - vap_taxed[k] for k in keys)
     res = tax.apply(st(rr.index[-1].year), tax.taxable_part(gain, "etf"), False, r16.FREIBETRAG)
     tax_paid += res.tax
-    net = gross - res.tax
+    # Steuer auf die Vorabpauschale ging vom Konto ab (wie r16.sparplan); Steuer auf Wechsel-Verkäufe ist schon
+    # aus dem wieder angelegten Erlös heraus.
+    net = gross - res.tax - vap_tax
     flows.append(net)
     return {"irr": r16.irr(flows), "endwert": net, "steuer": tax_paid, "orders": orders}
 
