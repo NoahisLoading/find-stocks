@@ -244,3 +244,29 @@ def test_stop_ereignis_ruhemodus_zaehlt_nicht(home, monkeypatch):
     assert push.stop_event(conn, "stop_hit", "P", 1, 190.0, today=date(2026, 12, 8)) == "still"
     assert push.stop_event(conn, "verkauf", "P", 1, 190.0, today=date(2026, 12, 8)) == "neu"   # abends einmal
     conn.close()
+
+
+# --- 6. Spread im Signal-Journal nach Umsatz in Euro ------------------------------------------------
+
+def test_journal_spread_nach_umsatz_in_euro(conn, monkeypatch):
+    import numpy as np
+    import pandas as pd
+    import pytest
+    from find_stocks import backtest, data
+    from find_stocks import markets as markets_mod
+    from find_stocks.indicators import features
+    from tests.test_data_journal import _insert
+    from tests.conftest import make_prices
+    df = make_prices(400, vol=0.01, seed=5, end=pd.Timestamp("2026-06-30"))
+    data.store_prices(conn, "X.T", df)
+    i = 300
+    _insert(conn, "X.T", df.index[i].strftime("%Y-%m-%d"), market="jp")
+    conn.commit()
+    seen = []
+    orig = backtest.cost_pct
+    monkeypatch.setattr(backtest, "cost_pct", lambda fm, pos, turnover, *a, **k: seen.append(turnover) or orig(fm, pos, turnover, *a, **k))
+    scanner.evaluate_journal(conn)
+    assert seen
+    raw = float(features(data.load_prices(conn, "X.T"))["turnover20"].iloc[i])
+    assert np.isfinite(raw)
+    assert seen[0] == pytest.approx(raw * markets_mod.approx_eur("JPY"))

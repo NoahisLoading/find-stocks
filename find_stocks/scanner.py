@@ -824,7 +824,10 @@ def evaluate_journal(conn: sqlite3.Connection, fallback_fm: fees.FeeModel | None
                 rate = macro.ref_rate_pa(conn, "USD" if market == "us" else "EUR")
             except Exception:  # noqa: BLE001
                 rate = None
-        cost = backtest.cost_pct(fm, pos_eur, out["turnover"], market, r["side"], out["days"], out["partial"], rate)
+        # Spread hängt am Umsatz in Euro (wie backtest.py): Umsatz der Kursreihe ist in Handelswährung
+        turn_eur = (out["turnover"] * markets_mod.approx_eur(markets_mod.currency_of(r["ticker"]))
+                    if out["turnover"] is not None else None)
+        cost = backtest.cost_pct(fm, pos_eur, turn_eur, market, r["side"], out["days"], out["partial"], rate)
         conn.execute("UPDATE signal_journal SET resolved=1, result_pct=?, net_pct=?, cost_pct=?, exit_reason=?, "
                      "exit_date=?, days=?, market=?, position_eur=COALESCE(position_eur, ?) WHERE id=?",
                      (out["gross_pct"], out["gross_pct"] - cost, cost, out["reason"], out["exit_date"], out["days"],
