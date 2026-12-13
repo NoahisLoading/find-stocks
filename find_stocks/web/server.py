@@ -1595,19 +1595,18 @@ class Handler(BaseHTTPRequestHandler):
                     conn, church_tax=b.get("church_tax"), joint=None if joint is None else bool(joint),
                     allowances=b.get("allowances"))))
             if u.path == "/api/tax/state":   # Freistellungsauftrag und Steuerstand von Hand korrigieren
-                if b.get("allowance") is not None:
-                    a = float(b["allowance"])
-                    if not 0 <= a <= 2000:
-                        raise ValueError("Freistellungsauftrag: 0 bis 2.000 € (1.000 € allein, 2.000 € verheiratet)")
-                    portfolio.update_profile(conn, b["profil"], allowance=a)
-                if b.get("church_tax") is not None:
-                    ct = float(b["church_tax"])
-                    if ct not in (0, 0.08, 0.09):
-                        raise ValueError("Kirchensteuer: 0, 8 oder 9 %")
-                    portfolio.update_profile(conn, b["profil"], church_tax=ct)
+                portfolio.get_profile(conn, b["profil"])
+                year = date.today().year if b.get("year") in (None, "") else int(b["year"])
+                if not 2009 <= year <= date.today().year:   # Abgeltungsteuer seit 2009; Vorjahre korrigierbar
+                    raise ValueError(f"Steuerjahr: 2009 bis {date.today().year}")
+                # Freistellungsauftrag gegen den Pauschbetrag der Veranlagung prüfen, Kirchensteuer gilt für die
+                # Person, also für alle Depots (wie /api/tax/settings)
+                tax.set_person_settings(
+                    conn, church_tax=b.get("church_tax"),
+                    allowances=None if b.get("allowance") is None else {b["profil"]: float(b["allowance"])})
                 prof = portfolio.get_profile(conn, b["profil"])
-                vals = {k: b.get(k) for k in ("allowance_used", "stock_loss_pot", "general_loss_pot")}
-                return self._json(clean(tax.set_state(conn, prof, date.today().year, **vals)))
+                vals = {k: b.get(k) for k in ("allowance_used", "stock_loss_pot", "general_loss_pot", "tax_paid")}
+                return self._json(clean(tax.set_state(conn, prof, year, **vals)))
             if u.path == "/api/regeln":   # eigene Regeln speichern; nur, was der Nutzer selbst einschaltet
                 portfolio.get_profile(conn, b["profil"])
                 return self._json({"ok": True, "rules": regeln.save(conn, b["profil"], b.get("rules") or {})})

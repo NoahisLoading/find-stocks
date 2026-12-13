@@ -267,3 +267,36 @@ def test_ganzes_depot_einzahlung_erst_ab_ihrem_tag(conn):
     keep = 1 - cfg["spread_pct"] / 100
     # 1000 ab Start (verdoppelt), 1000 erst ab Juli (unverändert)
     assert w["etf_value"] == pytest.approx(2000 * keep + 1000 * keep - 2 * cfg["kauf_gebuehr"])
+
+
+# ---------------------------------------------------------------- 8. /api/tax/state
+
+def test_api_tax_state_pauschbetrag_kirchensteuer_jahr(home):
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from find_stocks import db
+    from find_stocks.web import server
+    from tests.test_web import _post, _post_raw
+    conn = db.connect()
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    portfolio.create_profile(conn, "Q", 10_000, "tr", "bestpreis")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        # allein veranlagt: höchstens 1.000 € je Depot
+        code, _ = _post_raw(port, "/api/tax/state", {"profil": "P", "allowance": 1500})
+        assert code == 400
+        # Kirchensteuer gilt für alle Depots
+        _post(port, "/api/tax/state", {"profil": "P", "church_tax": 0.09})
+        assert {r["church_tax"] for r in conn.execute("SELECT church_tax FROM profiles")} == {0.09}
+        # Vorjahr korrigierbar, gezahlte Steuer wird übernommen
+        last = dt.date.today().year - 1
+        st = _post(port, "/api/tax/state", {"profil": "P", "year": last, "general_loss_pot": 70, "tax_paid": 12.5})
+        assert st["year"] == last and st["general_loss_pot"] == 70 and st["tax_paid"] == 12.5
+        code, _ = _post_raw(port, "/api/tax/state", {"profil": "P", "year": dt.date.today().year + 1})
+        assert code == 400
+    finally:
+        httpd.shutdown()
+        conn.close()
