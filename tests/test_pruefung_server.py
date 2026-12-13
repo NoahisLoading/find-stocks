@@ -530,3 +530,52 @@ def test_auth_handlers_do_not_block_event_loop():
         body = src.split(f"async def {name}(", 1)[1].split("\n    @r.", 1)[0].split("\n    def _", 1)[0]
         assert "_conn()" not in body and "mail.send" not in body, name
         assert "run_in_threadpool" in body, name
+
+
+# ---------- 10. Kleinigkeiten ----------
+
+@pytest.mark.parametrize("name, capital", [("", 1000.0), ("   ", 1000.0), (None, 1000.0), (5, 1000.0),
+                                           ("A", float("nan")), ("A", float("inf")), ("A", -1.0), ("A", "viel")])
+def test_create_profile_rejects_bad_input(conn, name, capital):
+    with pytest.raises(portfolio.ProfileError):
+        portfolio.create_profile(conn, name, capital, "tr", "bestpreis")
+    assert portfolio.list_profiles(conn) == []
+
+
+def test_lasttest_needs_explicit_flag(monkeypatch, capsys):
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location("lasttest", os.path.join(os.path.dirname(__file__), "..",
+                                                                           "werkzeuge", "lasttest.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    called = []
+    monkeypatch.setattr(mod, "vorbereiten", lambda n: called.append(n))
+    monkeypatch.delenv("FIND_STOCKS_LASTTEST", raising=False)
+    monkeypatch.setattr(sys, "argv", ["lasttest.py", "vorbereiten", "--kunden", "3"])
+    assert mod.main() == 2 and not called
+    monkeypatch.setattr(sys, "argv", ["lasttest.py", "vorbereiten", "--testdatenbank", "--kunden", "3"])
+    assert mod.main() == 0 and called == [3]
+    monkeypatch.setenv("FIND_STOCKS_LASTTEST", "1")
+    monkeypatch.setattr(sys, "argv", ["lasttest.py", "vorbereiten"])
+    assert mod.main() == 0
+
+
+def test_mac_app_opens_webcal_and_build_names_real_command():
+    root = os.path.join(os.path.dirname(__file__), "..", "mac")
+    swift = open(os.path.join(root, "FindStocks.swift"), encoding="utf-8").read()
+    assert '"webcal"' in swift
+    build = open(os.path.join(root, "build.sh"), encoding="utf-8").read()
+    assert "find-stocks app installieren" not in build and "run.sh" in build
+
+
+def test_vapid_key_is_never_overwritten(home, monkeypatch):
+    pytest.importorskip("py_vapid")
+    from find_stocks import webpush
+    path = home / "vapid_private.pem"
+    first = webpush.public_key()
+    old = path.read_bytes()
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    webpush._create_key(path)   # zweiter Prozess legt gleichzeitig an: der vorhandene Schlüssel bleibt
+    assert path.read_bytes() == old and webpush.public_key() == first
+    assert [p.name for p in home.iterdir() if p.name.endswith(".tmp")] == []

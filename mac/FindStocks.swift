@@ -12,6 +12,8 @@ import WebKit
 
 private let applicationURL = URL(string: "http://127.0.0.1:8765")!
 private let healthURL = URL(string: "http://127.0.0.1:8765/api/overview")!
+// Links nach außen, die das System öffnen darf (webcal: Kalender-Abo der Dividenden-Termine)
+private let externalSchemes: Set<String> = ["https", "http", "mailto", "webcal"]
 private let backgroundColor = NSColor(red: 0.043, green: 0.047, blue: 0.055, alpha: 1)
 
 /// Unsichtbarer Streifen über der Web-Ansicht, damit sich das Fenster an der
@@ -370,7 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
             decisionHandler(navigationAction.targetFrame == nil ? .cancel : .allow)
         } else {
-            if ["https", "http", "mailto"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
+            if externalSchemes.contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
             decisionHandler(.cancel)
         }
     }
@@ -378,7 +380,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url {
-            if isInternal(url) { webView.load(navigationAction.request) } else { NSWorkspace.shared.open(url) }
+            if isInternal(url) {
+                webView.load(navigationAction.request)
+            } else if externalSchemes.contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+            }
         }
         return nil
     }

@@ -2,7 +2,7 @@
 # Baut die native macOS-App find-stocks (AppKit + WKWebView).
 #   bash mac/build.sh            -> mac/build/FindStocks.app
 #   bash mac/build.sh --install  -> zusätzlich nach ~/Applications/FindStocks.app kopieren
-# Den Hintergrunddienst (LaunchAgent) richtet `find-stocks app installieren` ein.
+# Den Hintergrunddienst (Docker-Container find_stocks) startet `bash run.sh` (README, Mac-App mit Docker).
 set -euo pipefail
 
 MAC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

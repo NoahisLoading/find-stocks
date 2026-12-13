@@ -18,8 +18,16 @@ def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: 
                    risk: str = "auto", allow_short: bool = True, horizon: str = "auto",
                    max_risk_class: str = "sehr hoch", church_tax: float = 0.0, allowance: float = 1000.0) -> dict:
     fees.model(broker, tariff)  # prüft Broker/Tarif
-    if capital <= 0:
-        raise ProfileError("Startkapital muss größer als 0 sein")
+    if not isinstance(name, str) or not name.strip():
+        raise ProfileError("Profilname darf nicht leer sein")
+    if isinstance(capital, bool):
+        raise ProfileError("Startkapital muss eine Zahl sein")
+    try:
+        capital = float(capital)
+    except (TypeError, ValueError):
+        raise ProfileError("Startkapital muss eine Zahl sein") from None
+    if not math.isfinite(capital) or capital <= 0:
+        raise ProfileError("Startkapital muss eine endliche Zahl größer als 0 sein")
     if risk != "auto":
         r = float(risk)
         if not 0 < r <= 10:
