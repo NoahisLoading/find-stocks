@@ -236,3 +236,62 @@ def test_runde9_depot_uses_period_window(home, monkeypatch):
     full = (px.iloc[-1] / px.iloc[0]) ** (365.25 / (px.index[-1] - px.index[0]).days) * 100 - 100
     assert row["etf"] > full - 3          # ETF ab Periodenanfang, nicht ab dem ersten Trade
     assert row["median"] < row["etf"]
+
+
+# ---------------------------------------------------------------- 4. Ausstieg zur nächsten Eröffnung
+
+def _gap_case():
+    from find_stocks.exits import atr_col
+    n = 400
+    idx = pd.bdate_range("2020-01-01", periods=n)
+    c = np.full(n, 100.0)
+    c[301:] = 90.0                                  # Tag 301 eröffnet 10 % tiefer
+    df = pd.DataFrame({"Open": c.copy(), "High": c + 0.5, "Low": c - 0.5, "Close": c}, index=idx)
+    feats = pd.DataFrame({atr_col("mittel"): 2.0, "ma50": 100.0, "atr14": 2.0}, index=idx)
+    return df, feats
+
+
+def test_rank_band_exit_at_next_open(home):
+    from find_stocks import config
+    df, feats = _gap_case()
+    hz = config.horizon("mittel")
+    rank = np.full(len(df), 0.95)
+    rank[279:] = 0.30
+    i_sig = 300 - hz.get("rank_check_days", 21) - 1    # Prüftag = Tag 300
+    days, ret, reason, _ = backtest.simulate(df, feats, i_sig, "long", "mittel", rank=rank)
+    assert reason == "Halteband verlassen"
+    assert days == hz.get("rank_check_days", 21) + 1
+    assert ret == pytest.approx(-0.10)              # Eröffnung Tag 301, nicht Schluss Tag 300
+
+
+def test_time_stop_at_next_open(home):
+    from find_stocks import config
+    df, feats = _gap_case()
+    hz = config.horizon("mittel")
+    i_sig = 300 - hz["max_days"] - 1                 # Haltedauer endet am Schluss von Tag 300
+    days, ret, reason, _ = backtest.simulate(df, feats, i_sig, "long", "mittel", rank=np.full(len(df), 0.95))
+    assert reason == "Zeitstop"
+    assert days == hz["max_days"] + 1 and ret == pytest.approx(-0.10)
+
+
+def test_bench_return_from_open_of_buy_day():
+    idx = pd.bdate_range("2021-01-04", periods=5)
+    close = pd.Series([100, 110, 120, 130, 140.0], index=idx)
+    opn = pd.Series([100, 105, 115, 125, 135.0], index=idx)
+    assert backtest.bench_return(close, opn, idx[1], idx[3]) == pytest.approx((130 / 105 - 1) * 100)
+    assert backtest.bench_return(close, opn, idx[1], idx[3], exit_at_open=True) == pytest.approx((125 / 105 - 1) * 100)
+    bad = opn.copy()
+    bad.iloc[1] = 0.0                                # Index ohne Eröffnung: Schluss des Vortags
+    assert backtest.bench_return(close, bad, idx[1], idx[3]) == pytest.approx(30.0)
+
+
+# ---------------------------------------------------------------- 7. Monatszins erst ab Folgemonat
+
+def test_switch_sim_monthly_rate_from_next_month():
+    from find_stocks import runde11
+    days = pd.bdate_range("2020-01-01", "2020-02-28")
+    px = pd.Series(100.0, index=days)
+    off = pd.Series(True, index=days)                 # immer Bargeld
+    rate = pd.Series([0.0, 12.0], index=pd.to_datetime(["2020-01-01", "2020-02-01"]))   # Februar-Mittel 12 %
+    r = runde11.switch_sim(px, off, rate, 1, days[0], days[-1])
+    assert r["cagr"] == pytest.approx(0.0, abs=1e-9)  # Februar-Zins steht erst Ende Februar fest

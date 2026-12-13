@@ -209,7 +209,8 @@ def market_flags(benchmarks: dict[str, pd.DataFrame], ma: int = 200, vol_q: floa
         c = b["Close"]
         v20 = c.pct_change().rolling(20).std()
         thr = v20.rolling(252, min_periods=200).quantile(vol_q)
-        out[mkt] = pd.DataFrame({"ma200": c > c.rolling(ma).mean(), "ruhig": ~(v20 > thr), "close": c})
+        out[mkt] = pd.DataFrame({"ma200": c > c.rolling(ma).mean(), "ruhig": ~(v20 > thr), "close": c,
+                                 "open": b["Open"] if "Open" in b.columns else np.nan})
     return out
 
 
@@ -292,6 +293,7 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
             mflag = (mf[v.market_filter].reindex(idx, method="ffill").fillna(True).to_numpy()
                      if v.market_filter and mf is not None else None)
             bclose = mf["close"] if mf is not None else None
+            bopen = mf["open"] if mf is not None and "open" in mf.columns else None
             low = p.data[tk]["Low"].reindex(idx).to_numpy()
             ma20 = f["ma20"].to_numpy()
             atr14 = f["atr14"].to_numpy()
@@ -354,11 +356,10 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                     score = float(cr) * 100
                 else:
                     score = round(100 * (0.6 * cr + 0.4 * mr), 1)
-                bench_ret = 0.0
-                if bclose is not None:
-                    b0, b1 = bclose.asof(idx[sim_i + 1]), bclose.asof(idx[min(n - 1, sim_i + 1 + days)])
-                    if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
-                        bench_ret = (b1 / b0 - 1) * 100
+                x_i = min(n - 1, sim_i + 1 + days)
+                bench_ret = backtest.bench_return(bclose, bopen, idx[sim_i + 1], idx[x_i], "long",
+                                                  exit_at_open=reason not in backtest.INTRADAY_EXITS
+                                                  and sim_i + 1 + days < n - 1)
                 out.append(TradeResult(tk, "momentum_trend", "long", "mittel", idx[sim_i], days, gross * 100,
                                        gross * 100 - c, reason, c, bench_ret, score, mkt, sp, idx[sim_i + 1],
                                        idx[min(n - 1, sim_i + 1 + days)], float(d0["Open"].iat[sim_i + 1]), "mittel"))

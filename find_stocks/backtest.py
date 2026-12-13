@@ -64,7 +64,11 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
              max_gap_atr: float | None = None) -> tuple[int, float, str, bool] | None:
     """Simuliert einen Trade ab Signal-Tag mit denselben Regeln wie exits.check_position.
 
-    Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?) zurück.
+    Stop und Ziel greifen im Tagesverlauf (Lücke: zur Eröffnung). Trendbruch, Zeitstop und Halteband stehen erst mit
+    dem Schlusskurs fest und werden zur Eröffnung des nächsten Handelstags verkauft (seit 13. 12. 2026; vorher zum
+    Schluss des Signaltags, eine kleine Vorausschau).
+
+    Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?) zurück; Haltetage zählen bis zum Verkaufstag.
     """
     hz = config.horizon(horizon)
     # k_fn / tp_trail_k_fn (Runde 8c, nur im Experiment gesetzt): Faktor je Aktie aus Daten bis zum Signaltag
@@ -106,6 +110,14 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
     armed = False
     extreme = entry
     part_ret = None  # Rendite der ersten Hälfte, wenn TP1 erreicht
+
+    def at_next_open(j: int, reason: str):
+        """Signal mit dem Schlusskurs von Tag j (Trendbruch, Zeitstop, Halteband): verkauft wird zur Eröffnung des
+        nächsten Handelstags, wie live (autopilot) und runde9.trailing_exit. Am Datenende zum letzten Schluss."""
+        if j + 1 < n and np.isfinite(o[j + 1]) and o[j + 1] > 0:
+            return _finish(j + 1 - i, sign * (o[j + 1] / entry - 1), part_ret, reason)
+        return _finish(j - i, sign * (c[j] / entry - 1), part_ret, reason)
+
     last_j = min(n - 1, i + hz["max_days"])
     for j in range(i, last_j + 1):
         held = j - i
@@ -139,15 +151,17 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
             stop = max(stop, ch) if side == "long" else min(stop, ch)
         if hz.get("trend_exit") and np.isfinite(ma50[j]):
             if (side == "long" and c[j] < ma50[j] and c[j] < entry) or (side == "short" and c[j] > ma50[j] and c[j] > entry):
-                return _finish(held, sign * (c[j] / entry - 1), part_ret, "Trendbruch")
+                return at_next_open(j, "Trendbruch")
         if stall and held >= stall and gain_r < 1:
-            return _finish(held, sign * (c[j] / entry - 1), part_ret, "Zeitstop ohne Fortschritt")
+            return at_next_open(j, "Zeitstop ohne Fortschritt")
         if under and held >= under and sign * (c[j] - entry) < 0:
-            return _finish(held, sign * (c[j] / entry - 1), part_ret, "Zeitstop unter Einstieg")
+            return at_next_open(j, "Zeitstop unter Einstieg")
         if band and rank is not None and held > 0 and held >= min_days and held % check_days == 0:
             rv = rank[j]
             if np.isfinite(rv) and ((side == "long" and rv < band) or (side == "short" and rv > 1 - band_s)):
-                return _finish(held, sign * (c[j] / entry - 1), part_ret, "Halteband verlassen")
+                return at_next_open(j, "Halteband verlassen")
+    if last_j == i + hz["max_days"]:   # Haltedauer erreicht: Verkauf zur nächsten Eröffnung
+        return at_next_open(last_j, "Zeitstop")
     return _finish(last_j - i, sign * (c[last_j] / entry - 1), part_ret, "Zeitstop")
 
 
@@ -155,6 +169,34 @@ def _finish(days: int, ret: float, part_ret: float | None, reason: str) -> tuple
     if part_ret is None:
         return days, ret, reason, False
     return days, 0.5 * part_ret + 0.5 * ret, reason, True
+
+
+INTRADAY_EXITS = ("Stop", "Ziel", "Trailing-Ziel")
+
+
+def bench_return(close: pd.Series | None, open_: pd.Series | None, entry_day, exit_day, side: str = "long",
+                 exit_at_open: bool = False) -> float:
+    """Indexrendite im Zeitraum des Trades in %: ab Eröffnung des Kauftags (wie der Kauf), bis zum Schluss des
+    Verkaufstags bzw. bis zur Eröffnung, wenn zur Eröffnung verkauft wurde. Fehlt die Eröffnung des Index (bei
+    manchen Yahoo-Reihen 0 oder leer), gilt der Schluss des Vortags; vorher galt der Schluss des Kauftags
+    (kleine Vorausschau, Prüfer-Fund 14)."""
+    if close is None or close.empty:
+        return 0.0
+    e_d, x_d = pd.Timestamp(entry_day), pd.Timestamp(exit_day)
+
+    def opened(d):
+        if open_ is not None and d in open_.index:
+            v = float(open_.loc[d])
+            if np.isfinite(v) and v > 0:
+                return v
+        prev = close[close.index < d]
+        return float(prev.iloc[-1]) if len(prev) else float("nan")
+
+    b0 = opened(e_d)
+    b1 = opened(x_d) if exit_at_open else float(close.asof(x_d))
+    if not (np.isfinite(b0) and np.isfinite(b1) and b0 > 0):
+        return 0.0
+    return (1 if side == "long" else -1) * (b1 / b0 - 1) * 100
 
 
 def cost_pct(fm: fees.FeeModel, position_eur: float, turnover: float | None, market: str, side: str,
@@ -200,8 +242,10 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
     regimes: dict[str, pd.Series] = {}
     rebounds: dict[str, pd.Series] = {}
     bench_close: dict[str, pd.Series] = {}
+    bench_open: dict[str, pd.Series] = {}
     for mkt, bdf in benchmarks.items():
         if bdf is not None and not bdf.empty:
+            bench_open[mkt] = bdf["Open"] if "Open" in bdf.columns else None
             regimes[mkt] = bdf["Close"] > bdf["Close"].rolling(s["regime_ma"]).mean()
             rebounds[mkt] = factors.rebound_series(bdf)
             bench_close[mkt] = bdf["Close"]
@@ -220,6 +264,7 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         reg = regimes.get(mkt)
         reb = rebounds.get(mkt)
         bc = bench_close.get(mkt)
+        bo = bench_open.get(mkt)
         busy_until: dict[tuple[str, str], int] = {}
         idx = f.index
         mem = members.get(tk) if members else None
@@ -270,12 +315,9 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                     # wären Yen-, Won- und Pence-Werte viel zu günstig eingestuft.
                     turn_eur = float(turn_arr[i]) if np.isfinite(turn_arr[i]) else None
                     c = cost_pct(fm, position_eur, turn_eur, mkt, sig.side, days, partial, rate)
-                    bench_ret = 0.0
-                    if bc is not None:
-                        e_d, x_d = idx[i + 1], idx[min(len(idx) - 1, i + 1 + days)]
-                        b0, b1 = bc.asof(e_d), bc.asof(x_d)
-                        if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
-                            bench_ret = (1 if sig.side == "long" else -1) * (b1 / b0 - 1) * 100
+                    x_i = min(len(idx) - 1, i + 1 + days)
+                    bench_ret = bench_return(bc, bo, idx[i + 1], idx[x_i], sig.side,
+                                             exit_at_open=reason not in INTRADAY_EXITS and i + 1 + days < len(idx) - 1)
                     sp = fees.spread_pct(turn_eur, mkt)
                     results.append(TradeResult(tk, sig.setup, sig.side, hz, d, days, gross * 100,
                                                gross * 100 - c, reason, c, bench_ret, float(sig.score), mkt, sp,
