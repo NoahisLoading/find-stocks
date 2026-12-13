@@ -169,3 +169,24 @@ def test_download_verwirft_laufende_kerze(monkeypatch):
     monkeypatch.setattr(data, "datetime", Offen)
     got = data.download(["AAPL"], "2026-01-01", log=lambda *_: None)
     assert list(got["AAPL"].index) == [tage[0]]
+
+
+# --- 8. Stop-Wächter: Handelszeiten je Börse ------------------------------------------------
+
+def test_stop_waechter_handelszeiten():
+    from datetime import datetime
+    from find_stocks import push
+    tue = datetime(2026, 12, 8)          # deutsche Zeit (ohne Zeitzone)
+    # Kanada handelt zu US-Zeiten, nicht zu Euro-Zeiten
+    assert not push.market_open("RY.TO", tue.replace(hour=10))
+    assert push.market_open("RY.TO", tue.replace(hour=16))
+    # Tokio: deutsche Vormittagsstunden sind dort Nachmittag/Abend
+    assert push.market_open("7203.T", tue.replace(hour=3))
+    assert not push.market_open("7203.T", tue.replace(hour=12))
+    # London bis 16:30 Ortszeit = 17:30 deutsche Zeit (+ Schlussauktion)
+    assert push.market_open("SHEL.L", tue.replace(hour=17, minute=40))
+    assert not push.market_open("SHEL.L", tue.replace(hour=18, minute=0))
+    # US über Zeitzone New York: in der Woche, in der nur die USA schon Sommerzeit haben (9. 3. 2026),
+    # beginnt der Handel um 14:30 deutscher Zeit
+    assert push.market_open("AAPL", datetime(2026, 3, 10, 14, 45))
+    assert not push.market_open("AAPL", datetime(2026, 3, 10, 21, 45))

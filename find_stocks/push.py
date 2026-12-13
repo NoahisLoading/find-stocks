@@ -26,7 +26,7 @@ import threading
 import traceback
 import urllib.request
 from collections import defaultdict
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Callable
 
 import pandas as pd
@@ -361,14 +361,21 @@ def weekly_digest(conn, report: dict | None = None, today: date | None = None, f
 # ------------------------------------------------------------------ Stop-Wächter im Handel
 
 def market_open(ticker: str, now: datetime) -> bool:
-    """Grobe Handelszeit (deutsche Zeit) des Kurses, den Yahoo liefert. Feiertage stören nicht:
+    """Handelszeit der Heimatbörse des Kurses, den Yahoo liefert (data.exchange_hours: Zeitzone je Börse,
+    Sommerzeit über zoneinfo; Kanada wie New York, London, Asien je eigene Zeit). Bis 20 Minuten nach
+    Handelsende (Schlussauktion). `now` ohne Zeitzone gilt als deutsche Zeit. Feiertage stören nicht:
     dann gibt es einfach keine neuen Kurse."""
-    if now.weekday() >= 5:
+    from zoneinfo import ZoneInfo
+    from . import data
+    hours = data.exchange_hours(ticker) or ("America/New_York", dtime(9, 30), dtime(16, 0))
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=ZoneInfo("Europe/Berlin"))
+    local = now.astimezone(ZoneInfo(hours[0]))
+    if local.weekday() >= 5:
         return False
-    t = now.time()
-    if "." in ticker:
-        return dtime(9, 0) <= t <= dtime(17, 45)        # Xetra und andere Euro-Börsen
-    return dtime(15, 30) <= t <= dtime(22, 15)          # US
+    start = datetime.combine(local.date(), hours[1], tzinfo=local.tzinfo)
+    end = datetime.combine(local.date(), hours[2], tzinfo=local.tzinfo) + data.CLOSE_BUFFER
+    return start <= local <= end
 
 
 def intraday(tickers: list[str]) -> dict[str, dict]:
@@ -430,7 +437,7 @@ def check_levels(positions: list[dict], quotes: dict[str, dict], near_pct: float
 
 def stop_watch_once(conn, add_alert, now: datetime | None = None, fetch=intraday) -> int:
     """Ein Durchlauf: offene Positionen mit Stop oder Ziel, deren Markt gerade handelt, prüfen."""
-    now = now or datetime.now()
+    now = now or datetime.now(timezone.utc)
     rows = [dict(r) for r in conn.execute(
         "SELECT * FROM positions WHERE open=1 AND (stop IS NOT NULL OR tp1 IS NOT NULL)")]
     rows = [r for r in rows if market_open(r["ticker"], now)]
