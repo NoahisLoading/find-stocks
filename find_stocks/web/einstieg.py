@@ -28,16 +28,19 @@ def judge_signal(price: float, limit: float, max_px: float, stop: float, side: s
     if s * (price - stop) <= 0:
         return (INVALID, "Signal hinfällig",
                 (f"Der Kurs {_de(price)} liegt schon am Stop {_de(stop)}. Die Regel des Signals gilt nicht mehr."))
+    gap = f"{float(config.settings().get('entry', {}).get('max_gap_atr', 0.5)):g}".replace(".", ",")
     if s * (price - limit) <= 0:
-        return (GOOD, "Kurs unter dem Limit",
-                (f"Kurs {_de(price)} liegt unter dem Limit {_de(limit)}: Die Limit-Order wird ausgeführt."))
+        return (GOOD, "Kurs im Rahmen der Regel",
+                (f"Kurs {_de(price)} liegt nicht über dem Limit {_de(limit)}"
+                 + (f" (Signal-Schluss + {gap} ATR)" if abs(limit - max_px) < 1e-9 else "")
+                 + ". Im Backtest wurde bei einer Eröffnung bis zu diesem Kurs gekauft."))
     if s * (price - max_px) <= 0:
         return (LIMIT, "Einstieg noch im Rahmen",
                 (f"Kurs {_de(price)} liegt zwischen Limit {_de(limit)} und Grenze {_de(max_px)}. Im Backtest wurde hier "
                 f"noch gekauft, darüber nicht."))
     return (EXPENSIVE, "Kurs über der Grenze der Regel",
-            (f"Kurs {_de(price)} liegt über der Grenze {_de(max_px)} (Signal-Schluss + 0,5 ATR). Im Backtest gab es "
-            f"hier keinen Kauf. Morgen nach dem Tageslauf neu prüfen."))
+            (f"Kurs {_de(price)} liegt über der Grenze {_de(max_px)} (Signal-Schluss + {gap} ATR). Im Backtest gab es "
+            f"bei einer Eröffnung darüber keinen Kauf. Morgen nach dem Tageslauf neu prüfen."))
 
 
 def rule_checks(close: float, ma200: float | None, rank: float | None, turnover_eur: float | None) -> list[dict]:

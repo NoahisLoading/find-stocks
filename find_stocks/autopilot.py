@@ -10,7 +10,8 @@ Ablauf je Tageslauf (Profil mit autopilot=1):
 2. Positionen prüfen (scanner.check, wie im Depot): Stop gerissen = sofort zum Stop-Kurs verkauft (beim Broker
    läge eine Stop-Order). Andere Verkaufsgründe (Halteband, Zeitstop) = Auftrag für die nächste Eröffnung.
 3. Nach dem Scan: Kaufaufträge für die Signale, die die App als passend markiert (sizing_ok), nur Long, ohne
-   News-Veto und ohne Warnhinweis (z. B. „Markt nicht belegt“). Größe und Stop genau wie in der App.
+   News-Veto und ohne Warnhinweis (z. B. „Markt nicht belegt“). Größe und Stop genau wie in der App. Vorher lädt
+   vet_candidates für genau diese Kandidaten News (Veto) und den Termin der Quartalszahlen (halbe Größe, Sperre).
 
 0. Kern und Screener (Depot › Kern und Screener, docs/kern-optimierung.md): Der Großteil liegt im Welt-ETF, der
    Screener-Teil (Cash plus Aktien) höchstens bei der eigenen Obergrenze (Standard 10 %). Liegt er darüber, geht
@@ -57,6 +58,13 @@ CREATE TABLE IF NOT EXISTS autopilot_orders (
     status TEXT NOT NULL DEFAULT 'offen',   -- offen / ausgefuehrt / nicht_ausgefuehrt / verfallen
     done_date TEXT,
     result TEXT
+);
+-- Letzter Kursbalken, gegen den der Stop einer Position geprüft wurde (Stop über alle Kerzen seit dieser Prüfung)
+CREATE TABLE IF NOT EXISTS autopilot_checked (
+    profile TEXT NOT NULL,
+    position_id INTEGER NOT NULL,
+    bar_date TEXT NOT NULL,
+    PRIMARY KEY (profile, position_id)
 );
 """
 
@@ -176,6 +184,7 @@ def fill_orders(conn: sqlite3.Connection, name: str, today: date | None = None, 
                                              f"Stop {_de(o['stop'])}."))
             _close(conn, o["id"], "ausgefuehrt", f"gekauft zu {_de(opn)}", day)
             done.append({"ticker": o["ticker"], "action": "kauf", "price": opn})
+            _set_checked(conn, name, pos["id"], day)   # Kauftag: Stop wird gleich hier geprüft
             # Stop schon am Kauftag unterschritten? Dann wie im Backtest gleich zum Stop raus.
             if float(bar["Low"]) <= float(o["stop"]):
                 _stop_out(conn, name, pos, float(o["stop"]), fx, day, f"Stop bei {_de(o['stop'])} am Kauftag erreicht")
@@ -198,12 +207,62 @@ def _stop_out(conn, name: str, pos: dict, price: float, fx: float, day: str, why
                           empfehlung="stop", position_id=pos["id"], commit=False)
 
 
+def _checked(conn, name: str, position_id: int) -> str | None:
+    r = conn.execute("SELECT bar_date FROM autopilot_checked WHERE profile=? AND position_id=?",
+                     (name, position_id)).fetchone()
+    return r["bar_date"] if r else None
+
+
+def _set_checked(conn, name: str, position_id: int, day: str) -> None:
+    from . import sql
+    sql.upsert(conn, "autopilot_checked", (name, position_id, day), ("profile", "position_id", "bar_date"))
+
+
+def stop_scan(df: pd.DataFrame, stop: float, side: str = "long") -> tuple[str, float] | None:
+    """Erste Kerze in df, die den Stop erreicht, mit Ausführung wie im Backtest (backtest.simulate): zum Stop,
+    bei einer Kurslücke darüber hinaus zur Eröffnung."""
+    for ts, bar in df.iterrows():
+        if side == "long" and float(bar["Low"]) <= stop:
+            return ts.strftime("%Y-%m-%d"), min(stop, float(bar["Open"]))
+        if side == "short" and float(bar["High"]) >= stop:
+            return ts.strftime("%Y-%m-%d"), max(stop, float(bar["Open"]))
+    return None
+
+
+def check_stops(conn: sqlite3.Connection, name: str) -> list[dict]:
+    """Stop gegen alle Kerzen seit der letzten Prüfung (fiel ein Tageslauf aus oder kamen mehrere Kurstage auf
+    einmal, wurde früher nur die letzte Kerze geprüft). Ohne gespeicherte Prüfung: nur die letzte Kerze, denn der
+    heutige Stop kann nachgezogen sein und galt für ältere Kerzen noch nicht."""
+    ensure(conn)
+    out = []
+    for p in portfolio.open_positions(conn, name):
+        if p.get("stop") is None:
+            continue
+        df = data.load_prices(conn, p["ticker"], p["entry_date"])
+        df = df[df.index >= pd.Timestamp(p["entry_date"])]
+        if df.empty:
+            continue
+        last_ck = _checked(conn, name, p["id"])
+        bars = df[df.index > pd.Timestamp(last_ck)] if last_ck else df.iloc[-1:]
+        hit = stop_scan(bars, float(p["stop"]), p["side"])
+        if hit:
+            day, fill = hit
+            fx = data.fx_rate(conn, p["currency"])
+            why = f"Stop bei {_de(p['stop'])} am {day} erreicht" + (
+                f" (Kurslücke: Eröffnung {_de(fill)})" if abs(fill - float(p["stop"])) > 1e-9 else "")
+            _stop_out(conn, name, p, fill, fx, day, why)
+            out.append({"ticker": p["ticker"], "action": "verkauf", "price": fill, "reason": why})
+        _set_checked(conn, name, p["id"], df.index[-1].strftime("%Y-%m-%d"))
+    conn.commit()
+    return out
+
+
 def check_exits(conn: sqlite3.Connection, name: str, log=print) -> list[dict]:
     """Schritt 2: Stop gerissen = sofort verkaufen; andere Verkaufsgründe = Auftrag zur nächsten Eröffnung.
     Läuft vor dem normalen Positions-Check des Tageslaufs, damit der Stop nicht vorher nachgezogen wird."""
     from . import scanner
     ensure(conn)
-    out = []
+    out = check_stops(conn, name)
     pending = {r[0] for r in conn.execute(
         "SELECT position_id FROM autopilot_orders WHERE profile=? AND status='offen' AND action='verkauf'", (name,))}
     for c in scanner.check(conn, name, apply_stops=False):
@@ -236,6 +295,136 @@ def eligible(c: dict) -> bool:
         and not c.get("warnings") and (c.get("shares") or 0) > 0 and c.get("entry_max") and c.get("stop")
 
 
+NET_TIMEOUT = 60.0   # Sekunden für News und Termine aller Kandidaten zusammen
+
+
+def _news_raw(ticker: str) -> list:
+    import yfinance as yf
+    return yf.Ticker(ticker).news or []
+
+
+def _calendar_raw(ticker: str):
+    import yfinance as yf
+    return yf.Ticker(ticker).calendar
+
+
+def _fetch_all(fn, tickers: list[str], timeout: float) -> tuple[dict, set]:
+    """Netzabrufe parallel mit gemeinsamem Zeitlimit. Nur das Laden läuft im Thread; gespeichert wird danach mit
+    der Verbindung des Tageslaufs (SQLite-Verbindungen gehören einem Thread)."""
+    import concurrent.futures as cf
+    import time
+    out, failed = {}, set()
+    if not tickers:
+        return out, failed
+    ex = cf.ThreadPoolExecutor(max_workers=min(4, len(tickers)))
+    futs = {tk: ex.submit(fn, tk) for tk in tickers}
+    end = time.monotonic() + timeout
+    for tk, fu in futs.items():
+        try:
+            out[tk] = fu.result(timeout=max(0.0, end - time.monotonic()))
+        except Exception:  # noqa: BLE001  (Zeitlimit oder Netzfehler)
+            failed.add(tk)
+    ex.shutdown(wait=False, cancel_futures=True)
+    return out, failed
+
+
+def _store_news(conn, ticker: str, raw: list) -> list[dict]:
+    """Wie news.fetch_news, nur mit schon geladenen Rohdaten."""
+    from datetime import timezone
+    from . import news, sql
+    items = [x for x in (news._parse_yf_item(i) for i in raw) if x]
+    seen = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for it in items:
+        ev, d, st = news.classify(it["title"])
+        sql.insert_ignore(
+            conn, "news", (ticker, it["uid"], it["published"], seen, it["source"], it["title"], it["url"], ev, d, st),
+            ("ticker", "uid", "published", "seen", "source", "title", "url", "event", "direction", "strength"))
+    conn.commit()
+    return news.recent(conn, ticker)
+
+
+def _store_earnings(conn, ticker: str, cal) -> None:
+    """Wie news.fetch_earnings_date, nur mit schon geladenem Kalender."""
+    from . import sql
+    dates = []
+    if isinstance(cal, dict):
+        dates = cal.get("Earnings Date") or []
+    elif isinstance(cal, pd.DataFrame) and "Earnings Date" in cal.index:
+        dates = list(cal.loc["Earnings Date"].values)
+    future = sorted(d for d in (pd.Timestamp(x).date() for x in dates if x is not None) if d >= date.today())
+    if future:
+        sql.upsert(conn, "events", (ticker, "earnings", future[0].isoformat(), ""))
+        sql.upsert(conn, "app_state", (f"earn:{ticker}", date.today().isoformat()))
+    conn.commit()
+
+
+def vet_candidates(conn: sqlite3.Connection, name: str, cands: list[dict], timeout: float = NET_TIMEOUT,
+                   log=print) -> list[dict]:
+    """Vor dem Anlegen der Kaufaufträge: News (Veto) und Termin der Quartalszahlen nur für die Kandidaten laden,
+    für die Aufträge entstehen würden. Der Tageslauf lädt News sonst nicht für Signale und Termine erst nach dem
+    Scan; am ersten Signaltag fehlten dann Veto, halbe Größe und Sperre (scanner.build_candidate / scan).
+    Fehler oder Zeitlimit beim News-Laden = kein Veto, aber Hinweis in der Notiz des Auftrags."""
+    from . import config, news
+    ensure(conn)
+    held = {p["ticker"] for p in portfolio.open_positions(conn, name)}
+    pending = {r[0] for r in conn.execute(
+        "SELECT ticker FROM autopilot_orders WHERE profile=? AND status='offen'", (name,))}
+    todo = list(dict.fromkeys(c["ticker"] for c in cands if eligible(c) and c["ticker"] not in held | pending))
+    if not todo:
+        return cands
+    raw_news, news_failed = _fetch_all(_news_raw, todo, timeout)
+    raw_cal, cal_failed = _fetch_all(_calendar_raw, todo, timeout)
+    s = config.settings()
+    out = []
+    for c in cands:
+        tk = c["ticker"]
+        if tk not in todo:
+            out.append(c)
+            continue
+        c = {**c, "reasons": list(c.get("reasons") or [])}
+        hints = []
+        if tk in news_failed:
+            hints.append("News nicht geladen (Fehler oder Zeitlimit): kein News-Veto geprüft")
+        else:
+            try:
+                veto, text = news.assess(_store_news(conn, tk, raw_news.get(tk) or []), c.get("side") or "long")
+                c["news"] = text
+                if veto:
+                    c["news_veto"] = True
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                hints.append("News nicht ausgewertet: kein News-Veto geprüft")
+        if tk in cal_failed:
+            hints.append("Termin der Quartalszahlen nicht geladen")
+        else:
+            try:
+                _store_earnings(conn, tk, raw_cal.get(tk))
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                hints.append("Termin der Quartalszahlen nicht ausgewertet")
+        hz = c.get("horizon") or "mittel"
+        earnings = news.earnings_within(conn, tk, config.horizon(hz)["max_days"])
+        near = news.earnings_within(conn, tk, int(s.get("earnings_half_days", 10))) if earnings else None
+        c["earnings"] = earnings
+        if hz == "kurz" and news.earnings_within(conn, tk, 7):
+            c["sizing_ok"], c["sizing_note"] = False, "Quartalszahlen in den nächsten 7 Tagen (Kurz-Horizont: kein Einstieg)"
+        elif near and hz != "kurz" and not any("halbe Größe" in r and "Quartalszahlen" in r for r in c["reasons"]):
+            half = int((c.get("shares") or 0) // 2)
+            ratio = half / c["shares"] if c.get("shares") else 0
+            c["shares"] = half
+            for key in ("position_eur", "risk_eur"):
+                if c.get(key) is not None:
+                    c[key] = round(float(c[key]) * ratio, 2)
+            c["reasons"].append(f"Quartalszahlen am {near} (bald): halbe Größe")
+            c["sizing_note"] = "; ".join(x for x in (c.get("sizing_note"), "Quartalszahlen bald: halbe Größe") if x)
+            if half <= 0:
+                c["sizing_ok"] = False
+        if hints:
+            c["autopilot_hint"] = "; ".join(hints)
+        out.append(c)
+    return out
+
+
 def queue_buys(conn: sqlite3.Connection, name: str, cands: list[dict], log=print) -> list[dict]:
     """Schritt 3: Kaufaufträge für die nächste Eröffnung. Reihenfolge und Größe wie im Scan."""
     ensure(conn)
@@ -254,7 +443,8 @@ def queue_buys(conn: sqlite3.Connection, name: str, cands: list[dict], log=print
             budget -= need
         note = (f"Signal {c.get('setup_text') or c['setup']} vom {c.get('bar_date')}, Höchstkurs "
                 f"{_de(c['entry_max'])}, Größe nach App-Regel ({_de(c.get('position_eur') or 0, 0)} €"
-                + (f", {c['sizing_note']}" if c.get("sizing_note") else "") + ").")
+                + (f", {c['sizing_note']}" if c.get("sizing_note") else "") + ")."
+                + (f" Hinweis: {c['autopilot_hint']}." if c.get("autopilot_hint") else ""))
         conn.execute("INSERT INTO autopilot_orders (profile, ticker, action, created, bar_date, shares, entry_max, "
                      "stop, k, horizon, setup, reason, note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (name, c["ticker"], "kauf", datetime.now().isoformat(timespec="seconds"),

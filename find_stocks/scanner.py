@@ -560,15 +560,22 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     elif earnings:
         notes.append(f"Quartalszahlen am {earnings} im Horizont: volle Größe, Kurslücke über den Stop möglich")
     kcap = kelly_cap_pct(stat)
-    # Einstiegskurs: Limit leicht jenseits des Schlusskurses, Stop bleibt am Preis fest -> Größe auf Limit rechnen
+    # Einstiegskurs: Limit = Signal-Schluss + max_gap_atr × ATR (getestete Grenze); Stop bleibt am Preis fest ->
+    # Größe auf das Limit rechnen (ungünstigster ausgeführter Kurs)
     ent = s.get("entry", {})
     sign = 1 if sig.side == "long" else -1
     entry_limit = price + sign * float(ent.get("limit_atr", 0.25)) * atr
     entry_max = price + sign * float(ent.get("max_gap_atr", 0.5)) * atr
     de = lambda v: f"{v:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
-    entry_note = (f"Regel: Limit-{'Kauf' if sig.side == 'long' else 'Order'} {de(entry_limit)} am nächsten Handelstag "
-                  f"(gültig 1 Tag). Eröffnet die Aktie {'über' if sig.side == 'long' else 'unter'} {de(entry_max)}, gab es "
-                  f"im Backtest keinen Einstieg; die Regel wartet dann auf den nächsten Scan. Stop bei {de(lv.stop)}.")
+    gap_atr = float(ent.get("max_gap_atr", 0.5))
+    word = "über" if sig.side == "long" else "unter"
+    entry_note = (f"Regel wie im Backtest: {'Kauf' if sig.side == 'long' else 'Einstieg'} zur Eröffnung am nächsten "
+                  f"Handelstag, solange sie höchstens {f'{gap_atr:g}'.replace('.', ',')} ATR {word} dem Signal-Schluss "
+                  f"{de(price)} liegt: Limit-{'Kauf' if sig.side == 'long' else 'Order'} {de(entry_limit)} (gültig 1 Tag).")
+    if abs(entry_limit - entry_max) > 1e-9:
+        entry_note += f" Grenze der Regel {de(entry_max)}."
+    entry_note += (f" Eröffnet die Aktie {word} {de(entry_max)}, gab es im Backtest keinen Kauf, auch nicht später am "
+                   f"Tag; die Regel wartet dann auf den nächsten Scan. Stop bei {de(lv.stop)}.")
     if sec["market"] in ("us", "us_mid", "us_small"):
         entry_note += " US-Werte: bei Trade Republic/Scalable sind die Spreads ab 15:30 Uhr (US-Börse offen) meist enger."
     elif sec["market"] in markets_mod.ASIA_PACIFIC:
@@ -579,7 +586,9 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     if sec["currency"] != "EUR":
         cur = {"USD": "Euro-Dollar", "GBp": "Euro-Pfund (Kurs in Pence)"}.get(sec["currency"], f"Euro-{sec['currency']}")
         entry_note += (f" In Euro beim Broker ({cur} {1 / fx:.4f}".replace(".", ",") +
-                       f"): Limit {de(entry_limit * fx)} €, nicht über {de(entry_max * fx)} €, Stop {de(lv.stop * fx)} €.")
+                       f"): Limit {de(entry_limit * fx)} €"
+                       + (f", nicht {word} {de(entry_max * fx)} €" if abs(entry_limit - entry_max) > 1e-9 else "")
+                       + f", Stop {de(lv.stop * fx)} €.")
     sz = size_position(trade_equity, prof["cash"], entry_limit * fx, lv.stop * fx, prof["risk"], cls, fm,
                        gap_buffer_pct=gap / 2, risk_mult=mult, max_risk_pct=kcap, account_size=prof["capital"])
     days = hzc["max_days"]
@@ -746,11 +755,14 @@ def _journal_fee_model(conn: sqlite3.Connection, row, fallback: fees.FeeModel | 
     return fees.model(profs[0]["broker"], profs[0]["tariff"]) if profs else fees.model("tr", "bestpreis")
 
 
-def evaluate_one(df: pd.DataFrame, row, today: pd.Timestamp | None = None) -> dict | None:
+def evaluate_one(df: pd.DataFrame, row, today: pd.Timestamp | None = None, rank: np.ndarray | None = None) -> dict | None:
     """Wertet ein gespeichertes Signal mit denselben Regeln wie der Backtest aus (backtest.simulate):
     Einstieg zur nächsten Eröffnung, nicht hinterherkaufen bei Lücke > max_gap_atr × ATR, Stop mit k je Aktie,
     Trailing, Zeitstops. Alles wird aus der aktuellen Kursreihe neu berechnet, deshalb verfälschen spätere
     Split- oder Dividendenbereinigungen das Ergebnis nicht.
+
+    rank: Composite-Rang je Kurstag (an df.index ausgerichtet) für das Halteband des Mittel-Horizonts, wie im
+    Backtest. None = ohne Halteband-Ausstieg.
 
     None = noch offen (Horizont nicht abgelaufen oder Kurse fehlen).
     """
@@ -773,7 +785,7 @@ def evaluate_one(df: pd.DataFrame, row, today: pd.Timestamp | None = None) -> di
     if sign * (float(df["Open"].iloc[pos + 1]) - float(df["Close"].iloc[pos])) > gap_atr * a:
         return {"status": "nicht_gefuellt", "reason": "Eröffnung zu weit weg, Limit nicht ausgeführt",
                 "exit_date": df.index[pos + 1].strftime("%Y-%m-%d")}
-    res = backtest.simulate(df, feats, pos, row["side"], row["horizon"], k=row["k"] or None, rank=None,
+    res = backtest.simulate(df, feats, pos, row["side"], row["horizon"], k=row["k"] or None, rank=rank,
                             max_gap_atr=gap_atr)
     if res is None:
         return None
@@ -787,6 +799,19 @@ def evaluate_one(df: pd.DataFrame, row, today: pd.Timestamp | None = None) -> di
             "turnover": float(turnover) if turnover is not None and np.isfinite(turnover) else None}
 
 
+def _band_ranks(conn: sqlite3.Connection) -> pd.DataFrame | None:
+    """Composite-Rang je Tag und Aktie für das Halteband (wie band_check: comp_rank_band, ohne Qualität/Value).
+    Aus dem Kontext des letzten Scans; fehlt er, wird er gebaut. None, wenn das nicht geht."""
+    try:
+        mk = markets_mod.signal_keys()
+        ctx = last_context(conn, mk) or build_context(conn, mk)
+    except Exception:  # noqa: BLE001  (ohne Rang-Historie wie bisher ohne Halteband)
+        return None
+    panel = getattr(ctx, "panel", None)
+    ranks = getattr(panel, "comp_rank_band", None)
+    return ranks if ranks is not None else getattr(panel, "comp_rank", None)
+
+
 def evaluate_journal(conn: sqlite3.Connection, fallback_fm: fees.FeeModel | None = None) -> pd.DataFrame:
     """Wertet gespeicherte Signale aus, deren Horizont abgelaufen ist (Live-Trefferquote nach Kosten).
 
@@ -796,10 +821,14 @@ def evaluate_journal(conn: sqlite3.Connection, fallback_fm: fees.FeeModel | None
     """
     rows = conn.execute("SELECT * FROM signal_journal WHERE net_pct IS NULL AND (exit_reason IS NULL)").fetchall()
     cache: dict[str, pd.DataFrame] = {}
+    ranks = _band_ranks(conn) if any(config.horizon(r["horizon"]).get("rank_exit") for r in rows) else None
     for r in rows:
         if r["ticker"] not in cache:
             cache[r["ticker"]] = data.load_prices(conn, r["ticker"])
-        out = evaluate_one(cache[r["ticker"]], r)
+        rank = None
+        if ranks is not None and config.horizon(r["horizon"]).get("rank_exit") and r["ticker"] in ranks.columns:
+            rank = ranks[r["ticker"]].reindex(cache[r["ticker"]].index).to_numpy(dtype=float)
+        out = evaluate_one(cache[r["ticker"]], r, rank=rank)
         if out is None:
             continue
         if out["status"] != "fertig":
@@ -815,7 +844,10 @@ def evaluate_journal(conn: sqlite3.Connection, fallback_fm: fees.FeeModel | None
                 rate = macro.ref_rate_pa(conn, "USD" if market == "us" else "EUR")
             except Exception:  # noqa: BLE001
                 rate = None
-        cost = backtest.cost_pct(fm, pos_eur, out["turnover"], market, r["side"], out["days"], out["partial"], rate)
+        # Spread hängt am Umsatz in Euro (wie backtest.py): Umsatz der Kursreihe ist in Handelswährung
+        turn_eur = (out["turnover"] * markets_mod.approx_eur(markets_mod.currency_of(r["ticker"]))
+                    if out["turnover"] is not None else None)
+        cost = backtest.cost_pct(fm, pos_eur, turn_eur, market, r["side"], out["days"], out["partial"], rate)
         conn.execute("UPDATE signal_journal SET resolved=1, result_pct=?, net_pct=?, cost_pct=?, exit_reason=?, "
                      "exit_date=?, days=?, market=?, position_eur=COALESCE(position_eur, ?) WHERE id=?",
                      (out["gross_pct"], out["gross_pct"] - cost, cost, out["reason"], out["exit_date"], out["days"],

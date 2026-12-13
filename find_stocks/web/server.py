@@ -803,7 +803,15 @@ def _customer_day(conn, news: bool) -> None:
         STATE.set_job(step=f"Positionen prüfen ({name})")
         for p in positions_payload(conn, name, apply_stops=True):
             if p["action"] in ("verkaufen", "teilverkauf"):
-                add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", p["reason"], "sell", name, p["ticker"])
+                quiet, detail = False, p["reason"]
+                if p["reason"].lower().startswith("stop") and p.get("stop") is not None:
+                    # gleicher Stop schon gemeldet (Stop-Wächter oder Vortag): nur App, nach 3 Tagen einmal erinnern
+                    ev = push.stop_event(conn, "verkauf", name, p["id"], p["stop"])
+                    quiet = ev == "still"
+                    if ev == "erinnern":
+                        detail = "Erinnerung: Verkauf noch nicht eingetragen. " + detail
+                add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", detail, "sell", name, p["ticker"],
+                          quiet=quiet)
             elif p["action"] == "stop":
                 add_alert(conn, "stop", f"{p['ticker']}: Nachzieh-Regel ergibt Stop {str(round(p['new_stop'], 2)).replace('.', ',')}",
                           "Beim Broker anpassen (Trailing-Stop)" + (
@@ -827,7 +835,10 @@ def _customer_day(conn, news: bool) -> None:
                 STATE.hscans.pop(key, None)
         if autopilot.enabled(prof):
             try:
-                _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
+                # News-Veto und Quartalszahlen nur für die Kandidaten laden, für die Aufträge entstehen würden
+                # (der automatische Lauf lädt sonst keine News, Termine erst nach dem Scan)
+                cands = autopilot.vet_candidates(conn, name, res["cands"])
+                _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, cands))
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
                 _rollback(conn)
@@ -959,12 +970,17 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             market_alerts.append(("markt", n, mac.text(), "warn"))
         for n in macro_eu.state(conn).notes:
             market_alerts.append(("markt", n, "Quelle: FRED / EZB", "warn"))
+        # Makro-Ampel: Signal ist der Monatsentscheid (wie in Runde 11 getestet), Push nur, wenn er wechselt
+        first = _kv_get(conn, makro_ampel.KV_KEY) is None   # erster Lauf mit Monatsentscheid: nur festhalten
         amp = makro_ampel.state(conn)
         if amp.get("available"):
             prev, now = _kv_get(conn, "makro_ampel"), "aus" if amp["risk_off"] else "an"
-            if prev and prev != now:
-                market_alerts.append(("ampel", f"Makro-Ampel: Risiko {now}", amp["text"] + ". " + makro_ampel.EVIDENCE,
-                                      "warn" if now == "aus" else "info"))
+            if prev and prev != now and not first:
+                d = amp["decided_on"].split("-")
+                market_alerts.append(("ampel", f"Makro-Ampel: Risiko {now}",
+                                      f"Monatsentscheid vom {d[2]}.{d[1]}.{d[0]}: {amp['text']}. "
+                                      + makro_ampel.EVIDENCE, "warn" if now == "aus" else "info"))
+            makro_ampel.remember(conn, amp)
             _kv_set(conn, "makro_ampel", now)
         try:
             corporate.backup(conn)

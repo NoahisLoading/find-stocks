@@ -180,10 +180,11 @@ macro:
     - {date: 2027-12-16, name: "EZB-Zinsentscheid"}
 
 # Einstiegskurs: Limit-Order statt Market. Signal entsteht auf Schlusskurs; gekauft wird am nächsten Handelstag.
-# limit_atr: Limit = Schlusskurs + limit_atr × ATR (Long; Short gespiegelt), damit normale Eröffnungen ausgeführt werden.
-# max_gap_atr: öffnet die Aktie weiter weg, wird nicht hinterhergekauft (der Backtest rechnet genauso).
+# Getestet (backtest.simulate max_gap_atr): Kauf zur Eröffnung, solange sie höchstens max_gap_atr × ATR (ATR des
+# Horizonts am Signaltag) über dem Signal-Schluss liegt (Short gespiegelt); öffnet sie weiter weg, kein Kauf.
+# limit_atr: Limit = Schlusskurs + limit_atr × ATR. Gleich max_gap_atr, damit das Limit genau die getestete Grenze ist.
 entry:
-  limit_atr: 0.25
+  limit_atr: 0.5
   max_gap_atr: 0.5
   # RSI14 > 80 (überkauft) blockiert diese Setups. Echter Backtest 12/2026: breakout mittel +3,5 -> +3,8 %,
   # t 3,57 -> 3,71, letzte 30 % +4,5 -> +5,5 %; bei momentum_trend/pullback ohne Nutzen, MACD nirgends.

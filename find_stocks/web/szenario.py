@@ -101,7 +101,7 @@ def payload(conn: sqlite3.Connection, profile: str, ticker: str, months: int = 3
 
     rets, hit = window_returns(df, n, stop_pct)
     plain, _ = window_returns(df, n, None)
-    turnover = float((df["Close"] * df["Volume"]).iloc[-20:].mean())
+    turnover = float((df["Close"] * df["Volume"]).iloc[-20:].mean())   # Close schon in Euro (_eur_frame)
     sp = fees.spread_pct(turnover, sec.get("market") or "de")
     year = date.today().year
     instrument = rules.instrument_of(ticker, sec.get("name"))   # ETF: Teilfreistellung, allgemeiner Topf
