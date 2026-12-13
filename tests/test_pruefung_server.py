@@ -324,3 +324,61 @@ def test_stripe_webhook_reachable_without_session(home, monkeypatch):
     assert ok.status_code == 200 and ok.json()["ok"] is True
     # andere POSTs brauchen weiter eine Sitzung
     assert c.post("/api/profile", json={"name": "x", "capital": 1}).status_code == 401
+
+
+# ---------- 7. Offenlegung: eigener Bestand nur aus eingetragenen Ersteller-Profilen ----------
+
+def test_eigenbestand_only_from_configured_creator_profiles(conn, monkeypatch):
+    from find_stocks import autopilot
+    from find_stocks.web import offenlegung
+    for name in ("Noah", "Kunde", "Claude"):
+        portfolio.create_profile(conn, name, 10000.0, "tr", "bestpreis")
+    portfolio.buy(conn, "Noah", "SAP.DE", 1, 100.0, stop=90.0)
+    portfolio.buy(conn, "Kunde", "ADS.DE", 1, 100.0, stop=90.0)
+    portfolio.buy(conn, "Claude", "BMW.DE", 1, 100.0, stop=90.0)
+    autopilot.enable(conn, "Claude")
+    monkeypatch.delenv("FIND_STOCKS_MODE", raising=False)
+
+    monkeypatch.setattr(offenlegung, "_cfg", lambda: {"profile": []})
+    assert offenlegung.eigenbestand(conn) == set()   # leer = keine Angabe, nicht alle Profile
+    assert "nicht eingerichtet" in offenlegung.payload(conn, None)["konflikte_text"]
+
+    monkeypatch.setattr(offenlegung, "_cfg", lambda: {"profile": ["Noah", "Claude"]})
+    assert offenlegung.eigenbestand(conn) == {"SAP.DE"}   # Papier-/verwaltetes Profil zählt nicht
+    assert "nicht eingerichtet" not in offenlegung.payload(conn, None)["konflikte_text"]
+
+    # Server: nie aus den Profilen des anfragenden Kunden (gleicher Profilname wie beim Ersteller)
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    assert offenlegung.eigenbestand(conn) == set()
+    assert "nicht eingerichtet" in offenlegung.payload(conn, None)["konflikte_text"]
+
+
+@needs_pg
+def test_eigenbestand_on_server_reads_creator_account(conn, monkeypatch):
+    from find_stocks import konten, mandanten
+    from find_stocks.web import offenlegung
+    from tests.test_mandanten import _as_app
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    konten.ensure(conn)
+    noah, _ = konten.get_or_create_user(conn, "noah@example.org")
+    kunde, _ = konten.get_or_create_user(conn, "kunde@example.org")
+    _as_app(conn, None)
+    for user, tk in ((noah, "SAP.DE"), (kunde, "ADS.DE")):
+        with mandanten.as_customer(conn, user):
+            portfolio.create_profile(conn, "Haupt", 10000.0, "tr", "bestpreis")
+            portfolio.buy(conn, "Haupt", tk, 1, 100.0, stop=90.0)
+    monkeypatch.setattr(offenlegung, "_cfg", lambda: {"profile": ["Haupt"], "konto": "noah@example.org"})
+    conn.close()
+    url = db.database_url()
+    from tests.test_mandanten import APP_ROLE
+    url = url.replace("-capp.user_id=local", f"-capp.user_id=local -crole={APP_ROLE}")
+    monkeypatch.setenv("FIND_STOCKS_DATABASE_URL", url)
+    monkeypatch.setattr(db, "_PG_READY", db._PG_READY | {url})
+    tok = db.CURRENT_USER.set(kunde)
+    try:
+        c = db.connect()
+        assert offenlegung.eigenbestand(c) == {"SAP.DE"}
+        assert {r[0] for r in c.execute("SELECT ticker FROM positions")} == {"ADS.DE"}   # Kunde bleibt Kunde
+        c.close()
+    finally:
+        db.CURRENT_USER.reset(tok)
