@@ -710,13 +710,23 @@ const MARKET_EV = {
   ungetestet: { col: "grey", tip: "Für diese Regel in diesem Markt gibt es keinen eigenen Test" },
 };
 
+// Belastbarkeit der Regel insgesamt (signals.SETUPS, docs/experimente.md Runde 3, 9, 22, 27)
+const SETUP_EV = {
+  belegt: { col: "green", tip: "Im Test nach Kosten belegt" },
+  schwach: { col: "orange", tip: "Nur mit heutigen Indexlisten gerechnet; zeitpunktgenau kein Vorteil je Trade (Runde 3 und 9)" },
+  "teilweise belegt": { col: "grey", tip: "Nur teilweise getestet" },
+  "nicht belegt": { col: "red", tip: "Im Test kein verlässlicher Vorteil nach Kosten" },
+  Heuristik: { col: "orange", tip: "Faustregel ohne eigenen Test" },
+};
+
 function signalCard(c, i) {
   const long = c.side === "long";
   const target = c.tp1 ?? c.tp2;
   const st = c.stats;
   const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
   const btCol = st ? (c.robust ? "green" : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
-  const ev = c.evidence === "belegt" ? "green" : c.evidence === "nicht belegt" ? "red" : c.evidence === "Heuristik" ? "orange" : "grey";
+  const sev = SETUP_EV[c.evidence] || { col: "grey", tip: "" };
+  const ev = sev.col;
   const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
   const idx = S.scan.cands.indexOf(c);
   return `<article class="card tap ${c.rule_ok !== false ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
@@ -726,7 +736,7 @@ function signalCard(c, i) {
       <div class="sig-side">
         ${status(long ? "Long" : "Short", long ? "green" : "red")}
         <div class="chips" style="margin:0;justify-content:flex-end">
-          <span class="chip ${ev}">${ICON.shield}${esc(c.evidence)}</span>
+          <span class="chip ${ev}" title="${esc(sev.tip)}">${ICON.shield}${esc(c.evidence)}</span>
           <span class="chip ${btCol}">${ICON.layers}${bt}</span>
           <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
           ${c.eigenbestand ? `<span class="chip orange" title="Der Ersteller der Signale hält diese Aktie selbst">Eigenbestand Ersteller</span>` : ""}
