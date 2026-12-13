@@ -94,18 +94,8 @@ def _position_result(conn: sqlite3.Connection, pos: dict, start: pd.Timestamp) -
 def _split_adjust(conn: sqlite3.Connection, pos: dict, trs: list[dict]) -> None:
     """Trades vor einem Split auf die Stückzahl danach umrechnen (die Position selbst ist schon umgestellt).
     Sonst rechnet der Bericht mit alter Stückzahl und altem Preis gegen den Kurs nach dem Split."""
-    try:
-        splits = conn.execute("SELECT day, value FROM corp_actions WHERE position_id=? AND kind='split'",
-                              (pos["id"],)).fetchall()
-    except sqlite3.OperationalError:   # Tabelle gibt es erst nach dem ersten Tageslauf
-        return
-    for day, ratio in splits:
-        if not ratio or ratio <= 0:
-            continue
-        for t in trs:
-            if t["date"] < day and t["action"] in ("kauf", "verkauf"):
-                t["shares"] = t["shares"] * ratio
-                t["price"] = t["price"] / ratio
+    from . import corporate
+    corporate.split_adjust(conn, trs, pos["id"])
 
 
 def deposits(conn: sqlite3.Connection, profile: str) -> list[tuple[str, float]]:

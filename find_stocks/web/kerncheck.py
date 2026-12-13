@@ -47,7 +47,9 @@ def _close(conn, ticker: str) -> pd.Series:
 
 def core_lots(conn: sqlite3.Connection, profile: str, today: date) -> dict[str, list[tuple[date, float, float]]]:
     """ETF-Bestand des Kerns je Ticker als (Kaufdatum, Stück, Einsatz in €): Sparpläne plus ETF-Käufe im Profil."""
+    from .. import corporate
     lots: dict[str, list] = {}
+    known_splits = corporate.splits(conn)
     stock.ensure_schema(conn)
     for r in conn.execute("SELECT * FROM savings_plans WHERE profile=? AND active=1", (profile,)):
         close = _close(conn, r["ticker"])
@@ -61,8 +63,9 @@ def core_lots(conn: sqlite3.Connection, profile: str, today: date) -> dict[str, 
         if p["instrument"] != "etf" or p["side"] != "long":
             continue
         # Kaufdaten aus den Buchungen, damit Sparplan-Importe (viele kleine Käufe) richtig zählen
-        buys = [dict(t) for t in conn.execute(
-            "SELECT date, shares, price FROM trades WHERE position_id=? AND action='kauf' ORDER BY date", (p["id"],))]
+        buys = corporate.split_adjust(conn, [dict(t) for t in conn.execute(
+            "SELECT date, shares, price FROM trades WHERE position_id=? AND action='kauf' ORDER BY date", (p["id"],))],
+            p["id"], known_splits)
         bought = sum(t["shares"] for t in buys)
         scale = p["shares"] / bought if bought > 0 else 0.0   # Teilverkäufe anteilig abziehen
         fx = float(p.get("fx_entry") or 1.0)

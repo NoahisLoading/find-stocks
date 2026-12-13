@@ -125,12 +125,15 @@ def depot_vs_etf(conn: sqlite3.Connection, profile: str, today: pd.Timestamp | N
     today = today or pd.Timestamp(date.today())
     pos_rows = [dict(r) for r in conn.execute("SELECT * FROM positions WHERE profile=? ORDER BY entry_date, id",
                                               (profile,))]
+    from . import corporate
+    known_splits = corporate.splits(conn)
     fx_cache: dict[str, float] = {}
     rows = []
     for pos in pos_rows:
         if not _is_screener(pos):
             continue
-        trs = [dict(r) for r in conn.execute("SELECT * FROM trades WHERE position_id=? ORDER BY date, id", (pos["id"],))]
+        trs = corporate.split_adjust(conn, [dict(r) for r in conn.execute(
+            "SELECT * FROM trades WHERE position_id=? ORDER BY date, id", (pos["id"],))], pos["id"], known_splits)
         buys = [t for t in trs if t["action"] == "kauf"]
         sells = [t for t in trs if t["action"] == "verkauf"]
         if not buys:

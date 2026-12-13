@@ -147,7 +147,9 @@ def _core_history(conn: sqlite3.Connection, profile: str, points: list[pd.Timest
 def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Timestamp],
                      funding: list[tuple[pd.Timestamp, float]]) -> tuple[list, list]:
     """Profil Monat für Monat aus den Trades: (Screener-Teil, ETF-Käufe im Profil). Short vereinfacht zum Einstand."""
-    trs = [dict(r) for r in conn.execute("SELECT * FROM trades WHERE profile=? ORDER BY date, id", (prof["name"],))]
+    from .. import corporate
+    trs = corporate.split_adjust(conn, [dict(r) for r in conn.execute(
+        "SELECT * FROM trades WHERE profile=? ORDER BY date, id", (prof["name"],))])
     pos = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM positions WHERE profile=?", (prof["name"],))}
     closes: dict[str, pd.Series] = {}
     scr, etf = [], []

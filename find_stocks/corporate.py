@@ -55,6 +55,36 @@ def apply_split(conn: sqlite3.Connection, pos: dict, day: str, ratio: float) -> 
     return True
 
 
+def splits(conn: sqlite3.Connection) -> dict[int, list[tuple[str, float]]]:
+    """Übernommene Splits je Position: {position_id: [(Tag, Verhältnis), ...]}."""
+    if "corp_actions" not in sql.tables(conn):   # Tabelle gibt es erst nach dem ersten Tageslauf
+        return {}
+    out: dict[int, list[tuple[str, float]]] = {}
+    for r in conn.execute("SELECT position_id, day, value FROM corp_actions WHERE kind='split'"):
+        if r["value"] and r["value"] > 0:
+            out.setdefault(r["position_id"], []).append((str(r["day"])[:10], float(r["value"])))
+    return out
+
+
+def split_adjust(conn: sqlite3.Connection, trs: list[dict], position_id: int | None = None,
+                 known: dict | None = None) -> list[dict]:
+    """Kauf- und Verkaufs-Trades vor einem Split auf den Maßstab danach umrechnen (wird geändert und zurückgegeben).
+
+    Die Position selbst stellt apply_split schon um, die Trades bleiben im alten Maßstab (Stückzahl, Preis je Stück).
+    Kurse sind split-bereinigt; ohne Umrechnung zählen Depotwert und Ergebnis alte Stückzahl × neuen Kurs.
+    Stückzahl × Preis (Betrag) bleibt gleich. `position_id`, wenn die Trades keine Spalte position_id haben."""
+    known = splits(conn) if known is None else known
+    if not known:
+        return trs
+    for t in trs:
+        pid = position_id if position_id is not None else t.get("position_id")
+        for day, ratio in known.get(pid, ()):
+            if str(t["date"])[:10] < day and t.get("action", "kauf") in ("kauf", "verkauf"):
+                t["shares"] = t["shares"] * ratio
+                t["price"] = t["price"] / ratio
+    return trs
+
+
 def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: float) -> dict | None:
     """Dividende gutschreiben (einmal je Position und Ex-Tag). per_share in Handelswährung."""
     ensure_schema(conn)
