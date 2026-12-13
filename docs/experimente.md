@@ -2939,3 +2939,59 @@ Runde 4 und 29. Was hilft, ist Struktur: Bandregel statt Kalender, Anleihen als 
 10–15 % Gold als Risikobremse (nicht als Renditequelle), im Ruhestand eine feste Mischung mit jährlichem Zurücksetzen
 statt starrer Töpfe (Töpfe nur für 1–2 Jahre Entnahmen als Puffer). Nichts in die App; Ergebnis im Dokument
 „Anlagemodelle nach Vermögensstufe“.
+
+# Runde 31: Dollar-Index als Warnsignal (festgelegt 13. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noah zeigt ein Video mit der These: Steigt der US-Dollar-Index (DXY), wird weltweit Geld (Dollar-
+Liquidität) knapp und Aktien fallen, also den DXY beobachten. Noah fragt, ob find-stocks das aufnehmen soll, und
+will auch die Sharpe Ratio sehen. Schon durchgefallen: Makro-Sperren (Runde 11, nur „Wachstum + Trend“ als Hinweis),
+VIX (13), Absicherungen auf Depotebene (29). Ein Dollar-Filter ist eine Regel derselben Art.
+
+**Daten:** DXY (Yahoo `DX-Y.NYB`, seit 1971), S&P 500 TR und Kursindex (Yahoo), FRED: TB3MS (Zins USD),
+DEXUSEU (Euro-Kurs seit 1999), IR3TIB01EZM156N (3-Monats-Zins Euroraum). Alle Regeln nur mit Schlusskursen bis zum
+Vortag.
+
+**Regeln** („Risiko aus“ = ganz in Bargeld bzw. keine neuen Käufe):
+
+| Regel | Risiko aus, wenn |
+|---|---|
+| T0_trend | S&P 500 unter 200-Tage-Linie (Vergleich aus Runde 11, nicht mitgezählt) |
+| D1_dollar_6m | DXY in 126 Handelstagen um mehr als 6 % gestiegen (die Zahl aus dem Video) |
+| D2_dollar_trend | DXY über seiner 200-Tage-Linie |
+| D3_dollar_3m | DXY in 63 Handelstagen um mehr als 4 % gestiegen |
+| D4_dollar_und_trend | D2 **und** S&P 500 unter 200-Tage-Linie |
+| D5_dollar6m_und_trend | D1 **und** S&P 500 unter 200-Tage-Linie |
+
+**Teil A, ETF-Kern** (Rahmen wie Runde 11 Teil A: monatliche Entscheidung, 20 Läufe je Entscheidungstag, 0,2 % je
+Wechsel, Steuer mit Teilfreistellung und Verlusttopf, Zinsen auf Bargeld versteuert). S&P 500 TR steht für den
+Welt-ETF. Zweimal gerechnet: in USD 1990–2026 (Hälften 1990–2007, 2008–2026) und in Euro 1999–2026 (Hälften
+1999–2012, 2013–2026), weil ein steigender Dollar für einen Euro-Anleger US-Aktien teurer macht und Verluste
+teilweise ausgleicht.
+
+**Teil B, Kaufsignale im Depot** (Rahmen wie Runde 29: Standardregel, USA + Deutschland, 3 Plätze, 1.600 €,
+TR-Kosten, Steuer, zeitpunktgenau, 200 Läufe, 2012–2026, Hälften 2012–2018 und 2019–2026):
+S1_sperre_dollar_6m (keine neuen Käufe bei D1), S2_sperre_dollar_trend (keine neuen Käufe bei D2),
+A1_absichern_dollar_6m (Short S&P 500 über 100 % des Depots, solange D1 an ist, Kosten wie Runde 29).
+
+**Kennzahlen:** Rendite nach Kosten und Steuern, größter Rückgang (Monatsschlüsse) und **Sharpe Ratio** (Monats-
+renditen, p. a., ohne Zinsabzug, damit Depot, ETF und Bargeld-Regel denselben Maßstab haben).
+
+**Erfolgskriterium (vorab):**
+- Teil A, je Regel und Währung: Kriterium Runde 11 A (Rückgang gesamt ≥ 10 Punkte kleiner, Rendite gesamt höchstens
+  1 Punkt unter Kaufen und Halten, in beiden Hälften Rückgang kleiner und Rendite höchstens 2 Punkte darunter)
+  **und** Sharpe gesamt mindestens so hoch wie Kaufen und Halten.
+- Teil B: Kriterium Runde 29 (Rückgang überall ≥ 5 Punkte kleiner als basis, Rendite höchstens 0,5 Punkte darunter,
+  über dem Welt-ETF) **und** Sharpe gesamt mindestens wie basis. Zeitpunktgenau zählt.
+- Versuchszähler: 10 (Teil A) + 3 (Teil B) = 13 Prüfungen.
+
+**Folge (vorab):** Besteht eine Regel in Teil A in **beiden** Währungen, wird sie Noah als Hinweis für den ETF-Kern
+(wie die Makro-Ampel) vorgeschlagen; besteht eine in Teil B, als Kaufsperre. Sonst kommt nichts als Signal in die
+App. Eine reine Info-Anzeige des Dollar-Trends nur nach Rückfrage bei Noah.
+
+**Bekannte Grenzen:** S&P 500 statt MSCI World (dieselbe Wahl wie Runde 11; der Welt-ETF ist zu ~70 % USA). Der DXY
+misst den Dollar gegen sechs Währungen, Euro mit 58 %. Monatliche Entscheidung verpasst schnelle Wechsel.
+
+```
+python -m find_stocks.runde31 kern --aus runde31
+python -m find_stocks.runde31 aktien --db KOPIE.db --zeitpunktgenau --aus runde31
+```

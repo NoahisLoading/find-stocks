@@ -179,7 +179,10 @@ def switch_sim(px: pd.Series, risk_off: pd.Series, rate_pa: pd.Series, decision_
         final = proceeds - max(gain - use, 0) * TAX_GAIN
     years = (days[-1] - days[0]).days / 365.25
     dd = values / np.maximum.accumulate(values) - 1
-    return {"cagr": (final ** (1 / years) - 1) * 100, "dd": dd.min() * 100,
+    mv = pd.Series(values, index=days).groupby(month).last()
+    mr = mv.pct_change().dropna()
+    sharpe = float(mr.mean() / mr.std(ddof=1) * np.sqrt(12)) if len(mr) > 12 and mr.std(ddof=1) > 0 else float("nan")
+    return {"cagr": (final ** (1 / years) - 1) * 100, "dd": dd.min() * 100, "sharpe": sharpe,
             "aus_pct": float(np.mean(ro)) * 100, "wechsel_pa": switches / years}
 
 
