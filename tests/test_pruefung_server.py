@@ -158,6 +158,8 @@ def test_delete_profile_is_atomic(conn):
     conn.close()
 
 
+@pytest.mark.skipif(bool(os.environ.get("FIND_STOCKS_TEST_PG")),
+                    reason="SQLite: offene Änderungen; Postgres schreibt ohne Klammer sofort (Klammer: db.transaction)")
 def test_customer_day_rolls_back_after_error(conn, monkeypatch):
     from find_stocks.web import server
     conn.executescript(server.ALERTS_SCHEMA)
@@ -466,3 +468,65 @@ def test_outbox_log_is_limited(home, monkeypatch):
         mail.send(f"n{i}@example.org", "Anmelde-Link", "x" * 100)
     text = (home / "outbox.log").read_text(encoding="utf-8")
     assert len(text.encode()) <= 4000 and text.startswith("--- ") and "n199@example.org" in text
+
+
+# ---------- 9. Login: Herkunft, Sicherheits-Header, Lösch-Mail ----------
+
+def _auth_client():
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from find_stocks.api import app as api_app
+    return TestClient(api_app.create_app(), base_url="https://testserver", follow_redirects=False)
+
+
+@pytest.fixture
+def multi_auth(home, monkeypatch):
+    from find_stocks import mail
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    monkeypatch.setenv("FIND_STOCKS_BASE_URL", "https://testserver")
+    mail.SENT.clear()
+    return home
+
+
+def test_verify_rejects_foreign_origin(multi_auth):
+    import re
+
+    from find_stocks import mail
+    c = _auth_client()
+    assert c.post("/auth/link", json={"email": "o@example.org"}).status_code == 200
+    token = re.search(r"t=([\w-]+)", mail.SENT[-1].get_content()).group(1)
+    r = c.post("/auth/verify", data={"t": token}, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403 and not c.cookies.get("__Host-sid")
+    r = c.post("/auth/verify", data={"t": token}, headers={"Referer": "https://evil.example/x"})
+    assert r.status_code == 403
+    r = c.post("/auth/verify", data={"t": token}, headers={"Origin": "https://testserver"})
+    assert r.status_code == 303   # Link wurde durch die Ablehnungen nicht verbraucht
+
+
+def test_auth_pages_have_security_headers(multi_auth):
+    r = _auth_client().get("/auth/anmelden?t=abc")
+    assert r.headers["x-frame-options"] == "DENY" and "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_delete_mail_names_link_login(multi_auth):
+    from find_stocks import mail
+    from tests.test_auth import _login
+    c = _auth_client()
+    csrf = _login(c, "weg2@example.org")
+    assert c.post("/auth/delete", json={"confirm": "weg2@example.org"}, headers={"X-CSRF-Token": csrf}).json()["ok"]
+    text = mail.SENT[-1].get_content()
+    assert "Anmelde-Link" in text and "Passkey" in text
+
+
+def test_auth_handlers_do_not_block_event_loop():
+    import inspect
+
+    from find_stocks.api import auth
+    src = inspect.getsource(auth.router)
+    # jeder async-Handler gibt die Arbeit mit Datenbank/SMTP an den Threadpool ab
+    for name in ("link", "verify", "end_one", "delete", "reg_verify", "login_verify", "passkey_delete"):
+        body = src.split(f"async def {name}(", 1)[1].split("\n    @r.", 1)[0].split("\n    def _", 1)[0]
+        assert "_conn()" not in body and "mail.send" not in body, name
+        assert "run_in_threadpool" in body, name

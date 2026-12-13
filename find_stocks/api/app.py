@@ -104,7 +104,11 @@ def create_app() -> FastAPI:
         request.state.user_id = request.state.session = request.state.sid = None
         if mode() != MODE_SINGLE:
             await run_in_threadpool(auth.resolve_session, request)
-        return await call_next(request)
+        response = await call_next(request)
+        # Sicherheits-Header auch für Seiten, die nicht über die Brücke laufen (/auth/…); vorhandene bleiben
+        for k, v in server.SECURITY_HEADERS.items():
+            response.headers.setdefault(k, v)
+        return response
 
     app.include_router(auth.router())
 

@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 import webauthn
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
     PublicKeyCredentialDescriptor,
@@ -116,6 +117,24 @@ async def _json_body(request: Request) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _origin_of(url: str) -> tuple[str, str, int | None]:
+    u = urlparse(url)
+    return (u.scheme or "").lower(), (u.hostname or "").lower(), u.port or {"https": 443, "http": 80}.get(u.scheme)
+
+
+def same_origin(request: Request) -> bool:
+    """Formular-POST nur von der eigenen Seite (gegen Login-CSRF: fremde Seite meldet mich mit ihrem Konto an).
+    Browser schicken bei POST die Kopfzeile Origin; fehlt sie, zählt Referer. Ohne beides (kein Browser) erlaubt."""
+    own = _origin_of(base_url(request))
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        return False
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return origin.strip().lower() != "null" and _origin_of(origin.strip()) == own
+    ref = request.headers.get("referer")
+    return ref is None or _origin_of(ref) == own
+
+
 def _rp(request: Request) -> tuple[str, str]:
     origin = base_url(request)
     return urlparse(origin).hostname or "localhost", origin
@@ -139,6 +158,9 @@ def router() -> APIRouter:
         email = konten.normalize_email(str(data.get("email", "")))
         if not email:
             return _err("Bitte eine gültige E-Mail-Adresse eingeben.", 400)
+        return await run_in_threadpool(_link, request, email)   # Datenbank und SMTP blockieren
+
+    def _link(request: Request, email: str):
         conn = _conn()
         try:
             token = konten.create_login_link(conn, email, client_ip(request))
@@ -163,8 +185,14 @@ def router() -> APIRouter:
 
     @r.post("/verify")
     async def verify(request: Request):
+        if not same_origin(request):
+            return _page("Anmeldung abgelehnt", "<p>Die Anmeldung kam nicht von dieser Seite.</p>"
+                         '<p><a href="/anmelden.html">Neuen Link anfordern</a></p>', 403)
         form = parse_qs((await request.body()).decode("utf-8", "replace"))
         token = (form.get("t") or [""])[0]
+        return await run_in_threadpool(_verify, request, token)
+
+    def _verify(request: Request, token: str):
         conn = _conn()
         try:
             email = konten.use_login_link(conn, token)
@@ -248,6 +276,9 @@ def router() -> APIRouter:
         if (e := _logged_in_post(request)):
             return e
         data = await _json_body(request) or {}
+        return await run_in_threadpool(_end_one, request, data)
+
+    def _end_one(request: Request, data: dict):
         conn = _conn()
         try:
             ok = konten.end_session_by_short_id(conn, request.state.user_id, str(data.get("id", "")))
@@ -283,6 +314,9 @@ def router() -> APIRouter:
         if (e := _logged_in_post(request)):
             return e
         data = await _json_body(request) or {}
+        return await run_in_threadpool(_delete, request, data)
+
+    def _delete(request: Request, data: dict):
         uid = request.state.user_id
         conn = _conn()
         try:
@@ -295,7 +329,8 @@ def router() -> APIRouter:
         mail.send(u["email"], "Dein find-stocks-Konto wird gelöscht",
                   f"Dein Konto ist gesperrt und wird in {datenschutz.PURGE_DAYS} Tagen mit allen Daten endgültig "
                   "gelöscht. Sicherungen laufen danach innerhalb von 30 Tagen aus.\n\n"
-                  "Versehen? Melde dich bis dahin einfach wieder an, dann bleibt alles erhalten.\n")
+                  "Versehen? Fordere bis dahin auf der Anmeldeseite einen Anmelde-Link an und melde dich damit an, "
+                  "dann bleibt alles erhalten. Mit dem Passkey geht die Anmeldung bis dahin nicht.\n")
         resp = JSONResponse({"ok": True, "endgueltig_in_tagen": datenschutz.PURGE_DAYS})
         _clear_cookies(resp)
         return resp
@@ -328,6 +363,9 @@ def router() -> APIRouter:
         if (e := _logged_in_post(request)):
             return e
         data = await _json_body(request) or {}
+        return await run_in_threadpool(_reg_verify, request, data)
+
+    def _reg_verify(request: Request, data: dict):
         rp_id, origin = _rp(request)
         uid = request.state.user_id
         conn = _conn()
@@ -364,6 +402,9 @@ def router() -> APIRouter:
         data = await _json_body(request)
         if data is None:
             return _err("Nur JSON-Anfragen der App erlaubt.", 415)
+        return await run_in_threadpool(_login_verify, request, data)
+
+    def _login_verify(request: Request, data: dict):
         cred = data.get("credential") or {}
         rp_id, origin = _rp(request)
         conn = _conn()
@@ -392,6 +433,9 @@ def router() -> APIRouter:
         if (e := _logged_in_post(request)):
             return e
         data = await _json_body(request) or {}
+        return await run_in_threadpool(_passkey_delete, request, data)
+
+    def _passkey_delete(request: Request, data: dict):
         conn = _conn()
         try:
             ok = konten.delete_passkey(conn, request.state.user_id, str(data.get("id", "")))
