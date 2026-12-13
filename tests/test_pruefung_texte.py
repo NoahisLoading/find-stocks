@@ -169,3 +169,10 @@ def test_einordnung_neutral():
     assert "spricht das Thema dafür" not in fn
     assert '"spricht " +' not in fn and "Spricht dafür" not in fn and "Spricht dagegen" not in fn
     assert "Runde 15" in fn and "kein Baustein" in fn
+
+
+# 12. Hinweis der zeitpunktgenauen Variante: alle Märkte außer S&P 500 mit heutigen Mitgliedern
+def test_survivorship_hinweis_alle_maerkte():
+    src = _read("find_stocks/survivorship.py")
+    assert "Deutsche Indizes ohne Änderungsliste" not in src
+    assert "Alle anderen Indizes" in src

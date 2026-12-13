@@ -215,5 +215,6 @@ def prepare(conn: sqlite3.Connection, dfs: dict, mk: dict, sc: dict) -> tuple[di
     text = (f"Zeitpunktgenau (S&P 500): {len(members)} US-Werte mit Mitgliedszeiten, davon {stats['removed_used']} von "
             f"{stats['removed_total']} seit {first_day.year} ausgeschiedenen Firmen mit brauchbaren Kursen "
             f"(verworfen: {reasons or 'keine'}). {stats['dropped_us_non_sp500']} US-Werte ohne S&P-500-Historie "
-            "nicht getestet. Deutsche Indizes ohne Änderungsliste, dort weiter heutige Mitglieder.")
+            "nicht getestet. Alle anderen Indizes (Deutschland, übriges Europa, Asien, Kanada, Australien) haben "
+            "keine Änderungsliste, dort weiter heutige Mitglieder.")
     return members, stats, text
