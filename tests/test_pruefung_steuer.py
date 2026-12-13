@@ -219,3 +219,19 @@ def test_abrechnung_findet_schaetzung_auf_zahltag(conn, monkeypatch):
     with mock.patch.object(trimport.universe, "ensure_security", return_value={"currency": "EUR", "name": "SAP"}):
         assert trimport._book_dividend(conn, "p", it, "EUR")["replaced"]
     assert conn.execute("SELECT COUNT(*) n FROM trades WHERE action='dividende'").fetchone()["n"] == 1
+
+
+# ---------------------------------------------------------------- 5. CSV: Depotübertrag, Vorzeichen der Steuer
+
+def test_csv_auslieferung_kein_verkauf_und_steuer_positiv():
+    from find_stocks import csvimport
+    csv_ = ("Datum;Typ;ISIN;Name;Stück;Kurs;Gebühren;Steuern\n"
+            "02.12.2026;Auslieferung;DE0007164600;SAP;10;150,00;0;0\n"
+            "02.12.2026;Delivery (Outbound);DE0007164600;SAP;10;150,00;0;0\n"
+            "03.12.2026;Verkauf;DE0007164600;SAP;1;150,00;-1,00;-12,50\n")
+    items = csvimport.parse(csv_, "x.csv")
+    sells = [i for i in items if i.get("kind") == "verkauf"]
+    assert len(sells) == 1
+    assert sells[0]["tax"] == 12.5 and sells[0]["fee"] == 1.0
+    assert sells[0]["net"] == pytest.approx(150 - 1 - 12.5)
+    assert any("Depotübertrag" in (i.get("skip") or "") for i in items)
