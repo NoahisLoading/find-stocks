@@ -102,3 +102,70 @@ def test_feiertag_letzte_zeile_behaelt_alle_bausteine():
     assert p.comp_rank[jp].iloc[-1].notna().sum() == 10
     # Kurswerte unverändert weitergeführt: 52W- und LowVol-Baustein wie am Vortag
     assert np.allclose(p.z["high52"][jp].iloc[-1], p.z["high52"][jp].iloc[-2])
+
+
+# --- 4. Laufende Tageskerze nicht als Schlusskurs speichern ---------------------------------
+
+def _kerzen(tage):
+    import pandas as pd
+    idx = pd.DatetimeIndex(pd.to_datetime(tage))
+    return pd.DataFrame({"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0}, index=idx)
+
+
+def _utc(s):
+    from datetime import datetime, timezone
+    return datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
+
+
+def test_laufende_kerze_je_boerse():
+    from find_stocks import data
+    df = _kerzen(["2026-12-11", "2026-12-14"])
+    # US: 10 Uhr New York -> laufend; 16:30 New York -> Schluss steht
+    assert len(data.drop_running_candle("AAPL", df, _utc("2026-12-14T15:00"))) == 1
+    assert len(data.drop_running_candle("AAPL", df, _utc("2026-12-14T21:30"))) == 2
+    # Kanada wie New York
+    assert len(data.drop_running_candle("RY.TO", df, _utc("2026-12-14T18:00"))) == 1
+    # Xetra: 17 Uhr Berlin laufend, 18 Uhr fertig
+    assert len(data.drop_running_candle("SAP.DE", df, _utc("2026-12-14T16:00"))) == 1
+    assert len(data.drop_running_candle("SAP.DE", df, _utc("2026-12-14T17:00"))) == 2
+    # Tokio: 14 Uhr Ortszeit laufend, 16 Uhr fertig
+    assert len(data.drop_running_candle("7203.T", df, _utc("2026-12-14T05:00"))) == 1
+    assert len(data.drop_running_candle("7203.T", df, _utc("2026-12-14T07:00"))) == 2
+    # Index nach Heimatbörse, Devisen erst nach Tagesende London
+    assert len(data.drop_running_candle("^GDAXI", df, _utc("2026-12-14T17:00"))) == 2
+    assert len(data.drop_running_candle("^GSPC", df, _utc("2026-12-14T17:00"))) == 1
+    assert len(data.drop_running_candle("EURUSD=X", df, _utc("2026-12-14T22:00"))) == 1
+    assert len(data.drop_running_candle("EURUSD=X", df, _utc("2026-12-15T01:00"))) == 2
+    # eigene Reihen (FRED:/EZB:) bleiben unangetastet
+    assert len(data.drop_running_candle("FRED:DGS10", df, _utc("2026-12-14T10:00"))) == 2
+
+
+def test_laufende_kerze_sommerzeit_new_york():
+    from find_stocks import data
+    df = _kerzen(["2026-07-13", "2026-07-14"])
+    # Sommer: 16:00 EDT = 20:00 UTC; mit Puffer erst 20:20 UTC fertig
+    assert len(data.drop_running_candle("AAPL", df, _utc("2026-07-14T20:10"))) == 1
+    assert len(data.drop_running_candle("AAPL", df, _utc("2026-07-14T20:30"))) == 2
+
+
+def test_download_verwirft_laufende_kerze(monkeypatch):
+    import sys
+    import types
+    from datetime import datetime, timezone
+    import pandas as pd
+    from find_stocks import data
+
+    heute = datetime.now(timezone.utc).astimezone(data.ZoneInfo("America/New_York")).date()
+    tage = [pd.Timestamp(heute) - pd.Timedelta(days=1), pd.Timestamp(heute)]
+    fake = types.SimpleNamespace(download=lambda *a, **k: _kerzen(tage))
+    monkeypatch.setitem(sys.modules, "yfinance", fake)
+
+    class Offen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.combine(heute, datetime.min.time().replace(hour=12),
+                                    tzinfo=data.ZoneInfo("America/New_York")).astimezone(tz)
+
+    monkeypatch.setattr(data, "datetime", Offen)
+    got = data.download(["AAPL"], "2026-01-01", log=lambda *_: None)
+    assert list(got["AAPL"].index) == [tage[0]]
