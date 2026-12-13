@@ -321,25 +321,49 @@ def basiszins(year: int) -> float:
     return hist.get(year, float(s.get("basiszins_pct", 0.0)))
 
 
-def etf_buy_hold(series: pd.Series, capital: float, start, end, allowance: float = 1000.0,
-                 church_tax: float = 0.0, with_tax: bool = True, with_costs: bool = True) -> dict:
-    """Startkapital am ersten Tag in den ETF, halten bis `end`. Jährlich Vorabpauschale (thesaurierender Fonds,
-    Basiszins × 0,7 × Wert am Jahresanfang, höchstens der Wertzuwachs, davon 70 % steuerpflichtig), am Ende
-    Verkauf mit Steuer auf den Gewinn abzüglich bereits versteuerter Vorabpauschalen.
+def _vap_factor(lot_day: pd.Timestamp, year: int) -> float:
+    """§ 18 Abs. 2 InvStG: im Jahr des Erwerbs mindert sich die Vorabpauschale um 1/12 je vollem Monat vor dem
+    Erwerbsmonat."""
+    if lot_day.year < year:
+        return 1.0
+    if lot_day.year > year:
+        return 0.0
+    return (13 - lot_day.month) / 12
 
-    Gibt {"years": {Jahr: Wert Ende}, "final_pre_tax", "final_after_tax", "tax_paid", "monthly": Reihe} zurück.
+
+def etf_buy_hold(series: pd.Series, capital: float, start, end, allowance: float = 1000.0,
+                 church_tax: float = 0.0, with_tax: bool = True, with_costs: bool = True,
+                 harvest_allowance: bool = False, harvest_fee: float = 1.0) -> dict:
+    """Startkapital am ersten Tag in den ETF, halten bis `end`. Jährlich Vorabpauschale (thesaurierender Fonds,
+    Basiszins × 0,7 × Rücknahmepreis am Jahresanfang, höchstens der Wertzuwachs des Jahres, im Kaufjahr um 1/12 je
+    vollem Monat vor dem Kauf gekürzt, davon 70 % steuerpflichtig), am Ende Verkauf mit Steuer auf den Gewinn
+    abzüglich bereits versteuerter Vorabpauschalen.
+
+    harvest_allowance: wie das Screener-Depot den Freibetrag jedes Jahr nutzen (docs/kern-optimierung.md, Runde 18
+    B): am letzten Handelstag im Dezember so viel Gewinn realisieren (FIFO), wie vom Freibetrag des Jahres nach der
+    Vorabpauschale übrig ist, und sofort zurückkaufen. Kosten: je eine Order (harvest_fee) für Verkauf und Kauf und
+    der Spread auf beiden Seiten (nur mit with_costs). Für die Depot-Vergleiche (depotsim) Standard, sonst aus.
+
+    Gibt {"years": {Jahr: Wert Ende}, "years_net": {Jahr: Wert nach Verkauf}, "final_pre_tax", "final_after_tax",
+    "tax_paid", "monthly": Reihe, "monthly_net": Reihe, "harvest_costs", "vap": {Jahr: Vorabpauschale}} zurück. *_net = was nach Verkauf an dem Tag
+    bliebe (Verkaufs-Spread, gezahlte Vorabpauschalen-Steuer und Steuer auf den Buchgewinn abgezogen), derselbe
+    Maßstab wie die Monatswerte der Depot-Simulation.
     """
     cfg = settings()
-    s = series[(series.index >= pd.Timestamp(start)) & (series.index <= pd.Timestamp(end))].dropna()
+    full = series.dropna()
+    s = full[(full.index >= pd.Timestamp(start)) & (full.index <= pd.Timestamp(end))]
     if s.empty:
-        return {"years": {}, "final_pre_tax": capital, "final_after_tax": capital, "tax_paid": 0.0,
-                "monthly": pd.Series(dtype=float)}
+        return {"years": {}, "years_net": {}, "final_pre_tax": capital, "final_after_tax": capital, "tax_paid": 0.0,
+                "monthly": pd.Series(dtype=float), "monthly_net": pd.Series(dtype=float), "harvest_costs": 0.0}
     fee = cfg["kauf_gebuehr"] if with_costs else 0.0
+    h_fee = harvest_fee if with_costs else 0.0
     half_spread = cfg["spread_pct"] / 200 if with_costs else 0.0
-    units = (capital - fee) * (1 - half_spread) / s.iloc[0]
-    cost = capital
-    taxed_vap = 0.0
+    d0 = s.index[0]
+    lots = [[(capital - fee) * (1 - half_spread) / s.iloc[0], capital, 0.0, d0]]   # Stück, Einstand, VAP, Kauftag
     tax_paid = 0.0
+    harvest_costs = 0.0
+    tax_events: list[tuple[pd.Timestamp, float]] = []   # (Tag, gezahlte Steuer) für die Monatswerte nach Steuer
+    unit_events: list[tuple[pd.Timestamp, list]] = [(d0, [l[:] for l in lots])]
     states: dict[int, dict] = {}
     pots = {"stock_loss_pot": 0.0, "general_loss_pot": 0.0}
 
@@ -349,30 +373,112 @@ def etf_buy_hold(series: pd.Series, capital: float, start, end, allowance: float
                          "tax_paid": 0.0, "taxed_stock_base": 0.0, "taxed_other_base": 0.0}
         return states[y]
 
+    def units_now() -> float:
+        return sum(l[0] for l in lots)
+
+    def jan_price(y: int) -> float:
+        """Rücknahmepreis zu Beginn des Jahres: letzter Kurs vor dem 1. 1. (auch vor dem Kauf), sonst der erste."""
+        prev = full[full.index < pd.Timestamp(y, 1, 1)]
+        return float(prev.iloc[-1]) if len(prev) else float(full[full.index.year == y].iloc[0])
+
     years: dict[int, float] = {}
+    vap_years: dict[int, float] = {}
     for y, g in s.groupby(s.index.year):
-        v1 = units * g.iloc[-1]
-        years[y] = v1
-        if with_tax and g.index[-1].month == 12 and g.index[-1] < s.index[-1]:
-            prev_close = s[s.index.year < y]
-            start_val = units * (prev_close.iloc[-1] if len(prev_close) else s.iloc[0])
-            vap = max(0.0, min(start_val * basiszins(y) / 100 * 0.7, v1 - start_val))
+        d_last = g.index[-1]
+        p = float(g.iloc[-1])
+        year_end = d_last.month == 12 and d_last < s.index[-1]
+        if with_tax and harvest_allowance and year_end:
+            # Freibetrag des Jahres, der nach der Vorabpauschale (im Januar verrechnet) noch frei ist
+            free = max(0.0, allowance - state(y)["allowance_used"])
+            target = free / (1 - ETF_TAX_EXEMPTION)   # Bruttogewinn, der steuerfrei bleibt
+            realized, sold_units, sold_basis, new = 0.0, 0.0, 0.0, []
+            for l in lots:
+                g_unit = p * (1 - half_spread) - (l[1] + l[2]) / l[0]
+                if realized >= target - 0.01 or g_unit <= 0:
+                    new.append(l)
+                    continue
+                take = min(l[0], (target - realized) / g_unit)
+                frac = take / l[0]
+                realized += take * g_unit
+                sold_units += take
+                sold_basis += (l[1] + l[2]) * frac
+                if l[0] - take > 1e-12:
+                    new.append([l[0] - take, l[1] * (1 - frac), l[2] * (1 - frac), l[3]])
+            sold_val = sold_units * p
+            if sold_val > 50 and realized > 2 * h_fee + sold_val * 2 * half_spread:
+                proceeds = sold_val * (1 - half_spread) - h_fee
+                pnl = proceeds - sold_basis
+                res = tax.apply(state(y), tax.taxable_part(pnl, "etf"), False, allowance, church_tax)
+                pots.update(stock_loss_pot=state(y)["stock_loss_pot"], general_loss_pot=state(y)["general_loss_pot"])
+                tax_paid += res.tax
+                if res.tax:
+                    tax_events.append((d_last, res.tax))
+                new_units = (proceeds - h_fee) * (1 - half_spread) / p
+                harvest_costs += sold_val - new_units * p
+                new.append([new_units, proceeds, 0.0, d_last])
+                lots = new
+                unit_events.append((d_last, [l[:] for l in lots]))
+        years[y] = units_now() * p
+        if with_tax and year_end:
+            pj = jan_price(y)
+            vap_unit = max(0.0, min(pj * basiszins(y) / 100 * 0.7, p - pj))
+            vap = 0.0
+            for l in lots:
+                v = l[0] * vap_unit * _vap_factor(l[3], y)
+                l[2] += v
+                vap += v
+            vap_years[y] = vap
             if vap > 0:
                 st = state(y + 1)   # fällig im Januar des Folgejahres
                 res = tax.apply(st, tax.taxable_part(vap, "etf"), False, allowance, church_tax)
                 pots.update(stock_loss_pot=st["stock_loss_pot"], general_loss_pot=st["general_loss_pot"])
                 tax_paid += res.tax   # zieht der Broker vom Verrechnungskonto ein, am Ende abgezogen
-                taxed_vap += vap
-    pre = units * s.iloc[-1] * (1 - half_spread)
+                nxt = s[s.index.year > y]
+                due = nxt.index[0] if len(nxt) else d_last
+                tax_events.append((due, res.tax))
+            if vap > 0:   # höherer Einstand gilt ab dem Einzug der Steuer (Januar), nicht schon zum 31. 12.
+                nxt = s[s.index.year > y]
+                unit_events.append((nxt.index[0] if len(nxt) else d_last, [l[:] for l in lots]))
+    pre = units_now() * s.iloc[-1] * (1 - half_spread)
     after = pre
     if with_tax:
-        gain = pre - cost - taxed_vap
+        gain = pre - sum(l[1] + l[2] for l in lots)
         st = state(s.index[-1].year)
         res = tax.apply(st, tax.taxable_part(gain, "etf"), False, allowance, church_tax)
         tax_paid += res.tax
         after = pre - tax_paid
-    monthly = (s.resample("ME").last() * units)
-    return {"years": years, "final_pre_tax": pre, "final_after_tax": after, "tax_paid": tax_paid, "monthly": monthly}
+
+    me = s.resample("ME").last().dropna()
+    me.index = [s.index[s.index <= d][-1] for d in me.index]   # echter letzter Handelstag des Monats
+
+    def lots_at(d):
+        cur = unit_events[0][1]
+        for t, ls in unit_events:
+            if t <= d:
+                cur = ls
+        return cur
+
+    gross, net = {}, {}
+    for d, px in me.items():
+        ls = lots_at(d)
+        val = sum(l[0] for l in ls) * float(px)
+        gross[d] = val
+        liq = val * (1 - half_spread)
+        if with_tax:
+            paid = sum(t for t_d, t in tax_events if t_d <= d)
+            st = dict(states.get(d.year) or {"profile": "etf", "year": d.year, "allowance_used": 0.0, **pots,
+                                             "tax_paid": 0.0, "taxed_stock_base": 0.0, "taxed_other_base": 0.0})
+            g_ = liq - sum(l[1] + l[2] for l in ls)
+            liq -= paid + tax.apply(st, tax.taxable_part(g_, "etf"), False, allowance, church_tax).tax
+        net[d] = liq
+    monthly = pd.Series(gross, dtype=float)
+    monthly_net = pd.Series(net, dtype=float)
+    if len(monthly_net):
+        monthly_net.iloc[-1] = after if s.index[-1] == monthly_net.index[-1] else monthly_net.iloc[-1]
+    years_net = monthly_net.groupby(monthly_net.index.year).last().to_dict() if len(monthly_net) else {}
+    return {"years": years, "years_net": years_net, "final_pre_tax": pre, "final_after_tax": after,
+            "tax_paid": tax_paid, "monthly": monthly, "monthly_net": monthly_net, "harvest_costs": harvest_costs,
+            "vap": vap_years}
 
 
 # ------------------------------------------------------------------ App

@@ -86,3 +86,153 @@ def test_runde7_t_alpha_is_clustered():
     t_cl, _ = backtest.t_cluster(alpha, [r.entry_date for r in res])
     assert rows[0]["t_alpha"] == pytest.approx(round(t_cl, 1))
     assert "t_alpha_naiv" in rows[0]
+
+
+# ---------------------------------------------------------------- 2. ETF-Vergleich mit Freibetrag
+
+def _etf_line(start, end, mu=0.10):
+    idx = pd.bdate_range(start, end)
+    return pd.Series(100 * np.exp(np.linspace(0, np.log(1 + mu) * len(idx) / 261, len(idx))), index=idx)
+
+
+def test_etf_harvest_allowance_lowers_tax(home):
+    px = _etf_line("2012-01-02", "2026-11-30")
+    plain = vergleich.etf_buy_hold(px, 10_000, px.index[0], px.index[-1], 1000.0, 0.0, True, True)
+    harv = vergleich.etf_buy_hold(px, 10_000, px.index[0], px.index[-1], 1000.0, 0.0, True, True,
+                                  harvest_allowance=True)
+    assert harv["tax_paid"] < plain["tax_paid"] - 1000
+    assert harv["final_after_tax"] > plain["final_after_tax"] + 1000
+    assert 0 < harv["harvest_costs"] < 400       # 2 Orders und Spread je Jahr
+    nofee = vergleich.etf_buy_hold(px, 10_000, px.index[0], px.index[-1], 1000.0, 0.0, True, False,
+                                   harvest_allowance=True)
+    assert nofee["harvest_costs"] == pytest.approx(0, abs=1e-6)
+
+
+def test_etf_first_year_vorabpauschale_twelfth_and_january_price(home):
+    px = _etf_line("2022-01-03", "2024-06-28", mu=0.20)
+    buy = pd.Timestamp("2023-07-03")
+    r = vergleich.etf_buy_hold(px, 10_000, buy, px.index[-1], 0.0, 0.0, True, False)
+    units = 10_000 / px[buy]
+    p_jan = px[px.index < "2023-01-01"].iloc[-1]
+    p_dec = px[px.index.year == 2023].iloc[-1]
+    per_unit = min(p_jan * vergleich.basiszins(2023) / 100 * 0.7, p_dec - p_jan)
+    assert r["vap"][2023] == pytest.approx(units * per_unit * 6 / 12)   # Kauf im Juli: 6 volle Monate vorher
+
+
+def test_etf_monthly_net_is_after_tax(home):
+    px = _etf_line("2015-01-02", "2019-12-31", mu=0.15)
+    r = vergleich.etf_buy_hold(px, 10_000, px.index[0], px.index[-1], 1000.0, 0.0, True, True)
+    assert (r["monthly_net"] <= r["monthly"] + 1e-6).all()
+    assert r["monthly_net"].iloc[-1] == pytest.approx(r["final_after_tax"])
+
+
+# ---------------------------------------------------------------- 3. Depot-Zeitfenster, Platzgröße, Sharpe
+
+def _px_burst():
+    idx = pd.bdate_range("2019-01-01", "2021-12-31")
+    g = np.where(np.arange(len(idx)) < 60, 0.30 / 60, 0.05 / 252)   # erste 60 Tage +30 %, danach ruhig
+    return idx, pd.Series(100 * np.exp(np.cumsum(g)), index=idx)
+
+
+def _chain_trades(idx, px, first):
+    out, i = [], first
+    while i + 21 < len(idx):
+        out.append(TradeResult("X.DE", "s", "long", "mittel", idx[i - 1], 21, (px.iat[i + 21] / px.iat[i] - 1) * 100,
+                               0, "z", 0, 0, 1.0, "de", 0.0, idx[i], idx[i + 21], float(px.iat[i]), "mittel"))
+        i += 21
+    return out
+
+
+def test_depot_window_is_period_not_first_trade(home):
+    idx, px = _px_burst()
+    fm = fees.model("tr", "bestpreis")
+    cfg = depotsim.DepotConfig(capital=10_000, slots=1, with_tax=False, with_costs=False, whole_shares=False,
+                               start="2019-01-01", end=idx[-1])
+    late = depotsim.simulate(_chain_trades(idx, px, 61), {"X.DE": px}, pd.Series(dtype=float), fm, cfg, etf=px)
+    early = depotsim.simulate(_chain_trades(idx, px, 1), {"X.DE": px}, pd.Series(dtype=float), fm, cfg, etf=px)
+    assert late["start"] == early["start"] == "2019-01-01"
+    assert late["etf_cagr_after_tax"] == pytest.approx(early["etf_cagr_after_tax"])
+    assert late["cagr_after_tax"] < late["etf_cagr_after_tax"] - 5   # Sperre verpasst den Anstieg
+
+
+def test_depot_slot_size_uses_market_value(home):
+    idx = pd.bdate_range("2021-01-04", periods=80)
+    a_px = pd.Series(np.linspace(10, 20, 80), index=idx)
+    b_px = pd.Series(10.0, index=idx)
+    ta = TradeResult("A", "s", "long", "mittel", idx[0], 70, 90.0, 0, "z", 0, 0, 2.0, "de", 0.0, idx[1], idx[71],
+                     float(a_px.iat[1]), "mittel")
+    tb = TradeResult("B", "s", "long", "mittel", idx[39], 30, 50.0, 0, "z", 0, 0, 1.0, "de", 0.0, idx[40], idx[70],
+                     10.0, "mittel")
+    fm = fees.model("tr", "bestpreis")
+    cfg = depotsim.DepotConfig(capital=3000, slots=3, with_tax=False, with_costs=False, whole_shares=False)
+    out = depotsim.simulate([ta, tb], {"A": a_px, "B": b_px}, pd.Series(dtype=float), fm, cfg)
+    sh_a = 1000 / a_px.iat[1]
+    equity = 2000 + sh_a * a_px.asof(idx[40] - pd.Timedelta(days=1))
+    alloc_b = min(2000, equity / 3)
+    final = 3000 - 1000 - alloc_b + sh_a * a_px.iat[1] * 1.9 + alloc_b * 1.5
+    assert out["final_after_tax"] == pytest.approx(final)
+
+
+def test_depot_etf_sharpe_same_basis(home):
+    """Aktie = ETF, ohne Kosten: Depot (verkauft jedes Quartal) und ETF werden beide nach Steuer bewertet."""
+    rng = np.random.default_rng(1)
+    idx = pd.bdate_range("2012-01-02", "2020-12-31")
+    px = pd.Series(100 * np.exp(np.cumsum(rng.normal(0.10 / 252, 0.16 / np.sqrt(252), len(idx)))), index=idx)
+    trades, i = [], 1
+    while i + 64 < len(idx):
+        trades.append(TradeResult("X.DE", "s", "long", "mittel", idx[i - 1], 63, (px.iat[i + 63] / px.iat[i] - 1) * 100,
+                                  0, "z", 0, 0, 1.0, "de", 0.0, idx[i], idx[i + 63], float(px.iat[i]), "mittel"))
+        i += 63
+    fm = fees.model("tr", "bestpreis")
+    cfg = depotsim.DepotConfig(capital=100_000, slots=1, with_tax=False, with_costs=False, whole_shares=False,
+                               start=idx[0], end=trades[-1].exit_day)
+    out = depotsim.simulate(trades, {"X.DE": px}, pd.Series(dtype=float), fm, cfg, etf=px)
+    assert out["sharpe"] == pytest.approx(out["etf_sharpe"], abs=0.02)
+    assert out["etf_harvest"] is True
+    taxed = depotsim.simulate(trades, {"X.DE": px}, pd.Series(dtype=float), fm,
+                              depotsim.DepotConfig(**{**cfg.__dict__, "with_tax": True}), etf=px)
+    e = vergleich.etf_buy_hold(px, 100_000, idx[0], trades[-1].exit_day, 1000.0, 0.0, True, False,
+                               harvest_allowance=True)
+    assert taxed["etf_sharpe"] == pytest.approx(depotsim._sharpe(e["monthly_net"]))
+    assert taxed["yearly"][0]["etf_value"] == pytest.approx(e["years_net"][2012])
+
+
+# ---------------------------------------------------------------- 5. Regelwahl walk-forward
+
+def _wf_trades():
+    rng = np.random.default_rng(4)
+    out = []
+    for y in range(2014, 2019):
+        for k in range(60):
+            d = pd.Timestamp(y, 1, 5) + pd.Timedelta(days=k * 5)
+            for hz, mu in (("kurz", 4.0), ("mittel", -0.5)):
+                net = mu + rng.normal(0, 2.0)
+                out.append(TradeResult(f"T{k % 7}", "s", "long", hz, d, 10, net, net, "z", 0, 0, 1.0, "de", 0.1,
+                                       d + pd.Timedelta(days=1), d + pd.Timedelta(days=15), 10.0, "mittel"))
+    return out
+
+
+def test_pick_trades_walk_forward_uses_only_past_stats():
+    res = _wf_trades()
+    full = depotsim.stats_from_table(backtest.stats(res))
+    old = depotsim.pick_trades(res, full, walk_forward=False)
+    assert {r.horizon for r in old} == {"kurz"}                       # Vorausschau: von Anfang an der beste
+    wf = depotsim.pick_trades(res, full)
+    first = [r for r in wf if r.entry_day.year == 2014]
+    later = [r for r in wf if r.entry_day.year == 2016]
+    assert first and {r.horizon for r in first} == {"mittel"}         # 2014 noch keine Statistik: Standard
+    assert later and {r.horizon for r in later} == {"kurz"}
+
+
+def test_runde9_depot_uses_period_window(home, monkeypatch):
+    from find_stocks import runde9
+    idx, px = _px_burst()
+    monkeypatch.setattr(vergleich, "etf_series", lambda conn: (px, [{"ticker": "X", "from": "2019-01-01"}]))
+    res = {"spaet": _chain_trades(idx, px, 61)}
+    dep = runde9.depot(None, {"X.DE": pd.DataFrame({"Close": px})}, res, fees.model("tr", "bestpreis"),
+                       [("2019-01-01", None)], slots=1, capital=10_000, runs=3, log=lambda *a: None,
+                       fx=pd.Series(dtype=float))
+    row = dep.iloc[0]
+    full = (px.iloc[-1] / px.iloc[0]) ** (365.25 / (px.index[-1] - px.index[0]).days) * 100 - 100
+    assert row["etf"] > full - 3          # ETF ab Periodenanfang, nicht ab dem ersten Trade
+    assert row["median"] < row["etf"]

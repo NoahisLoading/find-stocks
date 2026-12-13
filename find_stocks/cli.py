@@ -675,14 +675,23 @@ def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) ->
     """Depot-Simulation nach Kosten und Steuern gegen den Welt-ETF (depotsim.py)."""
     import json
 
+    import pandas as pd
+
     from . import depotsim, vergleich
+    if getattr(args, "regelwahl_gesamt", False):
+        save = False   # alte Regelwahl nur als Vergleich, nicht als App-Ergebnis speichern
     cap = args.kapital or prof["capital"]
+    # Zeitfenster für Depot und ETF: Beginn des Backtests (--start oder erster möglicher Kauftag über alle Setups)
+    # bis zum letzten Kurstag, nicht erster/letzter Trade der gewählten Setups
+    entries = [pd.Timestamp(r.entry_day) for r in res if r.entry_day is not None]
+    w_start = pd.Timestamp(args.start) if args.start else (min(entries) if entries else None)
+    w_end = max(df.index[-1] for df in dfs.values()) if dfs else None
     cfg = depotsim.DepotConfig(capital=cap, slots=args.plaetze, allowance=prof["allowance"],
-                               church_tax=prof.get("church_tax") or 0.0)
+                               church_tax=prof.get("church_tax") or 0.0, start=w_start, end=w_end)
     etf, segs = vergleich.etf_series(conn)
     closes = {tk: df["Close"] for tk, df in dfs.items()}
     out = depotsim.run_all(res, closes, data.fx_book(conn), fm, cfg, etf, depotsim.stats_from_table(table),
-                           runs=args.laeufe)
+                           runs=args.laeufe, walk_forward=not getattr(args, "regelwahl_gesamt", False))
     if not out.get("trades"):
         console.print("[yellow]Depot-Simulation: keine Trades.[/yellow]")
         return
@@ -715,7 +724,9 @@ def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) ->
     sk = out["skipped"]
     console.print(f"[dim]Genommen: {out['trades']} Trades ({', '.join(out['setups'])}). Ausgelassen: {sk['kein_platz']} ohne "
                   f"freien Platz, {sk['zu_teuer']} zu teuer für ganze Stücke, {sk['zu_klein']} Position unter der "
-                  f"Mindestgröße. ETF-Reihe: {' → '.join(x['ticker'] + ' ab ' + x['from'] for x in segs)}.[/dim]")
+                  f"Mindestgröße. ETF-Reihe: {' → '.join(x['ticker'] + ' ab ' + x['from'] for x in segs)}. "
+                  f"Regelwahl: {out.get('regelwahl')}. ETF mit jährlich genutztem Freibetrag; Rückgang und Jahreswerte "
+                  f"beider Seiten nach Verkauf und Steuer.[/dim]")
     if save:
         variant = ("marktampel" if args.marktampel else "standard") + ("_zeitpunktgenau" if args.zeitpunktgenau else "")
         sql.upsert(conn, "backtest_depot",
@@ -1000,6 +1011,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="US nur an Tagen im S&P 500 kaufen, ausgeschiedene Firmen einbeziehen (vorher: daten ausgeschiedene)")
     bt.add_argument("--kapital", type=float, help="Startkapital der Depot-Simulation (Standard: Profil)")
     bt.add_argument("--plaetze", type=int, default=3, help="gleichzeitige Positionen in der Depot-Simulation")
+    bt.add_argument("--regelwahl-gesamt", action="store_true",
+                    help="alte Rechnung: Horizont und Setups im Depot-Backtest mit der Statistik des ganzen Zeitraums "
+                         "wählen (Vorausschau); Standard ist walk-forward, je Jahr nur vorher geschlossene Trades")
     bt.add_argument("--laeufe", type=int, default=200, help="Läufe mit zufälliger Signalauswahl für die Streuung")
 
     vg = sub.add_parser("vergleich", help="echte Screener-Trades gegen den Welt-ETF (Vorwärtstest)")

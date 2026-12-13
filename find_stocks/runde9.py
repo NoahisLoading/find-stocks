@@ -128,6 +128,50 @@ def label(name: str, pt: pd.DataFrame, dep: pd.DataFrame, full: str, halves: lis
             "Depot über ETF (ganz, Hälften, ≥60 %)": bool(ok_dep), "Rückgang ≤ ETF+5": bool(ok_dd), "stufe": stufe}
 
 
+# ---------------------------------------------------------------- Depot je Zeitraum
+
+def depot(conn, dfs, results: dict[str, list[TradeResult]], fm: fees.FeeModel, periods: list[tuple[str, str | None]],
+          slots: int = 3, capital: float = 1600.0, runs: int = 200, log=print, fx=None) -> pd.DataFrame:
+    """Wie runde4.depot, aber Depot und ETF über das ganze Zeitfenster des Zeitraums (Periodenanfang bis -ende,
+    depotsim.DepotConfig.start/end), nicht ab dem ersten Trade der Variante (Prüfer-Fund 5). Der ETF nutzt den
+    Freibetrag jährlich wie das Depot (DepotConfig.etf_harvest)."""
+    from . import depotsim, vergleich
+    etf, segs = vergleich.etf_series(conn)
+    log(f"ETF-Reihe: {vergleich.label(segs)}")
+    closes = {tk: df["Close"] for tk, df in dfs.items()}
+    fx = data.fx_series(conn) if fx is None else fx
+    last_day = max((c.index[-1] for c in closes.values() if len(c)), default=None)
+    rows = []
+    for p0, p1 in periods:
+        a = pd.Timestamp(p0)
+        b = pd.Timestamp(p1) if p1 else None
+        w_end = (b - pd.Timedelta(days=1)) if b is not None else last_day
+        cfg = depotsim.DepotConfig(capital=capital, slots=slots, start=a, end=w_end)
+        for name, res in results.items():
+            sel = [r for r in res if pd.Timestamp(r.entry_date) >= a and (b is None or pd.Timestamp(r.entry_date) < b)]
+            if b is not None:   # Zeitraum hart beenden: Trades, die darüber hinaus laufen, am Ende bewerten
+                sel = [runde4._cut(r, b, closes) for r in sel]
+            lbl = runde7._label(p0, p1)
+            log(f"  Depot {lbl} {name} ({len(sel)} Trades)")
+            if not sel:
+                rows.append({"zeitraum": lbl, "variante": name})
+                continue
+            real = depotsim.simulate(sel, closes, fx, fm, cfg, etf)
+            if not real.get("trades"):
+                rows.append({"zeitraum": lbl, "variante": name})
+                continue
+            sp = depotsim.spread_runs(sel, closes, fx, fm, cfg, etf, runs, real.get("etf_cagr_after_tax"))
+            rows.append({"zeitraum": lbl, "variante": name,
+                         "median": runde7._r((sp or {}).get("cagr_median")), "p10": runde7._r((sp or {}).get("cagr_p10")),
+                         "p90": runde7._r((sp or {}).get("cagr_p90")),
+                         "etf": runde7._r(real.get("etf_cagr_after_tax")),
+                         "schlaegt_etf_pct": runde7._r((sp or {}).get("beat_etf_pct"), 0),
+                         "rueckgang_median": runde7._r((sp or {}).get("dd_median"), 0),
+                         "etf_rueckgang": runde7._r(real.get("etf_max_drawdown_pct"), 0),
+                         "steuer": runde7._r(real.get("tax_total"), 0), "gebuehren": runde7._r(real.get("fees_total"), 0)})
+    return pd.DataFrame(rows)
+
+
 # ---------------------------------------------------------------- Lauf
 
 def run_all(conn, fm: fees.FeeModel, keys: list[str] | None = None, position_eur: float = 530.0,
@@ -166,8 +210,8 @@ def run_all(conn, fm: fees.FeeModel, keys: list[str] | None = None, position_eur
             for row in runde7.per_trade(name, res, periods):
                 pt_rows.append({"regel": r, **row})
         log(f"Depot {r}")
-        dep = runde4.depot(conn, dfs_proxy, {n: v for n, v in per.items() if v}, fm, periods, slots, capital, runs,
-                           log, fx=fx).rename(columns={"variante": "markt"})
+        dep = depot(conn, dfs_proxy, {n: v for n, v in per.items() if v}, fm, periods, slots, capital, runs,
+                    log, fx=fx).rename(columns={"variante": "markt"})
         dep.insert(0, "regel", r)
         dep_frames.append(dep)
     pt = pd.DataFrame(pt_rows)
