@@ -579,3 +579,35 @@ def test_vapid_key_is_never_overwritten(home, monkeypatch):
     webpush._create_key(path)   # zweiter Prozess legt gleichzeitig an: der vorhandene Schlüssel bleibt
     assert path.read_bytes() == old and webpush.public_key() == first
     assert [p.name for p in home.iterdir() if p.name.endswith(".tmp")] == []
+
+
+# ---------- Vorwärmen je Kunde ----------
+
+def test_warm_views_runs_for_requesting_customer(monkeypatch):
+    import threading
+
+    from find_stocks.web import server
+    seen, done = [], threading.Event()
+
+    def warm(profile, conn=None):
+        seen.append((db.CURRENT_USER.get(), profile))
+        done.set()
+
+    monkeypatch.setattr(server, "_warm_views", warm)
+    monkeypatch.setattr(server.scanner, "scan", lambda *a, **k: ([], {}))
+    monkeypatch.setattr(server, "_info", lambda info: {})
+    monkeypatch.setattr(server, "_conn", lambda: type("C", (), {"close": lambda self: None})())
+    monkeypatch.setattr(server, "STATE", server.State())
+    tok = db.CURRENT_USER.set("kunde-x")
+    try:
+        server.run_scan("Haupt")
+    finally:
+        db.CURRENT_USER.reset(tok)
+    assert done.wait(5) and seen == [("kunde-x", "Haupt")]
+
+
+def test_warm_up_skipped_in_multi_mode(monkeypatch):
+    from find_stocks.web import server
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    monkeypatch.setattr(server, "_conn", lambda: (_ for _ in ()).throw(AssertionError("kein Vorwärmen ohne Kunde")))
+    server.warm_up()

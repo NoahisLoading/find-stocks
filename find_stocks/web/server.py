@@ -9,6 +9,7 @@ solange der Server läuft. Seine Ergebnisse erscheinen in der App als Hinweise.
 """
 from __future__ import annotations
 
+import contextvars
 import dataclasses
 import gzip
 import json
@@ -324,7 +325,8 @@ def run_scan(profile: str, news: bool = False, horizon: str | None = None) -> di
             else:
                 STATE.hscans[(profile, hz)] = res
         if hz is None:   # Screener und Suche zeigen Signale: mit dem neuen Scan gleich vorrechnen
-            threading.Thread(target=_warm_views, args=(profile,), daemon=True).start()
+            # mit dem Kunden der Anfrage (contextvars gehen sonst nicht in neue Threads über)
+            threading.Thread(target=contextvars.copy_context().run, args=(_warm_views, profile), daemon=True).start()
         return res
     finally:
         conn.close()
@@ -1797,7 +1799,10 @@ def _warm_views(profile: str, conn=None) -> None:
 
 def warm_up() -> None:
     """Nach dem Start im Hintergrund vorrechnen, was Depot und Risiko brauchen (sonst dauert der erste
-    Aufruf rund 10 Sekunden). Ändert nichts an den Daten."""
+    Aufruf rund 10 Sekunden). Ändert nichts an den Daten. Server (mehrere Kunden): nicht hier, ohne Kunden
+    sähe der Lauf keine (oder als Besitzer alle) Profile; der Zwischenspeicher füllt sich je Kunde beim Abruf."""
+    if multi_mode():
+        return
     conn = _conn()
     try:
         extras.context(conn)
