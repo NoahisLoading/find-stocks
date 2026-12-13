@@ -2105,7 +2105,7 @@ function vergleichCards(vg) {
       ${d.trades.map((r) => `<tr><td>${esc(r.ticker)}</td><td>${esc(r.entry_date)}</td><td>${r.exit_date ? esc(r.exit_date) : "offen"}</td><td>${eur(r.invested)}</td>
         <td class="${r.pnl >= 0 ? "pos" : "neg"}">${pct(r.pnl_pct)}</td><td>${pct(r.etf_pct)}</td><td class="${(r.diff || 0) >= 0 ? "pos" : "neg"}">${eur(r.diff)}</td></tr>`).join("")}
       </tbody></table></div>` : `<div class="empty">Noch keine Screener-Trades in diesem Profil. ETF-Käufe und importierte Sparpläne zählen hier nicht.</div>`}
-    ${w ? `<p class="reason" style="padding:0;margin-top:10px">Ganzes Profil mit Cash seit ${esc(w.start)}: ${eur(w.equity)} (${pct(w.pct)}) gegen ${eur(w.etf_value)} (${pct(w.etf_pct)}), wenn das Startkapital am ersten Tag in den ETF gegangen wäre.</p>` : ""}
+    ${w ? `<p class="reason" style="padding:0;margin-top:10px">Ganzes Profil mit Cash seit ${esc(w.start)}: ${eur(w.equity)} (${pct(w.pct)}) gegen ${eur(w.etf_value)} (${pct(w.etf_pct)}), wenn Startkapital und spätere Einzahlungen jeweils am Tag der Einzahlung in den ETF gegangen wären.</p>` : ""}
     ${d.etf_available === false ? `<div class="warn-line">Keine Kurse für ${esc(d.etf)}. Der nächste Tageslauf lädt sie.</div>` : ""}
   </article>`;
   const bts = vg.backtest || {};

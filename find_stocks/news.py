@@ -50,7 +50,14 @@ def _muster(wort: str) -> re.Pattern:
     Mehrwortige Stichwörter dürfen beliebigen Leerraum zwischen den Wörtern haben. Python-Regex
     arbeitet mit Unicode, Umlaute zählen also als Buchstaben (\b vor "ü" funktioniert)."""
     teile = [re.escape(w) for w in wort.split()]
+    if wort in _DEUTSCH_ZUSAMMEN:   # deutsche Komposita: "Sammelklage", "Insolvenzantrag", "Übernahmeofferte"
+        return re.compile(r"\w*" + teile[0] + r"\w*")
     return re.compile(r"(?<!\w)" + r"\s+".join(teile) + _ENDUNGEN + r"(?!\w)")
+
+
+# Deutsche Einzelwörter, die oft in zusammengesetzten Wörtern stehen: dort ohne Wortgrenze suchen.
+_DEUTSCH_ZUSAMMEN = {"klage", "ermittlung", "razzia", "übernahme", "übernahmeangebot", "insolvenz", "gewinnwarnung",
+                     "kapitalerhöhung", "aktienrückkauf", "rekordumsatz", "hochgestuft", "abgestuft"}
 
 
 _REGELN = [(e, d, s, tuple(_muster(w) for w in words)) for e, d, s, words in EVENT_RULES]

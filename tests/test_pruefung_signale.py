@@ -484,3 +484,10 @@ def test_trendfolge_neues_mitglied_ohne_rueckwirkende_trades(conn):
     trendfolge.update(conn, start="2024-08-01", log=lambda *_: None)
     assert [r[0] for r in conn.execute("SELECT signal_date FROM tf_trades WHERE ticker='NEU' "
                                        "AND signal_date < '2026-12-11'")] == []
+
+
+def test_news_deutsche_komposita_treffen():
+    from find_stocks import news
+    assert news.classify("Sammelklage gegen Bayer eingereicht")[0] == "klage_ermittlung"
+    assert news.classify("Varta stellt Insolvenzantrag")[0] == "insolvenz"
+    assert news.classify("Nvidia issued record revenue forecast")[0] != "klage_ermittlung"
