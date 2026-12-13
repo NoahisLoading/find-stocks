@@ -5,7 +5,7 @@ Position nach einem Split im alten Maßstab, und die App würde einen falschen S
 
 Dividenden (Long-Aktien und ausschüttende ETFs): Gutschrift am Ex-Tag (der Broker zahlt meist einige Tage später).
 Ist der Zahltag bekannt, steht die Buchung auf dem Zahltag und die Steuer zählt in dessen Jahr (Zufluss, § 11 EStG).
-Steuer wie im Dividenden-Kalender (dividends.net_dividend): Quellensteuer je Land, angerechnet auf die deutsche
+Steuer wie im Dividenden-Kalender (dividends.net_dividend): Quellensteuer je Sitzland, angerechnet auf die deutsche
 Abgeltungssteuer; Rest über Freibetrag und allgemeinen Verlusttopf wie beim Broker. Schätzung, keine Steuerberatung.
 """
 from __future__ import annotations
@@ -109,7 +109,7 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
         st = tax._state(conn, prof["name"], year, prof["allowance"])
         # gleiche Rechnung wie im Dividenden-Kalender (Quellensteuer je Land, Anrechnung, Teilfreistellung bei ETFs)
         r = dividends.net_dividend(st, gross, pos["ticker"], pos["instrument"], prof["allowance"],
-                                   prof.get("church_tax", 0.0))
+                                   prof.get("church_tax", 0.0), conn=conn)
         tax._save(conn, st)
         qst, de_tax, net = r["withholding"], r["tax"], r["net"]
         conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net, prof["name"]))
