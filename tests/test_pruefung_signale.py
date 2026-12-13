@@ -221,3 +221,23 @@ def test_is_leveraged_negativ():
                      ("IWMO.L", "iShares Edge MSCI World Momentum Factor UCITS ETF"),
                      ("BMBL", "Bumble Inc."), ("SHOP", "Shopify Inc.")]:
         assert not rules.is_leveraged(tk, name), (tk, name)
+
+
+# --- 6. Ampel: Vergleichsindex für alle Märkte ---------------------------------------------
+
+def test_ampel_vergleichsindex_ausserhalb_us_de(monkeypatch):
+    import numpy as np
+    import pandas as pd
+    from find_stocks.web import ampel
+    idx = pd.bdate_range(end="2026-12-11", periods=300)
+    kurse = pd.DataFrame({"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": np.linspace(100, 130, 300),
+                          "Volume": 1e6}, index=idx)
+    geladen = []
+
+    def load(conn, tk, start=None, clean=True):
+        geladen.append(tk)
+        return kurse
+    monkeypatch.setattr(ampel.universe, "ensure_security", lambda conn, tk: {"ticker": tk, "market": "jp"})
+    monkeypatch.setattr(ampel.data, "load_prices", load)
+    out = ampel.payload(None, "7203.T")
+    assert out["benchmark"] == "^N225" and "^N225" in geladen
