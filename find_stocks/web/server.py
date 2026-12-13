@@ -9,10 +9,12 @@ solange der Server läuft. Seine Ergebnisse erscheinen in der App als Hinweise.
 """
 from __future__ import annotations
 
+import contextvars
 import dataclasses
 import gzip
 import json
 import math
+import os
 import threading
 import time
 import traceback
@@ -177,8 +179,9 @@ class State:
             return True
 
     def _begin_job(self, mode: str, step: str) -> None:
+        # owner: wer den Lauf gestartet hat (Server: nur der sieht Schritt, Fehler und Hinweis, siehe job_view)
         self.job.update(running=True, mode=mode, step=step, started=datetime.now().isoformat(timespec="seconds"),
-                        finished=None, error=None, warning=None)
+                        finished=None, error=None, warning=None, owner=db.current_user())
 
     def start_view_prices(self, tickers: list[str]) -> list[str]:
         now = time.monotonic()
@@ -216,6 +219,24 @@ class State:
 
 
 STATE = State()
+
+
+def multi_mode() -> bool:
+    """Server mit mehreren Kunden (FIND_STOCKS_MODE=multi); auf dem Mac 'single'."""
+    return os.environ.get("FIND_STOCKS_MODE", "single") != "single"
+
+
+def job_view() -> dict:
+    """Stand des laufenden Jobs für die App. Auf dem Server teilen sich alle Kunden einen Prozess: Schritt, Fehler
+    und Hinweis (Profilnamen, Ticker) sieht nur, wer den Job gestartet hat; alle anderen einen neutralen Stand."""
+    with STATE.lock:
+        job = dict(STATE.job)
+    owner = job.pop("owner", None)
+    if not multi_mode() or owner == db.current_user():
+        return job
+    return {"running": bool(job.get("running")), "mode": None, "started": job.get("started"),
+            "finished": job.get("finished"), "step": "Aktualisierung läuft" if job.get("running") else "",
+            "error": None, "warning": None}
 GZIP_TYPES = {"application/json", "application/javascript", "text/javascript", "text/css", "text/html"}
 
 # Antworten rechenintensiver Ansichten (Journal, Screener, Suche, Heatmap, Konkurrenten) zwischenspeichern.
@@ -304,7 +325,8 @@ def run_scan(profile: str, news: bool = False, horizon: str | None = None) -> di
             else:
                 STATE.hscans[(profile, hz)] = res
         if hz is None:   # Screener und Suche zeigen Signale: mit dem neuen Scan gleich vorrechnen
-            threading.Thread(target=_warm_views, args=(profile,), daemon=True).start()
+            # mit dem Kunden der Anfrage (contextvars gehen sonst nicht in neue Threads über)
+            threading.Thread(target=contextvars.copy_context().run, args=(_warm_views, profile), daemon=True).start()
         return res
     finally:
         conn.close()
@@ -482,7 +504,7 @@ def overview(conn, profile: str | None) -> dict:
     year = date.today().year
     with STATE.lock:
         scan = STATE.scans.get(prof["name"])
-        job = dict(STATE.job)
+    job = job_view()   # Server: fremde Profilnamen/Fehler nicht zeigen
     states = _shared(conn, "market_states", lambda: scanner.market_states(conn, ["us", "de"]))
     mac = _shared(conn, "macro", lambda: macro.state(conn))
     alerts = [dict(r) for r in conn.execute(
@@ -723,6 +745,15 @@ def _autopilot_alerts(conn, name: str, events: list[dict]) -> None:
                       e.get("reason") or "neues Signal", "info", name, tk, quiet=True)
 
 
+def _rollback(conn) -> None:
+    """Nach einem abgefangenen Fehler im Tageslauf: offene, nicht festgeschriebene Änderungen verwerfen (SQLite),
+    damit das nächste commit() einer anderen Stelle keine halbe Buchung festschreibt."""
+    try:
+        conn.rollback()
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+
+
 def _customer_day(conn, news: bool) -> None:
     """Tageslauf-Teil je Profil: Splits, verwaltetes Profil, Positionen, Scan, Watchlist, News."""
     for prof in portfolio.list_profiles(conn):
@@ -732,6 +763,7 @@ def _customer_day(conn, news: bool) -> None:
             corporate.process(conn, name, add_alert)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+            _rollback(conn)
         try:   # Zinsen auf Cash (nur wenn im Profil eingeschaltet)
             for z in cashzinsen.accrue(conn, name):
                 add_alert(conn, "zinsen", f"{name}: Zinsen {z['month']} gutgeschrieben",
@@ -739,6 +771,7 @@ def _customer_day(conn, news: bool) -> None:
                           "info", name, None, quiet=True)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+            _rollback(conn)
         if autopilot.enabled(prof):
             STATE.set_job(step=f"Verwaltetes Profil: Aufträge und Stops ({name})")
             try:
@@ -746,6 +779,7 @@ def _customer_day(conn, news: bool) -> None:
                                   + autopilot.rebalance(conn, name))
             except Exception:  # noqa: BLE001  (Papier-Profil, Tageslauf nicht abbrechen)
                 traceback.print_exc()
+                _rollback(conn)
         STATE.set_job(step=f"Positionen prüfen ({name})")
         for p in positions_payload(conn, name, apply_stops=True):
             if p["action"] in ("verkaufen", "teilverkauf"):
@@ -776,6 +810,7 @@ def _customer_day(conn, news: bool) -> None:
                 _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
+                _rollback(conn)
         for c in res["cands"]:
             if signale_oeffentlich.rule_ok(c) and c["ticker"] not in before:
                 # Push nur, wenn der Screener-Anteil noch unter der eigenen Obergrenze liegt
@@ -788,10 +823,12 @@ def _customer_day(conn, news: bool) -> None:
             extras.refresh_earnings(conn, own + watch + [c["ticker"] for c in res["cands"]])
         except Exception:  # noqa: BLE001  (Termine sind Zusatzinfo, Tageslauf nicht abbrechen)
             traceback.print_exc()
+            _rollback(conn)
         try:
             extras.refresh_dividends(conn, name)
         except Exception:  # noqa: BLE001  (Dividenden sind Zusatzinfo, Tageslauf nicht abbrechen)
             traceback.print_exc()
+            _rollback(conn)
         extras.watch_alerts(conn, name, res, add_alert)
         stock.plan_reminders(conn, name, add_alert)
         STATE.set_job(step=f"News ({name})")
@@ -806,6 +843,7 @@ def _customer_day(conn, news: bool) -> None:
                               "warn" if r["direction"] < 0 else "info", name, tk)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+            _rollback(conn)
 
 
 def _customers_day(conn, market_alerts: list, news: bool) -> None:
@@ -820,16 +858,28 @@ def _customers_day(conn, market_alerts: list, news: bool) -> None:
                 for a in market_alerts:
                     add_alert(conn, *a)
                 _customer_day(conn, news)
-                if multi:
+                if multi:   # Wochenstand je Kunde speichern (Grundlage der Wochenveränderung), dann Zusammenfassung
                     from .. import wochenbericht
-                    push.weekly_digest(conn, wochenbericht.build(conn))
+                    weekly = wochenbericht.build(conn)
+                    wochenbericht.record(conn, weekly)
+                    push.weekly_digest(conn, weekly)
             except Exception:  # noqa: BLE001  (ein Kunde darf den Lauf der anderen nicht abbrechen)
+                _rollback(conn)
                 if not multi:
                     raise   # Mac: wie bisher, der Lauf gilt als gescheitert und wird wiederholt
                 traceback.print_exc()
             finally:
                 if multi:
                     push.flush(conn)
+
+
+def open_tickers_all(conn) -> list[str]:
+    """Ticker aller offenen Positionen. Server: je Kunde (ohne gesetzten Kunden zeigt die Zeilen-Sperre keine)."""
+    out: list[str] = []
+    for user in mandanten.customers(conn):
+        with mandanten.as_customer(conn, user):
+            out += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
+    return list(dict.fromkeys(out))
 
 
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
@@ -857,7 +907,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             _kv_set(conn, "signal_history_markets", sig_keys)
         tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + markets_mod.fx_tickers()
                    + macro.all_tickers())
-        tickers += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
+        tickers += open_tickers_all(conn)   # Server: offene Positionen aller Kunden (ohne Kunde zeigt RLS keine)
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
         data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
         # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
@@ -946,9 +996,10 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         weekly = None
         try:
             from .. import wochenbericht
-            weekly = wochenbericht.build(conn)
-            wochenbericht.record(conn, weekly)
-            wochenbericht.write_file(weekly)
+            if mandanten.customers(conn) == [None]:   # Server: je Kunde schon in _customers_day gespeichert
+                weekly = wochenbericht.build(conn)
+                wochenbericht.record(conn, weekly)
+                wochenbericht.write_file(weekly)
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
         try:
@@ -1471,7 +1522,7 @@ class Handler(BaseHTTPRequestHandler):
                 from .. import vergleich
                 return self._json(clean(vergleich.payload(conn, prof)))
             if u.path == "/api/job":
-                return self._json(STATE.job)
+                return self._json(job_view())
             if u.path == "/api/push":
                 return self._json(push.settings(conn))
             if u.path == "/api/profile/usage":   # was beim Löschen mit wegfällt
@@ -1658,6 +1709,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "Nicht gesendet: " + (st["last_error"] or "kein Thema eingerichtet")}, 502)
                 return self._json({"ok": True, **st})
             if u.path == "/api/run":
+                if multi_mode():   # Server: den Tageslauf für alle Kunden macht der Worker, nicht ein Kunde
+                    return self._json({"error": "Der Tageslauf läuft auf dem Server automatisch."}, 403)
                 if not STATE.start_job("daily", "Kurse laden"):
                     return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
                 threading.Thread(target=daily_job, kwargs={"news": bool(b.get("news")), "reserved": True}, daemon=True).start()
@@ -1746,7 +1799,10 @@ def _warm_views(profile: str, conn=None) -> None:
 
 def warm_up() -> None:
     """Nach dem Start im Hintergrund vorrechnen, was Depot und Risiko brauchen (sonst dauert der erste
-    Aufruf rund 10 Sekunden). Ändert nichts an den Daten."""
+    Aufruf rund 10 Sekunden). Ändert nichts an den Daten. Server (mehrere Kunden): nicht hier, ohne Kunden
+    sähe der Lauf keine (oder als Besitzer alle) Profile; der Zwischenspeicher füllt sich je Kunde beim Abruf."""
+    if multi_mode():
+        return
     conn = _conn()
     try:
         extras.context(conn)

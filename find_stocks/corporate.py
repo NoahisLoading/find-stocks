@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import config, data, dividends, portfolio, tax
+from . import config, data, db, dividends, portfolio, tax
 from . import sql
 
 SCHEMA = """
@@ -45,14 +45,14 @@ def apply_split(conn: sqlite3.Connection, pos: dict, day: str, ratio: float) -> 
     ensure_schema(conn)
     if ratio <= 0 or ratio == 1:
         return False
-    cur = sql.insert_ignore(conn, "corp_actions", (pos["id"], "split", day, ratio, datetime.now().isoformat(timespec="seconds")),
-                           ("position_id", "kind", "day", "value", "created"))
-    if not cur.rowcount:
-        return False
-    conn.execute("UPDATE positions SET shares=shares*?, entry_price=entry_price/?, stop=stop/?, initial_stop=initial_stop/?, "
-                 "tp1=tp1/?, tp2=tp2/?, highest=highest/?, lowest=lowest/? WHERE id=?",
-                 (ratio, ratio, ratio, ratio, ratio, ratio, ratio, ratio, pos["id"]))
-    conn.commit()
+    with db.transaction(conn):   # Merker und Anpassung gemeinsam oder gar nicht
+        cur = sql.insert_ignore(conn, "corp_actions", (pos["id"], "split", day, ratio, datetime.now().isoformat(timespec="seconds")),
+                               ("position_id", "kind", "day", "value", "created"))
+        if not cur.rowcount:
+            return False
+        conn.execute("UPDATE positions SET shares=shares*?, entry_price=entry_price/?, stop=stop/?, initial_stop=initial_stop/?, "
+                     "tp1=tp1/?, tp2=tp2/?, highest=highest/?, lowest=lowest/? WHERE id=?",
+                     (ratio, ratio, ratio, ratio, ratio, ratio, ratio, ratio, pos["id"]))
     return True
 
 
@@ -105,20 +105,20 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
     gross = pos["shares"] * per_share * fx
     booked = pay_day if pay_day and pay_day >= day else day
     year = int(booked[:4])
-    st = tax._state(conn, prof["name"], year, prof["allowance"])
-    # gleiche Rechnung wie im Dividenden-Kalender (Quellensteuer je Land, Anrechnung, Teilfreistellung bei ETFs)
-    r = dividends.net_dividend(st, gross, pos["ticker"], pos["instrument"], prof["allowance"],
-                               prof.get("church_tax", 0.0))
-    tax._save(conn, st)
-    qst, de_tax, net = r["withholding"], r["tax"], r["net"]
-    conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net, prof["name"]))
-    conn.execute("INSERT INTO corp_actions VALUES (?,?,?,?,?,?,?)",
-                 (pos["id"], "dividende", day, per_share, net, qst + de_tax, datetime.now().isoformat(timespec="seconds")))
-    conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
-                 "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (prof["name"], pos["id"], pos["ticker"], "long", pos["instrument"], "dividende", pos["shares"], per_share, 0.0, booked,
-                  round(gross, 2), round(qst + de_tax, 2), round(net, 2), "Dividende"))
-    conn.commit()
+    with db.transaction(conn):   # Steuerstand, Cash, Merker und Buchung gemeinsam oder gar nicht
+        st = tax._state(conn, prof["name"], year, prof["allowance"])
+        # gleiche Rechnung wie im Dividenden-Kalender (Quellensteuer je Land, Anrechnung, Teilfreistellung bei ETFs)
+        r = dividends.net_dividend(st, gross, pos["ticker"], pos["instrument"], prof["allowance"],
+                                   prof.get("church_tax", 0.0))
+        tax._save(conn, st)
+        qst, de_tax, net = r["withholding"], r["tax"], r["net"]
+        conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net, prof["name"]))
+        conn.execute("INSERT INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+                     (pos["id"], "dividende", day, per_share, net, qst + de_tax, datetime.now().isoformat(timespec="seconds")))
+        conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
+                     "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (prof["name"], pos["id"], pos["ticker"], "long", pos["instrument"], "dividende", pos["shares"], per_share, 0.0, booked,
+                      round(gross, 2), round(qst + de_tax, 2), round(net, 2), "Dividende"))
     return {"gross": round(gross, 2), "withholding": round(qst, 2), "tax": round(de_tax, 2), "net": round(net, 2)}
 
 

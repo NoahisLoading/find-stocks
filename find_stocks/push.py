@@ -192,6 +192,8 @@ def update(conn, b: dict) -> dict:
         s = str(b["server"] or "").strip()
         if s and not s.startswith(("https://", "http://")):
             raise ValueError("Server muss mit https:// beginnen")
+        if s and _multi() and (why := _blocked_server(s, resolve=False)):
+            raise ValueError(why)
         _kv_set(conn, "push_server", s)
     if "app_url" in b:
         _kv_set(conn, "push_app_url", str(b["app_url"] or "").strip())
@@ -200,13 +202,82 @@ def update(conn, b: dict) -> dict:
 
 # ------------------------------------------------------------------ Versand
 
+def _multi() -> bool:
+    return os.environ.get("FIND_STOCKS_MODE", "single") != "single"
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    from urllib.parse import urlsplit
+    u = urlsplit(url.strip())
+    port = u.port or {"https": 443, "http": 80}.get(u.scheme.lower())
+    return u.scheme.lower(), (u.hostname or "").lower().rstrip("."), port
+
+
+def operator_servers() -> list[str]:
+    """Server, an die der Zugangsschlüssel des Betreibers gehen darf: ntfy.sh und FIND_STOCKS_NTFY_SERVER."""
+    own = os.environ.get("FIND_STOCKS_NTFY_SERVER", "").strip()
+    return [DEFAULT_SERVER] + ([own] if own else [])
+
+
+def token_for(server: str) -> str | None:
+    """Zugangsschlüssel für diesen Server. Server (mehrere Kunden): nur an den Standard-/Betreiber-Server, nie an
+    eine Adresse, die ein Kunde eingetragen hat. Mac: der Schlüssel gehört dem, der auch den Server einträgt."""
+    token = access_token()
+    if token and _multi() and _origin(server) not in {_origin(s) for s in operator_servers()}:
+        return None
+    return token
+
+
+def _bad_ip(ip: str) -> bool:
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip.split("%", 1)[0])
+    except ValueError:
+        return False
+    if getattr(a, "ipv4_mapped", None):
+        a = a.ipv4_mapped
+    return (a.is_private or a.is_loopback or a.is_link_local or a.is_reserved or a.is_multicast
+            or a.is_unspecified)
+
+
+def _blocked_server(url: str, resolve: bool = True) -> str | None:
+    """Server-Betrieb: keine Adressen im eigenen Netz (Schutz vor Anfragen an interne Dienste, z. B. 169.254.169.254).
+    Gibt den Grund zurück oder None."""
+    _, host, _ = _origin(url)
+    why = "Push-Server: nur öffentliche Adressen (kein localhost, keine internen Netze)"
+    if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        return why
+    if "." not in host and ":" not in host:   # Hostname ohne Punkt (Netz-intern); IPv6 hat Doppelpunkte
+        return why
+    if _bad_ip(host):
+        return why
+    if resolve:
+        import socket
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError:
+            return None   # nicht auflösbar: der Versand scheitert ohnehin
+        if any(_bad_ip(info[4][0]) for info in infos):
+            return why
+    return None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # noqa: D102  (keine Weiterleitung an andere Adressen)
+        return None
+
+
 def _http_send(server: str, payload: dict) -> None:
     headers = {"Content-Type": "application/json", "User-Agent": "find-stocks"}
-    token = access_token()
+    multi = _multi()
+    if multi and (why := _blocked_server(server)):
+        raise ValueError(why)
+    token = token_for(server)
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(server, data=json.dumps(payload).encode(), method="POST", headers=headers)
-    with urllib.request.urlopen(req, timeout=10) as r:
+    opener = urllib.request.build_opener(_NoRedirect) if multi else None
+    with (opener.open(req, timeout=10) if opener else urllib.request.urlopen(req, timeout=10)) as r:
         r.read()
 
 

@@ -14,7 +14,8 @@ läuft. Sie übersetzt nur, was zwischen beiden Datenbanken mechanisch abweicht:
 
 Transaktionen: Ohne `with conn:` gilt jede Anweisung sofort (autocommit). `commit()` ist dann ohne Wirkung.
 Eine fehlgeschlagene Anweisung macht so nichts Folgendes kaputt. `with conn:` fasst Anweisungen zusammen und
-rollt bei Fehlern zurück, wie bei sqlite3.
+rollt bei Fehlern zurück, wie bei sqlite3. Buchungen aus mehreren Anweisungen laufen über db.transaction(conn)
+(auf beiden Datenbanken alles oder nichts, verschachtelt als Sicherungspunkt).
 """
 from __future__ import annotations
 

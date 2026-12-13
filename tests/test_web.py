@@ -32,7 +32,9 @@ def _post(port, path, body):
         return json.loads(r.read())
 
 
-def test_web_endpoints(home):
+def test_web_endpoints(home, monkeypatch):
+    from find_stocks.web import offenlegung
+    monkeypatch.setattr(offenlegung, "_cfg", lambda: {"profile": ["P"]})   # Profil P als Bestand des Erstellers
     conn = db.connect()  # derselbe Pfad wie der Server
     seed_universe(conn)
     portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")

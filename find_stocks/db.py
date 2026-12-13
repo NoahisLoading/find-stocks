@@ -176,3 +176,54 @@ def _migrate(conn: sqlite3.Connection) -> None:
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {typ}")
     conn.commit()
+
+
+# ------------------------------------------------------------------ Transaktionen
+import contextlib  # noqa: E402
+import itertools  # noqa: E402
+
+_SAVEPOINTS = itertools.count(1)
+_DEPTH: dict[int, int] = {}   # id(Verbindung) -> offene Klammern (SQLite): innere schreiben nicht fest
+
+
+@contextlib.contextmanager
+def transaction(conn, commit: bool = True):
+    """Mehrere Anweisungen als eine Buchung: alles oder nichts, auf SQLite und Postgres.
+
+    Postgres (pg.PgConnection): ohne Klammer gilt jede Anweisung sofort (autocommit), commit()/rollback() sind
+    ohne Wirkung. Hier läuft der Block in einer echten Transaktion; in einer äußeren Klammer als Sicherungspunkt.
+
+    SQLite: Der Block läuft hinter einem SAVEPOINT. Schlägt er fehl, wird nur er zurückgerollt, ältere offene
+    Änderungen des Aufrufers bleiben. `commit=True`: bei Erfolg festschreiben (wie bisher `conn.commit()` am Ende).
+    `commit=False`: offen lassen, der Aufrufer schreibt fest (z. B. sell mit mehreren Kauflosen).
+    Innerhalb des Blocks kein conn.commit() aufrufen."""
+    if hasattr(conn, "set_user") and hasattr(conn, "_raw"):   # Postgres (auch hinter einer Hülle mit __getattr__)
+        conn.__enter__()
+        try:
+            yield conn
+        except BaseException as exc:
+            conn.__exit__(type(exc), exc, exc.__traceback__)
+            raise
+        conn.__exit__(None, None, None)
+        return
+    name, key = f"fs_tx_{next(_SAVEPOINTS)}", id(conn)
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    conn.execute(f"SAVEPOINT {name}")
+    _DEPTH[key] = _DEPTH.get(key, 0) + 1
+    try:
+        try:
+            yield conn
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
+                conn.execute(f"RELEASE SAVEPOINT {name}")
+            raise
+        if conn.in_transaction:
+            conn.execute(f"RELEASE SAVEPOINT {name}")
+            if commit and _DEPTH[key] == 1:
+                conn.commit()
+    finally:
+        _DEPTH[key] -= 1
+        if not _DEPTH[key]:
+            del _DEPTH[key]

@@ -3,7 +3,8 @@
 Ziel aus dem Plan: 300 gleichzeitige Kunden, 95 % der Antworten unter 500 ms.
 
 1) Test-Datenbank füllen (als Besitzer-Rolle, NIE gegen die echte Datenbank):
-     FIND_STOCKS_DATABASE_URL="…owner…" python werkzeuge/lasttest.py vorbereiten --kunden 300
+     FIND_STOCKS_DATABASE_URL="…owner…" python werkzeuge/lasttest.py vorbereiten --testdatenbank --kunden 300
+   Ohne --testdatenbank (oder FIND_STOCKS_LASTTEST=1) schreibt das Werkzeug nichts.
    legt einen synthetischen Markt, 300 Konten mit je einem Depot und zwei Positionen an und schreibt die
    Sitzungs-Cookies nach lasttest-sitzungen.json.
 2) App starten (als App-Rolle, FIND_STOCKS_MODE=multi, FIND_STOCKS_COOKIE_SECURE=0), dann:
@@ -110,17 +111,28 @@ async def laufen(url: str, dauer: int, gleichzeitig: int | None = None) -> int:
     return 0 if p95 < 500 and not fehler else 1
 
 
+def freigegeben(flag: bool) -> bool:
+    import os
+    return bool(flag) or os.environ.get("FIND_STOCKS_LASTTEST") == "1"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     v = sub.add_parser("vorbereiten")
     v.add_argument("--kunden", type=int, default=300)
+    v.add_argument("--testdatenbank", action="store_true",
+                   help="ausdrücklich bestätigen, dass FIND_STOCKS_DATABASE_URL eine Test-Datenbank ist")
     lauf = sub.add_parser("laufen")
     lauf.add_argument("--url", default="http://127.0.0.1:8000")
     lauf.add_argument("--dauer", type=int, default=60)
     lauf.add_argument("--gleichzeitig", type=int, help="nur so viele Kunden gleichzeitig klicken lassen")
     a = ap.parse_args()
     if a.cmd == "vorbereiten":
+        if not freigegeben(a.testdatenbank):
+            print("Schreibt Konten und Kurse in die Datenbank. Nur gegen eine Test-Datenbank: mit --testdatenbank "
+                  "oder FIND_STOCKS_LASTTEST=1 starten.", file=sys.stderr)
+            return 2
         vorbereiten(a.kunden)
         return 0
     return asyncio.run(laufen(a.url.rstrip("/"), a.dauer, a.gleichzeitig))
