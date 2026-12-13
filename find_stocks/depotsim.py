@@ -13,9 +13,19 @@ bei Trade Republic laufen würde:
   Aktien-Verlusttopf mit Vortrag, Erstattung bei Verlusten im selben Jahr (tax.apply, wie im echten Depot)
 - am Ende: offene Positionen zum letzten Kurs verkauft und versteuert
 
-Maßstab: dasselbe Startkapital am ersten Tag in den Welt-ETF (vergleich.etf_buy_hold), mit Vorabpauschale und
-Steuer beim Verkauf am Ende. Der ETF hat dabei einen echten Vorteil, den der Trade-Backtest nicht sieht: Er
-zahlt fast keine Steuer bis zum Verkauf (Steuerstundung) und nur auf 70 % des Gewinns (Teilfreistellung).
+Maßstab: dasselbe Startkapital am ersten Tag des Zeitfensters in den Welt-ETF (vergleich.etf_buy_hold), mit
+Vorabpauschale, jährlich genutztem Freibetrag (Gewinn bis zum Freibetrag im Dezember realisieren und zurückkaufen,
+wie es das Depot durch seine Verkäufe ohnehin tut; DepotConfig.etf_harvest) und Steuer beim Verkauf am Ende. Der
+ETF hat dabei einen echten Vorteil, den der Trade-Backtest nicht sieht: Er zahlt fast keine Steuer bis zum Verkauf
+(Steuerstundung) und nur auf 70 % des Gewinns (Teilfreistellung).
+
+Zeitfenster: DepotConfig.start/end (Periodenanfang bis -ende), für Depot und ETF gleich. Ohne Angabe vom ersten
+Kauf bis zum letzten Verkauf der Trades (alte Rechnung).
+
+Monatswerte (größter Rückgang, Sharpe, Jahrestabelle): für Depot und ETF der Wert nach Verkauf an dem Tag, also
+nach Verkaufs-Spread, Gebühr und Steuer auf den Buchgewinn (beim ETF auch nach gezahlter Vorabpauschalen-Steuer).
+Vorher war das Depot nach gezahlter Steuer, der ETF vor jeder Steuer bewertet; das machte den ETF ruhiger und
+seine Sharpe nicht vergleichbar.
 
 Grenzen: Depotwert zwischen Kauf und Verkauf wird monatlich mit Schlusskursen bewertet (für den größten Rückgang).
 Teilverkäufe am Ziel werden als ein Verkauf zum Durchschnittskurs gerechnet.
@@ -46,21 +56,57 @@ class DepotConfig:
     trade_size_fn: object = None  # Experiment (Runde 24): Anteil am Depot je Trade (statt 1 / slots), None = aus
     allow_fn: object = None       # Experiment (Runde 29): allow_fn(trade, gehaltene Ticker, Tag) -> bool
     hedge: object = None          # Experiment (Runde 29): Absicherungs-Konto, siehe runde29.Hedge
+    start: object = None          # Zeitfenster der Simulation (Periodenanfang); None = erster Kauftag der Trades
+    end: object = None            # Periodenende; None = letzter Verkaufstag der Trades
+    etf_harvest: bool = True      # ETF-Vergleich nutzt den Freibetrag jährlich wie das Depot (vergleich.etf_buy_hold)
 
 
-def pick_trades(results: list[TradeResult], stats_map: dict | None = None) -> list[TradeResult]:
+def pick_trades(results: list[TradeResult], stats_map: dict | None = None, walk_forward: bool = True,
+                min_trades: int = 30) -> list[TradeResult]:
     """Die Trades, die der Live-Scan gemeldet hätte: nur Long (Shorts gehen bei TR nur über Knock-outs), je Setup
     der Horizont, den der Scan wählt (bester Horizont laut Backtest, sonst der Standard des Setups), und keine
-    Setups, die im Backtest nach Kosten verlieren."""
+    Setups, die im Backtest nach Kosten verlieren.
+
+    walk_forward (Standard): für Käufe im Jahr Y zählt nur die Statistik aus Trades, die vor dem 1. 1. Y geschlossen
+    wurden (backtest.stats über `results`). Mit weniger als `min_trades` Trades gilt der Standard-Horizont des
+    Setups und das Setup bleibt zugelassen. So wählt der Depot-Backtest Horizont und Setups ohne Wissen über die
+    Zukunft. walk_forward=False: alte Rechnung mit `stats_map` aus dem ganzen Zeitraum (Vorausschau)."""
+    if walk_forward:
+        return _pick_walk_forward(results, min_trades)
     stats_map = stats_map or {}
     out = []
     for r in results:
         if r.side != "long":
             continue
-        hz = backtest.best_horizon(stats_map, r.setup) or r.sig_horizon or r.horizon
+        hz = backtest.best_horizon(stats_map, r.setup, min_trades) or r.sig_horizon or r.horizon
         if r.horizon != hz or backtest.setup_usable(stats_map, r.setup, hz) is False:
             continue
         out.append(r)
+    return out
+
+
+def _pick_walk_forward(results: list[TradeResult], min_trades: int = 30) -> list[TradeResult]:
+    def year_of(r):
+        return pd.Timestamp(r.entry_day if r.entry_day is not None else r.entry_date).year
+
+    def exit_of(r):
+        if r.exit_day is not None:
+            return pd.Timestamp(r.exit_day)
+        return pd.Timestamp(r.entry_date) + pd.Timedelta(days=int(r.days * 1.45) + 1)
+
+    longs = [r for r in results if r.side == "long"]
+    out: list[TradeResult] = []
+    for y in sorted({year_of(r) for r in longs}):
+        cut = pd.Timestamp(y, 1, 1)
+        known = [r for r in results if exit_of(r) < cut]
+        smap = stats_from_table(backtest.stats(known)) if known else {}
+        for r in longs:
+            if year_of(r) != y:
+                continue
+            hz = backtest.best_horizon(smap, r.setup, min_trades) or r.sig_horizon or r.horizon
+            if r.horizon != hz or backtest.setup_usable(smap, r.setup, hz) is False:
+                continue
+            out.append(r)
     return out
 
 
@@ -95,15 +141,23 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
     """rng: statt nach Score zufällig unter den Signalen des Tages wählen (für die Streuung über viele Läufe)."""
     trades = [r for r in results if r.entry_day is not None and r.exit_day is not None and np.isfinite(r.entry_px)
               and r.entry_px > 0]
+    w_start = pd.Timestamp(cfg.start) if cfg.start is not None else None
+    w_end = pd.Timestamp(cfg.end) if cfg.end is not None else None
+    trades = [r for r in trades if (w_start is None or pd.Timestamp(r.entry_day) >= w_start)
+              and (w_end is None or pd.Timestamp(r.entry_day) <= w_end)]
     if not trades:
         return {"trades": 0}
     by_day: dict[pd.Timestamp, list[TradeResult]] = {}
     for r in trades:
         by_day.setdefault(pd.Timestamp(r.entry_day), []).append(r)
-    start = min(by_day)
-    end = max(pd.Timestamp(r.exit_day) for r in trades)
+    # Zeitfenster: Periodenanfang bis -ende (cfg.start/end), damit Depot und ETF dieselbe Zeit messen. Ohne Angabe
+    # wie bisher vom ersten Kauf bis zum letzten Verkauf der Trades (Prüfer-Fund 5: das begünstigt Varianten, die
+    # später einsteigen).
+    start = w_start if w_start is not None else min(by_day)
+    end = w_end if w_end is not None else max(pd.Timestamp(r.exit_day) for r in trades)
     month_ends = list(pd.date_range(start, end, freq="BME"))
-    days = sorted(set(by_day) | {pd.Timestamp(r.exit_day) for r in trades} | set(month_ends) | {end})
+    days = sorted(d for d in set(by_day) | {pd.Timestamp(r.exit_day) for r in trades} | set(month_ends) | {end}
+                  if d <= end)
     hg = cfg.hedge
     if hg is not None:   # Absicherung braucht jeden Handelstag
         days = sorted(set(days) | {d for d in hg.x.index if start <= d <= end})
@@ -152,14 +206,29 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
         cash += proceeds - t
         return pnl
 
+    def pos_value(p: dict, day: pd.Timestamp) -> float:
+        s = closes.get(p["ticker"])
+        px = s.asof(day) if s is not None and len(s) else np.nan
+        if not np.isfinite(px):
+            px = p["entry_px"]
+        return p["shares"] * px * _fx_factor(fx, p["market"], day, p["ticker"])
+
     def mark(day: pd.Timestamp) -> float:
+        return cash + hedge_open + sum(pos_value(p, day) for p in open_pos)
+
+    def liquidation(day: pd.Timestamp) -> float:
+        """Was bliebe, wenn man an diesem Tag alles verkaufte: Verkaufs-Spread, Gebühr und Steuer auf den Buchgewinn
+        abgezogen (ohne den Jahresstand zu ändern). Gleicher Maßstab wie die ETF-Monatswerte (monthly_net)."""
         v = cash + hedge_open
+        st = dict(states.get(day.year) or {"profile": "sim", "year": day.year, "allowance_used": 0.0, **pots,
+                                             "tax_paid": 0.0, "taxed_stock_base": 0.0, "taxed_other_base": 0.0})
         for p in open_pos:
-            s = closes.get(p["ticker"])
-            px = s.asof(day) if s is not None and len(s) else np.nan
-            if not np.isfinite(px):
-                px = p["entry_px"]
-            v += p["shares"] * px * _fx_factor(fx, p["market"], day, p["ticker"])
+            value = pos_value(p, day)
+            sp = value * p["spread"] / 200 if cfg.with_costs else 0.0
+            fee = fm.order_fee(value) if cfg.with_costs else 0.0
+            proceeds = value - sp - fee
+            t = tax.apply(st, proceeds - p["basis"], True, cfg.allowance, cfg.church_tax).tax if cfg.with_tax else 0.0
+            v += proceeds - t
         return v
 
     for d in days:
@@ -183,7 +252,10 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
             if cfg.allow_fn is not None and not cfg.allow_fn(r, [p["ticker"] for p in open_pos], d):
                 skipped["regel"] += 1
                 continue
-            equity = cash + sum(p["basis"] for p in open_pos)
+            # Depotwert zum Marktwert (Schluss des Vortags), nicht zum Einstand: die Platzgröße wächst und
+            # schrumpft mit dem Depot, wie im Docstring beschrieben
+            prev = d - pd.Timedelta(days=1)
+            equity = cash + sum(pos_value(p, prev) for p in open_pos)
             if cfg.trade_size_fn is not None:
                 alloc = min(cash, equity * cfg.trade_size_fn(r))
             else:
@@ -242,7 +314,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
                 cash += hedge_open - t
                 hedge_open = 0.0
         if d in month_ends or d == end:
-            monthly[d] = mark(d)
+            monthly[d] = liquidation(d)
     pre_tax_end = mark(end)
     # Am Ende alles verkaufen (mit Steuer), damit der Vergleich mit dem ETF fair ist
     for p in list(open_pos):
@@ -252,6 +324,8 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
         close_position(p, end, px if np.isfinite(px) else p["entry_px"])
     final = cash
     m = pd.Series(monthly).sort_index()
+    if len(m):
+        m.iloc[-1] = final   # letzter Monatswert = tatsächlicher Erlös nach Verkauf und Steuer
     years_n = max((end - start).days / 365.25, 1e-9)
     out = {
         "start": str(start.date()), "end": str(end.date()), "years": round(years_n, 1), "capital": cfg.capital,
@@ -270,19 +344,22 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
     etf_res = None
     if etf is not None and not etf.empty:
         etf_res = vergleich.etf_buy_hold(etf, cfg.capital, start, end, cfg.allowance, cfg.church_tax,
-                                         with_tax=cfg.with_tax, with_costs=cfg.with_costs)
+                                         with_tax=cfg.with_tax, with_costs=cfg.with_costs,
+                                         harvest_allowance=cfg.etf_harvest)
         e_final = etf_res["final_after_tax"]
+        # Rückgang, Sharpe und Jahreswerte des ETF nach Verkaufs-Spread und Steuer (monthly_net), wie beim Depot
         out.update({"etf_final_pre_tax": etf_res["final_pre_tax"], "etf_final_after_tax": e_final,
                     "etf_cagr_after_tax": (e_final / cfg.capital) ** (1 / years_n) * 100 - 100,
-                    "etf_max_drawdown_pct": _max_dd(etf_res["monthly"]),
-                    "etf_sharpe": _sharpe(etf_res["monthly"]), "etf_tax_total": etf_res["tax_paid"]})
+                    "etf_max_drawdown_pct": _max_dd(etf_res["monthly_net"]),
+                    "etf_sharpe": _sharpe(etf_res["monthly_net"]), "etf_tax_total": etf_res["tax_paid"],
+                    "etf_harvest": bool(cfg.etf_harvest)})
     e_prev = cfg.capital
     for y in sorted(set(ye.index) | set(yearly)):
         v = float(ye.get(y, np.nan))
         row = {**yearly.get(y, {"year": y, "tax": 0.0, "fees": 0.0, "spread": 0.0, "trades": 0, "wins": 0}),
                "value": v, "ret_pct": (v / prev - 1) * 100 if np.isfinite(v) and prev else None}
-        if etf_res and y in etf_res["years"]:
-            ev = float(etf_res["years"][y])
+        if etf_res and y in etf_res["years_net"]:
+            ev = float(etf_res["years_net"][y])
             row.update(etf_value=ev, etf_ret_pct=(ev / e_prev - 1) * 100)
             e_prev = ev
         rows.append(row)
@@ -309,9 +386,12 @@ def _max_dd(series: pd.Series) -> float | None:
 
 
 def run_all(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Series, fm: fees.FeeModel,
-            cfg: DepotConfig, etf: pd.Series | None, stats_map: dict | None = None, runs: int = 100) -> dict:
-    """Realistische Simulation plus dieselbe ohne Steuern und ohne Kosten, damit man sieht, was beides kostet."""
-    picked = pick_trades(results, stats_map)
+            cfg: DepotConfig, etf: pd.Series | None, stats_map: dict | None = None, runs: int = 100,
+            walk_forward: bool = True) -> dict:
+    """Realistische Simulation plus dieselbe ohne Steuern und ohne Kosten, damit man sieht, was beides kostet.
+    walk_forward: Regelwahl je Jahr nur aus vorher geschlossenen Trades (pick_trades); False = alte Rechnung mit
+    stats_map über den ganzen Zeitraum."""
+    picked = pick_trades(results, stats_map, walk_forward=walk_forward)
     real = simulate(picked, closes, fx, fm, cfg, etf)
     if not real.get("trades"):
         return real
@@ -324,6 +404,7 @@ def run_all(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Ser
     real["ideal_final"] = ideal["final_after_tax"]
     real["ideal_cagr"] = ideal["cagr_after_tax"]
     real["setups"] = sorted({f"{r.setup}/{r.horizon}" for r in picked})
+    real["regelwahl"] = "walk-forward" if walk_forward else "gesamter Zeitraum"
     real["streuung"] = spread_runs(picked, closes, fx, fm, cfg, etf, runs, real.get("etf_cagr_after_tax"))
     return real
 

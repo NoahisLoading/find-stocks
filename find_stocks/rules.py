@@ -44,6 +44,28 @@ _FUND = re.compile(r"(\betf\b|\betc\b|\bucits\b|ishares|vanguard|xtrackers|amund
 
 # ETC, ETN, ETP: Schuldverschreibungen, keine Fonds (keine Teilfreistellung, Verluste in den allgemeinen Topf)
 _ETC = re.compile(r"(\bet[cnp]s?\b|xetra[- ]gold|euwax gold)", re.I)
+# Renten- und Geldmarktfonds (nur geprüft, wenn der Wert ein Fonds ist): sonstiger Fonds nach § 20 InvStG, 0 %
+# Teilfreistellung. "Treasury Wine Estates" oder "Corporate Office Properties" sind Aktien und bleiben Aktien.
+_BOND = re.compile(r"(\bbonds?\b|anleihe|\btreasur(y|ies)\b|\bgovt\b|\bgovernment\b|\baggregate\b|\bcorporate\b|"
+                   r"money[- ]market|geldmarkt|\bovernight\b|€str|\bestr\b|rate[- ]swap|floating[- ]rate)", re.I)
+# Eindeutige Fondsnamen für Käufe ohne Angabe ("Aktie"): "MSCI Inc." oder "Invesco Ltd" sind Aktien
+_FUND_STRICT = re.compile(r"(\betf\b|\bucits\b)", re.I)
+
+# Instrumente, die steuerlich Investmentfonds sind (Teilfreistellung je Art, tax.FUND_EXEMPTION):
+# "etf" = Aktien-ETF (30 %), "fonds" = sonstiger Fonds wie Renten- oder Geldmarkt-ETF (0 %). Für Kern, Kosten,
+# TER und Vorabpauschale zählen beide als ETF.
+FUND_INSTRUMENTS = ("etf", "fonds")
+_ONLY_INSTRUMENT = object()
+
+
+def is_fund_instrument(instrument: str | None) -> bool:
+    """Ist das Instrument steuerlich ein Investmentfonds ("etf" oder "fonds")? ETCs sind keine Fonds."""
+    return instrument in FUND_INSTRUMENTS
+
+
+def is_bond_fund(name: str | None) -> bool:
+    """Renten-/Geldmarktfonds laut Name (nur sinnvoll, wenn der Wert ein Fonds ist)."""
+    return bool(_BOND.search(name or ""))
 
 
 def is_leveraged(ticker: str, name: str | None) -> bool:
@@ -56,8 +78,13 @@ def is_leveraged(ticker: str, name: str | None) -> bool:
     return lead and (not txt.strip() or bool(_LEV_ISSUER.search(txt)))
 
 
-def is_fund(ticker: str, name: str | None, instrument: str = "aktie") -> bool:
-    if instrument in ("etf", "etc", "etp"):
+def is_fund(ticker: str, name=_ONLY_INSTRUMENT, instrument: str = "aktie") -> bool:
+    """Fonds/ETF/ETC laut Instrument, Sparplan-Liste oder Name (Rolle "kern").
+
+    Kurzform `is_fund(instrument)`: nur das Instrument prüfen, True für "etf" und "fonds" (wie is_fund_instrument)."""
+    if name is _ONLY_INSTRUMENT:
+        return is_fund_instrument(ticker)
+    if instrument in ("etf", "fonds", "etc", "etp"):
         return True
     if ticker in {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}:
         return True
@@ -71,12 +98,86 @@ def is_etc(name: str | None, asset_type: str | None = None) -> bool:
 
 def instrument_of(ticker: str, name: str | None, asset_class: str | None = None,
                   asset_type: str | None = None) -> str:
-    """Instrument für Steuer und Depot: "etc" (ETC/ETN/ETP), "etf" (Fonds) oder "aktie"."""
+    """Instrument für Steuer und Depot: "etc" (ETC/ETN/ETP), "fonds" (Renten-/Geldmarktfonds), "etf" (Aktienfonds)
+    oder "aktie"."""
     if is_etc(name, asset_type):
         return "etc"
     if asset_class == "FUND" or is_fund(ticker, name):
-        return "etf"
+        return "fonds" if is_bond_fund(name) else "etf"
     return "aktie"
+
+
+def _savings_tickers() -> set[str]:
+    return {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}
+
+
+def refine_instrument(conn, ticker: str, instrument: str, name: str | None = None) -> str:
+    """Instrument beim Kauf aus dem Namen in `securities` nachschärfen (portfolio.buy).
+
+    "aktie" mit Sparplan-Ticker oder eindeutigem Fondsnamen (ETF, UCITS) -> "etf"; ETC/ETN/ETP -> "etc";
+    Renten-/Geldmarkt-ETF -> "fonds". Ohne Namen bleibt es beim angegebenen Instrument (außer Sparplan-Liste)."""
+    if instrument not in ("aktie", "etf"):
+        return instrument
+    if name is None:
+        try:
+            row = conn.execute("SELECT name FROM securities WHERE ticker=?", (ticker,)).fetchone()
+            name = row[0] if row else None
+        except Exception:  # noqa: BLE001  (keine Tabelle: Angabe bleibt)
+            name = None
+    if instrument == "aktie" and (ticker in _savings_tickers() or _FUND_STRICT.search(name or "")):
+        instrument = "etf"   # Aktien-ETF: steuerlich ein Fonds (Teilfreistellung, allgemeiner Verlusttopf)
+    if is_etc(name):
+        return "etc"         # ETC/ETN/ETP: kein Fonds, keine Teilfreistellung, allgemeiner Verlusttopf
+    if instrument == "etf" and is_bond_fund(name):
+        return "fonds"       # Renten-/Geldmarkt-ETF: sonstiger Fonds, 0 % Teilfreistellung
+    return instrument
+
+
+MIGRATION_INSTRUMENTS = "migration:instrument_fonds_etc"
+
+
+def migrate_instruments(conn, force: bool = False) -> list[dict]:
+    """Einmalig: offene Positionen (und ihre Trades) mit "etf"/"aktie" anhand des Namens in `securities` auf
+    "etc", "fonds" oder "etf" umstellen (refine_instrument). Idempotent; merkt sich den Lauf in data_versions.
+    Liefert die Änderungen [{profile, ticker, position_id, old, new}] und schreibt sie ins Log."""
+    import logging
+
+    from . import sql
+    log = logging.getLogger(__name__)
+    have = set(sql.tables(conn))
+    if not {"positions", "securities"} <= have:
+        return []
+    if not force and "data_versions" in have and conn.execute(
+            "SELECT 1 FROM data_versions WHERE name=?", (MIGRATION_INSTRUMENTS,)).fetchone():
+        return []
+    rows = conn.execute("SELECT p.id, p.profile, p.ticker, p.instrument, s.name FROM positions p "
+                        "JOIN securities s ON s.ticker = p.ticker "
+                        "WHERE p.open=1 AND p.instrument IN ('aktie','etf') AND s.name IS NOT NULL").fetchall()
+    changes = []
+    for r in rows:
+        new = refine_instrument(conn, r[2], r[3], name=r[4])
+        if new == r[3]:
+            continue
+        conn.execute("UPDATE positions SET instrument=? WHERE id=?", (new, r[0]))
+        conn.execute("UPDATE trades SET instrument=? WHERE position_id=? AND instrument=?", (new, r[0], r[3]))
+        changes.append({"profile": r[1], "ticker": r[2], "position_id": r[0], "old": r[3], "new": new})
+        log.info("Instrument umgestellt: %s %s (Position %s) %s -> %s", r[1], r[2], r[0], r[3], new)
+    # Merker ohne den Zähler zu erhöhen (sonst hielten Zwischenspeicher alle Daten für geändert)
+    conn.execute(sql.VERSIONS_SCHEMA)
+    seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM data_versions").fetchone()[0]
+    sql.upsert(conn, "data_versions", (MIGRATION_INSTRUMENTS, seq))
+    conn.commit()
+    return changes
+
+
+def position_value_eur(side: str, shares: float, entry_eur: float, px_eur: float | None) -> float:
+    """Heutiger Wert einer Position in Euro. Long: Stück × Kurs. Short (über Zertifikat, vereinfacht wie beim
+    Verkauf): Einsatz + Ergebnis = Stück × (Einstand + (Einstand − Kurs)), nicht unter 0. Ohne Kurs: Einstand."""
+    if px_eur is None or not px_eur == px_eur:
+        px_eur = entry_eur
+    if side == "long":
+        return shares * px_eur
+    return max(0.0, shares * (2 * entry_eur - px_eur))
 
 
 def dust_limit_eur(fm: FeeModel) -> float:

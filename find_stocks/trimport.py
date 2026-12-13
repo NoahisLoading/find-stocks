@@ -7,8 +7,8 @@ der Schätzungen der App. Grund und Gefühl fürs Trade-Journal lassen sich beim
 
 Erkannt werden das ältere Layout (deutsche Zahlen, "2 Stk.", "ISIN: ...", "Ex-Tag") und das Layout seit 2026
 (Punkt als Dezimaltrenner, "5.000000 Stücke", "Ex-Datum", Kurs-Zeilen wie "1.1539 USD/EUR"). Nicht eingelesen
-werden Kosteninformationen, Stornos, Zinsen, Steuerkorrekturen und Kapitalmaßnahmen: sie erscheinen als
-"übersprungen" mit Grund.
+werden Kosteninformationen, Stornos, Zinsen, Steuerkorrekturen, Vorabpauschalen (bucht die App selbst) und
+Kapitalmaßnahmen: sie erscheinen als "übersprungen" mit Grund.
 
 Doppelte Importe: jede Abrechnung bekommt einen Schlüssel (Order- bzw. Ausführungsnummer, sonst Art, ISIN, Datum,
 Stückzahl und Betrag). Er steht nach dem Buchen in `tr_imports`. Zusätzlich warnt die Vorschau, wenn ein Kauf oder
@@ -115,6 +115,11 @@ def isin_ok(isin: str) -> bool:
 
 # ------------------------------------------------------------------ Text -> Buchung
 
+# Vorabpauschale: die App bucht sie selbst am ersten Werktag des Jahres (vorabpauschale.py). Die Abrechnung wird
+# deshalb nicht gebucht (sonst doppelt), auch ohne echte Beispieldatei wäre das Lesen von Betrag und Steuer unsicher.
+VAP_SKIP = ("Vorabpauschale: bucht die App selbst am ersten Werktag des Jahres (Depot › Steuer), die Abrechnung wird "
+            "nicht zusätzlich gebucht. Weicht die Steuer ab, im Depot unter Steuer von Hand anpassen")
+
 _SKIP = [
     (r"UMSATZÜBERSICHT|KONTOÜBERSICHT",
      "Kontoauszug (Sammelübersicht): bitte die einzelnen Abrechnungen je Order oder Dividende einlesen"),
@@ -122,7 +127,7 @@ _SKIP = [
     (r"KOSTENINFORMATION|Kosteninformation|Ex-ante", "Kosteninformation vor der Order, keine Buchung"),
     (r"ZINSABRECHNUNG|Zinsabrechnung|Zinsen\b", "Zinsabrechnung (Zinsen aufs Guthaben bucht die App nicht)"),
     (r"Steuerkorrektur|STEUERKORREKTUR|Steuerliche Korrektur", "Steuerkorrektur: im Depot unter Steuer von Hand anpassen"),
-    (r"Vorabpauschale|VORABPAUSCHALE", "Vorabpauschale: im Depot unter Steuer von Hand anpassen"),
+    (r"Vorabpauschale|VORABPAUSCHALE", VAP_SKIP),
     (r"KAPITALMASSNAHME|Kapitalmaßnahme|Aktiensplit|Spin-?off|Ausbuchung|Einbuchung|Depotübertrag",
      "Kapitalmaßnahme oder Übertrag: bitte von Hand eintragen"),
 ]
@@ -329,6 +334,8 @@ def parse_csv(raw: bytes | str, file: str) -> list[dict]:
         reason = None
         if account != "DEFAULT":
             reason = "Anderes Konto"
+        elif "VORAB" in r["type"].upper():
+            reason = VAP_SKIP
         elif not kind:
             reason = r["type"] or "Unbekannte Buchungsart"
         elif asset not in ("STOCK", "FUND"):
@@ -547,7 +554,7 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
         seen_by_format[key.startswith("csv:")].add(_fingerprint(row, "amount"))
     held: dict[str, float] = {}
     for p in portfolio.open_positions(conn, profile):
-        if p["side"] == "long" and p["instrument"] in ("aktie", "etf", "etc"):
+        if p["side"] == "long" and p["instrument"] in ("aktie", "etf", "etc", "fonds"):
             held[p["ticker"]] = held.get(p["ticker"], 0.0) + p["shares"]
     seen: set[str] = set()
     # Bei gleichem Vorgang in derselben Auswahl hat die detailliertere PDF-Abrechnung Vorrang.
@@ -558,6 +565,8 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
             continue
         if it.get("skip"):
             it.update(status="übersprungen", on=False)
+            if VAP_SKIP in it["skip"]:
+                it["notes"].append(_vap_note(conn, profile))
             continue
         if not it["errors"]:
             _validate_item(it)
@@ -642,6 +651,17 @@ def _check(conn: sqlite3.Connection, prof: dict, items: list[dict], lookup=None,
     return {"items": items, "count": len(items), "bookable": len(ok),
             "sum": {k: round(sum(x["net"] or 0 for x in ok if x["kind"] == k), 2) for k in KIND_LABEL},
             "cash": prof["cash"]}
+
+
+def _vap_note(conn: sqlite3.Connection, profile: str) -> str:
+    """Hinweis, welche Vorabpauschalen die App in diesem Profil schon gebucht hat."""
+    rows = conn.execute("SELECT substr(date,1,4) y, COALESCE(SUM(gross_pnl),0) v, COALESCE(SUM(tax),0) t FROM trades "
+                        "WHERE profile=? AND action='vorabpauschale' GROUP BY substr(date,1,4) ORDER BY 1",
+                        (profile,)).fetchall()
+    if not rows:
+        return "Die App hat in diesem Profil noch keine Vorabpauschale gebucht."
+    return "Schon von der App gebucht: " + "; ".join(
+        f"{int(r['y']) - 1}: {tax._de(r['v'])} €, Steuer {tax._de(r['t'])} €" for r in rows) + "."
 
 
 def _order(it: dict) -> tuple:
@@ -738,7 +758,7 @@ def _book_buy(conn, profile, it, journal, sec, ccy) -> dict:
     instrument = rules.instrument_of(it["ticker"], it.get("name") or sec.get("name"), it.get("asset_class"),
                                      it.get("asset_type"))
     sig = _signal(conn, it["ticker"], it["date"]) if instrument == "aktie" else None
-    if it["kind"] == "sparplan" or instrument in ("etf", "etc"):
+    if it["kind"] == "sparplan" or instrument in ("etf", "etc", "fonds"):
         horizon, setup, stop, tp1, k = "kern", "manuell", None, None, None
     elif sig:
         horizon, setup, stop, tp1, k = sig["horizon"], sig["setup"], sig["stop"], sig["tp1"], sig.get("k")

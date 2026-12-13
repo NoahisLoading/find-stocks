@@ -450,15 +450,20 @@ def tax_payload(conn, profile: str) -> dict:
         pv = portfolio.preview_sell(conn, p, px, data.fx_rate(conn, p["currency"]))
         sec = universe.ensure_security(conn, p["ticker"])
         items.append({"ticker": p["ticker"], "name": sec.get("name"), "instrument": p["instrument"],
-                      "pnl": pv["net_before_tax"], "value": pv["value"], "fee": pv["fee"]})
+                      "pnl": pv["net_before_tax"], "value": pv["value"], "fee": pv["fee"],
+                      "vap": pv.get("vorabpauschale") or 0.0})
     summ = tax.summary(conn, prof, year)
     view = tax.depot_view(summ, prof["allowance"], items, prof.get("church_tax", 0.0))
     real = conn.execute(
         "SELECT action, COUNT(*) n, COALESCE(SUM(gross_pnl),0) gross, COALESCE(SUM(tax),0) tax, "
         "COALESCE(SUM(net_pnl),0) net FROM trades WHERE profile=? AND substr(date,1,4)=? "
-        "AND action IN ('verkauf','dividende','zinsen') GROUP BY action", (prof["name"], str(year))).fetchall()
+        "AND action IN ('verkauf','dividende','zinsen','vorabpauschale') GROUP BY action",
+        (prof["name"], str(year))).fetchall()
     from . import kerncheck
+    from .. import vorabpauschale
+    vorabpauschale.ensure(conn)
     vap = kerncheck.vorabpauschale(conn, prof["name"])
+    vap["booked"] = vorabpauschale.year_booked(conn, prof["name"], year)
     # Fällig am ersten Werktag des Folgejahres gegen den vollen Freibetrag des neuen Jahres
     vap["tax"] = round(max(0.0, vap["taxable"] - prof["allowance"]) * summ["rate"], 2)
     return clean({"year": year, "allowance": prof["allowance"], "church_tax": prof.get("church_tax", 0.0),
@@ -497,7 +502,7 @@ def overview(conn, profile: str | None) -> dict:
         df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
         px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
         fx = data.fx_rate(conn, p["currency"])
-        invested += p["shares"] * px * fx if p["side"] == "long" else p["shares"] * p["entry_price"] * p["fx_entry"]
+        invested += rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"], px * fx)
     equity = prof["cash"] + invested
     fm = fees.model(prof["broker"], prof["tariff"])
     dsplit = scanner.depot_split(conn, prof, pos, fm)
@@ -764,6 +769,21 @@ def _customer_day(conn, news: bool) -> None:
         except Exception:  # noqa: BLE001
             traceback.print_exc()
             _rollback(conn)
+        try:   # Vorabpauschale des Vorjahres am ersten Werktag (einmal je Position und Jahr)
+            from .. import vorabpauschale
+            vr = vorabpauschale.run(conn, name)
+            if vr["booked"]:
+                s_vap = sum(b["vap"] for b in vr["booked"])
+                s_tax = sum(b["tax"] for b in vr["booked"])
+                add_alert(conn, "steuer", f"{name}: Vorabpauschale {vr['year']} gebucht",
+                          f"{s_vap:.2f} € für {', '.join(sorted({b['ticker'] for b in vr['booked']}))}, "
+                          f"Steuer {s_tax:.2f} €".replace(".", ","), "info", name, None, quiet=True)
+            if vr.get("hint_new"):
+                add_alert(conn, "steuer", f"{name}: Vorabpauschale {vr['year']} nicht gebucht", vr["hint"], "warn",
+                          name, None)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            _rollback(conn)
         try:   # Zinsen auf Cash (nur wenn im Profil eingeschaltet)
             for z in cashzinsen.accrue(conn, name):
                 add_alert(conn, "zinsen", f"{name}: Zinsen {z['month']} gutgeschrieben",
@@ -783,7 +803,15 @@ def _customer_day(conn, news: bool) -> None:
         STATE.set_job(step=f"Positionen prüfen ({name})")
         for p in positions_payload(conn, name, apply_stops=True):
             if p["action"] in ("verkaufen", "teilverkauf"):
-                add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", p["reason"], "sell", name, p["ticker"])
+                quiet, detail = False, p["reason"]
+                if p["reason"].lower().startswith("stop") and p.get("stop") is not None:
+                    # gleicher Stop schon gemeldet (Stop-Wächter oder Vortag): nur App, nach 3 Tagen einmal erinnern
+                    ev = push.stop_event(conn, "verkauf", name, p["id"], p["stop"])
+                    quiet = ev == "still"
+                    if ev == "erinnern":
+                        detail = "Erinnerung: Verkauf noch nicht eingetragen. " + detail
+                add_alert(conn, "verkauf", f"{p['ticker']}: Regel ausgelöst", detail, "sell", name, p["ticker"],
+                          quiet=quiet)
             elif p["action"] == "stop":
                 add_alert(conn, "stop", f"{p['ticker']}: Nachzieh-Regel ergibt Stop {str(round(p['new_stop'], 2)).replace('.', ',')}",
                           "Beim Broker anpassen (Trailing-Stop)" + (
@@ -807,7 +835,10 @@ def _customer_day(conn, news: bool) -> None:
                 STATE.hscans.pop(key, None)
         if autopilot.enabled(prof):
             try:
-                _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, res["cands"]))
+                # News-Veto und Quartalszahlen nur für die Kandidaten laden, für die Aufträge entstehen würden
+                # (der automatische Lauf lädt sonst keine News, Termine erst nach dem Scan)
+                cands = autopilot.vet_candidates(conn, name, res["cands"])
+                _autopilot_alerts(conn, name, autopilot.queue_buys(conn, name, cands))
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
                 _rollback(conn)
@@ -939,12 +970,17 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             market_alerts.append(("markt", n, mac.text(), "warn"))
         for n in macro_eu.state(conn).notes:
             market_alerts.append(("markt", n, "Quelle: FRED / EZB", "warn"))
+        # Makro-Ampel: Signal ist der Monatsentscheid (wie in Runde 11 getestet), Push nur, wenn er wechselt
+        first = _kv_get(conn, makro_ampel.KV_KEY) is None   # erster Lauf mit Monatsentscheid: nur festhalten
         amp = makro_ampel.state(conn)
         if amp.get("available"):
             prev, now = _kv_get(conn, "makro_ampel"), "aus" if amp["risk_off"] else "an"
-            if prev and prev != now:
-                market_alerts.append(("ampel", f"Makro-Ampel: Risiko {now}", amp["text"] + ". " + makro_ampel.EVIDENCE,
-                                      "warn" if now == "aus" else "info"))
+            if prev and prev != now and not first:
+                d = amp["decided_on"].split("-")
+                market_alerts.append(("ampel", f"Makro-Ampel: Risiko {now}",
+                                      f"Monatsentscheid vom {d[2]}.{d[1]}.{d[0]}: {amp['text']}. "
+                                      + makro_ampel.EVIDENCE, "warn" if now == "aus" else "info"))
+            makro_ampel.remember(conn, amp)
             _kv_set(conn, "makro_ampel", now)
         try:
             corporate.backup(conn)

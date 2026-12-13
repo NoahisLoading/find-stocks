@@ -3036,3 +3036,58 @@ Punkt) und bleibt unter der Sharpe des ETF.
 
 **Folge laut Vorab-Karte:** Nichts kommt als Signal, Kaufsperre oder Ampel in die App. Eine Info-Anzeige des
 Dollar-Trends nur, wenn Noah sie will. Logs: Mac, .find_stocks_demo/runde31/.
+
+# Methodik-Änderung 13. 12. 2026: ehrlichere Backtest-Statistik
+
+Anlass: Gesamtprüfung vom 13. 12. 2026 (Prüfer-Funde 5, 6, 14 und Vorbefund 3). Keine Regel und kein Signal ändert
+sich; geändert wird, wie die Belege gerechnet werden. Alle Zahlen der Runden 1–31 oben sind mit der alten Rechnung
+entstanden und bleiben als Protokoll stehen.
+
+| Punkt | alt | neu |
+|---|---|---|
+| t-Wert (backtest.stats, research.evaluate, runde7/runde9 `t_alpha`) | jeder Trade eine unabhängige Beobachtung | Monats-Cluster: Trades je Einstiegsmonat mitteln, t über die Monatsmittel (`backtest.t_cluster`, wie Runde 15/19). Der alte Wert steht als `t_stat_naiv` / `t_alpha_naiv` daneben |
+| Deflated Sharpe | Sharpe je Trade, n = Zahl der Trades | Sharpe der Monatsmittel, n = Zahl der Monate |
+| Schwellen | robust: t ≥ 3, DSR > 0,95; Etikett: t ≥ 2 | unverändert, aber mit dem Cluster-t |
+| Ausstieg bei Trendbruch, Zeitstop, Halteband (backtest.simulate) | Schluss des Signaltags | Eröffnung des nächsten Handelstags (wie live und Runde 9); Stop und Ziel weiter im Tagesverlauf |
+| Indexrendite je Trade (Alpha) | ab Schluss des Kauftags | ab Eröffnung des Kauftags; bei Verkauf zur Eröffnung bis zur Eröffnung |
+| ETF-Vergleich (vergleich.etf_buy_hold) | Freibetrag nur beim Verkauf am Ende; Vorabpauschale im Kaufjahr ohne Zwölftel, ab Kaufkurs | Freibetrag jedes Jahr im Dezember genutzt (Gewinn bis zum Freibetrag realisieren und zurückkaufen, 2 Orders + Spread, wie Runde 18 B; Schalter `harvest_allowance`, in den Depot-Vergleichen Standard); Vorabpauschale mit Zwölftel-Kürzung und Kurs zum 1. 1. |
+| Zeitfenster Depot und ETF (depotsim) | erster Kauf bis letzter Verkauf der jeweiligen Variante | Periodenanfang bis -ende (`DepotConfig.start/end`); CLI: Backtest-Beginn bis letzter Kurstag; runde9: je Zeitraum |
+| Platzgröße im Depot | Depotwert zum Einstand | Depotwert zum Marktwert (Vortagsschluss) |
+| Rückgang, Sharpe, Jahrestabelle | Depot nach gezahlter Steuer, ETF vor jeder Steuer | beide als Wert nach Verkauf an dem Tag (Spread, Gebühr, Steuer auf den Buchgewinn, beim ETF auch gezahlte Vorabpauschalen-Steuer) |
+| Regelwahl im Depot-Backtest (Horizont, Setups) | Statistik desselben Zeitraums (Vorausschau) | walk-forward: für Käufe im Jahr Y nur Trades, die vor dem 1. 1. Y geschlossen wurden; unter 30 Trades Standard-Horizont, Setup zugelassen. Alt: `find-stocks backtest --regelwahl-gesamt` (wird nicht gespeichert) |
+| Rang im zeitpunktgenauen Lauf | über alle geladenen Aktien, auch spätere Indexmitglieder | nur über die an dem Tag gültigen Mitglieder (`factors.build(members=…)`, `research.prepare(members=…)`) |
+| Monatszins (runde11.switch_sim, runde31) | Monatsmittel ab dem 1. des eigenen Monats | erst ab dem Folgemonat |
+
+**Wirkung auf synthetischen Daten** (keine Kursdaten in der Prüfumgebung; Zufallsmarkt mit gemeinsamem Markt-Anteil,
+30–40 Aktien, 11–12 Jahre, nur zur Richtung):
+- t-Werte: bei Setups mit vielen gleichzeitigen Trades fällt t deutlich (z. B. 2,36 → 1,70, 1,61 → 0,93), bei wenigen
+  Trades je Monat bleibt er ähnlich. Prüfer-Simulation: ohne echten Effekt |t| > 3 je Trade in rund jedem dritten
+  Lauf, mit Monats-Clustern wie erwartet selten. Ein Setup, das vorher knapp „robust“ war (t 3,09), ist es nicht mehr.
+- Ausstieg zur Eröffnung: Netto je Trade ändert sich um wenige Hundertstel Prozentpunkte; Haltedauer +1 Tag.
+- ETF mit jährlichem Freibetrag: Prüfer-Rechnung p3 (8–12 % Rendite, 1.600–10.000 € Start) +0,3 bis +0,7 Punkte
+  im Jahr nach Steuern; bei kleinen Depots ohne spätere Gewinne über dem Freibetrag kostet es nur die Ordergebühren.
+- Depot mit alter Regelwahl, aber neuer Rechnung (Zeitfenster, Marktwert, Ausstieg, ETF): Median der Läufe in den
+  zwei synthetischen Datensätzen 15,7 → 13,8 % bzw. 2,2 → 4,7 % im Jahr, also keine feste Richtung. Mit Regelwahl
+  walk-forward ändert sich mehr (15,7 → 5,0 % bzw. 2,2 → 8,1 %), weil in den ersten Jahren die Standard-Horizonte
+  gelten und danach je Jahr andere Horizonte gewählt werden.
+
+**Echte Zahlen neu rechnen (Mac):**
+
+```
+bash werkzeuge/neu_rechnen.sh --profil NAME --runde9-db KOPIE.db [--laeufe 200]
+```
+
+Das Skript sichert die gespeicherten Zahlen (und die SQLite-Datei), rechnet `find-stocks backtest` für jede bisher
+gespeicherte Depot-Variante neu (App-Statistik und Depot-Backtest werden dabei wie immer gespeichert), rechnet
+runde9 (drei Regeln parallel) in einen Ergebnisordner und druckt eine Tabelle alt/neu: t, DSR und Urteil je
+Setup/Horizont, Depot-Rendite, ETF-Rendite und Sharpe je Variante, Markt-Etiketten mit t naiv und Cluster-t. Die
+Etiketten der App schreibt es nicht; der Befehl dafür steht am Ende der Ausgabe. Datenquellen: App-Datenbank
+(Kurse der Signal-Märkte, Welt-ETF-Reihe, Devisen, für „zeitpunktgenau“ die Indexlisten) und für runde9 die Kopie mit
+20 Jahren Kursen aller Märkte (`runde7 laden`). Laufzeit geschätzt: 10–20 Minuten je Backtest-Variante, runde9 1–3
+Stunden (mit `--laeufe 50` deutlich kürzer).
+
+**Nicht umgestellt** (andere Dateien, nur gemeldet): runde4.per_trade/runde4.depot und die übrigen Runden rechnen
+ihre Tabellen weiter mit dem alten t; die Runden, die `research.prepare` zeitpunktgenau nutzen (runde4, 6, 8, 13–15,
+19–24, 29, gewinnwachstum, spezial), geben `members` noch nicht an `prepare` weiter; `t_stat_naiv` wird nicht in
+`backtest_stats` gespeichert (Spalte fehlt in db.py); die Sektor-Indizes in factors.build bleiben über alle geladenen
+Aktien.

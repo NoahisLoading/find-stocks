@@ -9,7 +9,7 @@ Welt-ETF in Euro 2004–2026). Status: "ok" (passt), "tipp" (lohnt sich), "achtu
 2. Laufende Kosten (TER) des Kerns gegen den günstigsten Welt-ETF der Liste
 3. Sparplan-Rhythmus und Ausführungstag, Saveback-Mindestrate bei Trade Republic
 4. Freistellungsauftrag eingetragen?
-5. Vorabpauschale im Januar: Schätzung und ob der Freibetrag sie deckt
+5. Vorabpauschale im Januar: Schätzung und ob der Freibetrag sie deckt (gebucht wird sie in vorabpauschale.py)
 6. Freibetrag im Dezember nutzen: ETF-Gewinne bis zum Freibetrag verkaufen und sofort zurückkaufen
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ def core_lots(conn: sqlite3.Connection, profile: str, today: date) -> dict[str, 
             if px == px and px > 0:
                 lots.setdefault(r["ticker"], []).append((d, r["amount"] / px, float(r["amount"])))
     for p in portfolio.open_positions(conn, profile):
-        if p["instrument"] != "etf" or p["side"] != "long":
+        if p["instrument"] not in ("etf", "fonds") or p["side"] != "long":
             continue
         # Kaufdaten aus den Buchungen, damit Sparplan-Importe (viele kleine Käufe) richtig zählen
         buys = corporate.split_adjust(conn, [dict(t) for t in conn.execute(
@@ -136,7 +136,7 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
     # 1. Einzelkäufe von ETFs mit Gebühr
     since = (today - timedelta(days=365)).isoformat()
     r = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(fee),0) fee, COALESCE(SUM(shares*price),0) amount FROM trades "
-                     "WHERE profile=? AND instrument='etf' AND action='kauf' AND fee>0 AND date>=?",
+                     "WHERE profile=? AND instrument IN ('etf','fonds') AND action='kauf' AND fee>0 AND date>=?",
                      (profile, since)).fetchone()
     if r["n"] and r["amount"] > 0:
         pct = r["fee"] / r["amount"] * 100
@@ -155,7 +155,7 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
     for p in plans["plans"]:
         weights[p["ticker"]] = weights.get(p["ticker"], 0.0) + max(float(p["value"] or 0), 0.0) + float(p["per_month"]) * 12
     for p in portfolio.open_positions(conn, profile):
-        if p["instrument"] == "etf" and p["side"] == "long":
+        if p["instrument"] in ("etf", "fonds") and p["side"] == "long":
             weights[p["ticker"]] = weights.get(p["ticker"], 0.0) + p["shares"] * p["entry_price"] * float(p["fx_entry"] or 1)
     known = {t: w for t, w in weights.items() if t in etfs}
     if known and welt:
@@ -216,10 +216,11 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                     "title": f"Vorabpauschale Anfang {today.year + 1}",
                     "text": f"Geschätzt {_de(vap['vap'], 2)} € für {today.year} (Basiszins {_de(vap['basiszins_pct'], 2)} %), "
                             f"davon {_de(vap['taxable'], 2)} € steuerpflichtig. "
-                            + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an. Beim Verkauf zieht "
-                               "der Broker sie vom Gewinn ab; die App rechnet das in der Vorschau noch nicht." if covered else
+                            + ("Das deckt der Freibetrag des neuen Jahres, es fällt keine Steuer an." if covered else
                                f"Rund {_de(t, 2)} € Steuer. Der Broker zieht sie Anfang Januar vom Verrechnungskonto ein, "
-                               "reicht das Guthaben nicht, belastet er das Konto trotzdem.")})
+                               "reicht das Guthaben nicht, belastet er das Konto trotzdem.")
+                            + " Die App bucht sie am ersten Werktag des neuen Jahres wie der Broker (Depot › Steuer) und "
+                              "zieht sie beim Verkauf vom Gewinn ab, in der Vorschau und in der Buchung."})
 
     # 6. Freibetrag nutzen: Gewinne mitnehmen und sofort zurückkaufen
     gain, value = etf_gain(conn, profile, today)

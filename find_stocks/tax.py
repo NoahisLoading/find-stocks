@@ -7,6 +7,8 @@
   Topf (z. B. Knock-outs; seit JStG 2024 ohne 20.000-€-Grenze, gegen alle Erträge)
 - Verluste im selben Jahr erstatten bereits gezahlte Steuer (macht der Broker automatisch)
 - Verlusttöpfe werden ins nächste Jahr vorgetragen, der Freibetrag nicht
+- Quellensteuertopf: ausländische Quellensteuer, die bei der Dividende nicht angerechnet werden konnte (Freibetrag
+  oder Verlusttopf deckte sie), rechnet der Broker später im selben Jahr auf Steuer an. Verfällt am Jahresende.
 
 Nur eine Schätzung, keine Steuerberatung. Die echte Abrechnung macht der Broker.
 Die Aktien-Verlustregel liegt beim BVerfG (2 BvL 3/21): STOCK_LOSS_RESTRICTION abschaltbar.
@@ -24,7 +26,8 @@ STOCK_LOSS_RESTRICTION = True
 # entsprechend zählen auch Verluste nur zu 70 %. Instrument "etf" = Aktien-ETF. ETCs/ETNs/ETPs (instrument "etc",
 # z. B. Gold-ETCs) sind Schuldverschreibungen, keine Fonds: keine Teilfreistellung. ETFs und ETCs fallen nicht unter
 # die Aktien-Verlustverrechnung, ihre Verluste gehen in den allgemeinen Topf (is_stock=False).
-FUND_EXEMPTION = {"etf": 0.30}
+# Instrument "fonds" = sonstiger Fonds (Renten-, Geldmarkt-ETFs, rules.instrument_of): 0 % Teilfreistellung.
+FUND_EXEMPTION = {"etf": 0.30, "fonds": 0.0}
 
 
 def taxable_part(pnl: float, instrument: str) -> float:
@@ -57,7 +60,8 @@ def _state(conn: sqlite3.Connection, profile: str, year: int, allowance: float) 
     st = {"profile": profile, "year": year, "allowance_used": 0.0,
           "stock_loss_pot": prev["stock_loss_pot"] if prev else 0.0,
           "general_loss_pot": prev["general_loss_pot"] if prev else 0.0,
-          "tax_paid": 0.0, "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "allowance_stock": 0.0}
+          "tax_paid": 0.0, "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "allowance_stock": 0.0,
+          "qst_pot": 0.0}   # Quellensteuertopf: kein Vortrag ins neue Jahr
     conn.execute("INSERT INTO tax_state (profile, year, allowance_used, stock_loss_pot, general_loss_pot, tax_paid, "
                  "taxed_stock_base, taxed_other_base, allowance_stock) VALUES (:profile,:year,:allowance_used,"
                  ":stock_loss_pot,:general_loss_pot,:tax_paid,:taxed_stock_base,:taxed_other_base,:allowance_stock)", st)
@@ -89,13 +93,29 @@ def _save(conn: sqlite3.Connection, st: dict) -> None:
 
 
 def _write(conn: sqlite3.Connection, st: dict) -> None:
+    st.setdefault("qst_pot", 0.0)
     conn.execute("UPDATE tax_state SET allowance_used=:allowance_used, stock_loss_pot=:stock_loss_pot, "
                  "general_loss_pot=:general_loss_pot, tax_paid=:tax_paid, taxed_stock_base=:taxed_stock_base, "
-                 "taxed_other_base=:taxed_other_base, allowance_stock=:allowance_stock WHERE profile=:profile AND year=:year", st)
+                 "taxed_other_base=:taxed_other_base, allowance_stock=:allowance_stock, qst_pot=:qst_pot "
+                 "WHERE profile=:profile AND year=:year", {**st, "qst_pot": float(st["qst_pot"] or 0.0)})
 
 
-def apply(st: dict, pnl: float, is_stock: bool, allowance: float, church_tax: float = 0.0) -> TaxResult:
-    """Verrechnet einen realisierten Gewinn/Verlust (nach Gebühren) mit dem Jahresstand `st` (wird geändert)."""
+def credit_qst_pot(st: dict, taxable: float, church_tax: float = 0.0, already: float = 0.0) -> float:
+    """Quellensteuertopf auf die Steuer eines Ertrags anrechnen (st wird geändert). Höchstens bis zur
+    Kapitalertragsteuer (25 % von `taxable`), abzüglich der schon angerechneten Quellensteuer `already`.
+    Liefert die Minderung der Gesamtsteuer (mit Soli und Kirchensteuer)."""
+    pot = float(st.get("qst_pot") or 0.0)
+    use = min(pot, max(0.0, taxable * 0.25 - already))
+    if use <= 0:
+        return 0.0
+    st["qst_pot"] = pot - use
+    return use * combined_rate(church_tax) / 0.25
+
+
+def apply(st: dict, pnl: float, is_stock: bool, allowance: float, church_tax: float = 0.0,
+          use_qst_pot: bool = True) -> TaxResult:
+    """Verrechnet einen realisierten Gewinn/Verlust (nach Gebühren) mit dem Jahresstand `st` (wird geändert).
+    `use_qst_pot`: Quellensteuertopf auf die Steuer anrechnen (aus bei Dividenden, die ihn selbst verrechnen)."""
     rate = combined_rate(church_tax)
     st.setdefault("allowance_stock", 0.0)   # Teil des Freibetrags, den Aktiengewinne belegen
     restricted = is_stock and STOCK_LOSS_RESTRICTION
@@ -123,6 +143,10 @@ def apply(st: dict, pnl: float, is_stock: bool, allowance: float, church_tax: fl
         if use_allow:
             notes.append(f"{_de(use_allow)} € steuerfrei (Freibetrag)")
         tax = gain * rate
+        if use_qst_pot and gain > 0 and st.get("qst_pot"):
+            cut = credit_qst_pot(st, gain, church_tax)
+            tax -= cut
+            notes.append(f"{_de(cut)} € Quellensteuertopf angerechnet")
         st["tax_paid"] += tax
         st["taxed_stock_base" if is_stock else "taxed_other_base"] += gain
         return TaxResult(round(tax, 2), round(gain, 2), round(use_allow, 2), "; ".join(notes) or "voll steuerpflichtig")
@@ -196,15 +220,15 @@ def summary(conn: sqlite3.Connection, profile: dict, year: int) -> dict:
 def set_state(conn: sqlite3.Connection, profile: dict, year: int, **values: float) -> dict:
     """Steuerstand von Hand korrigieren (z. B. Verlusttöpfe aus dem Vorjahr laut Broker-Abrechnung).
 
-    Erlaubt: allowance_used, stock_loss_pot, general_loss_pot, tax_paid. None = unverändert."""
-    allowed = {"allowance_used", "stock_loss_pot", "general_loss_pot", "tax_paid"}
+    Erlaubt: allowance_used, stock_loss_pot, general_loss_pot, tax_paid, qst_pot. None = unverändert."""
+    allowed = {"allowance_used", "stock_loss_pot", "general_loss_pot", "tax_paid", "qst_pot"}
     st = _state(conn, profile["name"], year, profile["allowance"])
     for k, v in values.items():
         if k not in allowed or v is None:
             continue
         v = float(v)
         if k != "tax_paid" and v < 0:
-            raise ValueError("Freibetrag und Verlusttöpfe dürfen nicht negativ sein")
+            raise ValueError("Freibetrag, Verlusttöpfe und Quellensteuertopf dürfen nicht negativ sein")
         st[k] = v
     st["allowance_used"] = min(st["allowance_used"], profile["allowance"])
     st["allowance_stock"] = min(st.get("allowance_stock") or 0.0, st["allowance_used"])
@@ -217,18 +241,21 @@ def tax_free_room(st: dict, allowance: float) -> dict:
     """Wie viel Gewinn (nach Gebühren) ließe sich jetzt noch ohne Steuer realisieren?
 
     Aktien: Aktien-Verlusttopf + allgemeiner Topf + Freibetrag. Sonstiges: allgemeiner Topf + Freibetrag.
-    ETFs (Teilfreistellung 30 %): der Rahmen reicht für einen um 1/0,7 größeren Gewinn."""
+    ETFs (Teilfreistellung 30 %): der Rahmen reicht für einen um 1/0,7 größeren Gewinn. Sonstige Fonds
+    (Renten-/Geldmarkt-ETFs, "fonds") wie Sonstiges."""
     left = max(0.0, allowance - st["allowance_used"])
     other = st["general_loss_pot"] + left
     return {"aktie": round(st["stock_loss_pot"] + other, 2), "sonstige": round(other, 2),
-            "etf": round(other / (1 - FUND_EXEMPTION["etf"]), 2), "allowance_left": round(left, 2)}
+            "etf": round(other / (1 - FUND_EXEMPTION["etf"]), 2),
+            "fonds": round(other / (1 - FUND_EXEMPTION["fonds"]), 2), "allowance_left": round(left, 2)}
 
 
 def depot_view(st: dict, allowance: float, items: list[dict], church_tax: float = 0.0,
                today: "date | None" = None) -> dict:
     """Steuer-Vorschau für offene Positionen gegen den Jahresstand `st` (wird nicht verändert).
 
-    items: {"ticker", "name", "instrument", "pnl"} mit pnl = Gewinn/Verlust nach Kauf- und Verkaufsgebühr in Euro.
+    items: {"ticker", "name", "instrument", "pnl"} mit pnl = Gewinn/Verlust nach Kauf- und Verkaufsgebühr in Euro,
+    optional "vap" = schon versteuerte Vorabpauschalen der Position (mindern den steuerpflichtigen Gewinn).
     Je Position: Steuer, wenn nur sie heute verkauft würde. Gesamt: alles heute verkaufen (der Broker
     verrechnet innerhalb eines Jahres alles miteinander, deshalb zuerst Verluste, dann Gewinne)."""
     from datetime import date as _date
@@ -237,10 +264,13 @@ def depot_view(st: dict, allowance: float, items: list[dict], church_tax: float 
     for it in items:
         instr = it.get("instrument", "aktie")
         is_stock = instr == "aktie"
-        taxable = taxable_part(it["pnl"], instr)
+        # vap: schon versteuerte Vorabpauschalen der Anteile mindern den Gewinn (§ 19 Abs. 1 Satz 3 InvStG)
+        taxable = taxable_part(it["pnl"] - float(it.get("vap") or 0.0), instr)
         r = apply(dict(st), taxable, is_stock, allowance, church_tax)
         note = r.note
-        if instr in FUND_EXEMPTION and it["pnl"]:
+        if it.get("vap"):
+            note = f"{_de(it['vap'])} € Vorabpauschale abgezogen; " + note
+        if FUND_EXEMPTION.get(instr) and it["pnl"]:
             note = f"{FUND_EXEMPTION[instr] * 100:.0f} % Teilfreistellung; " + note
         rows.append({**it, "is_stock": is_stock, "taxable": round(taxable, 2), "tax": r.tax,
                      "net": round(it["pnl"] - r.tax, 2), "note": note})
@@ -287,7 +317,8 @@ CHURCH_RATES = (0.0, 0.08, 0.09)
 PAUSCHBETRAG = {False: 1000.0, True: 2000.0}   # § 20 Abs. 9 EStG, seit 2023
 JOINT_KEY = "steuer:zusammen"
 
-# Teilfreistellung nach § 20 InvStG je Fondsart (zur Anzeige; die App rechnet ETFs als Aktienfonds)
+# Teilfreistellung nach § 20 InvStG je Fondsart (zur Anzeige; die App rechnet ETFs als Aktienfonds, Renten- und
+# Geldmarkt-ETFs als sonstige Fonds; Mischfonds erkennt sie nicht)
 FUND_TYPES = [("Aktienfonds (mind. 51 % Aktien)", 0.30), ("Mischfonds (mind. 25 % Aktien)", 0.15),
               ("Immobilienfonds", 0.60), ("Immobilienfonds mit Schwerpunkt Ausland", 0.80),
               ("Sonstige Fonds, z. B. Renten-ETFs", 0.0)]

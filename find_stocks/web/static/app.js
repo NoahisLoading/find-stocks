@@ -233,8 +233,9 @@ async function renderTV(wrap, days = 255) {
   line(d.ma50, "#e4c26b"); line(d.ma200, "#7fb8ff");
   const lvl = (price, title, color, style = 2) => price && candles.createPriceLine({ price: +price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
   lvl(wrap.dataset.entry, "Einstieg", "rgba(255,255,255,.7)", 0);
-  lvl(wrap.dataset.limit, "Limit", "rgba(255,255,255,.55)", 2);
-  lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
+  const sameMax = wrap.dataset.limit && wrap.dataset.max && Math.abs(+wrap.dataset.limit - +wrap.dataset.max) < 1e-6;
+  lvl(wrap.dataset.limit, sameMax ? "Limit = Grenze" : "Limit", sameMax ? "#e48b45" : "rgba(255,255,255,.55)", sameMax ? 1 : 2);
+  if (!sameMax) lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
   lvl(wrap.dataset.stop, "Stop", "#e5544f", 2);
   // Ziel mit Abstand in %: nur ein festes Ziel ist ein Verkaufsziel. Ohne festes Ziel (Mittel, Halteband) eine
   // Orientierung: Ø-Gewinner-Trade aus dem Backtest × Schwankung der Aktie gegen ihren Markt. Kein Verkaufskurs.
@@ -393,6 +394,7 @@ function ratesCard(o) {
   </article>`;
 }
 // Makro-Ampel ist für den ETF-Kern gedacht und steht deshalb unter Kern > Check
+const dmy = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
 function makroCard(o) {
   const amp = o.makro_ampel || {};
   if (!amp.available) return "";
@@ -403,6 +405,7 @@ function makroCard(o) {
       <span class="chip ${amp.index_below ? "orange" : "green"}">${ICON.signal}S&amp;P 500 ${amp.index_below ? "unter" : "über"} MA200</span>
     </div>
     <p class="card-sub" style="margin-top:10px;line-height:1.5">${esc(amp.text)}. Risiko aus erst, wenn beides zutrifft. ${esc(amp.evidence)}</p>
+    ${amp.decided_on ? `<p class="foot-note" style="margin:6px 0 0">Monatsentscheid vom ${dmy(amp.decided_on)} (Schluss des letzten Handelstags im Monat), gilt bis zur nächsten Prüfung am ${dmy(amp.next_check)}.${amp.today ? ` Tageswert ${dmy(amp.today.date)} nur zur Info: ${esc(amp.today.text)}.` : ""}</p>` : ""}
     ${amp.info ? `<p class="foot-note" style="margin:6px 0 0">Nur zur Info, allein im Test ohne Schutz: Sahm-Regel ${amp.info.sahm != null ? num(amp.info.sahm, 2) : "–"} (Warnung ab 0,5) · Baa-Aufschlag ${amp.info.baa != null ? num(amp.info.baa) + " PP" : "–"} · Zinskurve 10J − 3M ${amp.info.curve != null ? num(amp.info.curve) + " PP" : "–"}</p>` : ""}
   </article>`;
 }
@@ -813,8 +816,10 @@ function openSignal(c) {
       <div class="rows">
         <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
         <div class="row"><span class="k">Schlusskurs</span><span class="v">${px2(c.price, c.currency, c.fx)}</span></div>
-        ${c.entry_limit ? `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
-        <div class="row"><span class="k">${long ? "Grenze der Regel (oben)" : "Grenze der Regel (unten)"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>` : ""}
+        ${c.entry_limit ? (Math.abs(c.entry_limit - c.entry_max) < 1e-6
+          ? `<div class="row"><span class="k">Einstieg: Limit<br><small class="mut">Kauf zur Eröffnung bis Schluss ${long ? "+" : "−"} 0,5 ATR, darüber kein Kauf (wie im Backtest)</small></span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>`
+          : `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
+        <div class="row"><span class="k">${long ? "Grenze der Regel (oben)" : "Grenze der Regel (unten)"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>`) : ""}
         <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${px2(c.stop, c.currency, c.fx)}</span></div>
         ${c.currency !== "EUR" ? `<div class="row"><span class="k">Wechselkurs</span><span class="v">${fxLine(c.currency, c.fx)} <span class="mut">(Schlusskurs, beim Broker leicht anders)</span></span></div>` : ""}
         <div class="row"><span class="k">Risikoklasse der Aktie</span><span class="v">${esc(c.risk_class)}</span></div>
@@ -1073,7 +1078,7 @@ function drawDepotCards() {
   const col = DEPOT_SORT.find((c) => c[0] === f.k) || DEPOT_SORT[0];
   const order = col[2] ? sortBy(ps, col[2], f.dir) : (f.dir < 0 ? [...ps].reverse() : ps);
   // Zwei Gruppen wie im Kern-Plan: ETFs (und ETCs) zählen zum Kern, Aktien und Knock-outs zum Screener
-  const isCore = (p) => p.instrument === "etf" || p.instrument === "etc";
+  const isCore = (p) => p.instrument === "etf" || p.instrument === "fonds" || p.instrument === "etc";
   const core = order.filter(isCore), rest = order.filter((p) => !isCore(p));
   const group = (title, sub, list) => list.length ? `<h2 class="section">${title} <small class="mut">${sub}</small></h2>
     <div class="cards">${list.map((p, j) => positionCard(p, ps.indexOf(p), j)).join("")}</div>` : "";
@@ -1313,7 +1318,7 @@ async function loadTax() {
       <div class="btn-row"><button class="btn ghost" id="tx-edit">Steuerstand anpassen</button></div></article>
     <article class="card"><div class="card-head"><div><h3 class="card-title">Wenn du heute verkaufst</h3><div class="card-sub">je Position einzeln, nach Kauf- und Verkaufsgebühr</div></div>${ICON.arrow}</div>
       ${ps.length ? `<div class="scroll-x" style="margin-top:10px"><table class="bt"><thead><tr><th>Position</th><th>vor Steuer</th><th>Steuer</th><th>netto</th></tr></thead><tbody>
-        ${ps.map((x) => `<tr title="${esc(x.note)}"><td>${esc(x.ticker)}<br><small class="mut">${esc(x.instrument === "etf" ? "ETF" : x.instrument === "etc" ? "ETC" : x.instrument === "aktie" ? "Aktie" : x.instrument)}</small></td>
+        ${ps.map((x) => `<tr title="${esc(x.note)}"><td>${esc(x.ticker)}<br><small class="mut">${esc(x.instrument === "etf" ? "ETF" : x.instrument === "fonds" ? "Renten-/Geldmarkt-ETF" : x.instrument === "etc" ? "ETC" : x.instrument === "aktie" ? "Aktie" : x.instrument)}</small></td>
           <td style="color:${colorOf(x.pnl)}">${signEur(x.pnl)}</td><td>${x.tax < -0.005 ? `<span style="color:var(--green)">${signEur(-x.tax)}</span><br><small class="mut">Erstattung</small>` : eur(Math.max(0, x.tax))}</td>
           <td style="color:${colorOf(x.net)}">${signEur(x.net)}</td></tr>`).join("")}
         </tbody></table></div>
@@ -1363,13 +1368,21 @@ function taxExtraCards(t) {
     </tbody></table></div>
     <div class="rows"><div class="row"><span class="k">Zusammen<br><small class="mut">auf ${eur(w.gross)} Bruttodividenden</small></span><span class="v">${eur(w.withheld)}</span></div></div>
     <p class="reason" style="padding:0">Anrechenbar ist höchstens der Satz aus dem Doppelbesteuerungsabkommen und nur, soweit deutsche Steuer anfällt. Liegt die Dividende im Freibetrag, führt die Bank die Quellensteuer in einem Quellensteuertopf und rechnet sie im selben Jahr auf spätere steuerpflichtige Erträge an; was am Jahresende übrig bleibt, geht in der Regel verloren. Die App rechnet diesen Topf nicht nach. ${w.reclaimable > 0 ? `Die ${eur(w.reclaimable)} über dem Abkommenssatz erstattet nur das Finanzamt des Herkunftslands auf Antrag (mit Wohnsitzbescheinigung des deutschen Finanzamts).` : ""}</p></article>` : "";
+  const vb = v.booked || {};
+  const vapBooked = (vb.n || (vb.missing || []).length) ? `<article class="card"><div class="card-head"><div><h3 class="card-title">Vorabpauschale ${vb.year}, ${vb.date ? "gebucht am " + deDate(vb.date) : "nicht gebucht"}</h3><div class="card-sub">von der App gebucht wie beim Broker, Steuer im Jahr ${vb.booked_in}</div></div></div>
+    <div class="rows">
+      ${(vb.rows || []).map((r) => `<div class="row"><span class="k">${esc(r.ticker)}</span><span class="v">${eur(r.vap)}</span></div>`).join("")}
+      <div class="row"><span class="k"><b>Zusammen</b><br><small class="mut">davon steuerpflichtig ${eur(vb.taxable)} nach 30 % Teilfreistellung</small></span><span class="v"><b>${eur(vb.vap)}</b></span></div>
+      <div class="row"><span class="k">Steuer vom Cash abgezogen<br><small class="mut">gegen Freibetrag und allgemeinen Topf ${vb.booked_in}</small></span><span class="v">${eur(vb.tax)}</span></div>
+    </div>
+    <p class="reason" style="padding:0">Beim Verkauf mindert die gebuchte Vorabpauschale den Gewinn der verkauften Anteile; Vorschau und Buchung rechnen das. ${(vb.missing || []).length ? `Nicht gebucht, weil der Kurs vom Jahresende fehlt: ${esc(vb.missing.join(", "))}.` : ""} Weicht die Abrechnung des Brokers ab, lässt sich der Steuerstand oben von Hand anpassen.</p></article>` : "";
   const vap = v.vap > 0.005 ? `<article class="card"><div class="card-head"><div><h3 class="card-title">Vorabpauschale Anfang ${(v.year || t.year) + 1}</h3><div class="card-sub">thesaurierende ETFs dieses Depots, Basiszins ${num(v.basiszins_pct, 2)} %</div></div></div>
     <div class="rows">
       <div class="row"><span class="k">Vorabpauschale ${v.year}<br><small class="mut">Wert 1.1. × Basiszins × 0,7, höchstens der Wertzuwachs</small></span><span class="v">${eur(v.vap)}</span></div>
       <div class="row"><span class="k">Davon steuerpflichtig<br><small class="mut">nach 30 % Teilfreistellung</small></span><span class="v">${eur(v.taxable)}</span></div>
       <div class="row"><span class="k">Steuer, wenn der Freibetrag ${(v.year || t.year) + 1} nicht reicht<br><small class="mut">gegen den vollen Freistellungsauftrag dieses Depots, ${num(t.state.rate * 100, 2)} %</small></span><span class="v">${eur(v.tax)}</span></div>
     </div>
-    <p class="reason" style="padding:0">Der Broker bucht sie am ersten Werktag des neuen Jahres vom Verrechnungskonto. Der Broker zieht sie beim Verkauf vom Gewinn ab; die App rechnet das in der Vorschau noch nicht. Kurs zum Jahresende geschätzt mit dem letzten Kurs.</p></article>` : "";
+    <p class="reason" style="padding:0">Der Broker bucht sie am ersten Werktag des neuen Jahres vom Verrechnungskonto, die App bucht sie am selben Tag. Beim Verkauf zieht der Broker sie vom Gewinn ab; die App rechnet das in der Vorschau und beim Buchen ebenso. Kurs zum Jahresende geschätzt mit dem letzten Kurs.</p></article>` : "";
   const ft = (se.fund_types || []).map(([l, p]) => `<div class="row"><span class="k">${esc(l)}</span><span class="v">${num(p * 100, 0)} % steuerfrei</span></div>`).join("");
   const more = `<article class="card"><div class="card-head"><div><h3 class="card-title">Was sonst noch dazukommen kann</h3><div class="card-sub">Regeln, die die App nicht einzeln rechnet</div></div></div>
     <div class="rows">
@@ -1379,7 +1392,7 @@ function taxExtraCards(t) {
       <div class="row"><span class="k">Verlustbescheinigung<br><small class="mut">Bis 15.12. beim Broker beantragt, lassen sich Verluste aus diesem Depot in der Steuererklärung mit Gewinnen bei einer anderen Bank verrechnen. Der Topf startet dort im neuen Jahr dann leer.</small></span></div>
       <div class="row"><span class="k">Ehegatten<br><small class="mut">Bei gemeinsamem Freistellungsauftrag verrechnet die Bank zum Jahresende Verluste des einen mit Gewinnen des anderen, nur für Depots bei derselben Bank. Die App rechnet je Depot.</small></span></div>
     </div></article>`;
-  return qst + vap + more;
+  return qst + vapBooked + vap + more;
 }
 
 function bindTaxSettings(t) {
@@ -1904,7 +1917,7 @@ function limitsCard(lim) {
     </article>`;
 }
 function backtestCard(bt) {
-  return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv · ${SURV}</div></div>${ICON.arrow}</div>
+  return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3 (t mit Monats-Clustern), DSR > 0,95, Jahre und letzte 30 % positiv · ${SURV}</div></div>${ICON.arrow}</div>
       <p class="foot-note" style="margin:8px 0 0">Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle.</p>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
@@ -2473,7 +2486,9 @@ async function renderEinstieg(box) {
     : d.price_date ? `Schluss ${d.price_date.split("-").reverse().join(".")}` : "letzter Schluss";
   const rows = [];
   if (d.price != null) rows.push(`<div class="row"><span class="k">Kurs (${when})</span><span class="v">${num(d.price)} ${cu}</span></div>`);
-  if (d.limit != null) rows.push(`<div class="row"><span class="k">Limit · Grenze · Stop</span><span class="v">${num(d.limit)} · ${num(d.max)} · ${num(d.stop)} ${cu}</span></div>`);
+  if (d.limit != null) rows.push(Math.abs(d.limit - d.max) < 1e-6
+    ? `<div class="row"><span class="k">Limit (Schluss + 0,5 ATR) · Stop</span><span class="v">${num(d.limit)} · ${num(d.stop)} ${cu}</span></div>`
+    : `<div class="row"><span class="k">Limit · Grenze · Stop</span><span class="v">${num(d.limit)} · ${num(d.max)} · ${num(d.stop)} ${cu}</span></div>`);
   (d.checks || []).forEach((c) => rows.push(`<div class="row"><span class="k"><i class="amp ${c.ok ? "green" : "red"}"></i>${esc(c.label)}</span><span class="v">${esc(c.value)}</span></div>`));
   box.innerHTML = `<div class="sub-title">Einstiegs-Check ${ICON.arrow}</div>
     <div class="ampel-sum">${status(d.title, d.color)}</div>

@@ -89,7 +89,7 @@ Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntf
 **Ruhe-Modus:** Aufs Handy kommt nur, was etwas zu tun verlangt. Jede Meldung höchstens einmal am Tag.
 
 - **Sofort, im Handel** (alle 10 Minuten: Xetra 9–17:45 Uhr, USA 15:30–22:15 Uhr, Tagestief/-hoch aus 5-Minuten-Kursen): **Stop erreicht**, **Kurs nahe am Stop** (höchstens `push.stop_near_pct` = 2 % entfernt) und **Ziel erreicht**.
-- **Eine Nachricht nach dem Tageslauf** („Heute zu tun“, wichtigste Punkte zuerst): Ausstiegsregel ausgelöst, neuer Stop laut Regel, Makro-Ampel springt um, neue Kaufsignale, Sparplan morgen fällig, Screener über der Obergrenze (höchstens alle 30 Tage), eigene Kursalarme der Watchlist. Endet der Tageslauf nach 21 Uhr, stellt ntfy sie erst um `push.morning` (07:30) zu.
+- **Eine Nachricht nach dem Tageslauf** („Heute zu tun“, wichtigste Punkte zuerst): Ausstiegsregel ausgelöst, neuer Stop laut Regel, Makro-Ampel wechselt (entschieden wird wie im Test einmal im Monat, am letzten Handelstag; der Zustand gilt bis zum nächsten Monatsende), neue Kaufsignale, Sparplan morgen fällig, Screener über der Obergrenze (höchstens alle 30 Tage), eigene Kursalarme der Watchlist. Endet der Tageslauf nach 21 Uhr, stellt ntfy sie erst um `push.morning` (07:30) zu.
 - **Kaufsignale nur mit Platz:** Liegt der Screener-Teil über deiner Obergrenze (Kern › Stand), stehen neue Signale nur in der App. Profile ohne ETF-Kern haben keine Grenze.
 - **Freitags eine Wochenzusammenfassung:** jedes Depot gegen den Welt-ETF und wie viele Hinweise nur in der App stehen (News, Watchlist-Termine, Marktnotizen, Dividenden ...). News, Watchlist und Marktnotizen lassen sich als Einzel-Push wieder zuschalten.
 
@@ -118,7 +118,14 @@ Im Terminal: `find-stocks import ~/Downloads/TR --profil Haupt` (Vorschau), mit 
 - Sparpläne, die in der App schon als Sparplan laufen, sind nicht angekreuzt (sonst doppelt gezählt).
 - Reicht das Cash im Profil für einen Kauf nicht, gilt der Rest als Einzahlung und das Startkapital steigt mit.
 - Kürzel: aus der ETF-Liste, der TR-Liste, früheren Importen oder der Yahoo-Suche; sonst in der Vorschau eintragen.
-- Nicht eingelesen: Kosteninformationen, Stornos, Zinsen, Steuerkorrekturen, Vorabpauschale, Kapitalmaßnahmen.
+- Nicht eingelesen: Kosteninformationen, Stornos, Zinsen, Steuerkorrekturen, Kapitalmaßnahmen. Vorabpauschalen
+  bucht die App selbst (siehe unten), die Abrechnung wird übersprungen und nicht zusätzlich gebucht.
+
+**Vorabpauschale** (§ 18 InvStG): Am ersten Tageslauf ab dem ersten Werktag des Jahres bucht die App je ETF-Position
+die Vorabpauschale des Vorjahres (Kurs 1.1. × Basiszins × 0,7, höchstens Wertzuwachs plus Ausschüttungen, minus
+Ausschüttungen, Zwölftel für im Jahr gekaufte Anteile). Steuer im neuen Jahr (70 % steuerpflichtig, Freibetrag,
+allgemeiner Topf), vom Cash abgezogen. Beim Verkauf mindert sie den Gewinn der verkauften Anteile (§ 19 InvStG),
+in Vorschau und Buchung. Prüfen oder nachholen: `find-stocks vorabpauschale [--profil P] [--jahr 2026] [--trocken]`.
 
 ## Mac-App mit Docker (dauerhaft im Hintergrund)
 
@@ -188,7 +195,9 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** besch
 
 **Marktampel** (Profil, Standard aus): keine neuen Käufe, solange der Index des Markts unter seiner 200-Tage-Linie liegt. Signale erscheinen dann gesperrt und zählen nicht im Vorwärtstest. Schalter in der App unter Einstellungen oder `find-stocks profil aendern NAME --marktampel an`.
 
-**Vorwärtstest (`find-stocks journal`)**: Jedes gemeldete Signal wird mit Kursdatum, k, Positionsgröße und Tarif gespeichert und nach Ablauf mit denselben Regeln wie der Backtest ausgewertet (Einstieg zur nächsten Eröffnung, keine Ausführung bei Lücke > 0,5 ATR, Stop, Trailing, Zeitstops), nach Gebühren, Spread und Knock-out-Kosten. Ein Signal, das mehrere Tage hintereinander erscheint, zählt einmal. Die Tabelle stellt das Live-Ergebnis neben den Backtest. Grenzen: im Mittel-Horizont fehlt der Halteband-Ausstieg, und unter etwa 30 Signalen je Setup ist das Ergebnis vor allem Zufall.
+**Einstieg**: Kauf zur Eröffnung des nächsten Handelstags, solange sie höchstens 0,5 ATR (ATR des Horizonts am Signaltag) über dem Signal-Schluss liegt, wie im Backtest (`entry.max_gap_atr`). Die App nennt dafür ein Limit = Signal-Schluss + 0,5 ATR (`entry.limit_atr`); öffnet die Aktie darüber, gab es im Backtest keinen Kauf.
+
+**Vorwärtstest (`find-stocks journal`)**: Jedes gemeldete Signal wird mit Kursdatum, k, Positionsgröße und Tarif gespeichert und nach Ablauf mit denselben Regeln wie der Backtest ausgewertet (Einstieg zur nächsten Eröffnung, keine Ausführung bei Lücke > 0,5 ATR, Stop, Trailing, Zeitstops), nach Gebühren, Spread und Knock-out-Kosten. Ein Signal, das mehrere Tage hintereinander erscheint, zählt einmal. Die Tabelle stellt das Live-Ergebnis neben den Backtest. Das Halteband im Mittel-Horizont rechnet mit dem Composite-Rang aus dem Kontext des letzten Scans (ohne Qualität/Value, wie im Backtest). Grenze: unter etwa 30 Signalen je Setup ist das Ergebnis vor allem Zufall.
 
 ## Ausstieg
 

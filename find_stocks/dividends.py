@@ -5,10 +5,12 @@ nächsten Termin meist nur das Datum, nicht den Betrag. Dann gilt die letzte Zah
 Termin angekündigt, wird er aus dem üblichen Abstand der letzten Zahlungen fortgeschrieben (z. B. quartalsweise).
 
 Steuer je Zahlung, in der Reihenfolge der Zahltage gegen den Jahresstand aus tax.py (wird nicht verändert):
-- Quellensteuer des Herkunftslands, auf die deutsche Abgeltungssteuer anrechenbar höchstens bis zum DBA-Satz
+- Quellensteuer des Sitzlands der Firma (aus der ISIN, sonst Börsenplatz), auf die deutsche Abgeltungssteuer anrechenbar höchstens bis zum DBA-Satz
   (meist 15 %). Der Rest (z. B. Schweiz 35 % − 15 %) lässt sich nur per Antrag im Ausland zurückholen.
 - Dividenden zählen als sonstige Kapitalerträge: Freibetrag und allgemeiner Verlusttopf, nicht der Aktien-Verlusttopf.
-- Ausschüttende Aktien-ETFs: 30 % Teilfreistellung, keine Quellensteuer beim Anleger.
+- Ausschüttende Aktien-ETFs: 30 % Teilfreistellung, Renten-/Geldmarkt-ETFs 0 %; keine Quellensteuer beim Anleger.
+- Quellensteuer, die Freibetrag oder Verlusttopf ungenutzt lassen, merkt sich der Broker im Quellensteuertopf und
+  rechnet sie später im selben Jahr auf Steuer an (tax.credit_qst_pot). Er verfällt am Jahresende.
 - Steuerjahr ist das Jahr des Zahltags (Zufluss). Der Freibetrag gilt pro Jahr, Verlusttöpfe werden vorgetragen.
 Nur eine Schätzung, keine Steuerberatung.
 """
@@ -21,7 +23,7 @@ from statistics import median
 
 import pandas as pd
 
-from . import data, portfolio, tax, universe
+from . import data, portfolio, rules, tax, universe
 from . import sql
 
 SCHEMA = """
@@ -31,24 +33,41 @@ CREATE TABLE IF NOT EXISTS dividend_info (
 );
 """
 
-# (einbehaltene Quellensteuer, davon in Deutschland anrechenbar) je Börsen-Suffix. Werte, die Broker wie Trade
-# Republic ohne Zusatzformulare einbehalten; leer = US-Werte (W-8BEN beim Broker hinterlegt).
-WITHHOLDING_BY_SUFFIX: dict[str, tuple[float, float]] = {
-    "": (0.15, 0.15),                         # USA mit W-8BEN
-    "DE": (0.0, 0.0), "F": (0.0, 0.0), "BE": (0.0, 0.0), "MU": (0.0, 0.0), "SG": (0.0, 0.0), "HM": (0.0, 0.0),
-    "DU": (0.0, 0.0), "HA": (0.0, 0.0),       # deutsche Börsenplätze: nur deutsche Kapitalertragsteuer
-    "L": (0.0, 0.0),                          # Großbritannien erhebt keine Quellensteuer
-    "SW": (0.35, 0.15), "PA": (0.25, 0.15), "AS": (0.15, 0.15), "BR": (0.30, 0.15), "MC": (0.19, 0.15),
-    "MI": (0.26, 0.15), "VI": (0.275, 0.15), "CO": (0.27, 0.15), "HE": (0.35, 0.15), "ST": (0.30, 0.15),
-    "OL": (0.25, 0.15), "IR": (0.25, 0.15), "LS": (0.25, 0.15), "TO": (0.25, 0.15), "AX": (0.30, 0.15),
-    # Asien: Japan 15,315 % (DBA 15 %), Singapur und Hongkong ohne Quellensteuer (festlandchinesische H-Aktien siehe
-    # H_SHARE_WITHHOLDING), Indien 20 % zzgl. Abgaben (DBA 10 %), Südkorea 22 % (DBA 15 %), Taiwan 21 % (Abkommen 10 %)
-    "T": (0.15315, 0.15), "SI": (0.0, 0.0), "HK": (0.0, 0.0), "NS": (0.208, 0.10), "BO": (0.208, 0.10),
-    "KS": (0.22, 0.15), "KQ": (0.22, 0.15), "TW": (0.21, 0.10), "TWO": (0.21, 0.10),
+# (einbehaltene Quellensteuer, davon in Deutschland anrechenbar) je Sitzland der Firma (ISO-Code, die ersten zwei
+# Zeichen der ISIN). Werte, die Broker wie Trade Republic ohne Zusatzformulare einbehalten; USA mit W-8BEN.
+# Maßgeblich ist das Sitzland, nicht der Börsenplatz: Airbus an Xetra (ISIN NL...) behält niederländische 15 % ein,
+# Shell in Amsterdam (ISIN GB...) keine.
+WITHHOLDING_BY_COUNTRY: dict[str, tuple[float, float]] = {
+    "US": (0.15, 0.15),                       # mit W-8BEN beim Broker
+    "DE": (0.0, 0.0),                         # nur deutsche Kapitalertragsteuer
+    "GB": (0.0, 0.0), "HK": (0.0, 0.0), "SG": (0.0, 0.0), "KY": (0.0, 0.0), "BM": (0.0, 0.0),
+    "NL": (0.15, 0.15), "LU": (0.15, 0.15),
+    # Frankreich: 25 % einbehalten; anrechenbar 12,8 %, den französischen Satz für Privatanleger seit 2018
+    # (den Rest erstattet Frankreich auf Antrag)
+    "FR": (0.25, 0.128),
+    "CH": (0.35, 0.15), "AT": (0.275, 0.15), "IT": (0.26, 0.15), "ES": (0.19, 0.15), "DK": (0.27, 0.15),
+    "FI": (0.35, 0.15), "SE": (0.30, 0.15), "NO": (0.25, 0.15), "IE": (0.25, 0.15), "BE": (0.30, 0.15),
+    "PT": (0.25, 0.15), "CA": (0.25, 0.15), "AU": (0.30, 0.15),
+    # Asien: Japan 15,315 % (DBA 15 %), Indien 20 % zzgl. Abgaben (DBA 10 %), Südkorea 22 % (DBA 15 %),
+    # Taiwan 21 % (Abkommen 10 %), Festlandchina 10 % (DBA 10 %, auch H-Aktien mit Hongkong-Listing, ISIN CNE...)
+    "JP": (0.15315, 0.15), "KR": (0.22, 0.15), "TW": (0.21, 0.10), "IN": (0.208, 0.10), "CN": (0.10, 0.10),
 }
-# In Festlandchina registrierte Firmen mit Hongkong-Listing (H-Aktien, ISIN CNE...) behalten 10 % ein (DBA China 10 %).
-# Erkannt an der ISIN aus der Trade-Republic-Liste; ohne ISIN gilt Hongkong (0 %).
-H_SHARE_WITHHOLDING = (0.10, 0.10)
+COUNTRY_NAMES = {"US": "USA", "DE": "Deutschland", "GB": "Großbritannien", "HK": "Hongkong", "SG": "Singapur",
+                 "KY": "Kaimaninseln", "BM": "Bermuda", "NL": "Niederlande", "LU": "Luxemburg", "FR": "Frankreich",
+                 "CH": "Schweiz", "AT": "Österreich", "IT": "Italien", "ES": "Spanien", "DK": "Dänemark",
+                 "FI": "Finnland", "SE": "Schweden", "NO": "Norwegen", "IE": "Irland", "BE": "Belgien",
+                 "PT": "Portugal", "CA": "Kanada", "AU": "Australien", "JP": "Japan", "KR": "Südkorea",
+                 "TW": "Taiwan", "IN": "Indien", "CN": "China"}
+# Ohne ISIN: Land aus dem Börsen-Suffix (leer = USA). Deutsche Börsenplätze gelten dann als Deutschland.
+COUNTRY_BY_SUFFIX: dict[str, str] = {
+    "": "US", "DE": "DE", "F": "DE", "BE": "DE", "MU": "DE", "SG": "DE", "HM": "DE", "DU": "DE", "HA": "DE",
+    "L": "GB", "SW": "CH", "PA": "FR", "AS": "NL", "BR": "BE", "MC": "ES", "MI": "IT", "VI": "AT", "CO": "DK",
+    "HE": "FI", "ST": "SE", "OL": "NO", "IR": "IE", "LS": "PT", "TO": "CA", "AX": "AU", "T": "JP", "SI": "SG",
+    "HK": "HK", "NS": "IN", "BO": "IN", "KS": "KR", "KQ": "KR", "TW": "TW", "TWO": "TW",
+}
+# Je Börsen-Suffix (ohne ISIN), aus der Länder-Tabelle abgeleitet; bleibt für ältere Aufrufer erhalten
+WITHHOLDING_BY_SUFFIX: dict[str, tuple[float, float]] = {s: WITHHOLDING_BY_COUNTRY[c] for s, c in COUNTRY_BY_SUFFIX.items()}
+H_SHARE_WITHHOLDING = WITHHOLDING_BY_COUNTRY["CN"]
 DEFAULT_FOREIGN = (0.15, 0.15)
 PAY_LAG_DAYS = {"DE": 3}      # Zahltag nach Ex-Tag, wenn Yahoo keinen nennt (Deutschland: 3 Bankarbeitstage)
 DEFAULT_PAY_LAG = 21
@@ -62,46 +81,77 @@ def _suffix(ticker: str) -> str:
     return ticker.rsplit(".", 1)[1].upper() if "." in ticker else ""
 
 
-def withholding(ticker: str, instrument: str = "aktie") -> tuple[float, float]:
-    """(Quellensteuer, anrechenbarer Teil) als Anteil der Bruttodividende."""
+def country(ticker: str, conn=None, isin: str | None = None) -> str:
+    """Sitzland (ISO-Code) aus der ISIN, sonst aus dem Börsen-Suffix. "" = unbekannt."""
+    code = (isin or _isin(ticker, conn) or "")[:2].upper()
+    if len(code) == 2 and code.isalpha() and code not in ("XS", "EU"):
+        return code
+    return COUNTRY_BY_SUFFIX.get(_suffix(ticker), "")
+
+
+def withholding(ticker: str, instrument: str = "aktie", conn=None, isin: str | None = None) -> tuple[float, float]:
+    """(Quellensteuer, anrechenbarer Teil) als Anteil der Bruttodividende, nach dem Sitzland der Firma.
+
+    Sitzland aus der ISIN (`isin`, sonst Trade-Republic-Liste oder Tabelle tr_isin), ohne ISIN aus dem Börsenplatz."""
     if instrument != "aktie":
-        return 0.0, 0.0   # ETF: Quellensteuer fällt im Fonds an, nicht beim Anleger
-    suf = _suffix(ticker)
-    if suf == "HK" and _isin(ticker).startswith("CNE"):
-        return H_SHARE_WITHHOLDING
-    return WITHHOLDING_BY_SUFFIX.get(suf, DEFAULT_FOREIGN)
+        return 0.0, 0.0   # Fonds: Quellensteuer fällt im Fonds an, nicht beim Anleger
+    return WITHHOLDING_BY_COUNTRY.get(country(ticker, conn, isin), DEFAULT_FOREIGN)
 
 
-def _isin(ticker: str) -> str:
+def _isin(ticker: str, conn=None) -> str:
+    """ISIN eines Tickers: Trade-Republic-Liste (tr_stocks.json), sonst Tabelle tr_isin (TR-Abrechnungen)."""
     try:
         from . import tr_universe
         d = tr_universe._load() or {}
-        return ((d.get("tickers") or {}).get(ticker) or {}).get("isin") or ""
+        found = ((d.get("tickers") or {}).get(ticker) or {}).get("isin") or ""
     except Exception:  # noqa: BLE001
+        found = ""
+    if found or conn is None:
+        return found
+    try:
+        if "tr_isin" not in sql.tables(conn):
+            return ""
+        row = conn.execute("SELECT isin FROM tr_isin WHERE ticker=? ORDER BY updated DESC LIMIT 1", (ticker,)).fetchone()
+        return (row[0] or "") if row else ""
+    except Exception:  # noqa: BLE001  (Lesefehler: Börsenplatz entscheidet)
         return ""
 
 
 def net_dividend(st: dict, gross: float, ticker: str, instrument: str, allowance: float,
-                 church_tax: float = 0.0) -> dict:
-    """Netto einer Bruttodividende in Euro gegen den Jahresstand `st` (wird geändert, für die nächste Zahlung)."""
-    w, creditable = withholding(ticker, instrument)
+                 church_tax: float = 0.0, conn=None, isin: str | None = None) -> dict:
+    """Netto einer Bruttodividende in Euro gegen den Jahresstand `st` (wird geändert, für die nächste Zahlung).
+    `conn`/`isin`: zum Bestimmen des Sitzlands (Quellensteuer), siehe withholding."""
+    w, creditable = withholding(ticker, instrument, conn, isin)
     qst = gross * w
     base = tax.taxable_part(gross, instrument)
-    res = tax.apply(st, base, False, allowance, church_tax)
+    res = tax.apply(st, base, False, allowance, church_tax, use_qst_pot=False)
     rate = tax.combined_rate(church_tax)
-    # Anrechnung: höchstens der DBA-Satz und höchstens die deutsche Abgeltungssteuer (25 % des steuerpflichtigen Teils)
-    credit = min(gross * creditable, res.taxable * 0.25)
-    de_tax = max(0.0, res.tax - credit * rate / 0.25)
+    # Anrechnung: höchstens der DBA-Satz und höchstens die deutsche Abgeltungssteuer (25 % des steuerpflichtigen Teils).
+    # Was Freibetrag oder Verlusttopf ungenutzt lassen, kommt in den Quellensteuertopf (später im Jahr anrechenbar).
+    own = gross * creditable
+    credit = min(own, res.taxable * 0.25)
+    to_pot = own - credit
+    pot_before = float(st.get("qst_pot") or 0.0)
+    from_pot = tax.credit_qst_pot(st, res.taxable, church_tax, already=credit)
+    covered = credit + (pot_before - float(st.get("qst_pot") or 0.0)) >= res.taxable * 0.25 - 1e-9
+    st["qst_pot"] = float(st.get("qst_pot") or 0.0) + to_pot
+    # ganz gedeckt: auch Soli und Kirchensteuer entfallen (keine Rundungsreste)
+    de_tax = 0.0 if covered else max(0.0, res.tax - credit * rate / 0.25 - from_pot)
     st["tax_paid"] -= res.tax - de_tax
     notes = []
     if qst:
         notes.append(f"{w * 100:g} % Quellensteuer" + (f", davon {creditable * 100:g} % angerechnet" if creditable < w else ""))
-    if instrument in tax.FUND_EXEMPTION:
+    if to_pot > 0.005:
+        notes.append(f"{tax._de(to_pot)} € in den Quellensteuertopf")
+    if from_pot > 0.005:
+        notes.append(f"{tax._de(from_pot)} € Quellensteuertopf angerechnet")
+    if tax.FUND_EXEMPTION.get(instrument):
         notes.append(f"{tax.FUND_EXEMPTION[instrument] * 100:.0f} % Teilfreistellung")
     if res.allowance_used:
         notes.append(f"{tax._de(res.allowance_used)} € über Freibetrag")
     g, q, t = round(gross, 2), round(qst, 2), round(de_tax, 2)
     return {"gross": g, "withholding": q, "tax": t, "net": round(g - q - t, 2), "reclaimable": round(gross * max(0.0, w - creditable), 2),
+            "qst_pot_in": round(to_pot, 2), "qst_pot_used": round(from_pot * 0.25 / rate, 2) if rate else 0.0,
             "note": "; ".join(notes)}
 
 
@@ -235,7 +285,7 @@ def _year_state(conn: sqlite3.Connection, prof: dict, year: int, cache: dict) ->
         st = {"profile": prof["name"], "year": year, "allowance_used": 0.0, "allowance_stock": 0.0, "tax_paid": 0.0,
               "stock_loss_pot": prev["stock_loss_pot"] if prev else 0.0,
               "general_loss_pot": prev["general_loss_pot"] if prev else 0.0,
-              "taxed_stock_base": 0.0, "taxed_other_base": 0.0}
+              "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "qst_pot": 0.0}   # Quellensteuertopf verfällt
     cache[year] = st
     return st
 
@@ -278,7 +328,7 @@ def plan_executions(conn: sqlite3.Connection, profile: str, end: date, today: da
 def held_tickers(conn: sqlite3.Connection, profile: str) -> list[str]:
     """Werte, für die Dividenden-Daten gebraucht werden: offene Long-Aktien und -ETFs plus Sparplan-ETFs."""
     out = [p["ticker"] for p in portfolio.open_positions(conn, profile)
-           if p["side"] == "long" and p["instrument"] in ("aktie", "etf")]
+           if p["side"] == "long" and p["instrument"] in ("aktie", "etf", "fonds")]
     try:
         out += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM savings_plans WHERE profile=? AND active=1",
                                                   (profile,))]
@@ -298,7 +348,7 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
     rows, missing = [], []
     cost: dict[str, float] = {}
     for pos in portfolio.open_positions(conn, profile):
-        if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf"):
+        if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf", "fonds"):
             continue
         cost[pos["ticker"]] = cost.get(pos["ticker"], 0.0) + pos["shares"] * pos["entry_price"] * pos["fx_entry"] \
             + (pos.get("entry_fee") or 0.0)
@@ -328,7 +378,10 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
                 if shares <= 1e-9:
                     continue
                 future = sum(sh for _, sh, fut in held if fut)
-                rows.append({**ev, "ticker": ticker, "name": sec.get("name") or ticker, "instrument": "etf",
+                # Sparplan: Aktien-ETF, Renten-/Geldmarkt-ETF ("fonds", 0 % Teilfreistellung) laut Name
+                instr = rules.refine_instrument(conn, ticker, "etf", name=sec.get("name") or "")
+                rows.append({**ev, "ticker": ticker, "name": sec.get("name") or ticker,
+                             "instrument": instr if rules.is_fund_instrument(instr) else "etf",
                              "shares": shares, "currency": sec.get("currency") or "EUR", "source": "sparplan",
                              "future_shares": future})
     rows.sort(key=lambda r: (r["pay_date"], r["ticker"]))
@@ -343,7 +396,7 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
             continue
         st = _year_state(conn, prof, int(r["pay_date"][:4]), cache)
         r.update(net_dividend(st, r["shares"] * r["per_share"] * fx, r["ticker"], r["instrument"],
-                              prof["allowance"], prof.get("church_tax", 0.0)))
+                              prof["allowance"], prof.get("church_tax", 0.0), conn=conn))
         r["status"] = ("angekündigt" if r["confirmed"] else "geschätzt")
         if not r["amount_known"]:
             r["note"] = ("Betrag wie letzte Zahlung" + ("; " + r["note"] if r["note"] else ""))
@@ -407,7 +460,8 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
             "next_30": total([r for r in rows if r["pay_date"] <= (today + timedelta(days=30)).isoformat()]),
             "this_year": total([r for r in rows if r["pay_date"][:4] == str(today.year)]),
             "allowance_left": round(max(0.0, prof["allowance"] - st_now["allowance_used"]), 2),
-            "general_loss_pot": round(st_now["general_loss_pot"], 2), "missing": missing, "hints": hints,
+            "general_loss_pot": round(st_now["general_loss_pot"], 2),
+            "qst_pot": round(float(st_now.get("qst_pot") or 0.0), 2), "missing": missing, "hints": hints,
             "received": received(conn, profile, today)}
 
 
@@ -441,13 +495,6 @@ def received(conn: sqlite3.Connection, profile: str, today: date | None = None, 
     return {"years": out, "items": items, "count": len(rows)}
 
 
-COUNTRY_BY_SUFFIX = {"": "USA", "SW": "Schweiz", "PA": "Frankreich", "AS": "Niederlande", "BR": "Belgien",
-                     "MC": "Spanien", "MI": "Italien", "VI": "Österreich", "CO": "Dänemark", "HE": "Finnland",
-                     "ST": "Schweden", "OL": "Norwegen", "IR": "Irland", "LS": "Portugal", "TO": "Kanada",
-                     "AX": "Australien", "T": "Japan", "NS": "Indien", "BO": "Indien", "KS": "Südkorea",
-                     "KQ": "Südkorea", "TW": "Taiwan", "TWO": "Taiwan", "HK": "China (H-Aktien)"}
-
-
 def withholding_year(conn: sqlite3.Connection, profile: str, year: int) -> dict:
     """Quellensteuer auf die gebuchten Dividenden eines Jahres: einbehalten, angerechnet, nicht anrechenbar.
 
@@ -457,12 +504,11 @@ def withholding_year(conn: sqlite3.Connection, profile: str, year: int) -> dict:
                         "AND substr(date,1,4)=?", (profile, str(year))).fetchall()
     by: dict[str, dict] = {}
     for r in rows:
-        w, cred = withholding(r["ticker"], r["instrument"] or "aktie")
+        w, cred = withholding(r["ticker"], r["instrument"] or "aktie", conn)
         if not w:
             continue
         g = float(r["gross_pnl"] or 0)
-        suf = _suffix(r["ticker"])
-        land = "China (H-Aktien)" if suf == "HK" else COUNTRY_BY_SUFFIX.get(suf, "Ausland")
+        land = COUNTRY_NAMES.get(country(r["ticker"], conn), "Ausland")
         c = by.setdefault(land, {"country": land, "rate": w, "creditable": cred, "gross": 0.0, "withheld": 0.0,
                                  "credited": 0.0, "reclaimable": 0.0, "count": 0})
         c["gross"] += g

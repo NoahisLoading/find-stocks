@@ -8,8 +8,10 @@ Zugangsschlüssel: Umgebungsvariable FIND_STOCKS_NTFY_TOKEN oder Datei <home>/nt
 nur als Authorization-Header gesendet und nie angezeigt.
 
 Ruhe-Modus: aufs Handy kommt nur, was eine Handlung verlangt.
-- Sofort (im Handel, Stop-Wächter): Stop erreicht, Kurs nahe am Stop, Ziel erreicht.
-- Eine Nachricht nach dem Tageslauf ("Heute zu tun"): Verkaufen, Stop nachziehen, Makro-Ampel springt,
+- Sofort (im Handel, Stop-Wächter): Stop erreicht, Kurs nahe am Stop, Ziel erreicht. Ein erreichter Stop kommt
+  nur einmal aufs Handy (auch nicht noch einmal als "Regel ausgelöst" im Tageslauf), danach steht er nur in der
+  App; nach 3 Tagen ohne eingetragenen Verkauf einmal eine Erinnerung.
+- Eine Nachricht nach dem Tageslauf ("Heute zu tun"): Verkaufen, Stop nachziehen, Makro-Ampel wechselt (nur am Monatsentscheid),
   neue Kaufsignale (nur wenn der Screener-Anteil unter der eigenen Obergrenze liegt), Sparplan morgen,
   Umschichten (Screener über Obergrenze), eigene Kursalarme. Nach 21 Uhr kommt sie erst am Morgen
   (push.morning in settings.yaml).
@@ -39,7 +41,7 @@ KINDS = {
     "ziel": "Ziel erreicht (sofort)",
     "verkauf": "Eigene Regel ausgelöst (Tageslauf)",
     "stop": "Nachzieh-Regel ergibt neuen Stop",
-    "ampel": "Makro-Ampel springt um",
+    "ampel": "Makro-Ampel wechselt (Monatsentscheid)",
     "signal": "Kaufsignale im erlaubten Screener-Anteil",
     "sparplan": "Sparplan morgen fällig",
     "rebalancing": "Screener über Obergrenze",
@@ -334,6 +336,36 @@ def notify(conn, kind: str, title: str, detail: str = "", profile: str | None = 
         _send_items(conn, [item])
 
 
+STOP_REMIND_DAYS = 3   # Stop erreicht, Verkauf noch nicht eingetragen: nach so vielen Tagen einmal erinnern
+
+
+def would_push(conn, kind: str, profile: str | None) -> bool:
+    st = settings(conn)
+    return st["on"] and kind in st["kinds"] and not (profile and _managed(conn, profile))
+
+
+def stop_event(conn, kind: str, profile: str | None, position_id, stop: float, today: date | None = None) -> str:
+    """Ein erreichter Stop ist ein Ereignis (Position, Art, Stop-Kurs) und kommt nur einmal aufs Handy, egal ob
+    zuerst der Stop-Wächter oder der Tageslauf ("Regel ausgelöst") es meldet. Danach steht es nur in der App;
+    ist der Verkauf nach STOP_REMIND_DAYS Tagen noch nicht eingetragen, kommt einmal eine Erinnerung.
+    Rückgabe: "neu" (pushen), "erinnern" (einmal pushen), "still" (nur App). Gemerkt wird nur, was wirklich aufs
+    Handy ginge (Ruhe-Modus: ist die Art abgeschaltet, zählt die Meldung nicht als geschickt)."""
+    if not would_push(conn, kind, profile):
+        return "still"
+    today = today or date.today()
+    key = f"push_stopevent:{profile or ''}:{position_id}:{round(float(stop), 4)}"
+    first = _kv(conn, key)
+    if not first:
+        _kv_set(conn, key, today.isoformat())
+        return "neu"
+    if first.endswith("+"):
+        return "still"
+    if (today - date.fromisoformat(first[:10])).days >= STOP_REMIND_DAYS:
+        _kv_set(conn, key, first + "+")
+        return "erinnern"
+    return "still"
+
+
 def _managed(conn, profile: str) -> bool:
     try:
         row = conn.execute("SELECT autopilot FROM profiles WHERE name=?", (profile,)).fetchone()
@@ -515,6 +547,9 @@ def stop_watch_once(conn, add_alert, now: datetime | None = None, fetch=intraday
     n = 0
     for r in rows:
         for kind, tk, title, detail in check_levels([r], quotes, stop_near_pct()):
-            add_alert(conn, kind, title, detail, "sell" if kind == "stop_hit" else "warn", r["profile"], tk)
+            quiet = kind == "stop_hit" and stop_event(conn, kind, r["profile"], r["id"], r["stop"],
+                                                      today=now.date()) == "still"
+            add_alert(conn, kind, title, detail, "sell" if kind == "stop_hit" else "warn", r["profile"], tk,
+                      quiet=quiet)
             n += 1
     return n

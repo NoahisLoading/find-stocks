@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from . import data, portfolio, vergleich
+from . import data, portfolio, rules, vergleich
 from . import sql
 
 SCHEMA = """
@@ -108,12 +108,11 @@ def _equity(conn: sqlite3.Connection, prof: dict) -> float:
     """Cash plus offene Positionen, gleiche Rechnung wie die Depot-Übersicht der App."""
     equity = float(prof["cash"])
     for p in portfolio.open_positions(conn, prof["name"]):
-        if p["side"] != "long":
-            equity += p["shares"] * p["entry_price"] * p["fx_entry"]
-            continue
         df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=30)).isoformat())
         px = float(df["Close"].dropna().iloc[-1]) if not df.empty else p["entry_price"]
-        equity += p["shares"] * px * _fx(conn, p["currency"], None, p["fx_entry"])
+        # Short: mit aktuellem Kurs bewerten (Einsatz + Ergebnis), nicht zum Einstand
+        equity += rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"],
+                                           px * _fx(conn, p["currency"], None, p["fx_entry"]))
     return equity
 
 

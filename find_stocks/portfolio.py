@@ -200,10 +200,7 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
     value_eur = purchase_value(shares, price, fx)
     p = get_profile(conn, profile)
     fm = fees.model(p["broker"], p["tariff"])
-    if instrument == "aktie" and ticker in {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}:
-        instrument = "etf"   # Aktien-ETF: steuerlich ein Fonds (Teilfreistellung, allgemeiner Verlusttopf)
-    if instrument in ("aktie", "etf") and rules.is_etc(_security_name(conn, ticker)):
-        instrument = "etc"   # ETC/ETN/ETP: kein Fonds, keine Teilfreistellung, allgemeiner Verlusttopf
+    instrument = rules.refine_instrument(conn, ticker, instrument)   # Sparplan-/Fondsname: etf, fonds oder etc
     fee = fm.order_fee(value_eur) if fee is None else float(fee)
     cost = value_eur + fee
     if not math.isfinite(cost) or not math.isfinite(fee) or fee < 0:
@@ -238,7 +235,7 @@ def find_position(conn: sqlite3.Connection, profile: str, ticker: str, position_
                   securities_only: bool = False) -> dict:
     """Offene Position eines Tickers: mit `position_id` genau dieses Kauflos, sonst das älteste (FIFO).
     `securities_only`: nur direkt gehaltene Long-Aktien/ETFs (TR-Import)."""
-    eligible = " AND side='long' AND instrument IN ('aktie','etf','etc')" if securities_only else ""
+    eligible = " AND side='long' AND instrument IN ('aktie','etf','fonds','etc')" if securities_only else ""
     if position_id is not None:
         row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1 AND id=?" + eligible,
                            (profile, ticker, int(position_id))).fetchone()
@@ -279,13 +276,19 @@ def preview_sell(conn: sqlite3.Connection, pos: dict, price: float, fx: float = 
     net_before_tax = gross - fee - pos["entry_fee"] * frac
     is_stock = pos["instrument"] == "aktie"
     year = int(on[:4]) if on else date.today().year
-    t = tax.estimate(conn, p, year, tax.taxable_part(net_before_tax, pos["instrument"]), is_stock)
+    # § 19 Abs. 1 Satz 3 InvStG: Gewinn mindert sich um die schon versteuerten Vorabpauschalen der verkauften Anteile
+    from . import vorabpauschale
+    vap = vorabpauschale.deduction(conn, pos, shares)
+    t = tax.estimate(conn, p, year, tax.taxable_part(net_before_tax - vap, pos["instrument"]), is_stock)
+    note = t.note
+    if vap:
+        note = f"{tax._de(vap)} € Vorabpauschale abgezogen; " + note
     # Cash-Rückfluss: Long = Verkaufserlös; Short (über Zertifikat, vereinfacht) = Einsatz + Ergebnis
     cash_back = (value if pos["side"] == "long" else shares * entry_eur + gross) - fee
     return {"shares": shares, "fee": round(fee, 2), "gross": round(gross, 2),
-            "net_before_tax": round(net_before_tax, 2), "tax": t.tax,
-            "tax_note": (f"{tax.FUND_EXEMPTION[pos['instrument']] * 100:.0f} % Teilfreistellung; " + t.note
-                         if pos["instrument"] in tax.FUND_EXEMPTION and net_before_tax else t.note),
+            "net_before_tax": round(net_before_tax, 2), "tax": t.tax, "vorabpauschale": vap,
+            "tax_note": (f"{tax.FUND_EXEMPTION[pos['instrument']] * 100:.0f} % Teilfreistellung; " + note
+                         if tax.FUND_EXEMPTION.get(pos["instrument"]) and net_before_tax else note),
             "value": round(value, 2), "cost": round(shares * entry_eur + pos["entry_fee"] * frac, 2),
             "net": round(net_before_tax - t.tax, 2), "cash_back": round(cash_back, 2), "is_stock": is_stock,
             "pct": round(net_before_tax / (shares * entry_eur) * 100, 2) if entry_eur else None}
@@ -309,7 +312,7 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
         return _sell_lot(conn, profile, find_position(conn, profile, ticker, position_id,
                                                       securities_only=securities_only),
                          price, fx, shares, reason, on, journal, empfehlung, fee, actual_tax, commit)
-    eligible = " AND side='long' AND instrument IN ('aktie','etf','etc')" if securities_only else ""
+    eligible = " AND side='long' AND instrument IN ('aktie','etf','fonds','etc')" if securities_only else ""
     lots = [dict(r) for r in conn.execute(
         "SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible + " ORDER BY id", (profile, ticker))]
     if not lots:
@@ -333,7 +336,7 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
     if commit:   # alle Kauflose einer Order gemeinsam buchen
         conn.commit()
     out = {k: round(sum(r[k] for r in parts), 2)
-           for k in ("fee", "gross", "net_before_tax", "tax", "value", "cost", "net", "cash_back")}
+           for k in ("fee", "gross", "net_before_tax", "tax", "value", "cost", "net", "cash_back", "vorabpauschale")}
     cost_ex_fee = sum(r["shares"] * pos["entry_price"] * pos["fx_entry"] for r, pos in zip(parts, lots))
     return {**out, "shares": sum(r["shares"] for r in parts), "is_stock": parts[0]["is_stock"],
             "tax_note": "; ".join(dict.fromkeys(r["tax_note"] for r in parts if r["tax_note"])),
@@ -360,8 +363,13 @@ def _sell_lot_buchen(conn: sqlite3.Connection, profile: str, pos: dict, price: f
     on = on or date.today().isoformat()
     pv = preview_sell(conn, pos, price, fx, shares, fee=fee, on=on)
     p = get_profile(conn, profile)
-    t = tax.realize(conn, p, int(on[:4]), tax.taxable_part(pv["net_before_tax"], pos["instrument"]), pv["is_stock"],
-                    commit=False)
+    t = tax.realize(conn, p, int(on[:4]), tax.taxable_part(pv["net_before_tax"] - pv["vorabpauschale"],
+                                                          pos["instrument"]), pv["is_stock"], commit=False)
+    if pv["vorabpauschale"]:
+        from . import vorabpauschale
+        vorabpauschale.consume(conn, pos, pv["shares"])
+        t = tax.TaxResult(t.tax, t.taxable, t.allowance_used,
+                          f"{tax._de(pv['vorabpauschale'])} € Vorabpauschale abgezogen; " + t.note)
     if actual_tax is not None:
         conn.execute("UPDATE tax_state SET tax_paid=tax_paid+? WHERE profile=? AND year=?",
                      (round(actual_tax, 2) - t.tax, profile, int(on[:4])))

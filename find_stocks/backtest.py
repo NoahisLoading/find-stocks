@@ -6,8 +6,10 @@ Methodik (gegen Selbsttäuschung):
 - k = Standardwert des Horizonts (die Kalibrierung pro Aktie würde Zukunftsdaten nutzen)
 - Kosten: Ordergebühren des Profils + geschätzter Spread (+ Knock-out-Kosten für Short)
 - Kennzahlen getrennt für die letzten 30 % des Zeitraums (Out-of-Sample-Kontrolle)
-- t-Statistik der Netto-Rendite: erst ab t > 3 gilt ein Setup als belastbar (Harvey/Liu/Zhu)
-- Deflated Sharpe Ratio, Mindest-Tradezahl, Alpha gegen den Index, doppelte Kosten, Jahres-Stabilität
+- t-Statistik der Netto-Rendite mit Monats-Clustern (t_cluster): Trades, die im selben Monat starten, laufen
+  gleichzeitig und hängen am selben Markt; sie zählen nicht als unabhängig. Erst ab t > 3 gilt ein Setup als
+  belastbar (Harvey/Liu/Zhu). Der alte t-Wert je Trade steht zum Vergleich in t_stat_naiv.
+- Deflated Sharpe Ratio (auf den Monatsmitteln, n = Zahl der Monate), Mindest-Tradezahl, Alpha gegen den Index, doppelte Kosten, Jahres-Stabilität
 - Veröffentlichte Effekte verlieren nach Publikation ~58 % (McLean/Pontiff): Erwartung halbieren
 
 Grenzen: Die Indexlisten enthalten nur heutige Mitglieder (Überlebens-Verzerrung), daher
@@ -62,7 +64,11 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
              max_gap_atr: float | None = None) -> tuple[int, float, str, bool] | None:
     """Simuliert einen Trade ab Signal-Tag mit denselben Regeln wie exits.check_position.
 
-    Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?) zurück.
+    Stop und Ziel greifen im Tagesverlauf (Lücke: zur Eröffnung). Trendbruch, Zeitstop und Halteband stehen erst mit
+    dem Schlusskurs fest und werden zur Eröffnung des nächsten Handelstags verkauft (seit 13. 12. 2026; vorher zum
+    Schluss des Signaltags, eine kleine Vorausschau).
+
+    Gibt (Haltetage, Brutto-Rendite, Grund, Teilverkauf?) zurück; Haltetage zählen bis zum Verkaufstag.
     """
     hz = config.horizon(horizon)
     # k_fn / tp_trail_k_fn (Runde 8c, nur im Experiment gesetzt): Faktor je Aktie aus Daten bis zum Signaltag
@@ -104,6 +110,14 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
     armed = False
     extreme = entry
     part_ret = None  # Rendite der ersten Hälfte, wenn TP1 erreicht
+
+    def at_next_open(j: int, reason: str):
+        """Signal mit dem Schlusskurs von Tag j (Trendbruch, Zeitstop, Halteband): verkauft wird zur Eröffnung des
+        nächsten Handelstags, wie live (autopilot) und runde9.trailing_exit. Am Datenende zum letzten Schluss."""
+        if j + 1 < n and np.isfinite(o[j + 1]) and o[j + 1] > 0:
+            return _finish(j + 1 - i, sign * (o[j + 1] / entry - 1), part_ret, reason)
+        return _finish(j - i, sign * (c[j] / entry - 1), part_ret, reason)
+
     last_j = min(n - 1, i + hz["max_days"])
     for j in range(i, last_j + 1):
         held = j - i
@@ -137,15 +151,17 @@ def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, ho
             stop = max(stop, ch) if side == "long" else min(stop, ch)
         if hz.get("trend_exit") and np.isfinite(ma50[j]):
             if (side == "long" and c[j] < ma50[j] and c[j] < entry) or (side == "short" and c[j] > ma50[j] and c[j] > entry):
-                return _finish(held, sign * (c[j] / entry - 1), part_ret, "Trendbruch")
+                return at_next_open(j, "Trendbruch")
         if stall and held >= stall and gain_r < 1:
-            return _finish(held, sign * (c[j] / entry - 1), part_ret, "Zeitstop ohne Fortschritt")
+            return at_next_open(j, "Zeitstop ohne Fortschritt")
         if under and held >= under and sign * (c[j] - entry) < 0:
-            return _finish(held, sign * (c[j] / entry - 1), part_ret, "Zeitstop unter Einstieg")
+            return at_next_open(j, "Zeitstop unter Einstieg")
         if band and rank is not None and held > 0 and held >= min_days and held % check_days == 0:
             rv = rank[j]
             if np.isfinite(rv) and ((side == "long" and rv < band) or (side == "short" and rv > 1 - band_s)):
-                return _finish(held, sign * (c[j] / entry - 1), part_ret, "Halteband verlassen")
+                return at_next_open(j, "Halteband verlassen")
+    if last_j == i + hz["max_days"]:   # Haltedauer erreicht: Verkauf zur nächsten Eröffnung
+        return at_next_open(last_j, "Zeitstop")
     return _finish(last_j - i, sign * (c[last_j] / entry - 1), part_ret, "Zeitstop")
 
 
@@ -153,6 +169,34 @@ def _finish(days: int, ret: float, part_ret: float | None, reason: str) -> tuple
     if part_ret is None:
         return days, ret, reason, False
     return days, 0.5 * part_ret + 0.5 * ret, reason, True
+
+
+INTRADAY_EXITS = ("Stop", "Ziel", "Trailing-Ziel")
+
+
+def bench_return(close: pd.Series | None, open_: pd.Series | None, entry_day, exit_day, side: str = "long",
+                 exit_at_open: bool = False) -> float:
+    """Indexrendite im Zeitraum des Trades in %: ab Eröffnung des Kauftags (wie der Kauf), bis zum Schluss des
+    Verkaufstags bzw. bis zur Eröffnung, wenn zur Eröffnung verkauft wurde. Fehlt die Eröffnung des Index (bei
+    manchen Yahoo-Reihen 0 oder leer), gilt der Schluss des Vortags; vorher galt der Schluss des Kauftags
+    (kleine Vorausschau, Prüfer-Fund 14)."""
+    if close is None or close.empty:
+        return 0.0
+    e_d, x_d = pd.Timestamp(entry_day), pd.Timestamp(exit_day)
+
+    def opened(d):
+        if open_ is not None and d in open_.index:
+            v = float(open_.loc[d])
+            if np.isfinite(v) and v > 0:
+                return v
+        prev = close[close.index < d]
+        return float(prev.iloc[-1]) if len(prev) else float("nan")
+
+    b0 = opened(e_d)
+    b1 = opened(x_d) if exit_at_open else float(close.asof(x_d))
+    if not (np.isfinite(b0) and np.isfinite(b1) and b0 > 0):
+        return 0.0
+    return (1 if side == "long" else -1) * (b1 / b0 - 1) * 100
 
 
 def cost_pct(fm: fees.FeeModel, position_eur: float, turnover: float | None, market: str, side: str,
@@ -186,11 +230,12 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
     market_light: Marktampel, keine neuen Longs, solange der Index des Markts unter seiner 200-Tage-Linie liegt
         (gleiche Regel wie Variante N1 in docs/experimente.md).
     members: Ticker -> bool-Reihe "war an diesem Tag im Index" (zeitpunktgenaue Indexliste). Ticker, die fehlen,
-        sind unbeschränkt.
+        sind unbeschränkt. Die Ränge (factors.build) werden dann nur über die Mitglieder des Tages gebildet.
     """
     horizons = horizons or list(config.settings()["horizons"])
     feats = {tk: features(df) for tk, df in data.items() if len(df) > 260}
-    panel = factors.build(feats, markets, sectors or {}, benchmarks)
+    # zeitpunktgenau: Ränge nur über die an dem Tag gültigen Indexmitglieder (sonst ranken spätere Mitglieder mit)
+    panel = factors.build(feats, markets, sectors or {}, benchmarks, members=members)
     comp = panel.comp_rank
     mom = panel.mom_rank
     s = config.settings()
@@ -198,8 +243,10 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
     regimes: dict[str, pd.Series] = {}
     rebounds: dict[str, pd.Series] = {}
     bench_close: dict[str, pd.Series] = {}
+    bench_open: dict[str, pd.Series] = {}
     for mkt, bdf in benchmarks.items():
         if bdf is not None and not bdf.empty:
+            bench_open[mkt] = bdf["Open"] if "Open" in bdf.columns else None
             regimes[mkt] = bdf["Close"] > bdf["Close"].rolling(s["regime_ma"]).mean()
             rebounds[mkt] = factors.rebound_series(bdf)
             bench_close[mkt] = bdf["Close"]
@@ -218,6 +265,7 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
         reg = regimes.get(mkt)
         reb = rebounds.get(mkt)
         bc = bench_close.get(mkt)
+        bo = bench_open.get(mkt)
         busy_until: dict[tuple[str, str], int] = {}
         idx = f.index
         mem = members.get(tk) if members else None
@@ -268,12 +316,9 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                     # wären Yen-, Won- und Pence-Werte viel zu günstig eingestuft.
                     turn_eur = float(turn_arr[i]) if np.isfinite(turn_arr[i]) else None
                     c = cost_pct(fm, position_eur, turn_eur, mkt, sig.side, days, partial, rate)
-                    bench_ret = 0.0
-                    if bc is not None:
-                        e_d, x_d = idx[i + 1], idx[min(len(idx) - 1, i + 1 + days)]
-                        b0, b1 = bc.asof(e_d), bc.asof(x_d)
-                        if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
-                            bench_ret = (1 if sig.side == "long" else -1) * (b1 / b0 - 1) * 100
+                    x_i = min(len(idx) - 1, i + 1 + days)
+                    bench_ret = bench_return(bc, bo, idx[i + 1], idx[x_i], sig.side,
+                                             exit_at_open=reason not in INTRADAY_EXITS and i + 1 + days < len(idx) - 1)
                     sp = fees.spread_pct(turn_eur, mkt)
                     results.append(TradeResult(tk, sig.setup, sig.side, hz, d, days, gross * 100,
                                                gross * 100 - c, reason, c, bench_ret, float(sig.score), mkt, sp,
@@ -339,6 +384,36 @@ def timing_ok(row, side: str, mode: str) -> bool:
     return True
 
 
+def month_means(values, dates) -> pd.Series:
+    """Mittel je Einstiegsmonat (die Beobachtungen für den t-Wert mit Monats-Clustern)."""
+    s = pd.Series(np.asarray(values, dtype=float), index=pd.to_datetime(pd.Series(list(dates)))).dropna()
+    if s.empty:
+        return pd.Series(dtype=float)
+    return s.groupby(s.index.to_period("M")).mean()
+
+
+def t_cluster(values, dates) -> tuple[float, int]:
+    """t-Wert mit Monats-Clustern: erst die Werte je Einstiegsmonat mitteln, dann t über die Monatsmittel
+    (wie runde15.alpha_t / runde19._tclust). Gleichzeitig laufende Trades teilen Markt- und Faktorbewegungen und
+    sind keine unabhängigen Beobachtungen; der t-Wert je Trade wäre dann zu groß (Prüfer-Fund 5: ohne echten
+    Effekt |t| > 3 in rund jedem dritten Lauf statt 0,3 %).
+
+    Gibt (t, Zahl der Monate) zurück; t = nan bei weniger als 3 Monaten oder ohne Streuung."""
+    m = month_means(values, dates)
+    n = len(m)
+    sd = float(m.std(ddof=1)) if n > 1 else 0.0
+    if n < 3 or not np.isfinite(sd) or sd <= 0:
+        return float("nan"), n
+    return float(m.mean() / (sd / math.sqrt(n))), n
+
+
+def t_naive(values) -> float:
+    """Bisheriger t-Wert je Trade (jeder Trade eine unabhängige Beobachtung); nur noch zum Vergleich."""
+    x = pd.Series(np.asarray(values, dtype=float)).dropna()
+    sd = float(x.std(ddof=1)) if len(x) > 1 else 0.0
+    return float(x.mean() / (sd / math.sqrt(len(x)))) if len(x) > 1 and sd > 0 else 0.0
+
+
 def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: list[float],
                     same_basis: bool = False) -> float:
     """Deflated Sharpe Ratio (Bailey & López de Prado 2014): Wahrscheinlichkeit, dass die echte Sharpe Ratio
@@ -372,8 +447,10 @@ def deflated_sharpe(sr: float, n_obs: int, skew: float, kurt: float, sr_trials: 
 def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
     """Kennzahlen je Setup/Horizont nach dem Backtest-Protokoll der Recherche.
 
-    - t-Statistik (Harvey/Liu/Zhu: erst t > 3 gilt als belastbar)
-    - Deflated Sharpe Ratio mit ehrlichem N (alle getesteten Setup/Horizont-Kombinationen)
+    - t-Statistik mit Monats-Clustern (t_cluster; Harvey/Liu/Zhu: erst t > 3 gilt als belastbar),
+      t_stat_naiv = alter t-Wert je Trade zum Vergleich
+    - Deflated Sharpe Ratio mit ehrlichem N (alle getesteten Setup/Horizont-Kombinationen), gerechnet auf den
+      Monatsmitteln mit effektivem n = Zahl der Einstiegsmonate (statt Zahl der Trades)
     - Mindestzahl Trades n ≥ 9·(sd/Ø)² (eigene Ableitung: t ≈ 3)
     - Alpha = Ø (Rendite − Indexrendite im selben Zeitraum)
     - Netto bei doppelten Kosten (Kostensensitivität)
@@ -385,34 +462,40 @@ def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
     df = pd.DataFrame([r.__dict__ for r in results])
     cut = df["entry_date"].quantile(1 - oos_frac)
     groups = list(df.groupby(["setup", "side", "horizon"]))
-    sharpes = []
+    sharpes, msharpes, months = [], [], []
     for _, g in groups:
         sd = g["net_pct"].std(ddof=1)
         sharpes.append(float(g["net_pct"].mean() / sd) if len(g) > 1 and sd > 0 else 0.0)
+        m = month_means(g["net_pct"], g["entry_date"])
+        msd = m.std(ddof=1) if len(m) > 1 else 0.0
+        months.append(m)
+        msharpes.append(float(m.mean() / msd) if len(m) > 1 and msd > 0 else 0.0)
     rows = []
-    for ((setup, side, hz), g), sr in zip(groups, sharpes):
+    for ((setup, side, hz), g), sr, msr, m in zip(groups, sharpes, msharpes, months):
         net = g["net_pct"]
         sd = net.std(ddof=1)
         mean = float(net.mean())
-        t = float(mean / (sd / math.sqrt(len(net)))) if len(net) > 1 and sd > 0 else 0.0
+        t, n_months = t_cluster(net, g["entry_date"])
+        t = t if np.isfinite(t) else 0.0
         oos = g[g["entry_date"] >= cut]["net_pct"]
         years = g.groupby(g["entry_date"].dt.year)["net_pct"].mean()
         wins, losses = net[net > 0], net[net <= 0]
-        skew = float(net.skew()) if len(net) > 2 else 0.0
-        kurt = float(net.kurt()) + 3 if len(net) > 3 else 3.0
+        mskew = float(m.skew()) if len(m) > 2 else 0.0
+        mkurt = float(m.kurt()) + 3 if len(m) > 3 else 3.0
         n_min = 9 * (sd / mean) ** 2 if mean and np.isfinite(sd) else float("inf")
         rows.append({
             "setup": setup, "side": side, "horizon": hz, "trades": len(g),
             "win_rate": round(float((net > 0).mean() * 100), 1),
             "avg_gross_pct": round(float(g["gross_pct"].mean()), 2),
             "avg_net_pct": round(mean, 2), "median_net_pct": round(float(net.median()), 2),
-            "t_stat": round(t, 2), "avg_days": round(float(g["days"].mean()), 1),
+            "t_stat": round(t, 2), "t_stat_naiv": round(t_naive(net), 2), "months": n_months,
+            "avg_days": round(float(g["days"].mean()), 1),
             "oos_trades": len(oos), "oos_avg_net_pct": round(float(oos.mean()), 2) if len(oos) else None,
             "first_date": str(g["entry_date"].min().date()), "last_date": str(g["entry_date"].max().date()),
             "alpha_pct": round(float((g["gross_pct"] - g["bench_pct"]).mean()), 2),
             "net_2x_pct": round(float((g["gross_pct"] - 2 * g["cost_pct"]).mean()), 2),
             "sharpe": round(sr, 3),
-            "dsr": round(deflated_sharpe(sr, len(net), skew, kurt, sharpes), 3),
+            "dsr": round(deflated_sharpe(msr, n_months, mskew, mkurt, msharpes), 3),
             "n_min": round(min(n_min, 1e7), 0),
             "pos_years": f"{int((years > 0).sum())}/{len(years)}",
             "avg_win_pct": round(float(wins.mean()), 2) if len(wins) else 0.0,
@@ -422,7 +505,7 @@ def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
 
 
 def robust(r: dict) -> bool:
-    """Annahmekriterien: positiv, t ≥ 3, DSR > 0,95, genug Trades, Mehrheit der Jahre positiv, OOS positiv."""
+    """Annahmekriterien: positiv, t ≥ 3 (mit Monats-Clustern), DSR > 0,95, genug Trades, Mehrheit der Jahre positiv, OOS positiv."""
     try:
         pos, total = (int(x) for x in str(r.get("pos_years") or "0/0").split("/"))
     except ValueError:
