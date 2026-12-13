@@ -102,3 +102,136 @@ def test_quellensteuertopf_gespeichert_und_verfaellt_am_jahresende(conn):
     r = tax.realize(conn, prof, 2026, 100.0, True)
     assert r.tax == pytest.approx(round(100 * 0.26375 - 15 * 0.26375 / 0.25, 2))
     assert tax.summary(conn, prof, 2026)["qst_pot"] == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------- 3. Renten- und Geldmarkt-ETFs: 0 % Teilfreistellung
+
+@pytest.mark.parametrize("name", [
+    "iShares Core Euro Govt Bond UCITS ETF", "Xtrackers II EUR Overnight Rate Swap UCITS ETF",
+    "Amundi Euro Government Bond 1-3Y UCITS ETF", "iShares USD Treasury Bond 7-10yr UCITS ETF",
+    "Vanguard Global Aggregate Bond UCITS ETF", "iShares EUR Corporate Bond UCITS ETF",
+    "Lyxor Smart Overnight Return UCITS ETF", "Amundi EUR Overnight Return (€STR) UCITS ETF",
+    "iShares EUR Floating Rate Bond ESG UCITS ETF", "Deka Deutsche Börse EUROGOV Germany Money Market UCITS ETF",
+    "Xtrackers II Geldmarkt ETF", "iShares Pfandbriefe Anleihen ETF"])
+def test_renten_und_geldmarkt_etf_sind_fonds_ohne_teilfreistellung(name):
+    from find_stocks import rules
+    assert rules.instrument_of("X.DE", name) == "fonds"
+    assert tax.taxable_part(100.0, "fonds") == 100.0
+    assert tax.FUND_EXEMPTION["fonds"] == 0.0
+
+
+def test_aktien_etf_und_aktien_mit_rentenwort_bleiben():
+    from find_stocks import rules
+    assert rules.instrument_of("EUNL.DE", "iShares Core MSCI World UCITS ETF") == "etf"
+    assert rules.instrument_of("TWE.AX", "Treasury Wine Estates Ltd") == "aktie"
+    assert rules.instrument_of("OFC", "Corporate Office Properties Trust") == "aktie"
+    assert rules.instrument_of("4GLD.DE", "WisdomTree Physical Gold ETC") == "etc"
+
+
+def test_is_fund_instrument():
+    from find_stocks import rules
+    assert rules.is_fund("etf") and rules.is_fund("fonds")
+    assert not rules.is_fund("aktie") and not rules.is_fund("etc") and not rules.is_fund("knockout")
+    assert rules.is_fund_instrument("fonds") and not rules.is_fund_instrument("etc")
+    # alte Form mit Ticker und Name gilt weiter
+    assert rules.is_fund("EUNL.DE", "iShares Core MSCI World UCITS ETF")
+    assert not rules.is_fund("SAP.DE", "SAP SE")
+
+
+def test_fonds_steuer_allgemeiner_topf_ohne_teilfreistellung():
+    st = _state(1000)
+    r = dividends.net_dividend(st, 100.0, "IS0L.DE", "fonds", 1000)
+    assert r["withholding"] == 0 and r["tax"] == 26.38 and "Teilfreistellung" not in r["note"]
+    room = tax.tax_free_room(_state(900, pot=50.0), 1000)
+    assert room["fonds"] == room["sonstige"] == 150.0
+    view = tax.depot_view(_state(0), 1000, [{"ticker": "IS0L.DE", "name": "x", "instrument": "fonds", "pnl": 2000.0}])
+    p = view["positions"][0]
+    assert p["taxable"] == 2000.0 and p["is_stock"] is False and "Teilfreistellung" not in p["note"]
+
+
+def test_kauf_erkennt_renten_etf_am_namen(conn):
+    from find_stocks import portfolio
+    portfolio.create_profile(conn, "p", 10000, "tr", "bestpreis")
+    conn.execute("INSERT INTO securities (ticker, name) VALUES ('XEON.DE', 'Xtrackers II EUR Overnight Rate Swap UCITS ETF 1C')")
+    conn.execute("INSERT INTO securities (ticker, name) VALUES ('EUNL.DE', 'iShares Core MSCI World UCITS ETF')")
+    assert portfolio.buy(conn, "p", "XEON.DE", 10, 140.0)["instrument"] == "fonds"
+    assert portfolio.buy(conn, "p", "EUNL.DE", 1, 100.0)["instrument"] == "etf"
+    assert portfolio.buy(conn, "p", "SAP.DE", 1, 100.0)["instrument"] == "aktie"
+    # Verkauf aus dem TR-Import findet die Fonds-Position
+    assert portfolio.find_position(conn, "p", "XEON.DE", securities_only=True)["instrument"] == "fonds"
+
+
+def test_migration_altbestand_fonds_und_etc(conn):
+    from find_stocks import portfolio, rules
+    portfolio.create_profile(conn, "p", 10000, "tr", "bestpreis")
+    for tk, name, instr in (("XEON.DE", "Xtrackers II EUR Overnight Rate Swap UCITS ETF 1C", "etf"),
+                            ("4GLD.DE", "Xetra-Gold", "aktie"), ("EUNL.DE", "iShares Core MSCI World UCITS ETF", "etf"),
+                            ("SAP.DE", "SAP SE", "aktie"), ("IS0L.DE", "iShares Euro Govt Bond 1-3yr UCITS ETF", "aktie")):
+        conn.execute("INSERT INTO securities (ticker, name) VALUES (?,?)", (tk, name))
+        pid = conn.execute("INSERT INTO positions (profile, ticker, side, instrument, shares, entry_price, entry_fee, "
+                           "entry_date, horizon) VALUES ('p',?,'long',?,1,100,1,'2026-01-02','kern')", (tk, instr)).lastrowid
+        conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date) "
+                     "VALUES ('p',?,?,'long',?,'kauf',1,100,1,'2026-01-02')", (pid, tk, instr))
+    log = rules.migrate_instruments(conn, force=True)   # db.connect hat den Lauf auf der leeren Datenbank schon gemerkt
+    got = {r["ticker"]: r["instrument"] for r in conn.execute("SELECT ticker, instrument FROM positions")}
+    assert got == {"XEON.DE": "fonds", "4GLD.DE": "etc", "EUNL.DE": "etf", "SAP.DE": "aktie", "IS0L.DE": "fonds"}
+    trs = {r["ticker"]: r["instrument"] for r in conn.execute("SELECT ticker, instrument FROM trades")}
+    assert trs == got
+    assert sorted(x["ticker"] for x in log) == ["4GLD.DE", "IS0L.DE", "XEON.DE"]
+    assert rules.migrate_instruments(conn) == []      # idempotent
+
+
+# ---------------------------------------------------------------- 4. Kapitalmaßnahmen je Kunde (Postgres)
+
+PG = __import__("os").environ.get("FIND_STOCKS_TEST_PG")
+
+
+@pytest.mark.skipif(not PG, reason="nur mit Postgres")
+def test_corp_actions_kundengetrennt(home):
+    from find_stocks import corporate, db, mandanten, sql
+    from tests.test_mandanten import _seed
+    a = _seed(db.connect(), "kunde-a")
+    b = _seed(db.connect(), "kunde-b")
+    assert "corp_actions" in mandanten.user_tables(a)
+    for conn in (a, b):
+        pos = portfolio_open(conn)[0]
+        assert corporate.apply_split(conn, pos, "2026-06-01", 2.0)
+    for conn, me in ((a, "kunde-a"), (b, "kunde-b")):
+        rows = conn.execute("SELECT user_id FROM corp_actions").fetchall()
+        assert [r[0] for r in rows] == [me]
+        assert len(corporate.splits(conn)) == 1
+    # Schreiben für einen anderen Kunden wird abgewiesen
+    with pytest.raises(Exception):
+        a.execute("INSERT INTO corp_actions (user_id, position_id, kind, day, created) "
+                  "VALUES ('kunde-b', 1, 'split', '2026-07-01', 'x')")
+    assert sql.primary_key(a, "corp_actions")[0] == "user_id"
+
+
+@pytest.mark.skipif(not PG, reason="nur mit Postgres")
+def test_corp_actions_altbestand_bekommt_kunden_der_position(home):
+    from find_stocks import db, mandanten
+    conn = db.connect()
+    conn.execute("ALTER TABLE corp_actions DISABLE ROW LEVEL SECURITY")
+    conn.execute("DROP POLICY IF EXISTS eigene_zeilen ON corp_actions")
+    conn.execute("ALTER TABLE corp_actions DROP COLUMN user_id CASCADE")
+    conn.execute("ALTER TABLE corp_actions ADD PRIMARY KEY (position_id, kind, day)")
+    for uid, pid in (("kunde-a", 101), ("kunde-b", 102)):
+        conn.set_user(uid)
+        conn.execute("INSERT INTO positions (id, profile, ticker, side, shares, entry_price, entry_fee, entry_date, horizon) "
+                     "VALUES (?, 'Haupt', 'SAP.DE', 'long', 1, 100, 1, '2026-01-02', 'swing')", (pid,))
+        conn.execute("INSERT INTO corp_actions (position_id, kind, day, value, created) VALUES (?, 'split', '2026-06-01', 2, 'x')",
+                     (pid,))
+    conn.execute("INSERT INTO corp_actions (position_id, kind, day, value, created) VALUES (999, 'split', '2026-06-01', 2, 'x')")
+    conn.set_user("local")
+    assert "corp_actions" in mandanten.apply(conn)
+    conn.execute("ALTER TABLE corp_actions NO FORCE ROW LEVEL SECURITY")   # Besitzer sieht alles (Prüfung)
+    got = {r[0]: r[1] for r in conn.execute("SELECT position_id, user_id FROM corp_actions")}
+    conn.execute("ALTER TABLE corp_actions FORCE ROW LEVEL SECURITY")
+    assert got == {101: "kunde-a", 102: "kunde-b", 999: "local"}
+    forced = conn.execute("SELECT relforcerowsecurity FROM pg_class WHERE relname='positions'").fetchone()[0]
+    assert forced    # Row-Level-Security der Positionen nach dem Nachrüsten wieder erzwungen
+
+
+def portfolio_open(conn):
+    from find_stocks import portfolio
+    return portfolio.open_positions(conn, "Haupt")

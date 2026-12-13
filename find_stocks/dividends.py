@@ -8,7 +8,7 @@ Steuer je Zahlung, in der Reihenfolge der Zahltage gegen den Jahresstand aus tax
 - Quellensteuer des Sitzlands der Firma (aus der ISIN, sonst Börsenplatz), auf die deutsche Abgeltungssteuer anrechenbar höchstens bis zum DBA-Satz
   (meist 15 %). Der Rest (z. B. Schweiz 35 % − 15 %) lässt sich nur per Antrag im Ausland zurückholen.
 - Dividenden zählen als sonstige Kapitalerträge: Freibetrag und allgemeiner Verlusttopf, nicht der Aktien-Verlusttopf.
-- Ausschüttende Aktien-ETFs: 30 % Teilfreistellung, keine Quellensteuer beim Anleger.
+- Ausschüttende Aktien-ETFs: 30 % Teilfreistellung, Renten-/Geldmarkt-ETFs 0 %; keine Quellensteuer beim Anleger.
 - Quellensteuer, die Freibetrag oder Verlusttopf ungenutzt lassen, merkt sich der Broker im Quellensteuertopf und
   rechnet sie später im selben Jahr auf Steuer an (tax.credit_qst_pot). Er verfällt am Jahresende.
 - Steuerjahr ist das Jahr des Zahltags (Zufluss). Der Freibetrag gilt pro Jahr, Verlusttöpfe werden vorgetragen.
@@ -23,7 +23,7 @@ from statistics import median
 
 import pandas as pd
 
-from . import data, portfolio, tax, universe
+from . import data, portfolio, rules, tax, universe
 from . import sql
 
 SCHEMA = """
@@ -328,7 +328,7 @@ def plan_executions(conn: sqlite3.Connection, profile: str, end: date, today: da
 def held_tickers(conn: sqlite3.Connection, profile: str) -> list[str]:
     """Werte, für die Dividenden-Daten gebraucht werden: offene Long-Aktien und -ETFs plus Sparplan-ETFs."""
     out = [p["ticker"] for p in portfolio.open_positions(conn, profile)
-           if p["side"] == "long" and p["instrument"] in ("aktie", "etf")]
+           if p["side"] == "long" and p["instrument"] in ("aktie", "etf", "fonds")]
     try:
         out += [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM savings_plans WHERE profile=? AND active=1",
                                                   (profile,))]
@@ -348,7 +348,7 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
     rows, missing = [], []
     cost: dict[str, float] = {}
     for pos in portfolio.open_positions(conn, profile):
-        if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf"):
+        if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf", "fonds"):
             continue
         cost[pos["ticker"]] = cost.get(pos["ticker"], 0.0) + pos["shares"] * pos["entry_price"] * pos["fx_entry"] \
             + (pos.get("entry_fee") or 0.0)
@@ -378,7 +378,10 @@ def payload(conn: sqlite3.Connection, profile: str, days: int = 365, today: date
                 if shares <= 1e-9:
                     continue
                 future = sum(sh for _, sh, fut in held if fut)
-                rows.append({**ev, "ticker": ticker, "name": sec.get("name") or ticker, "instrument": "etf",
+                # Sparplan: Aktien-ETF, Renten-/Geldmarkt-ETF ("fonds", 0 % Teilfreistellung) laut Name
+                instr = rules.refine_instrument(conn, ticker, "etf", name=sec.get("name") or "")
+                rows.append({**ev, "ticker": ticker, "name": sec.get("name") or ticker,
+                             "instrument": instr if rules.is_fund_instrument(instr) else "etf",
                              "shares": shares, "currency": sec.get("currency") or "EUR", "source": "sparplan",
                              "future_shares": future})
     rows.sort(key=lambda r: (r["pay_date"], r["ticker"]))

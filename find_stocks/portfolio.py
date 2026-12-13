@@ -200,10 +200,7 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
     value_eur = purchase_value(shares, price, fx)
     p = get_profile(conn, profile)
     fm = fees.model(p["broker"], p["tariff"])
-    if instrument == "aktie" and ticker in {e["ticker"] for e in config.settings().get("savings", {}).get("etfs", [])}:
-        instrument = "etf"   # Aktien-ETF: steuerlich ein Fonds (Teilfreistellung, allgemeiner Verlusttopf)
-    if instrument in ("aktie", "etf") and rules.is_etc(_security_name(conn, ticker)):
-        instrument = "etc"   # ETC/ETN/ETP: kein Fonds, keine Teilfreistellung, allgemeiner Verlusttopf
+    instrument = rules.refine_instrument(conn, ticker, instrument)   # Sparplan-/Fondsname: etf, fonds oder etc
     fee = fm.order_fee(value_eur) if fee is None else float(fee)
     cost = value_eur + fee
     if not math.isfinite(cost) or not math.isfinite(fee) or fee < 0:
@@ -238,7 +235,7 @@ def find_position(conn: sqlite3.Connection, profile: str, ticker: str, position_
                   securities_only: bool = False) -> dict:
     """Offene Position eines Tickers: mit `position_id` genau dieses Kauflos, sonst das älteste (FIFO).
     `securities_only`: nur direkt gehaltene Long-Aktien/ETFs (TR-Import)."""
-    eligible = " AND side='long' AND instrument IN ('aktie','etf','etc')" if securities_only else ""
+    eligible = " AND side='long' AND instrument IN ('aktie','etf','fonds','etc')" if securities_only else ""
     if position_id is not None:
         row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1 AND id=?" + eligible,
                            (profile, ticker, int(position_id))).fetchone()
@@ -309,7 +306,7 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
         return _sell_lot(conn, profile, find_position(conn, profile, ticker, position_id,
                                                       securities_only=securities_only),
                          price, fx, shares, reason, on, journal, empfehlung, fee, actual_tax, commit)
-    eligible = " AND side='long' AND instrument IN ('aktie','etf','etc')" if securities_only else ""
+    eligible = " AND side='long' AND instrument IN ('aktie','etf','fonds','etc')" if securities_only else ""
     lots = [dict(r) for r in conn.execute(
         "SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible + " ORDER BY id", (profile, ticker))]
     if not lots:

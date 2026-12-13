@@ -178,6 +178,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {typ}")
     conn.commit()
+    from . import pg, rules
+    if not pg.is_pg(conn):
+        # Einmalig: Altbestand ETC/Renten-ETF umstellen. Postgres macht das mandanten.apply über alle Kunden
+        # (hier sähe die Sitzung ohne Kunden-Nummer keine Zeilen und würde den Lauf zu früh als erledigt merken).
+        rules.migrate_instruments(conn)
 
 
 # ------------------------------------------------------------------ Transaktionen

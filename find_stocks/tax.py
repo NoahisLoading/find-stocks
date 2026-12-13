@@ -26,7 +26,8 @@ STOCK_LOSS_RESTRICTION = True
 # entsprechend zählen auch Verluste nur zu 70 %. Instrument "etf" = Aktien-ETF. ETCs/ETNs/ETPs (instrument "etc",
 # z. B. Gold-ETCs) sind Schuldverschreibungen, keine Fonds: keine Teilfreistellung. ETFs und ETCs fallen nicht unter
 # die Aktien-Verlustverrechnung, ihre Verluste gehen in den allgemeinen Topf (is_stock=False).
-FUND_EXEMPTION = {"etf": 0.30}
+# Instrument "fonds" = sonstiger Fonds (Renten-, Geldmarkt-ETFs, rules.instrument_of): 0 % Teilfreistellung.
+FUND_EXEMPTION = {"etf": 0.30, "fonds": 0.0}
 
 
 def taxable_part(pnl: float, instrument: str) -> float:
@@ -240,11 +241,13 @@ def tax_free_room(st: dict, allowance: float) -> dict:
     """Wie viel Gewinn (nach Gebühren) ließe sich jetzt noch ohne Steuer realisieren?
 
     Aktien: Aktien-Verlusttopf + allgemeiner Topf + Freibetrag. Sonstiges: allgemeiner Topf + Freibetrag.
-    ETFs (Teilfreistellung 30 %): der Rahmen reicht für einen um 1/0,7 größeren Gewinn."""
+    ETFs (Teilfreistellung 30 %): der Rahmen reicht für einen um 1/0,7 größeren Gewinn. Sonstige Fonds
+    (Renten-/Geldmarkt-ETFs, "fonds") wie Sonstiges."""
     left = max(0.0, allowance - st["allowance_used"])
     other = st["general_loss_pot"] + left
     return {"aktie": round(st["stock_loss_pot"] + other, 2), "sonstige": round(other, 2),
-            "etf": round(other / (1 - FUND_EXEMPTION["etf"]), 2), "allowance_left": round(left, 2)}
+            "etf": round(other / (1 - FUND_EXEMPTION["etf"]), 2),
+            "fonds": round(other / (1 - FUND_EXEMPTION["fonds"]), 2), "allowance_left": round(left, 2)}
 
 
 def depot_view(st: dict, allowance: float, items: list[dict], church_tax: float = 0.0,
@@ -263,7 +266,7 @@ def depot_view(st: dict, allowance: float, items: list[dict], church_tax: float 
         taxable = taxable_part(it["pnl"], instr)
         r = apply(dict(st), taxable, is_stock, allowance, church_tax)
         note = r.note
-        if instr in FUND_EXEMPTION and it["pnl"]:
+        if FUND_EXEMPTION.get(instr) and it["pnl"]:
             note = f"{FUND_EXEMPTION[instr] * 100:.0f} % Teilfreistellung; " + note
         rows.append({**it, "is_stock": is_stock, "taxable": round(taxable, 2), "tax": r.tax,
                      "net": round(it["pnl"] - r.tax, 2), "note": note})
@@ -310,7 +313,8 @@ CHURCH_RATES = (0.0, 0.08, 0.09)
 PAUSCHBETRAG = {False: 1000.0, True: 2000.0}   # § 20 Abs. 9 EStG, seit 2023
 JOINT_KEY = "steuer:zusammen"
 
-# Teilfreistellung nach § 20 InvStG je Fondsart (zur Anzeige; die App rechnet ETFs als Aktienfonds)
+# Teilfreistellung nach § 20 InvStG je Fondsart (zur Anzeige; die App rechnet ETFs als Aktienfonds, Renten- und
+# Geldmarkt-ETFs als sonstige Fonds; Mischfonds erkennt sie nicht)
 FUND_TYPES = [("Aktienfonds (mind. 51 % Aktien)", 0.30), ("Mischfonds (mind. 25 % Aktien)", 0.15),
               ("Immobilienfonds", 0.60), ("Immobilienfonds mit Schwerpunkt Ausland", 0.80),
               ("Sonstige Fonds, z. B. Renten-ETFs", 0.0)]

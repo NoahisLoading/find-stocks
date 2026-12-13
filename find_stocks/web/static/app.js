@@ -1073,7 +1073,7 @@ function drawDepotCards() {
   const col = DEPOT_SORT.find((c) => c[0] === f.k) || DEPOT_SORT[0];
   const order = col[2] ? sortBy(ps, col[2], f.dir) : (f.dir < 0 ? [...ps].reverse() : ps);
   // Zwei Gruppen wie im Kern-Plan: ETFs (und ETCs) zählen zum Kern, Aktien und Knock-outs zum Screener
-  const isCore = (p) => p.instrument === "etf" || p.instrument === "etc";
+  const isCore = (p) => p.instrument === "etf" || p.instrument === "fonds" || p.instrument === "etc";
   const core = order.filter(isCore), rest = order.filter((p) => !isCore(p));
   const group = (title, sub, list) => list.length ? `<h2 class="section">${title} <small class="mut">${sub}</small></h2>
     <div class="cards">${list.map((p, j) => positionCard(p, ps.indexOf(p), j)).join("")}</div>` : "";
@@ -1313,7 +1313,7 @@ async function loadTax() {
       <div class="btn-row"><button class="btn ghost" id="tx-edit">Steuerstand anpassen</button></div></article>
     <article class="card"><div class="card-head"><div><h3 class="card-title">Wenn du heute verkaufst</h3><div class="card-sub">je Position einzeln, nach Kauf- und Verkaufsgebühr</div></div>${ICON.arrow}</div>
       ${ps.length ? `<div class="scroll-x" style="margin-top:10px"><table class="bt"><thead><tr><th>Position</th><th>vor Steuer</th><th>Steuer</th><th>netto</th></tr></thead><tbody>
-        ${ps.map((x) => `<tr title="${esc(x.note)}"><td>${esc(x.ticker)}<br><small class="mut">${esc(x.instrument === "etf" ? "ETF" : x.instrument === "etc" ? "ETC" : x.instrument === "aktie" ? "Aktie" : x.instrument)}</small></td>
+        ${ps.map((x) => `<tr title="${esc(x.note)}"><td>${esc(x.ticker)}<br><small class="mut">${esc(x.instrument === "etf" ? "ETF" : x.instrument === "fonds" ? "Renten-/Geldmarkt-ETF" : x.instrument === "etc" ? "ETC" : x.instrument === "aktie" ? "Aktie" : x.instrument)}</small></td>
           <td style="color:${colorOf(x.pnl)}">${signEur(x.pnl)}</td><td>${x.tax < -0.005 ? `<span style="color:var(--green)">${signEur(-x.tax)}</span><br><small class="mut">Erstattung</small>` : eur(Math.max(0, x.tax))}</td>
           <td style="color:${colorOf(x.net)}">${signEur(x.net)}</td></tr>`).join("")}
         </tbody></table></div>

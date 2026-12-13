@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from . import data, portfolio
+from . import data, portfolio, rules
 
 GRUND_KAUF = "Signal der App"
 GRUND_KERN = "Langfristig (Kern, Sparplan)"
@@ -316,7 +316,7 @@ def _pending_buys_eur(conn, name: str) -> float:
 
 def core_ticker(conn: sqlite3.Connection, name: str) -> str:
     for p in portfolio.open_positions(conn, name):
-        if p["instrument"] == "etf" and p["side"] == "long" and p.get("stop") is None:
+        if rules.is_fund(p["instrument"]) and p["side"] == "long" and p.get("stop") is None:
             return p["ticker"]
     return CORE_DEFAULT
 

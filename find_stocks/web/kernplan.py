@@ -18,7 +18,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from .. import data, fees, markets, portfolio, universe
+from .. import data, fees, markets, portfolio, rules, universe
 from . import kerncheck, stock
 from .. import sql
 
@@ -191,7 +191,7 @@ def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Times
                 v = sh * (px if px == px else p["entry_price"] * p["fx_entry"])
             else:
                 v = sh * p["entry_price"] * p["fx_entry"]
-            if p["instrument"] == "etf":
+            if rules.is_fund(p["instrument"]):   # Aktien- und Renten-ETFs zählen zum Kern
                 e_val += v
             else:
                 s_val += v
@@ -212,7 +212,7 @@ def current_state(conn: sqlite3.Connection, prof: dict, plans: dict) -> dict:
         except RuntimeError:
             fx = float(p["fx_entry"])
         v = p["shares"] * px * fx if p["side"] == "long" else p["shares"] * p["entry_price"] * p["fx_entry"]
-        if p["instrument"] == "etf":
+        if rules.is_fund(p["instrument"]):
             core += v
         else:
             screener += v
@@ -226,7 +226,7 @@ def deposit_positions(conn: sqlite3.Connection, profile: str) -> list[dict]:
     grouped, calendars = {}, {}
     today = date.today()
     for pos in portfolio.open_positions(conn, profile):
-        if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf"):
+        if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf", "fonds"):
             continue
         ticker = pos["ticker"]
         row = grouped.get(ticker)
