@@ -258,7 +258,7 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
         "slots": cfg.slots, "trades": taken, "skipped": skipped,
         "final_pre_tax": pre_tax_end, "final_after_tax": final,
         "cagr_after_tax": (final / cfg.capital) ** (1 / years_n) * 100 - 100 if final > 0 else -100.0,
-        "max_drawdown_pct": _max_dd(m),
+        "max_drawdown_pct": _max_dd(m), "sharpe": _sharpe(m),
         "tax_total": sum(r["tax"] for r in yearly.values()), "fees_total": sum(r["fees"] for r in yearly.values()),
         "spread_total": sum(r["spread"] for r in yearly.values()),
         "hedge": hedge_log if hg is not None else None,
@@ -274,7 +274,8 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
         e_final = etf_res["final_after_tax"]
         out.update({"etf_final_pre_tax": etf_res["final_pre_tax"], "etf_final_after_tax": e_final,
                     "etf_cagr_after_tax": (e_final / cfg.capital) ** (1 / years_n) * 100 - 100,
-                    "etf_max_drawdown_pct": _max_dd(etf_res["monthly"]), "etf_tax_total": etf_res["tax_paid"]})
+                    "etf_max_drawdown_pct": _max_dd(etf_res["monthly"]),
+                    "etf_sharpe": _sharpe(etf_res["monthly"]), "etf_tax_total": etf_res["tax_paid"]})
     e_prev = cfg.capital
     for y in sorted(set(ye.index) | set(yearly)):
         v = float(ye.get(y, np.nan))
@@ -289,6 +290,15 @@ def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Se
             prev = v
     out["yearly"] = rows
     return out
+
+
+def _sharpe(series: pd.Series) -> float | None:
+    """Sharpe aus Monatsschlüssen, ohne Abzug eines Zinses (gleicher Maßstab für Depot und ETF), p. a."""
+    if series is None or len(series) < 13:
+        return None
+    r = series.astype(float).pct_change().dropna()
+    sd = float(r.std(ddof=1))
+    return float(r.mean() / sd * np.sqrt(12)) if sd > 0 else None
 
 
 def _max_dd(series: pd.Series) -> float | None:
@@ -326,14 +336,16 @@ def spread_runs(picked: list[TradeResult], closes, fx, fm, cfg: DepotConfig, etf
     if runs <= 0:
         return None
     rng = np.random.default_rng(7)
-    cagr, dd = [], []
+    cagr, dd, sh = [], [], []
     for _ in range(runs):
         r = simulate(picked, closes, fx, fm, cfg, None, rng)
         cagr.append(r["cagr_after_tax"])
         dd.append(r["max_drawdown_pct"] if r["max_drawdown_pct"] is not None else np.nan)
+        sh.append(r.get("sharpe") if r.get("sharpe") is not None else np.nan)
     c = np.array(cagr)
     out = {"runs": runs, "cagr_p10": float(np.percentile(c, 10)), "cagr_median": float(np.median(c)),
-           "cagr_p90": float(np.percentile(c, 90)), "dd_median": float(np.nanmedian(dd))}
+           "cagr_p90": float(np.percentile(c, 90)), "dd_median": float(np.nanmedian(dd)),
+           "sharpe_median": float(np.nanmedian(sh)) if np.isfinite(sh).any() else None}
     if etf_cagr is not None:
         out["beat_etf_pct"] = float((c > etf_cagr).mean() * 100)
     return out
