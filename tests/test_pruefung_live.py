@@ -293,4 +293,4 @@ def test_journal_mittel_mit_halteband(conn, monkeypatch):
     res = scanner.evaluate_journal(conn)
     row = res.iloc[0]
     assert row["exit_reason"] == "Halteband verlassen"
-    assert int(row["days"]) == 21            # erste Monatsprüfung nach dem Einstieg
+    assert int(row["days"]) == 22            # erste Monatsprüfung, Verkauf zur nächsten Eröffnung
