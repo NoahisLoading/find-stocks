@@ -211,12 +211,13 @@ def daily(conn: sqlite3.Connection, prof: dict, today: date | None = None) -> pd
         if pid not in pos or not np.any(held > 1e-9):
             continue
         p = pos[pid]
-        if p["side"] == "long":
-            c = _close_eur(conn, p["ticker"], cache)
-            px = c.reindex(grid, method="ffill").to_numpy(dtype=float) if len(c) else np.full(len(grid), np.nan)
-            px = np.where(np.isfinite(px), px, p["entry_price"] * p["fx_entry"])
-        else:
-            px = np.full(len(grid), p["entry_price"] * p["fx_entry"])
+        entry = p["entry_price"] * p["fx_entry"]
+        c = _close_eur(conn, p["ticker"], cache)
+        px = c.reindex(grid, method="ffill").to_numpy(dtype=float) if len(c) else np.full(len(grid), np.nan)
+        px = np.where(np.isfinite(px), px, entry)
+        if p["side"] != "long":
+            # Short (über Zertifikat, vereinfacht): Einsatz + (Einstand − Kurs) je Stück, nicht unter 0
+            px = np.maximum(0.0, 2 * entry - px)
         value += np.where(held > 1e-9, held, 0.0) * px
     # Sparpläne: Rate fließt von außen zu und wird sofort angelegt
     by_ticker: dict[str, np.ndarray] = {}
@@ -281,8 +282,10 @@ def book_cash_flow(conn: sqlite3.Connection, profile: str, amount: float, on: st
 
 
 def cash_flows(conn: sqlite3.Connection, profile: str, limit: int = 50) -> list[dict]:
+    # Ohne SQLite-Zeilennummer (Postgres kennt sie nicht, ctid ist keine Einfüge-Reihenfolge): am selben Tag fest nach Betrag
+    # und Quelle sortiert
     return [{"date": r["date"], "amount": r["amount"], "source": r["source"]} for r in conn.execute(
-        "SELECT date, amount, source FROM deposits WHERE profile=? ORDER BY date DESC, rowid DESC LIMIT ?",
+        "SELECT date, amount, source FROM deposits WHERE profile=? ORDER BY date DESC, amount DESC, source LIMIT ?",
         (profile, limit))]
 
 

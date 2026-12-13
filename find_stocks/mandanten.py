@@ -20,8 +20,12 @@ from __future__ import annotations
 USER_SETTING = "app.user_id"
 POLICY = "eigene_zeilen"
 
-# Tabellen, die nicht an der Spalte `profile` zu erkennen sind, aber Kunden gehören
-EXTRA_USER_TABLES = ("profiles", "user_state", "push_subscriptions", "push_outbox")
+# Tabellen, die nicht an der Spalte `profile` zu erkennen sind, aber Kunden gehören. corp_actions (Splits und
+# Dividenden je Position) hängt über position_id an positions; ihr Bestand bekommt beim Nachrüsten den Kunden der
+# Position (BACKFILL), nicht 'local'.
+EXTRA_USER_TABLES = ("profiles", "user_state", "push_subscriptions", "push_outbox", "corp_actions")
+# Tabelle -> (eigene Spalte, Eltern-Tabelle, Spalte dort): Kunde des Bestands aus der Eltern-Zeile
+BACKFILL = {"corp_actions": ("position_id", "positions", "id")}
 
 
 def ensure_all_schemas(conn) -> None:
@@ -62,8 +66,34 @@ def apply(conn) -> list[str]:
     if not pg.is_pg(conn):
         return []
     ensure_all_schemas(conn)
-    done = [t for t in user_tables(conn) if protect(conn, t)]
+    # Tabellen mit Eltern-Bezug (BACKFILL) zuletzt: ihr Bestand liest den Kunden aus der schon getrennten Eltern-Tabelle
+    done = [t for t in sorted(user_tables(conn), key=lambda t: t in BACKFILL) if protect(conn, t)]
+    # Einmalige Daten-Umstellungen über alle Kunden (der Besitzer sieht dafür kurz alle Zeilen)
+    from . import rules
+    with owner_view(conn, ("positions", "trades")):
+        rules.migrate_instruments(conn)
     return done
+
+
+import contextlib  # noqa: E402
+
+
+@contextlib.contextmanager
+def owner_view(conn, tables):
+    """Für Umstellungen: Row-Level-Security der Tabellen für den Besitzer kurz aufheben (NO FORCE), in einer
+    Transaktion. Danach (oder bei Fehler durch Zurückrollen) gilt FORCE wieder. Nur Postgres, nur als Besitzer."""
+    from . import db, pg
+    if not pg.is_pg(conn):
+        yield
+        return
+    with db.transaction(conn):
+        forced = [t for t in tables if (r := conn.execute(
+            "SELECT relforcerowsecurity FROM pg_class WHERE oid = to_regclass(?)", (t,)).fetchone()) and r[0]]
+        for t in forced:
+            conn.execute(f'ALTER TABLE "{t}" NO FORCE ROW LEVEL SECURITY')
+        yield
+        for t in forced:
+            conn.execute(f'ALTER TABLE "{t}" FORCE ROW LEVEL SECURITY')
 
 
 def protect(conn, t: str) -> bool:
@@ -76,6 +106,12 @@ def protect(conn, t: str) -> bool:
     cols = sql.table_columns(conn, t, include_user=True)
     if "user_id" not in cols:
         conn.execute(f'ALTER TABLE "{t}" ADD COLUMN user_id TEXT')
+        own, parent, pcol = BACKFILL.get(t, (None, None, None))
+        if parent and "user_id" in sql.table_columns(conn, parent, include_user=True):
+            # Bestand: Kunde der Eltern-Zeile (z. B. Position einer Kapitalmaßnahme)
+            with owner_view(conn, (parent,)):
+                conn.execute(f'UPDATE "{t}" SET user_id = (SELECT p.user_id FROM "{parent}" p '
+                             f'WHERE p."{pcol}" = "{t}"."{own}") WHERE user_id IS NULL')
         conn.execute(f"UPDATE \"{t}\" SET user_id = 'local' WHERE user_id IS NULL")   # Bestand: Noah
     conn.execute(f'ALTER TABLE "{t}" ALTER COLUMN user_id SET DEFAULT {me}')
     conn.execute(f'ALTER TABLE "{t}" ALTER COLUMN user_id SET NOT NULL')

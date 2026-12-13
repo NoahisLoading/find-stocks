@@ -5,7 +5,7 @@ Position nach einem Split im alten Maßstab, und die App würde einen falschen S
 
 Dividenden (Long-Aktien und ausschüttende ETFs): Gutschrift am Ex-Tag (der Broker zahlt meist einige Tage später).
 Ist der Zahltag bekannt, steht die Buchung auf dem Zahltag und die Steuer zählt in dessen Jahr (Zufluss, § 11 EStG).
-Steuer wie im Dividenden-Kalender (dividends.net_dividend): Quellensteuer je Land, angerechnet auf die deutsche
+Steuer wie im Dividenden-Kalender (dividends.net_dividend): Quellensteuer je Sitzland, angerechnet auf die deutsche
 Abgeltungssteuer; Rest über Freibetrag und allgemeinen Verlusttopf wie beim Broker. Schätzung, keine Steuerberatung.
 """
 from __future__ import annotations
@@ -19,6 +19,8 @@ import pandas as pd
 from . import config, data, db, dividends, portfolio, tax
 from . import sql
 
+# Auf dem Server (Postgres) ist die Tabelle kundengetrennt (mandanten.EXTRA_USER_TABLES): Spalte user_id mit dem
+# Kunden der Sitzung als Standard, Row-Level-Security; der Bestand bekommt den Kunden seiner Position.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS corp_actions (
     position_id INTEGER NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, value REAL, amount_eur REAL, tax_eur REAL,
@@ -91,7 +93,7 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
     """Dividende gutschreiben (einmal je Position und Ex-Tag). per_share in Handelswährung.
     `pay_day`: Zahltag, wenn bekannt; Buchungstag und Steuerjahr richten sich dann nach ihm (Zufluss)."""
     ensure_schema(conn)
-    if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf") or per_share <= 0:
+    if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf", "fonds") or per_share <= 0:
         return None
     if conn.execute("SELECT 1 FROM corp_actions WHERE position_id=? AND kind='dividende' AND day=?",
                     (pos["id"], day)).fetchone():
@@ -109,11 +111,12 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
         st = tax._state(conn, prof["name"], year, prof["allowance"])
         # gleiche Rechnung wie im Dividenden-Kalender (Quellensteuer je Land, Anrechnung, Teilfreistellung bei ETFs)
         r = dividends.net_dividend(st, gross, pos["ticker"], pos["instrument"], prof["allowance"],
-                                   prof.get("church_tax", 0.0))
+                                   prof.get("church_tax", 0.0), conn=conn)
         tax._save(conn, st)
         qst, de_tax, net = r["withholding"], r["tax"], r["net"]
         conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net, prof["name"]))
-        conn.execute("INSERT INTO corp_actions VALUES (?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO corp_actions (position_id, kind, day, value, amount_eur, tax_eur, created) "
+                     "VALUES (?,?,?,?,?,?,?)",
                      (pos["id"], "dividende", day, per_share, net, qst + de_tax, datetime.now().isoformat(timespec="seconds")))
         conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
                      "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

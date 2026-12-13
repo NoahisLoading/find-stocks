@@ -142,7 +142,9 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 # Spalten, die nach der ersten Version dazugekommen sind: (Tabelle, Spalte, Typ)
 _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
-                  ("tax_state", "allowance_stock", "REAL NOT NULL DEFAULT 0")] + [
+                  ("tax_state", "allowance_stock", "REAL NOT NULL DEFAULT 0"),
+                  # Quellensteuertopf (nicht angerechnete ausländische Quellensteuer, verfällt am Jahresende)
+                  ("tax_state", "qst_pot", "REAL NOT NULL DEFAULT 0")] + [
     ("backtest_stats", c, "REAL") for c in ("alpha_pct", "dsr", "n_min", "avg_win_pct", "avg_loss_pct",
                                             "net_2x_pct", "sharpe")
 ] + [
@@ -176,6 +178,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {typ}")
     conn.commit()
+    from . import pg, rules
+    if not pg.is_pg(conn):
+        # Einmalig: Altbestand ETC/Renten-ETF umstellen. Postgres macht das mandanten.apply über alle Kunden
+        # (hier sähe die Sitzung ohne Kunden-Nummer keine Zeilen und würde den Lauf zu früh als erledigt merken).
+        rules.migrate_instruments(conn)
 
 
 # ------------------------------------------------------------------ Transaktionen
