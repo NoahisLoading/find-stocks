@@ -183,14 +183,11 @@ def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Times
             if sh <= 1e-9 or pid not in pos:
                 continue
             p = pos[pid]
-            if p["side"] == "long":
-                if p["ticker"] not in closes:
-                    closes[p["ticker"]] = _close_eur(conn, p["ticker"])
-                c = closes[p["ticker"]]
-                px = c.asof(t) if len(c) else np.nan
-                v = sh * (px if px == px else p["entry_price"] * p["fx_entry"])
-            else:
-                v = sh * p["entry_price"] * p["fx_entry"]
+            if p["ticker"] not in closes:
+                closes[p["ticker"]] = _close_eur(conn, p["ticker"])
+            c = closes[p["ticker"]]
+            px = c.asof(t) if len(c) else np.nan
+            v = rules.position_value_eur(p["side"], sh, p["entry_price"] * p["fx_entry"], px)
             if rules.is_fund(p["instrument"]):   # Aktien- und Renten-ETFs zählen zum Kern
                 e_val += v
             else:
@@ -211,7 +208,7 @@ def current_state(conn: sqlite3.Connection, prof: dict, plans: dict) -> dict:
             fx = data.fx_rate(conn, p["currency"])
         except RuntimeError:
             fx = float(p["fx_entry"])
-        v = p["shares"] * px * fx if p["side"] == "long" else p["shares"] * p["entry_price"] * p["fx_entry"]
+        v = rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"], px * fx)
         if rules.is_fund(p["instrument"]):
             core += v
         else:

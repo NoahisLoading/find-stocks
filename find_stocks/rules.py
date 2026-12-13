@@ -170,6 +170,16 @@ def migrate_instruments(conn, force: bool = False) -> list[dict]:
     return changes
 
 
+def position_value_eur(side: str, shares: float, entry_eur: float, px_eur: float | None) -> float:
+    """Heutiger Wert einer Position in Euro. Long: Stück × Kurs. Short (über Zertifikat, vereinfacht wie beim
+    Verkauf): Einsatz + Ergebnis = Stück × (Einstand + (Einstand − Kurs)), nicht unter 0. Ohne Kurs: Einstand."""
+    if px_eur is None or not px_eur == px_eur:
+        px_eur = entry_eur
+    if side == "long":
+        return shares * px_eur
+    return max(0.0, shares * (2 * entry_eur - px_eur))
+
+
 def dust_limit_eur(fm: FeeModel) -> float:
     """Unter diesem Wert kostet der Verkauf mehr als `dust_fee_pct` (10 %) der Position."""
     pct = float(config.settings().get("rules", {}).get("dust_fee_pct", 10.0))

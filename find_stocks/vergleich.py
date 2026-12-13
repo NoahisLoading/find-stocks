@@ -19,7 +19,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from . import config, data, tax
+from . import config, data, rules, tax
 from .universe import EUR_SUFFIXES
 
 ETF_TAX_EXEMPTION = 0.30   # Teilfreistellung Aktienfonds (§ 20 InvStG)
@@ -261,8 +261,7 @@ def whole_depot_vs_etf(conn: sqlite3.Connection, profile: str, etf: pd.Series, t
             fx = data.fx_rate(conn, pos["currency"])
         except RuntimeError:
             fx = float(pos["fx_entry"])
-        equity += (pos["shares"] * px * fx if pos["side"] == "long"
-                   else pos["shares"] * pos["entry_price"] * pos["fx_entry"])
+        equity += rules.position_value_eur(pos["side"], pos["shares"], pos["entry_price"] * pos["fx_entry"], px * fx)
     r = ret_between(etf, max(start, etf.index[0]), today)
     if r is None:
         return None

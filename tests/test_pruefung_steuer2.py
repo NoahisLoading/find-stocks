@@ -249,3 +249,46 @@ def test_cash_flows_ohne_rowid(conn):
         conn.execute("INSERT INTO deposits (profile, date, amount, source) VALUES ('p',?,?,'x')", (d, a))
     assert [(r["date"], r["amount"]) for r in rendite.cash_flows(conn, "p")] == [
         ("2026-03-01", 250.0), ("2026-03-01", 100.0), ("2026-01-15", 50.0)]
+
+
+# ---------------------------------------------------------------- 7. Shorts mit aktuellem Kurs bewerten
+
+def _short_depot(conn):
+    import pandas as pd
+
+    from find_stocks import data, portfolio
+    portfolio.create_profile(conn, "p", 10000, "tr", "bestpreis")
+    conn.execute("UPDATE profiles SET created='2020-01-01'")
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=30)
+    close = [100.0] * 29 + [80.0]
+    df = pd.DataFrame({"Open": close, "High": close, "Low": close, "Close": close, "Volume": 1e6}, index=idx)
+    data.store_prices(conn, "XYZ.DE", df)
+    conn.execute("INSERT INTO securities (ticker, name, currency) VALUES ('XYZ.DE', 'XYZ AG', 'EUR')")
+    portfolio.buy(conn, "p", "XYZ.DE", 10, 100.0, side="short", stop=110.0, fee=0.0,
+                  on=idx[0].date().isoformat())
+    return portfolio.get_profile(conn, "p")
+
+
+def test_short_wert_mit_kurs():
+    from find_stocks import rules
+    assert rules.position_value_eur("short", 10, 100.0, 80.0) == 1200.0
+    assert rules.position_value_eur("short", 10, 100.0, 250.0) == 0.0
+    assert rules.position_value_eur("short", 10, 100.0, None) == 1000.0
+    assert rules.position_value_eur("long", 10, 100.0, 80.0) == 800.0
+
+
+def test_short_bewertung_wochenbericht_kernplan_rendite_vergleich(conn):
+    import pandas as pd
+
+    from find_stocks import rendite, vergleich, wochenbericht
+    from find_stocks.web import kernplan
+    prof = _short_depot(conn)
+    cash = prof["cash"]
+    assert wochenbericht._equity(conn, prof) == pytest.approx(cash + 1200.0)
+    st = kernplan.current_state(conn, prof, {"value": 0.0})
+    assert st["screener"] == pytest.approx(cash + 1200.0)
+    df = rendite.daily(conn, prof)
+    assert float(df["value"].iloc[-1]) == pytest.approx(cash + 1200.0)
+    etf = pd.Series(1.0, index=pd.bdate_range("2019-12-01", pd.Timestamp.today().normalize()))
+    r = vergleich.whole_depot_vs_etf(conn, "p", etf, pd.Timestamp.today().normalize())
+    assert r["equity"] == pytest.approx(cash + 1200.0)

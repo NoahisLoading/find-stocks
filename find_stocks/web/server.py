@@ -497,7 +497,7 @@ def overview(conn, profile: str | None) -> dict:
         df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
         px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
         fx = data.fx_rate(conn, p["currency"])
-        invested += p["shares"] * px * fx if p["side"] == "long" else p["shares"] * p["entry_price"] * p["fx_entry"]
+        invested += rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"], px * fx)
     equity = prof["cash"] + invested
     fm = fees.model(prof["broker"], prof["tariff"])
     dsplit = scanner.depot_split(conn, prof, pos, fm)
