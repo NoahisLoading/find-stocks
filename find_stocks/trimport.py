@@ -489,10 +489,12 @@ def _estimated_dividends(conn: sqlite3.Connection, profile: str, it: dict) -> li
     if not it.get("ticker"):
         return []
     ex = it.get("ex_date")
-    lo, hi = (ex, ex) if ex else (None, it["date"])
+    # Die Schätzung steht auf dem Ex-Tag oder, wenn der Zahltag bekannt war, auf dem Zahltag (bis 45 Tage danach)
     q = ("SELECT * FROM trades WHERE profile=? AND ticker=? AND action='dividende' AND reason='Dividende' AND "
-         + "date BETWEEN ? AND ? ORDER BY date DESC, id")
-    lo, hi = (sql.shift_day(ex, -5), sql.shift_day(ex, 5)) if ex else (sql.shift_day(hi, -45), hi)
+         + "date BETWEEN ? AND ? ORDER BY date " + ("ASC" if ex else "DESC") + ", id")
+    hi = it["date"]
+    lo, hi = (sql.shift_day(ex, -5), max(sql.shift_day(ex, 5), min(sql.shift_day(ex, 45), sql.shift_day(hi, 5)))) if ex \
+        else (sql.shift_day(hi, -45), hi)
     rows = [dict(r) for r in conn.execute(q, (profile, it["ticker"], lo, hi)).fetchall()]
     return [r for r in rows if r["date"] == rows[0]["date"]] if rows else []
 
@@ -809,7 +811,22 @@ def _book_dividend(conn, profile, it, ccy) -> dict:
         w, _ = dividends.withholding(it["ticker"], instrument)
         est_de = sum((e["tax"] or 0.0) - (e["gross_pnl"] or 0.0) * w for e in ests)
         est_net = sum(e["net_pnl"] or 0.0 for e in ests)
-        st["tax_paid"] += de_tax - est_de
+        est_year = int(str(est["date"])[:4])
+        if est_year != year:
+            # Schätzung lag in einem anderen Steuerjahr (Ex-Tag im Dezember, Zahltag im Januar): dort zurückdrehen
+            # (Freibetrag und Topf wie eine Stornobuchung, gezahlte Steuer genau um die geschätzte Steuer) und die
+            # Abrechnung im Jahr des Zahltags neu verrechnen
+            old = tax._state(conn, profile, est_year, prof["allowance"])
+            paid = old["tax_paid"]
+            base = sum(tax.taxable_part(e["gross_pnl"] or 0.0, instrument) for e in ests)
+            tax.apply(old, -base, False, prof["allowance"], prof.get("church_tax", 0.0))
+            old["tax_paid"] = paid - est_de
+            tax._save(conn, old)
+            st = tax._state(conn, profile, year, prof["allowance"])
+            r = dividends.net_dividend(st, gross, it["ticker"], instrument, prof["allowance"], prof.get("church_tax", 0.0))
+            st["tax_paid"] += de_tax - r["tax"]
+        else:
+            st["tax_paid"] += de_tax - est_de
         tax._save(conn, st)
         conn.execute("UPDATE profiles SET cash=cash+? WHERE name=?", (net - est_net, profile))
         conn.execute("UPDATE trades SET date=?, gross_pnl=?, tax=?, net_pnl=?, shares=?, reason='Dividende (TR-Abrechnung)' "

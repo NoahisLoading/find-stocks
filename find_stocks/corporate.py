@@ -4,6 +4,7 @@ Splits: Die Kursdaten von Yahoo sind split-bereinigt. Ohne Anpassung stünden Ei
 Position nach einem Split im alten Maßstab, und die App würde einen falschen Stop-Bruch melden.
 
 Dividenden (Long-Aktien und ausschüttende ETFs): Gutschrift am Ex-Tag (der Broker zahlt meist einige Tage später).
+Ist der Zahltag bekannt, steht die Buchung auf dem Zahltag und die Steuer zählt in dessen Jahr (Zufluss, § 11 EStG).
 Steuer wie im Dividenden-Kalender (dividends.net_dividend): Quellensteuer je Land, angerechnet auf die deutsche
 Abgeltungssteuer; Rest über Freibetrag und allgemeinen Verlusttopf wie beim Broker. Schätzung, keine Steuerberatung.
 """
@@ -85,8 +86,10 @@ def split_adjust(conn: sqlite3.Connection, trs: list[dict], position_id: int | N
     return trs
 
 
-def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: float) -> dict | None:
-    """Dividende gutschreiben (einmal je Position und Ex-Tag). per_share in Handelswährung."""
+def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: float,
+                    pay_day: str | None = None) -> dict | None:
+    """Dividende gutschreiben (einmal je Position und Ex-Tag). per_share in Handelswährung.
+    `pay_day`: Zahltag, wenn bekannt; Buchungstag und Steuerjahr richten sich dann nach ihm (Zufluss)."""
     ensure_schema(conn)
     if pos["side"] != "long" or pos["instrument"] not in ("aktie", "etf") or per_share <= 0:
         return None
@@ -100,7 +103,8 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
     prof = portfolio.get_profile(conn, pos["profile"])
     fx = data.fx_rate(conn, pos["currency"], pd.Timestamp(day))
     gross = pos["shares"] * per_share * fx
-    year = int(day[:4])
+    booked = pay_day if pay_day and pay_day >= day else day
+    year = int(booked[:4])
     st = tax._state(conn, prof["name"], year, prof["allowance"])
     # gleiche Rechnung wie im Dividenden-Kalender (Quellensteuer je Land, Anrechnung, Teilfreistellung bei ETFs)
     r = dividends.net_dividend(st, gross, pos["ticker"], pos["instrument"], prof["allowance"],
@@ -112,10 +116,22 @@ def credit_dividend(conn: sqlite3.Connection, pos: dict, day: str, per_share: fl
                  (pos["id"], "dividende", day, per_share, net, qst + de_tax, datetime.now().isoformat(timespec="seconds")))
     conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, "
                  "gross_pnl, tax, net_pnl, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (prof["name"], pos["id"], pos["ticker"], "long", pos["instrument"], "dividende", pos["shares"], per_share, 0.0, day,
+                 (prof["name"], pos["id"], pos["ticker"], "long", pos["instrument"], "dividende", pos["shares"], per_share, 0.0, booked,
                   round(gross, 2), round(qst + de_tax, 2), round(net, 2), "Dividende"))
     conn.commit()
     return {"gross": round(gross, 2), "withholding": round(qst, 2), "tax": round(de_tax, 2), "net": round(net, 2)}
+
+
+def _pay_day(conn: sqlite3.Connection, ticker: str, ex: pd.Timestamp) -> str | None:
+    """Zahltag zu einem Ex-Tag aus dem Dividenden-Kalender (Yahoo), sonst None."""
+    if "dividend_info" not in sql.tables(conn):
+        return None
+    info = dividends._load(conn, ticker)
+    if not info or not info.get("ex_date") or not info.get("pay_date"):
+        return None
+    if abs((pd.Timestamp(info["ex_date"]) - ex).days) > 4:
+        return None
+    return str(info["pay_date"])[:10]
 
 
 def process(conn: sqlite3.Connection, profile: str, add_alert=None, fetch=_yf_actions) -> dict:
@@ -139,7 +155,7 @@ def process(conn: sqlite3.Connection, profile: str, add_alert=None, fetch=_yf_ac
         for d, v in divs.items():
             # Yahoo-Dividenden sind split-bereinigt; nach einem Split stimmt das mit den angepassten Stückzahlen überein
             if d > entry and d <= pd.Timestamp.today():
-                r = credit_dividend(conn, pos, d.date().isoformat(), float(v))
+                r = credit_dividend(conn, pos, d.date().isoformat(), float(v), _pay_day(conn, pos["ticker"], d))
                 if r:
                     out["dividends"] += 1
                     if add_alert:

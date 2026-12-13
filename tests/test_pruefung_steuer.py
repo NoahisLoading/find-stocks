@@ -161,3 +161,61 @@ def test_trimport_kauf_etc(conn):
     r = trimport._book_buy(conn, "p", it, {}, {"name": "WisdomTree Physical Gold", "currency": "EUR"}, "EUR")
     assert conn.execute("SELECT instrument, horizon FROM positions WHERE id=?",
                         (r["position_id"],)).fetchone()["instrument"] == "etc"
+
+
+# ---------------------------------------------------------------- 4. Dividende: Steuerjahr = Jahr des Zahltags
+
+def test_dividende_steuer_im_jahr_des_zahltags(conn, monkeypatch):
+    from find_stocks import corporate, data
+    monkeypatch.setattr(data, "fx_rate", lambda *a, **k: 1.0)
+    portfolio.create_profile(conn, "p", 20000, "tr", "bestpreis", allowance=0.0)
+    pos = portfolio.buy(conn, "p", "SAP.DE", 100, 100.0, on="2026-11-02", fee=1.0)
+    prof = portfolio.get_profile(conn, "p")
+    r = corporate.credit_dividend(conn, dict(conn.execute("SELECT * FROM positions WHERE id=?", (pos["id"],)).fetchone()),
+                                  "2026-12-28", 2.0, pay_day="2027-01-05")
+    assert r["tax"] > 0
+    assert tax.summary(conn, prof, 2026)["tax_paid"] == 0
+    assert tax.summary(conn, prof, 2027)["tax_paid"] == pytest.approx(r["tax"])
+    assert conn.execute("SELECT date FROM trades WHERE action='dividende'").fetchone()["date"] == "2027-01-05"
+
+
+def test_abrechnung_ersetzt_schaetzung_im_anderen_jahr(conn, monkeypatch):
+    from unittest import mock
+
+    from find_stocks import corporate, data, trimport
+    monkeypatch.setattr(data, "fx_rate", lambda *a, **k: 1.0)
+    portfolio.create_profile(conn, "p", 20000, "tr", "bestpreis", allowance=0.0)
+    pos = portfolio.buy(conn, "p", "SAP.DE", 100, 100.0, on="2026-11-02", fee=1.0)
+    prof = portfolio.get_profile(conn, "p")
+    corporate.credit_dividend(conn, dict(conn.execute("SELECT * FROM positions").fetchone()), "2026-12-28", 2.0)
+    assert tax.summary(conn, prof, 2026)["tax_paid"] > 0
+    it = {"kind": "dividende", "ticker": "SAP.DE", "isin": "DE0007164600", "date": "2027-01-05", "ex_date": "2026-12-28",
+          "gross_eur": 200.0, "withholding": 0.0, "tax": 52.75, "net": 147.25, "shares": 100, "price": 2.0,
+          "name": "SAP"}
+    with mock.patch.object(trimport.universe, "ensure_security", return_value={"currency": "EUR", "name": "SAP"}):
+        res = trimport._book_dividend(conn, "p", it, "EUR")
+    assert res["replaced"]
+    s26, s27 = tax.summary(conn, prof, 2026), tax.summary(conn, prof, 2027)
+    assert s26["tax_paid"] == pytest.approx(0, abs=0.01)
+    assert s26["taxed_other_base"] == pytest.approx(0, abs=0.01)
+    assert s27["tax_paid"] == pytest.approx(52.75)
+    assert s27["taxed_other_base"] == pytest.approx(200)
+    assert portfolio.get_profile(conn, "p")["cash"] == pytest.approx(20000 - 10001 + 147.25)
+    assert pos["id"]
+
+
+def test_abrechnung_findet_schaetzung_auf_zahltag(conn, monkeypatch):
+    from unittest import mock
+
+    from find_stocks import corporate, data, trimport
+    monkeypatch.setattr(data, "fx_rate", lambda *a, **k: 1.0)
+    portfolio.create_profile(conn, "p", 20000, "tr", "bestpreis", allowance=0.0)
+    portfolio.buy(conn, "p", "SAP.DE", 100, 100.0, on="2026-11-02", fee=1.0)
+    corporate.credit_dividend(conn, dict(conn.execute("SELECT * FROM positions").fetchone()), "2026-11-20", 2.0,
+                              pay_day="2026-12-10")
+    it = {"kind": "dividende", "ticker": "SAP.DE", "isin": "DE0007164600", "date": "2026-12-10", "ex_date": "2026-11-20",
+          "gross_eur": 200.0, "withholding": 0.0, "tax": 52.75, "net": 147.25, "shares": 100, "price": 2.0,
+          "name": "SAP"}
+    with mock.patch.object(trimport.universe, "ensure_security", return_value={"currency": "EUR", "name": "SAP"}):
+        assert trimport._book_dividend(conn, "p", it, "EUR")["replaced"]
+    assert conn.execute("SELECT COUNT(*) n FROM trades WHERE action='dividende'").fetchone()["n"] == 1
