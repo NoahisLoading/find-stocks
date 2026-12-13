@@ -89,7 +89,7 @@ Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntf
 **Ruhe-Modus:** Aufs Handy kommt nur, was etwas zu tun verlangt. Jede Meldung höchstens einmal am Tag.
 
 - **Sofort, im Handel** (alle 10 Minuten: Xetra 9–17:45 Uhr, USA 15:30–22:15 Uhr, Tagestief/-hoch aus 5-Minuten-Kursen): **Stop erreicht**, **Kurs nahe am Stop** (höchstens `push.stop_near_pct` = 2 % entfernt) und **Ziel erreicht**.
-- **Eine Nachricht nach dem Tageslauf** („Heute zu tun“, wichtigste Punkte zuerst): Ausstiegsregel ausgelöst, neuer Stop laut Regel, Makro-Ampel springt um, neue Kaufsignale, Sparplan morgen fällig, Screener über der Obergrenze (höchstens alle 30 Tage), eigene Kursalarme der Watchlist. Endet der Tageslauf nach 21 Uhr, stellt ntfy sie erst um `push.morning` (07:30) zu.
+- **Eine Nachricht nach dem Tageslauf** („Heute zu tun“, wichtigste Punkte zuerst): Ausstiegsregel ausgelöst, neuer Stop laut Regel, Makro-Ampel wechselt (entschieden wird wie im Test einmal im Monat, am letzten Handelstag; der Zustand gilt bis zum nächsten Monatsende), neue Kaufsignale, Sparplan morgen fällig, Screener über der Obergrenze (höchstens alle 30 Tage), eigene Kursalarme der Watchlist. Endet der Tageslauf nach 21 Uhr, stellt ntfy sie erst um `push.morning` (07:30) zu.
 - **Kaufsignale nur mit Platz:** Liegt der Screener-Teil über deiner Obergrenze (Kern › Stand), stehen neue Signale nur in der App. Profile ohne ETF-Kern haben keine Grenze.
 - **Freitags eine Wochenzusammenfassung:** jedes Depot gegen den Welt-ETF und wie viele Hinweise nur in der App stehen (News, Watchlist-Termine, Marktnotizen, Dividenden ...). News, Watchlist und Marktnotizen lassen sich als Einzel-Push wieder zuschalten.
 

@@ -394,6 +394,7 @@ function ratesCard(o) {
   </article>`;
 }
 // Makro-Ampel ist für den ETF-Kern gedacht und steht deshalb unter Kern > Check
+const dmy = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
 function makroCard(o) {
   const amp = o.makro_ampel || {};
   if (!amp.available) return "";
@@ -404,6 +405,7 @@ function makroCard(o) {
       <span class="chip ${amp.index_below ? "orange" : "green"}">${ICON.signal}S&amp;P 500 ${amp.index_below ? "unter" : "über"} MA200</span>
     </div>
     <p class="card-sub" style="margin-top:10px;line-height:1.5">${esc(amp.text)}. Risiko aus erst, wenn beides zutrifft. ${esc(amp.evidence)}</p>
+    ${amp.decided_on ? `<p class="foot-note" style="margin:6px 0 0">Monatsentscheid vom ${dmy(amp.decided_on)} (Schluss des letzten Handelstags im Monat), gilt bis zur nächsten Prüfung am ${dmy(amp.next_check)}.${amp.today ? ` Tageswert ${dmy(amp.today.date)} nur zur Info: ${esc(amp.today.text)}.` : ""}</p>` : ""}
     ${amp.info ? `<p class="foot-note" style="margin:6px 0 0">Nur zur Info, allein im Test ohne Schutz: Sahm-Regel ${amp.info.sahm != null ? num(amp.info.sahm, 2) : "–"} (Warnung ab 0,5) · Baa-Aufschlag ${amp.info.baa != null ? num(amp.info.baa) + " PP" : "–"} · Zinskurve 10J − 3M ${amp.info.curve != null ? num(amp.info.curve) + " PP" : "–"}</p>` : ""}
   </article>`;
 }

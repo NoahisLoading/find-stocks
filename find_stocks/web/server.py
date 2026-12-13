@@ -939,12 +939,17 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             market_alerts.append(("markt", n, mac.text(), "warn"))
         for n in macro_eu.state(conn).notes:
             market_alerts.append(("markt", n, "Quelle: FRED / EZB", "warn"))
+        # Makro-Ampel: Signal ist der Monatsentscheid (wie in Runde 11 getestet), Push nur, wenn er wechselt
+        first = _kv_get(conn, makro_ampel.KV_KEY) is None   # erster Lauf mit Monatsentscheid: nur festhalten
         amp = makro_ampel.state(conn)
         if amp.get("available"):
             prev, now = _kv_get(conn, "makro_ampel"), "aus" if amp["risk_off"] else "an"
-            if prev and prev != now:
-                market_alerts.append(("ampel", f"Makro-Ampel: Risiko {now}", amp["text"] + ". " + makro_ampel.EVIDENCE,
-                                      "warn" if now == "aus" else "info"))
+            if prev and prev != now and not first:
+                d = amp["decided_on"].split("-")
+                market_alerts.append(("ampel", f"Makro-Ampel: Risiko {now}",
+                                      f"Monatsentscheid vom {d[2]}.{d[1]}.{d[0]}: {amp['text']}. "
+                                      + makro_ampel.EVIDENCE, "warn" if now == "aus" else "info"))
+            makro_ampel.remember(conn, amp)
             _kv_set(conn, "makro_ampel", now)
         try:
             corporate.backup(conn)

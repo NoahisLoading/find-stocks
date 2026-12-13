@@ -9,7 +9,7 @@ nur als Authorization-Header gesendet und nie angezeigt.
 
 Ruhe-Modus: aufs Handy kommt nur, was eine Handlung verlangt.
 - Sofort (im Handel, Stop-Wächter): Stop erreicht, Kurs nahe am Stop, Ziel erreicht.
-- Eine Nachricht nach dem Tageslauf ("Heute zu tun"): Verkaufen, Stop nachziehen, Makro-Ampel springt,
+- Eine Nachricht nach dem Tageslauf ("Heute zu tun"): Verkaufen, Stop nachziehen, Makro-Ampel wechselt (nur am Monatsentscheid),
   neue Kaufsignale (nur wenn der Screener-Anteil unter der eigenen Obergrenze liegt), Sparplan morgen,
   Umschichten (Screener über Obergrenze), eigene Kursalarme. Nach 21 Uhr kommt sie erst am Morgen
   (push.morning in settings.yaml).
@@ -39,7 +39,7 @@ KINDS = {
     "ziel": "Ziel erreicht (sofort)",
     "verkauf": "Eigene Regel ausgelöst (Tageslauf)",
     "stop": "Nachzieh-Regel ergibt neuen Stop",
-    "ampel": "Makro-Ampel springt um",
+    "ampel": "Makro-Ampel wechselt (Monatsentscheid)",
     "signal": "Kaufsignale im erlaubten Screener-Anteil",
     "sparplan": "Sparplan morgen fällig",
     "rebalancing": "Screener über Obergrenze",
