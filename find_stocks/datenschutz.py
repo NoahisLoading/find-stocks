@@ -6,16 +6,20 @@ die eigenen Zeilen; die Spalte user_id lässt der Export weg.
 
 Löschen: Konto sofort gesperrt (alle Sitzungen beendet), nach 30 Tagen endgültig gelöscht (`purge`, läuft im
 Tageslauf). Wer sich in den 30 Tagen wieder anmeldet, hebt die Löschung auf (konten.get_or_create_user).
+Mit gelöscht werden Kapitalmaßnahmen der eigenen Positionen (corp_actions) und die Sicherungen gelöschter Profile.
+Offen: Abrechnungsdaten (billing_*: Stripe-Kundennummer, beim Vorverkauf die E-Mail) werden hier weder exportiert
+noch gelöscht.
 """
 from __future__ import annotations
 
 import csv
 import io
 import json
+import shutil
 import zipfile
 from datetime import timedelta
 
-from . import konten, kundenstand, mandanten, pg
+from . import konten, kundenstand, mandanten, pg, portfolio, sql
 
 PURGE_DAYS = 30
 
@@ -50,7 +54,25 @@ def export(conn, account_id: str | None) -> dict:
             rows = [{k: r[k] for k in ("created", "user_agent")} for r in rows]
         if rows:
             out["tabellen"][t] = rows
+    if (ca := _corp_actions(conn, account_id)):   # Splits/Dividenden der eigenen Positionen (ohne Spalte profile)
+        out["tabellen"]["corp_actions"] = ca
+    if out["konto"]:   # Anmelde-Links zur eigenen Adresse, ohne das Geheimnis
+        out["anmelde_links"] = [{k: r[k] for k in ("created", "expires", "used", "ip")} for r in conn.execute(
+            "SELECT * FROM login_links WHERE email=? ORDER BY created", (out["konto"]["email"],))]
     return out
+
+
+def _corp_actions(conn, account_id: str | None) -> list[dict]:
+    from . import db, sql
+    if "corp_actions" not in sql.tables(conn):
+        return []
+    if pg.is_pg(conn):
+        cur = conn.execute("SELECT * FROM corp_actions WHERE position_id IN (SELECT id FROM positions WHERE user_id=?) "
+                           "ORDER BY position_id, day", (account_id or db.current_user(),))
+    else:
+        cur = conn.execute("SELECT * FROM corp_actions WHERE position_id IN (SELECT id FROM positions) "
+                           "ORDER BY position_id, day")
+    return [dict(r) for r in cur]
 
 
 def export_zip(conn, account_id: str | None) -> bytes:
@@ -88,6 +110,9 @@ def purge(conn, now=None) -> list[str]:
                                      (limit,)).fetchall():
         with mandanten.as_customer(conn, uid):
             with conn:
+                if "corp_actions" in sql.tables(conn):   # hängt über position_id am Kunden, vor den Positionen
+                    conn.execute("DELETE FROM corp_actions WHERE position_id IN "
+                                 "(SELECT id FROM positions WHERE user_id=?)", (uid,))
                 for t in mandanten.user_tables(conn):   # ausdrücklich nach Kunde, nicht nur über die Zeilen-Sperre
                     conn.execute(f'DELETE FROM "{t}" WHERE user_id=?', (uid,))
         with conn:
@@ -96,5 +121,6 @@ def purge(conn, now=None) -> list[str]:
                 conn.execute(f"DELETE FROM {t} WHERE {col}=?", (uid,))
             conn.execute("DELETE FROM login_links WHERE email=?", (email,))
             conn.execute("DELETE FROM users WHERE id=?", (uid,))
+        shutil.rmtree(portfolio.backup_folder(uid), ignore_errors=True)   # Sicherungen gelöschter Profile
         gone.append(uid)
     return gone

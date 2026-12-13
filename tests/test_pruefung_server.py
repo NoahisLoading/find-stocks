@@ -382,3 +382,87 @@ def test_eigenbestand_on_server_reads_creator_account(conn, monkeypatch):
         c.close()
     finally:
         db.CURRENT_USER.reset(tok)
+
+
+# ---------- 8. Datenschutz: Export, endgültiges Löschen, outbox.log ----------
+
+def test_export_contains_corp_actions_and_login_links(multi_sqlite):
+    from find_stocks import datenschutz, konten
+    conn = db.connect()
+    konten.ensure(conn)
+    uid, _ = konten.get_or_create_user(conn, "ex@example.org")
+    conn.execute("INSERT INTO login_links (token_hash, email, ip, created, expires) VALUES (?,?,?,?,?)",
+                 ("geheim-hash", "ex@example.org", "1.2.3.4", "2026-12-01T00:00:00", "2026-12-01T00:15:00"))
+    conn.execute("INSERT INTO login_links (token_hash, email, ip, created, expires) VALUES (?,?,?,?,?)",
+                 ("anderer", "fremd@example.org", "5.6.7.8", "2026-12-01T00:00:00", "2026-12-01T00:15:00"))
+    import contextlib
+
+    from find_stocks import mandanten
+    with mandanten.as_customer(conn, uid) if PG else contextlib.nullcontext():
+        portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
+        pos = portfolio.buy(conn, "A", "SAP.DE", 10, 100.0, stop=90.0)
+        corporate.apply_split(conn, pos, "2026-06-01", 2.0)
+        data = datenschutz.export(conn, uid)
+    assert data["tabellen"]["corp_actions"][0]["kind"] == "split"
+    assert any(r["ip"] == "1.2.3.4" for r in data["anmelde_links"])
+    text = json.dumps(data, default=str)
+    assert "geheim-hash" not in text and "fremd@example.org" not in text
+    conn.close()
+
+
+@pytest.fixture
+def multi_sqlite(home, monkeypatch):
+    monkeypatch.setenv("FIND_STOCKS_MODE", "single")
+    return home
+
+
+def test_profile_backup_per_customer_and_no_server_path(home, monkeypatch):
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    conn = db.connect()
+    tok = db.CURRENT_USER.set("kunde-1")
+    try:
+        portfolio.create_profile(conn, "A", 1000.0, "tr", "bestpreis")
+        res = portfolio.delete_profile(conn, "A")
+    finally:
+        db.CURRENT_USER.reset(tok)
+    conn.close()
+    assert "/" not in res["backup"] and str(home) not in res["backup"]
+    assert (home / "geloeschte_profile" / "kunde-1" / res["backup"]).is_file()
+    assert portfolio.backup_folder("kunde-1") == home / "geloeschte_profile" / "kunde-1"
+
+
+@needs_pg
+def test_purge_removes_corp_actions_and_profile_backups(conn, monkeypatch):
+    from find_stocks import datenschutz, konten, mandanten
+    from tests.test_mandanten import _as_app
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    konten.ensure(conn)
+    corporate.ensure_schema(conn)
+    a, _ = konten.get_or_create_user(conn, "a@example.org")
+    b, _ = konten.get_or_create_user(conn, "b@example.org")
+    _as_app(conn, None)
+    for user in (a, b):
+        with mandanten.as_customer(conn, user):
+            portfolio.create_profile(conn, "Haupt", 10000.0, "tr", "bestpreis")
+            pos = portfolio.buy(conn, "Haupt", "SAP.DE", 10, 100.0, stop=90.0)
+            corporate.apply_split(conn, pos, "2026-06-01", 2.0)
+            portfolio.create_profile(conn, "Alt", 1000.0, "tr", "bestpreis")
+            portfolio.delete_profile(conn, "Alt")
+    datenschutz.request_delete(conn, a)
+    from datetime import timedelta
+    assert datenschutz.purge(conn, now=konten._now() + timedelta(days=datenschutz.PURGE_DAYS + 1)) == [a]
+    assert not portfolio.backup_folder(a).exists() and any(portfolio.backup_folder(b).iterdir())
+    with mandanten.as_customer(conn, b):
+        assert len(datenschutz._corp_actions(conn, b)) == 1
+    conn.set_user(None)
+    assert conn.execute("SELECT COUNT(*) FROM corp_actions").fetchone()[0] == 1
+
+
+def test_outbox_log_is_limited(home, monkeypatch):
+    from find_stocks import mail
+    monkeypatch.delenv("FIND_STOCKS_SMTP_HOST", raising=False)
+    monkeypatch.setattr(mail, "OUTBOX_MAX_BYTES", 4000)
+    for i in range(200):
+        mail.send(f"n{i}@example.org", "Anmelde-Link", "x" * 100)
+    text = (home / "outbox.log").read_text(encoding="utf-8")
+    assert len(text.encode()) <= 4000 and text.startswith("--- ") and "n199@example.org" in text
