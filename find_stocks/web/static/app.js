@@ -233,8 +233,9 @@ async function renderTV(wrap, days = 255) {
   line(d.ma50, "#e4c26b"); line(d.ma200, "#7fb8ff");
   const lvl = (price, title, color, style = 2) => price && candles.createPriceLine({ price: +price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
   lvl(wrap.dataset.entry, "Einstieg", "rgba(255,255,255,.7)", 0);
-  lvl(wrap.dataset.limit, "Limit", "rgba(255,255,255,.55)", 2);
-  lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
+  const sameMax = wrap.dataset.limit && wrap.dataset.max && Math.abs(+wrap.dataset.limit - +wrap.dataset.max) < 1e-6;
+  lvl(wrap.dataset.limit, sameMax ? "Limit = Grenze" : "Limit", sameMax ? "#e48b45" : "rgba(255,255,255,.55)", sameMax ? 1 : 2);
+  if (!sameMax) lvl(wrap.dataset.max, "nicht über", "#e48b45", 1);
   lvl(wrap.dataset.stop, "Stop", "#e5544f", 2);
   // Ziel mit Abstand in %: nur ein festes Ziel ist ein Verkaufsziel. Ohne festes Ziel (Mittel, Halteband) eine
   // Orientierung: Ø-Gewinner-Trade aus dem Backtest × Schwankung der Aktie gegen ihren Markt. Kein Verkaufskurs.
@@ -813,8 +814,10 @@ function openSignal(c) {
       <div class="rows">
         <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
         <div class="row"><span class="k">Schlusskurs</span><span class="v">${px2(c.price, c.currency, c.fx)}</span></div>
-        ${c.entry_limit ? `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
-        <div class="row"><span class="k">${long ? "Grenze der Regel (oben)" : "Grenze der Regel (unten)"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>` : ""}
+        ${c.entry_limit ? (Math.abs(c.entry_limit - c.entry_max) < 1e-6
+          ? `<div class="row"><span class="k">Einstieg: Limit<br><small class="mut">Kauf zur Eröffnung bis Schluss ${long ? "+" : "−"} 0,5 ATR, darüber kein Kauf (wie im Backtest)</small></span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>`
+          : `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
+        <div class="row"><span class="k">${long ? "Grenze der Regel (oben)" : "Grenze der Regel (unten)"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>`) : ""}
         <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${px2(c.stop, c.currency, c.fx)}</span></div>
         ${c.currency !== "EUR" ? `<div class="row"><span class="k">Wechselkurs</span><span class="v">${fxLine(c.currency, c.fx)} <span class="mut">(Schlusskurs, beim Broker leicht anders)</span></span></div>` : ""}
         <div class="row"><span class="k">Risikoklasse der Aktie</span><span class="v">${esc(c.risk_class)}</span></div>
@@ -2473,7 +2476,9 @@ async function renderEinstieg(box) {
     : d.price_date ? `Schluss ${d.price_date.split("-").reverse().join(".")}` : "letzter Schluss";
   const rows = [];
   if (d.price != null) rows.push(`<div class="row"><span class="k">Kurs (${when})</span><span class="v">${num(d.price)} ${cu}</span></div>`);
-  if (d.limit != null) rows.push(`<div class="row"><span class="k">Limit · Grenze · Stop</span><span class="v">${num(d.limit)} · ${num(d.max)} · ${num(d.stop)} ${cu}</span></div>`);
+  if (d.limit != null) rows.push(Math.abs(d.limit - d.max) < 1e-6
+    ? `<div class="row"><span class="k">Limit (Schluss + 0,5 ATR) · Stop</span><span class="v">${num(d.limit)} · ${num(d.stop)} ${cu}</span></div>`
+    : `<div class="row"><span class="k">Limit · Grenze · Stop</span><span class="v">${num(d.limit)} · ${num(d.max)} · ${num(d.stop)} ${cu}</span></div>`);
   (d.checks || []).forEach((c) => rows.push(`<div class="row"><span class="k"><i class="amp ${c.ok ? "green" : "red"}"></i>${esc(c.label)}</span><span class="v">${esc(c.value)}</span></div>`));
   box.innerHTML = `<div class="sub-title">Einstiegs-Check ${ICON.arrow}</div>
     <div class="ampel-sum">${status(d.title, d.color)}</div>

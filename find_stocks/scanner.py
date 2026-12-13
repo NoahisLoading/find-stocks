@@ -560,15 +560,22 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     elif earnings:
         notes.append(f"Quartalszahlen am {earnings} im Horizont: volle Größe, Kurslücke über den Stop möglich")
     kcap = kelly_cap_pct(stat)
-    # Einstiegskurs: Limit leicht jenseits des Schlusskurses, Stop bleibt am Preis fest -> Größe auf Limit rechnen
+    # Einstiegskurs: Limit = Signal-Schluss + max_gap_atr × ATR (getestete Grenze); Stop bleibt am Preis fest ->
+    # Größe auf das Limit rechnen (ungünstigster ausgeführter Kurs)
     ent = s.get("entry", {})
     sign = 1 if sig.side == "long" else -1
     entry_limit = price + sign * float(ent.get("limit_atr", 0.25)) * atr
     entry_max = price + sign * float(ent.get("max_gap_atr", 0.5)) * atr
     de = lambda v: f"{v:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
-    entry_note = (f"Regel: Limit-{'Kauf' if sig.side == 'long' else 'Order'} {de(entry_limit)} am nächsten Handelstag "
-                  f"(gültig 1 Tag). Eröffnet die Aktie {'über' if sig.side == 'long' else 'unter'} {de(entry_max)}, gab es "
-                  f"im Backtest keinen Einstieg; die Regel wartet dann auf den nächsten Scan. Stop bei {de(lv.stop)}.")
+    gap_atr = float(ent.get("max_gap_atr", 0.5))
+    word = "über" if sig.side == "long" else "unter"
+    entry_note = (f"Regel wie im Backtest: {'Kauf' if sig.side == 'long' else 'Einstieg'} zur Eröffnung am nächsten "
+                  f"Handelstag, solange sie höchstens {f'{gap_atr:g}'.replace('.', ',')} ATR {word} dem Signal-Schluss "
+                  f"{de(price)} liegt: Limit-{'Kauf' if sig.side == 'long' else 'Order'} {de(entry_limit)} (gültig 1 Tag).")
+    if abs(entry_limit - entry_max) > 1e-9:
+        entry_note += f" Grenze der Regel {de(entry_max)}."
+    entry_note += (f" Eröffnet die Aktie {word} {de(entry_max)}, gab es im Backtest keinen Kauf, auch nicht später am "
+                   f"Tag; die Regel wartet dann auf den nächsten Scan. Stop bei {de(lv.stop)}.")
     if sec["market"] in ("us", "us_mid", "us_small"):
         entry_note += " US-Werte: bei Trade Republic/Scalable sind die Spreads ab 15:30 Uhr (US-Börse offen) meist enger."
     elif sec["market"] in markets_mod.ASIA_PACIFIC:
@@ -579,7 +586,9 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
     if sec["currency"] != "EUR":
         cur = {"USD": "Euro-Dollar", "GBp": "Euro-Pfund (Kurs in Pence)"}.get(sec["currency"], f"Euro-{sec['currency']}")
         entry_note += (f" In Euro beim Broker ({cur} {1 / fx:.4f}".replace(".", ",") +
-                       f"): Limit {de(entry_limit * fx)} €, nicht über {de(entry_max * fx)} €, Stop {de(lv.stop * fx)} €.")
+                       f"): Limit {de(entry_limit * fx)} €"
+                       + (f", nicht {word} {de(entry_max * fx)} €" if abs(entry_limit - entry_max) > 1e-9 else "")
+                       + f", Stop {de(lv.stop * fx)} €.")
     sz = size_position(trade_equity, prof["cash"], entry_limit * fx, lv.stop * fx, prof["risk"], cls, fm,
                        gap_buffer_pct=gap / 2, risk_mult=mult, max_risk_pct=kcap, account_size=prof["capital"])
     days = hzc["max_days"]

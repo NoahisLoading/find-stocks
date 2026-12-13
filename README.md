@@ -188,6 +188,8 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** besch
 
 **Marktampel** (Profil, Standard aus): keine neuen Käufe, solange der Index des Markts unter seiner 200-Tage-Linie liegt. Signale erscheinen dann gesperrt und zählen nicht im Vorwärtstest. Schalter in der App unter Einstellungen oder `find-stocks profil aendern NAME --marktampel an`.
 
+**Einstieg**: Kauf zur Eröffnung des nächsten Handelstags, solange sie höchstens 0,5 ATR (ATR des Horizonts am Signaltag) über dem Signal-Schluss liegt, wie im Backtest (`entry.max_gap_atr`). Die App nennt dafür ein Limit = Signal-Schluss + 0,5 ATR (`entry.limit_atr`); öffnet die Aktie darüber, gab es im Backtest keinen Kauf.
+
 **Vorwärtstest (`find-stocks journal`)**: Jedes gemeldete Signal wird mit Kursdatum, k, Positionsgröße und Tarif gespeichert und nach Ablauf mit denselben Regeln wie der Backtest ausgewertet (Einstieg zur nächsten Eröffnung, keine Ausführung bei Lücke > 0,5 ATR, Stop, Trailing, Zeitstops), nach Gebühren, Spread und Knock-out-Kosten. Ein Signal, das mehrere Tage hintereinander erscheint, zählt einmal. Die Tabelle stellt das Live-Ergebnis neben den Backtest. Grenzen: im Mittel-Horizont fehlt der Halteband-Ausstieg, und unter etwa 30 Signalen je Setup ist das Ergebnis vor allem Zufall.
 
 ## Ausstieg
