@@ -379,3 +379,64 @@ def test_gewinnwachstum_ausgeschiedener_ohne_neue_kurse_endet(conn):
     row = conn.execute("SELECT status, reason, exit_date, verworfen FROM gw_trades WHERE variante=? AND ticker=? "
                        "AND signal_date=?", (var, tk, sig)).fetchone()
     assert tuple(row) == ("beendet", "Kursdaten enden", "2026-11-30", None)
+
+
+def _ad_patch(monkeypatch):
+    import pandas as pd
+    from find_stocks import analystendepot as ad
+    monkeypatch.setattr(ad.edgar, "load_facts", lambda conn: pd.DataFrame({"ticker": [f"U{k}" for k in range(10)]
+                                                                           + ["NEU"]}))
+
+    def themes(prep, facts, sc, mk, shares, log=None):
+        S = prep.panel.mom_rank.copy()
+        if "NEU" in S.columns:
+            S["NEU"] = 2.0          # neues Mitglied immer ganz oben
+        return {k: S for k in ["S", *ad.runde15.THEMES]}, None
+    monkeypatch.setattr(ad.runde15, "build_themes", themes)
+    return ad
+
+
+def test_analystendepot_austritt_verwirft_offenen_trade_nicht(conn, monkeypatch):
+    ad = _ad_patch(monkeypatch)
+    _us_db(conn, markt="us_mid", indices="sp400", bench="^SP400")
+    ad.update(conn, start="2026-06-01", log=lambda *_: None)
+    offen = conn.execute("SELECT ticker, signal_date FROM ad_trades WHERE status='offen'").fetchall()
+    assert offen
+    tk, sig = offen[0]
+    _ausscheiden(conn, tk)
+    ad.update(conn, start="2026-06-01", log=lambda *_: None)
+    row = conn.execute("SELECT status, verworfen FROM ad_trades WHERE ticker=? AND signal_date=?", (tk, sig)).fetchone()
+    assert row[1] is None
+
+
+def test_analystendepot_austritt_verkauf_am_naechsten_monatsende(conn, monkeypatch):
+    import pandas as pd
+    from find_stocks import gewinnwachstum as gw
+    ad = _ad_patch(monkeypatch)
+    _us_db(conn, markt="us_mid", indices="sp400", bench="^SP400")
+    ad.update(conn, start="2026-06-01", log=lambda *_: None)
+    tk, sig = conn.execute("SELECT ticker, signal_date FROM ad_trades WHERE status='offen'").fetchone()
+    # Austritt Mitte November (Stand so, als hätte ein Lauf ihn am 13. 11. zuletzt gesehen)
+    st = ad._state_get(conn, "mitglieder")
+    st["ticker"][tk] = [[gw.FRUEH, "2026-11-13"]]
+    ad._state_set(conn, "mitglieder", st)
+    _ausscheiden(conn, tk)
+    ad.update(conn, start="2026-06-01", log=lambda *_: None)
+    row = conn.execute("SELECT status, exit_date, verworfen FROM ad_trades WHERE ticker=? AND signal_date=?",
+                       (tk, sig)).fetchone()
+    nov_ende = pd.bdate_range("2026-11-01", "2026-11-30")[-1]
+    assert tuple(row) == ("beendet", str((nov_ende + pd.offsets.BDay(1)).date()), None)
+
+
+def test_analystendepot_neues_mitglied_ohne_rueckwirkende_trades(conn, monkeypatch):
+    from find_stocks import data
+    from tests.conftest import make_prices
+    ad = _ad_patch(monkeypatch)
+    _us_db(conn, markt="us_mid", indices="sp400", bench="^SP400")
+    ad.update(conn, start="2026-06-01", log=lambda *_: None)
+    conn.execute("INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) "
+                 "VALUES ('NEU','NEU','us_mid','USD','Tech','sp400','2026-12-11')")
+    data.store_prices(conn, "NEU", make_prices(n=1300, drift=0.004, seed=42, volume=5_000_000, end="2026-12-11"))
+    conn.commit()
+    ad.update(conn, start="2026-06-01", log=lambda *_: None)
+    assert [r[0] for r in conn.execute("SELECT signal_date FROM ad_trades WHERE ticker='NEU'")] == []
