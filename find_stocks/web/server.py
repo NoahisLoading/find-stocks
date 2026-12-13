@@ -13,6 +13,7 @@ import dataclasses
 import gzip
 import json
 import math
+import os
 import threading
 import time
 import traceback
@@ -177,8 +178,9 @@ class State:
             return True
 
     def _begin_job(self, mode: str, step: str) -> None:
+        # owner: wer den Lauf gestartet hat (Server: nur der sieht Schritt, Fehler und Hinweis, siehe job_view)
         self.job.update(running=True, mode=mode, step=step, started=datetime.now().isoformat(timespec="seconds"),
-                        finished=None, error=None, warning=None)
+                        finished=None, error=None, warning=None, owner=db.current_user())
 
     def start_view_prices(self, tickers: list[str]) -> list[str]:
         now = time.monotonic()
@@ -216,6 +218,24 @@ class State:
 
 
 STATE = State()
+
+
+def multi_mode() -> bool:
+    """Server mit mehreren Kunden (FIND_STOCKS_MODE=multi); auf dem Mac 'single'."""
+    return os.environ.get("FIND_STOCKS_MODE", "single") != "single"
+
+
+def job_view() -> dict:
+    """Stand des laufenden Jobs für die App. Auf dem Server teilen sich alle Kunden einen Prozess: Schritt, Fehler
+    und Hinweis (Profilnamen, Ticker) sieht nur, wer den Job gestartet hat; alle anderen einen neutralen Stand."""
+    with STATE.lock:
+        job = dict(STATE.job)
+    owner = job.pop("owner", None)
+    if not multi_mode() or owner == db.current_user():
+        return job
+    return {"running": bool(job.get("running")), "mode": None, "started": job.get("started"),
+            "finished": job.get("finished"), "step": "Aktualisierung läuft" if job.get("running") else "",
+            "error": None, "warning": None}
 GZIP_TYPES = {"application/json", "application/javascript", "text/javascript", "text/css", "text/html"}
 
 # Antworten rechenintensiver Ansichten (Journal, Screener, Suche, Heatmap, Konkurrenten) zwischenspeichern.
@@ -482,7 +502,7 @@ def overview(conn, profile: str | None) -> dict:
     year = date.today().year
     with STATE.lock:
         scan = STATE.scans.get(prof["name"])
-        job = dict(STATE.job)
+    job = job_view()   # Server: fremde Profilnamen/Fehler nicht zeigen
     states = _shared(conn, "market_states", lambda: scanner.market_states(conn, ["us", "de"]))
     mac = _shared(conn, "macro", lambda: macro.state(conn))
     alerts = [dict(r) for r in conn.execute(
@@ -1487,7 +1507,7 @@ class Handler(BaseHTTPRequestHandler):
                 from .. import vergleich
                 return self._json(clean(vergleich.payload(conn, prof)))
             if u.path == "/api/job":
-                return self._json(STATE.job)
+                return self._json(job_view())
             if u.path == "/api/push":
                 return self._json(push.settings(conn))
             if u.path == "/api/profile/usage":   # was beim Löschen mit wegfällt
@@ -1675,6 +1695,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "Nicht gesendet: " + (st["last_error"] or "kein Thema eingerichtet")}, 502)
                 return self._json({"ok": True, **st})
             if u.path == "/api/run":
+                if multi_mode():   # Server: den Tageslauf für alle Kunden macht der Worker, nicht ein Kunde
+                    return self._json({"error": "Der Tageslauf läuft auf dem Server automatisch."}, 403)
                 if not STATE.start_job("daily", "Kurse laden"):
                     return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
                 threading.Thread(target=daily_job, kwargs={"news": bool(b.get("news")), "reserved": True}, daemon=True).start()

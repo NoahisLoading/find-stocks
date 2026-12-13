@@ -8,6 +8,7 @@ from datetime import date
 import pytest
 
 from find_stocks import cashzinsen, corporate, db, dividends, kundenstand, portfolio
+from tests.test_api_contract import api, offline  # noqa: F401  (Fixtures)
 
 
 class Flaky:
@@ -181,3 +182,49 @@ def test_customer_day_rolls_back_after_error(conn, monkeypatch):
     conn = _reopen(conn)
     assert portfolio.get_profile(conn, "A")["cash"] == 1000.0
     conn.close()
+
+
+# ---------- 3. Server: Job-Status und Tageslauf je Kunde ----------
+
+PG = bool(os.environ.get("FIND_STOCKS_TEST_PG"))
+needs_pg = pytest.mark.skipif(not PG, reason="nur mit Postgres")
+
+
+def test_job_view_hides_other_customers(monkeypatch):
+    from find_stocks.web import server
+    monkeypatch.setattr(server, "STATE", server.State())
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    tok = db.CURRENT_USER.set("kunde-a")
+    try:
+        assert server.STATE.start_job("prices", "Positionen prüfen (Geheim-a)")
+        server.STATE.set_job(error="Fehler bei Kunde a", warning="Keine Kurse für GEHEIM.DE")
+        assert server.job_view()["step"] == "Positionen prüfen (Geheim-a)"   # eigener Job: voller Stand
+    finally:
+        db.CURRENT_USER.reset(tok)
+    tok = db.CURRENT_USER.set("kunde-b")
+    try:
+        body = json.dumps(server.job_view())
+        assert "Geheim" not in body and "Kunde a" not in body and "GEHEIM" not in body
+        assert server.job_view()["running"] is True
+    finally:
+        db.CURRENT_USER.reset(tok)
+    monkeypatch.setenv("FIND_STOCKS_MODE", "single")
+    assert server.job_view()["error"] == "Fehler bei Kunde a"   # Mac: alles wie bisher
+
+
+@needs_pg
+def test_customer_cannot_start_daily_run_and_sees_neutral_job(api, monkeypatch):
+    from find_stocks.web import server
+    from tests.test_auth import _as_app_role, _client, _login, multi  # noqa: F401
+    monkeypatch.setenv("FIND_STOCKS_MODE", "multi")
+    monkeypatch.setenv("FIND_STOCKS_BASE_URL", "https://testserver")
+    _as_app_role(monkeypatch)
+    c = _client()
+    h = {"X-CSRF-Token": _login(c, "kunde-b@example.org")}
+    called = []
+    monkeypatch.setattr(server, "daily_job", lambda **kw: called.append(kw))
+    r = c.post("/api/run", json={}, headers=h)
+    assert r.status_code == 403 and not called
+    assert not server.STATE.job["running"]
+    server.STATE.set_job(step="Positionen prüfen (Geheim-a)", error="Fehler bei Kunde a")
+    assert "Geheim-a" not in c.get("/api/job").text and "Kunde a" not in c.get("/api/job").text
