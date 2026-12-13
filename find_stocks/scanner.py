@@ -570,12 +570,12 @@ def build_candidate(conn: sqlite3.Connection, prof: dict, fm: fees.FeeModel, sec
                   f"(gültig 1 Tag). Eröffnet die Aktie {'über' if sig.side == 'long' else 'unter'} {de(entry_max)}, gab es "
                   f"im Backtest keinen Einstieg; die Regel wartet dann auf den nächsten Scan. Stop bei {de(lv.stop)}.")
     if sec["market"] in ("us", "us_mid", "us_small"):
-        entry_note += " US-Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
+        entry_note += " US-Werte: bei Trade Republic/Scalable sind die Spreads ab 15:30 Uhr (US-Börse offen) meist enger."
     elif sec["market"] in markets_mod.ASIA_PACIFIC:
         entry_note += (" Die Heimatbörse ist während der deutschen Handelszeit geschlossen: Spreads sind breiter, "
-                       "deshalb nur mit Limit kaufen, am besten vormittags.")
+                       "die Regel rechnet mit einer Limit-Order.")
     elif sec["market"] == "ca":
-        entry_note += " Kanadische Werte bei Trade Republic/Scalable am besten ab 15:30 Uhr handeln (engere Spreads)."
+        entry_note += " Kanadische Werte: bei Trade Republic/Scalable sind die Spreads ab 15:30 Uhr (Börse Toronto offen) meist enger."
     if sec["currency"] != "EUR":
         cur = {"USD": "Euro-Dollar", "GBp": "Euro-Pfund (Kurs in Pence)"}.get(sec["currency"], f"Euro-{sec['currency']}")
         entry_note += (f" In Euro beim Broker ({cur} {1 / fx:.4f}".replace(".", ",") +

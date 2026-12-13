@@ -595,10 +595,10 @@ function drawSignals() {
     db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
   list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
-    (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben. Nur mit Absicht und kleinem Geld handeln.</div>` : "") +
+    (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
-    (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Backtest (18.000 Mittel-Trades seit 2007) lief der Kandidat mit dem höchsten Score nicht besser als die anderen. Der Vorteil entsteht über viele Signale, also lieber auf mehrere verteilen als nur den obersten kaufen.</p>` : "") +
+    (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Depot-Backtest sagte der Score unter den Signalen eines Tages nichts voraus. Ein Vorteil der Regel zeigte sich im Test nur im Schnitt über viele Signale.</p>` : "") +
     (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
       : `<div class="empty"><b>Heute keine Signale.</b><br>${cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : "Keine Aktie erfüllt heute die Regeln."}</div>`) +
@@ -702,12 +702,24 @@ function sigRR(c, short = false) {
   return e ? `Kein festes Ziel (${how}). Erwartetes Chance-Risiko laut Backtest <b>${rrText(e)}</b> (Ø Gewinn ${pct(st.avg_win_pct)} zu Ø Verlust ${pct(-Math.abs(st.avg_loss_pct))})` : `Kein festes Ziel (${how})`;
 }
 
+// Vorbehalt für Backtest-Zahlen mit heutigen Indexlisten (Überlebens-Verzerrung, Runde 3/14/23)
+const SURV = "mit heutigen Indexlisten gerechnet, das macht das Ergebnis zu gut";
+
 // Belastbarkeit der Regel im Markt der Aktie (Runde 9, docs/experimente.md)
 const MARKET_EV = {
   belastbar: { col: "green", tip: "Schlägt im Rückblick den eigenen Index und den Welt-ETF nach Steuern, in beiden Hälften" },
-  schwach: { col: "orange", tip: "Verdient im Rückblick mehr als der eigene Index, schlägt den Welt-ETF nach Steuern aber nicht verlässlich" },
+  schwach: { col: "orange", tip: "Verdient im Rückblick mehr als der eigene Index, schlägt den Welt-ETF nach Steuern aber nicht verlässlich. Mit heutigen Indexlisten gerechnet, das macht das Ergebnis zu gut" },
   "nicht belegt": { col: "red", tip: "Im Rückblick kein verlässlicher Vorteil gegenüber dem eigenen Index" },
   ungetestet: { col: "grey", tip: "Für diese Regel in diesem Markt gibt es keinen eigenen Test" },
+};
+
+// Belastbarkeit der Regel insgesamt (signals.SETUPS, docs/experimente.md Runde 3, 9, 22, 27)
+const SETUP_EV = {
+  belegt: { col: "green", tip: "Im Test nach Kosten belegt" },
+  schwach: { col: "orange", tip: "Nur mit heutigen Indexlisten gerechnet; zeitpunktgenau kein Vorteil je Trade (Runde 3 und 9)" },
+  "teilweise belegt": { col: "grey", tip: "Nur teilweise getestet" },
+  "nicht belegt": { col: "red", tip: "Im Test kein verlässlicher Vorteil nach Kosten" },
+  Heuristik: { col: "orange", tip: "Faustregel ohne eigenen Test" },
 };
 
 function signalCard(c, i) {
@@ -716,7 +728,8 @@ function signalCard(c, i) {
   const st = c.stats;
   const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
   const btCol = st ? (c.robust ? "green" : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
-  const ev = c.evidence === "belegt" ? "green" : c.evidence === "nicht belegt" ? "red" : c.evidence === "Heuristik" ? "orange" : "grey";
+  const sev = SETUP_EV[c.evidence] || { col: "grey", tip: "" };
+  const ev = sev.col;
   const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
   const idx = S.scan.cands.indexOf(c);
   return `<article class="card tap ${c.rule_ok !== false ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
@@ -726,7 +739,7 @@ function signalCard(c, i) {
       <div class="sig-side">
         ${status(long ? "Long" : "Short", long ? "green" : "red")}
         <div class="chips" style="margin:0;justify-content:flex-end">
-          <span class="chip ${ev}">${ICON.shield}${esc(c.evidence)}</span>
+          <span class="chip ${ev}" title="${esc(sev.tip)}">${ICON.shield}${esc(c.evidence)}</span>
           <span class="chip ${btCol}">${ICON.layers}${bt}</span>
           <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
           ${c.eigenbestand ? `<span class="chip orange" title="Der Ersteller der Signale hält diese Aktie selbst">Eigenbestand Ersteller</span>` : ""}
@@ -820,7 +833,7 @@ function openSignal(c) {
       ${c.sector_note ? `<p class="reason" style="padding:0">Sektor: ${esc(c.sector_note)}</p>` : ""}
       ${c.expected_note ? `<p class="reason" style="padding:0">${esc(c.expected_note)}</p>` : ""}
       <p class="reason" style="padding:0">Belastbarkeit in diesem Markt: <b>${esc(c.market_evidence || "ungetestet")}</b>. ${esc((MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet).tip)}.</p>
-      ${st ? `<p class="reason" style="padding:0">Backtest: ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}</p>` : ""}
+      ${st ? `<p class="reason" style="padding:0">Backtest (${SURV}): ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}</p>` : ""}
       ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
       ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
       ${(c.warnings || []).map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
@@ -1066,7 +1079,7 @@ function drawDepotCards() {
     <div class="cards">${list.map((p, j) => positionCard(p, ps.indexOf(p), j)).join("")}</div>` : "";
   box.innerHTML = (ps.length > 1 ? sortBar("dsort", DEPOT_SORT, f) : "")
     + (ps.length ? group("Kern", "ETFs", core) + group("Screener", "Aktien und Knock-outs", rest)
-      : '<div class="empty">Keine offenen Positionen.<br>Kaufe über „Signale“ und trage den Kauf dort ein, oder lies deine Abrechnungen unter Aktivität ein.</div>');
+      : '<div class="empty">Keine offenen Positionen.<br>Käufe lassen sich unter „Signale“ eintragen oder als Abrechnung unter Aktivität einlesen.</div>');
   bindSortBar("dsort", f, (k) => (DEPOT_SORT.find((c) => c[0] === k) || DEPOT_SORT[0])[3], drawDepotCards);
   box.querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
   hydrateCharts(box);
@@ -1349,14 +1362,14 @@ function taxExtraCards(t) {
       ${w.countries.map((c) => `<tr><td>${esc(c.country)}<br><small class="mut">${num(c.rate * 100, c.rate * 100 % 1 ? 3 : 0)} %, DBA ${num(c.creditable * 100, 0)} %</small></td><td>${eur(c.withheld)}</td><td>${eur(c.credited)}</td><td>${eur(c.reclaimable)}</td></tr>`).join("")}
     </tbody></table></div>
     <div class="rows"><div class="row"><span class="k">Zusammen<br><small class="mut">auf ${eur(w.gross)} Bruttodividenden</small></span><span class="v">${eur(w.withheld)}</span></div></div>
-    <p class="reason" style="padding:0">Anrechenbar ist höchstens der Satz aus dem Doppelbesteuerungsabkommen und nur, soweit deutsche Steuer anfällt: Liegt die Dividende im Freibetrag, verfällt die Anrechnung. ${w.reclaimable > 0 ? `Die ${eur(w.reclaimable)} über dem Abkommenssatz erstattet nur das Finanzamt des Herkunftslands auf Antrag (mit Wohnsitzbescheinigung des deutschen Finanzamts).` : ""}</p></article>` : "";
+    <p class="reason" style="padding:0">Anrechenbar ist höchstens der Satz aus dem Doppelbesteuerungsabkommen und nur, soweit deutsche Steuer anfällt. Liegt die Dividende im Freibetrag, führt die Bank die Quellensteuer in einem Quellensteuertopf und rechnet sie im selben Jahr auf spätere steuerpflichtige Erträge an; was am Jahresende übrig bleibt, geht in der Regel verloren. Die App rechnet diesen Topf nicht nach. ${w.reclaimable > 0 ? `Die ${eur(w.reclaimable)} über dem Abkommenssatz erstattet nur das Finanzamt des Herkunftslands auf Antrag (mit Wohnsitzbescheinigung des deutschen Finanzamts).` : ""}</p></article>` : "";
   const vap = v.vap > 0.005 ? `<article class="card"><div class="card-head"><div><h3 class="card-title">Vorabpauschale Anfang ${(v.year || t.year) + 1}</h3><div class="card-sub">thesaurierende ETFs dieses Depots, Basiszins ${num(v.basiszins_pct, 2)} %</div></div></div>
     <div class="rows">
       <div class="row"><span class="k">Vorabpauschale ${v.year}<br><small class="mut">Wert 1.1. × Basiszins × 0,7, höchstens der Wertzuwachs</small></span><span class="v">${eur(v.vap)}</span></div>
       <div class="row"><span class="k">Davon steuerpflichtig<br><small class="mut">nach 30 % Teilfreistellung</small></span><span class="v">${eur(v.taxable)}</span></div>
       <div class="row"><span class="k">Steuer, wenn der Freibetrag ${(v.year || t.year) + 1} nicht reicht<br><small class="mut">gegen den vollen Freistellungsauftrag dieses Depots, ${num(t.state.rate * 100, 2)} %</small></span><span class="v">${eur(v.tax)}</span></div>
     </div>
-    <p class="reason" style="padding:0">Der Broker bucht sie am ersten Werktag des neuen Jahres vom Verrechnungskonto. Beim Verkauf zählt sie als schon versteuert. Kurs zum Jahresende geschätzt mit dem letzten Kurs.</p></article>` : "";
+    <p class="reason" style="padding:0">Der Broker bucht sie am ersten Werktag des neuen Jahres vom Verrechnungskonto. Der Broker zieht sie beim Verkauf vom Gewinn ab; die App rechnet das in der Vorschau noch nicht. Kurs zum Jahresende geschätzt mit dem letzten Kurs.</p></article>` : "";
   const ft = (se.fund_types || []).map(([l, p]) => `<div class="row"><span class="k">${esc(l)}</span><span class="v">${num(p * 100, 0)} % steuerfrei</span></div>`).join("");
   const more = `<article class="card"><div class="card-head"><div><h3 class="card-title">Was sonst noch dazukommen kann</h3><div class="card-sub">Regeln, die die App nicht einzeln rechnet</div></div></div>
     <div class="rows">
@@ -1364,7 +1377,7 @@ function taxExtraCards(t) {
       <div class="row"><span class="k">NV-Bescheinigung<br><small class="mut">Liegt das gesamte zu versteuernde Einkommen unter dem Grundfreibetrag (2026: 12.348 €), stellt das Finanzamt sie auf Antrag aus. Der Broker behält dann keine Abgeltungsteuer ein, auch über den Pauschbetrag hinaus. Die Rechnungen der App gehen von Steuerabzug aus.</small></span></div>
       <div class="row"><span class="k">Günstigerprüfung<br><small class="mut">Ist der persönliche Steuersatz unter 25 %, rechnet das Finanzamt Kapitalerträge auf Antrag (Anlage KAP) mit diesem Satz und erstattet die Differenz. Braucht das ganze Einkommen, deshalb nicht in der App.</small></span></div>
       <div class="row"><span class="k">Verlustbescheinigung<br><small class="mut">Bis 15.12. beim Broker beantragt, lassen sich Verluste aus diesem Depot in der Steuererklärung mit Gewinnen bei einer anderen Bank verrechnen. Der Topf startet dort im neuen Jahr dann leer.</small></span></div>
-      <div class="row"><span class="k">Ehegatten<br><small class="mut">Bei gemeinsamem Freistellungsauftrag verrechnet die Bank zum Jahresende Verluste des einen mit Gewinnen des anderen. Die App rechnet je Depot.</small></span></div>
+      <div class="row"><span class="k">Ehegatten<br><small class="mut">Bei gemeinsamem Freistellungsauftrag verrechnet die Bank zum Jahresende Verluste des einen mit Gewinnen des anderen, nur für Depots bei derselben Bank. Die App rechnet je Depot.</small></span></div>
     </div></article>`;
   return qst + vap + more;
 }
@@ -1891,7 +1904,8 @@ function limitsCard(lim) {
     </article>`;
 }
 function backtestCard(bt) {
-  return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv</div></div>${ICON.arrow}</div>
+  return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3, DSR > 0,95, Jahre und letzte 30 % positiv · ${SURV}</div></div>${ICON.arrow}</div>
+      <p class="foot-note" style="margin:8px 0 0">Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle.</p>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
           <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td><td>${pct(r.alpha_pct)}</td>
@@ -1946,7 +1960,7 @@ function etfRotationCard(er) {
   const btTable = `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Backtest nach Steuern</th><th>Rotation</th><th>Welt-ETF</th><th>S&amp;P 500</th></tr></thead><tbody>
     ${(bt.zeilen || []).map((z) => `<tr><td>${esc(z.zeitraum)}</td><td class="${z.rotation >= z.sp500 ? "pos" : "neg"}">${pct(z.rotation)}</td><td>${pct(z.welt)}</td><td>${pct(z.sp500)}</td></tr>`).join("")}
     <tr><td>größter Rückgang</td><td>${pct(dd.rotation, 0)}</td><td>${pct(dd.welt, 0)}</td><td>${pct(dd.sp500, 0)}</td></tr></tbody></table></div>
-    <p class="foot-note" style="margin:10px 0 0">Pro Jahr, Median von 20 Läufen, 1.600 € und 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer mit 30 % Teilfreistellung. Gegen den Welt-ETF vorn, gegen den S&amp;P 500 nur bis 2016 (2008 rechtzeitig raus), seit 2017 gleichauf. Von 12 getesteten Varianten hat nur diese bestanden, Länder- und Europa-Sektoren lagen klar hinter dem ETF. Deshalb: beobachten, nicht umschichten. Rund ${num(bt.orders_pa, 0)} Orders im Jahr.</p>`;
+    <p class="foot-note" style="margin:10px 0 0">Pro Jahr, Median von 20 Läufen, 1.600 € und 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer mit 30 % Teilfreistellung. Gegen den Welt-ETF vorn, gegen den S&amp;P 500 nur bis 2016 (2008 rechtzeitig raus), seit 2017 gleichauf. Von 12 getesteten Varianten hat nur diese bestanden, Länder- und Europa-Sektoren lagen klar hinter dem ETF. Deshalb nur Beobachtung, keine Regel. Rund ${num(bt.orders_pa, 0)} Orders im Jahr.</p>`;
   if (!er.available) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc((er.missing || []).join(", "))}. Der nächste Tageslauf lädt sie.</div>${btTable}</article>`;
   const rows = er.ranking.map((r) => `<tr><td>${r.platz}</td><td>${esc(r.name)} <small style="color:var(--text-3)">${esc(r.ticker)}</small>${r.ucits ? `<br><small class="mut">${esc(r.ucits.xetra)} · ${esc(r.ucits.isin)}</small>` : '<br><small class="mut">kein UCITS-Gegenstück</small>'}</td>
     <td class="${r.mom12 >= 0 ? "pos" : "neg"}">${pct(r.mom12, 0)}</td><td>${r.mom6 == null ? "–" : pct(r.mom6, 0)}</td><td>${r.ueber_ma200 ? "ja" : "nein"}</td>
@@ -1989,7 +2003,7 @@ function gewinnwachstumCard(gw) {
     </tbody></table></div>
     ${hits.length ? `<p class="reason" style="padding:0;margin-top:10px">Neue Treffer am ${esc(deDate(gw.treffer.datum))} (würden am nächsten Handelstag gekauft, wenn die Regel gälte):</p>
       <div class="scroll-x"><table class="bt"><thead><tr><th>Aktie</th><th>Regel</th><th>Gewinnwachstum je Bilanzsumme</th><th>Zahlen vom</th></tr></thead><tbody>${hitRows}</tbody></table></div>` : `<p class="reason" style="padding:0;margin-top:10px">Heute keine neuen Treffer. Offene Trades der Regel: ${(gw.im_modell || []).length}.</p>`}
-    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(gw.regel || "")}. Im Backtest 2012–2026 (Runde 6) nach Steuern 14,1 % pro Jahr gegen 12,0 % beim Welt-ETF, in beiden Zeithälften vorn, je Trade aber nur t ≈ 1. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(gw.pruefung))}, zweite am ${esc(deDate(gw.pruefung_2))}.${gw.sec_hinweis ? " " + esc(gw.sec_hinweis) + "." : ""}</p>
+    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(gw.regel || "")}. Im Backtest 2012–2026 (Runde 6, ${SURV}) nach Steuern 14,1 % pro Jahr gegen 12,0 % beim Welt-ETF, in beiden Zeithälften vorn, je Trade aber nur t ≈ 1. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(gw.pruefung))}, zweite am ${esc(deDate(gw.pruefung_2))}.${gw.sec_hinweis ? " " + esc(gw.sec_hinweis) + "." : ""}</p>
   </article>`;
 }
 
@@ -2000,7 +2014,7 @@ const monatName = (ym) => (ym ? `${MONATE[Number(String(ym).slice(5, 7)) - 1] ||
 
 function faktorRotationCard(fr) {
   const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Faktor-Rotation</h3><div class="card-sub">${esc(fr.version)} · 20 % im Faktor-ETF mit der besten 12-Monats-Rendite, monatlich prüfen · ab ${esc(monatName(fr.start))} · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
-  const foot = `<p class="foot-note" style="margin:10px 0 0">Im Backtest 1991–2026 (Runde 25) Sparplan nach Steuern 8,7 % statt 8,1 % beim Welt-ETF, mit den echten ETFs seit 2016 11,5 % statt 10,7 %. Aber nicht robust: Mit einem Monat älterem Signal bleibt seit 2008 nichts, seit 2017 t 1,0. Deshalb nur beobachten, nicht umschichten. Erste Auswertung am ${esc(deDate(fr.pruefung))}, entschieden wird am ${esc(deDate(fr.pruefung_2))}.</p>`;
+  const foot = `<p class="foot-note" style="margin:10px 0 0">Im Backtest 1991–2026 (Runde 25) Sparplan nach Steuern 8,7 % statt 8,1 % beim Welt-ETF, mit den echten ETFs seit 2016 11,5 % statt 10,7 %. Aber nicht robust: Mit einem Monat älterem Signal bleibt seit 2008 nichts, seit 2017 t 1,0. Deshalb nur Beobachtung, keine Regel. Erste Auswertung am ${esc(deDate(fr.pruefung))}, entschieden wird am ${esc(deDate(fr.pruefung_2))}.</p>`;
   if (fr.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf.</div>${foot}</article>`;
   if (fr.fehlt && fr.fehlt.length) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc(fr.fehlt.join(", "))}. Der nächste Tageslauf lädt sie.</div>${foot}</article>`;
   const fk = fr.faktoren || {}, a = fr.aktuell || {}, z = a.zwoelf_monate || {};
@@ -2046,7 +2060,7 @@ function trendfolgeCard(tf) {
     </div>
     ${mk ? `<p class="foot-note" style="margin:10px 0 0">Je Markt (Trades, Ø Vorsprung): ${mk}</p>` : ""}
     <p class="reason" style="padding:0;margin-top:10px">${hits.length ? `Neue Hochs am ${esc(deDate(tf.treffer.datum))} (würden morgen gekauft, wenn die Regel gälte): ${hits.map((h) => esc(h.ticker)).join(", ")}` : "Heute keine neuen Hochs."} Offene Trades der Regel: ${(tf.offen || []).length}.</p>
-    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(tf.regel || "")}. Im Backtest 2012–2026 (Runde 9) je Trade in allen 11 Märkten vor dem eigenen Index, im Depot mit 3 Plätzen aber nicht vor dem Welt-ETF (11,0 % gegen 11,5 % pro Jahr): Wenige große Gewinner tragen den Schnitt, der typische Trade verdient wenig. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(tf.pruefung))}, zweite am ${esc(deDate(tf.pruefung_2))}.</p>
+    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(tf.regel || "")}. Im Backtest 2012–2026 (Runde 9, ${SURV}) je Trade in allen 11 Märkten vor dem eigenen Index, im Depot mit 3 Plätzen aber nicht vor dem Welt-ETF (11,0 % gegen 11,5 % pro Jahr): Wenige große Gewinner tragen den Schnitt, der typische Trade verdient wenig. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(tf.pruefung))}, zweite am ${esc(deDate(tf.pruefung_2))}.</p>
   </article>`;
 }
 
@@ -2358,7 +2372,7 @@ function rulesCard(rg) {
   if (!rg) return "";
   const r = rg.rules;
   return `<article class="card"><div class="card-head"><div><h3 class="card-title">Deine Regeln</h3><div class="card-sub">Was die App bei deinen Positionen prüft und meldet</div></div></div>
-    <p class="reason" style="padding:0">Deinen Stop prüft die App immer. Alles andere nur, wenn du es hier einschaltest. Die Texte nennen, was die Regel im Test gebracht hat.</p>
+    <p class="reason" style="padding:0">Deinen Stop prüft die App immer. Alles andere nur, wenn du es hier einschaltest. Die Texte nennen, was die Regel im Test gebracht hat, oder dass sie nicht getestet ist.</p>
     <div class="rows">${rg.catalog.map((x) => `<label class="row" style="align-items:flex-start;gap:12px"><span class="k">${esc(x.title)}<br><small class="mut">${esc(x.text)}</small></span>
       <span class="v"><input type="checkbox" data-rule="${esc(x.key)}" ${r[x.key] ? "checked" : ""}></span></label>`).join("")}</div>
     <div class="form"><div class="field"><label>Halteband-Grenze (%, leer = Wert der Vorlage)</label><input id="rg-band" inputmode="decimal" value="${r.halteband_grenze != null ? deIn(r.halteband_grenze, 0) : ""}"></div></div>
@@ -2489,14 +2503,15 @@ async function renderEinordnung(box) {
   if (!box.isConnected) return;
   if (d.leer || !d.themen || !d.themen.length) { box.remove(); return; }
   const col = { "dafür": "green", "neutral": "grey", "dagegen": "red" };
+  const lage = { "dafür": "Rang hoch", "neutral": "Rang mittel", "dagegen": "Rang niedrig" };
   const list = (a) => (a && a.length ? a.map(esc).join(", ") : "–");
-  const rows = d.themen.map((t) => `<details class="row einordnung-row"><summary><span class="k"><i class="amp ${col[t.urteil]}" aria-label="${esc(t.urteil)}"></i>${esc(t.name)}<br><small class="mut">${esc(t.was)}</small></span><span class="v">${t.urteil === "neutral" ? "neutral" : "spricht " + esc(t.urteil)}<br><small class="mut">Rang ${t.rang} von 100</small></span></summary>
+  const rows = d.themen.map((t) => `<details class="row einordnung-row"><summary><span class="k"><i class="amp ${col[t.urteil]}" aria-label="${esc(t.urteil)}"></i>${esc(t.name)}<br><small class="mut">${esc(t.was)}</small></span><span class="v">${esc(lage[t.urteil] || t.urteil)}<br><small class="mut">Rang ${t.rang} von 100</small></span></summary>
       <div class="einordnung-detail">${t.kennzahlen.map((k) => `<div><span>${esc(k.label)}</span><span>${esc(k.wert)} <small class="mut">· ${esc(d.vergleich)} ${esc(k.sektor)} · Rang ${k.rang}</small></span></div>`).join("")}</div></details>`).join("");
   box.innerHTML = `<div class="sub-title">Analysten-Einordnung ${ICON.arrow}</div>
     <div class="ampel-sum">${status("nicht belegt · kein Kaufsignal", "grey")}</div>
-    <div class="rows"><div class="row"><span class="k">Spricht dafür</span><span class="v">${list(d.dafuer)}</span></div><div class="row"><span class="k">Spricht dagegen</span><span class="v">${list(d.dagegen)}</span></div></div>
+    <div class="rows"><div class="row"><span class="k">Rang ab 70</span><span class="v">${list(d.dafuer)}</span></div><div class="row"><span class="k">Rang bis 30</span><span class="v">${list(d.dagegen)}</span></div></div>
     <div class="rows ampel-rows">${rows}</div>
-    <p class="foot-note" style="margin:8px 0 0">Rang 100 = beste Aktie im ${d.vergleich === "Sektor" ? "Sektor " + esc(d.sektor) : "Markt"} (${esc(d.markt.toUpperCase())}), ab 70 spricht das Thema dafür, bis 30 dagegen. ${esc(d.hinweis)} Stand ${esc((d.date || "").split("-").reverse().join("."))}.</p>`;
+    <p class="foot-note" style="margin:8px 0 0">Rang 100 = beste Aktie im ${d.vergleich === "Sektor" ? "Sektor " + esc(d.sektor) : "Markt"} (${esc(d.markt.toUpperCase())}), ab 70 gilt als hoher Rang, bis 30 als niedriger. Das ist nur der Rang im Vergleich: In Runde 15 trug im Test kein Baustein, auch der Analysten-Score nicht. ${esc(d.hinweis)} Stand ${esc((d.date || "").split("-").reverse().join("."))}.</p>`;
 }
 
 /* Buffett-Check: 13 Faustregeln aus den SEC-Zahlen (Runde 23), nur US-Aktien */
@@ -2786,7 +2801,7 @@ async function loadPlans() {
       <p class="foot-note" style="margin:10px 0 0">Wähle denselben Tag wie beim Broker. Fällt er auf ein Wochenende oder einen Feiertag, rechnet die App mit dem nächsten Handelstag. Bei wöchentlich und alle 2 Wochen zählt der Wochentag der ersten Ausführung.</p>
     </article>
     ${pr ? `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Hochrechnung 10 Jahre</h3>
-      <div class="card-sub">${eur(r.monthly)} im Monat · Annahme 6,5 % Rendite p. a., Schwankung wie ein Welt-Aktien-ETF</div></div>${ICON.arrow}</div>
+      <div class="card-sub">${eur(r.monthly)} im Monat · Annahme 6,5 % Rendite p. a. nach Steuern (wie im Kern-Plan), Schwankung wie ein Welt-Aktien-ETF</div></div>${ICON.arrow}</div>
       <div class="proj" id="proj"></div>
       <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.5)"></i>Eingezahlt ${eur(pr.paid.at(-1))}</span><span><i style="background:var(--green)"></i>Mittel ${eur(pr.p50.at(-1))}</span>
         <span><i style="background:rgba(134,211,166,.35)"></i>Spanne ${eur(pr.p10.at(-1))} bis ${eur(pr.p90.at(-1))}</span></div>
@@ -2915,6 +2930,8 @@ async function loadKern() {
   const src = a.source === "backtest"
     ? `aus deinem Depot-Backtest nach Steuern (${esc(a.variant.replace("_", ", ").replace("standard", "Standard").replace("marktampel", "Marktampel"))}, ${esc(a.period)}${a.screener_p10 != null ? `, Screener ${pct(a.screener_p10)} bis ${pct(a.screener_p90)} je nach Lauf` : ""})`
     : "Standardwerte, weil noch kein Depot-Backtest gespeichert ist (find-stocks backtest --depot)";
+  const srcSurv = a.source === "backtest" && !String(a.variant || "").includes("zeitpunktgenau")
+    ? `. Achtung: ${SURV} (Depot-Backtest 2007–2026: Standard 9,4 %, nur S&P 500 zeitpunktgenau 6,9 %, Welt-ETF 8,8 % pro Jahr nach Steuern)` : "";
   const own = st.mu_core != null || st.mu_screener != null;
   box.innerHTML = `<div class="grid">
     <article class="card" data-part="kern"><div class="card-head"><div><h3 class="card-title">${eur(n.total)}</h3>
@@ -2937,7 +2954,7 @@ async function loadKern() {
         <div class="field"><label>Rendite Screener p. a. (%)</label><input id="k-ms" inputmode="decimal" placeholder="${deIn(a.screener, 1)}" value="${st.mu_screener != null ? deIn(st.mu_screener, 1) : ""}"></div>
       </div>
       <div class="btn-row"><button class="btn" id="k-go">Plan speichern</button></div>
-      <p class="foot-note" style="margin:10px 0 0">Renditen nach Steuern ${own ? "von dir gesetzt (leer lassen für die Werte aus dem Backtest)" : src}. Die Grenze ist ein Schutz: Wächst der Screener darüber, geht neues Geld in den Kern und im Dezember wird der Überschuss umgeschichtet, soweit der Freibetrag reicht (ab 5 Punkten drüber auch mit Steuer). Der Screener braucht kein Monatsgeld, 0 € heißt: nur das Startkapital.</p>
+      <p class="foot-note" style="margin:10px 0 0">Renditen nach Steuern ${own ? "von dir gesetzt (leer lassen für die Werte aus dem Backtest)" : src + srcSurv}. Die Grenze ist ein Schutz: Wächst der Screener darüber, geht neues Geld in den Kern und im Dezember wird der Überschuss umgeschichtet, soweit der Freibetrag reicht (ab 5 Punkten drüber auch mit Steuer). Der Screener braucht kein Monatsgeld, 0 € heißt: nur das Startkapital.</p>
     </article>
     ${kernCheck(r.check)}
     ${depositPlanner(r.deposit_positions)}

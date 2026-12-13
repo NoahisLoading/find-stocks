@@ -10,11 +10,14 @@ import sqlite3
 
 from .. import config
 
-METHODE = ("Jedes Signal ist das Ergebnis fester, offengelegter Regeln (Composite-Rang aus Momentum, Nähe zum "
-           "52-Wochen-Hoch, Schwankung und Sektor-Trend; Kurs über der 200-Tage-Linie; Stop als Vielfaches der ATR). "
-           "Die Regeln wurden an Kursdaten ab 2004 getestet; Ergebnisse und Grenzen stehen unter Screener › Lernen. "
-           "Die Liste ist für alle Nutzer gleich und berücksichtigt weder Depot noch Vermögen. Sie ist keine "
-           "persönliche Empfehlung. Vergangene Ergebnisse sagen nichts Sicheres über die Zukunft.")
+METHODE = ("Jedes Signal ist das Ergebnis fester, offengelegter Regeln (Composite-Rang aus Momentum 35 %, "
+           "Qualität 25 %, Nähe zum 52-Wochen-Hoch 15 %, niedriger Schwankung 15 %, Value 10 % und Sektor-Trend 10 %; "
+           "Kurs über der 200-Tage-Linie; Stop als Vielfaches der ATR). Qualität und Value sind im Backtest nicht "
+           "getestet, weil die Fundamentaldaten nicht zeitpunktgenau vorliegen. Die Signalregeln wurden an Kursdaten "
+           "ab 12/2006 getestet, die Bewertung gegen den Welt-ETF ab 2012 (nur der ETF-Kern ab 2004), überwiegend "
+           "mit heutigen Indexlisten, das macht das Ergebnis zu gut. Ergebnisse und Grenzen stehen unter "
+           "Screener › Lernen. Die Liste ist für alle Nutzer gleich und berücksichtigt weder Depot noch Vermögen. "
+           "Sie ist keine persönliche Empfehlung. Vergangene Ergebnisse sagen nichts Sicheres über die Zukunft.")
 
 
 def _cfg() -> dict:

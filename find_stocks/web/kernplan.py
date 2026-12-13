@@ -26,7 +26,7 @@ SCHEMA = "CREATE TABLE IF NOT EXISTS kern_plan (profile TEXT PRIMARY KEY, body T
 
 DEFAULTS = {"monthly_total": None, "screener_monthly": 0.0, "max_pct": 10.0, "mu_core": None, "mu_screener": None}
 SIGMA_CORE, SIGMA_SCREENER, CORR = 0.16, 0.24, 0.8   # Schwankung p. a.: Welt-ETF, kleines Depot mit 3 bis 5 Aktien
-FALLBACK_CORE, FALLBACK_GAP = 6.5, 1.5                # ohne Backtest: ETF 6,5 %, Screener 1,5 Punkte darunter
+FALLBACK_CORE, FALLBACK_GAP = 6.5, 1.5                # ohne Backtest: ETF 6,5 % nach Steuern, Screener 1,5 Punkte darunter
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:

@@ -3,7 +3,7 @@
 Grundlage ist die Forschung zu robusten Effekten nach Kosten (siehe factors.py):
 - Hauptsignal (2–6 Monate): Composite aus Residual-Momentum, 52W-Hoch, Qualität, Low-Vol, Value,
   Einstieg im obersten Dezil, Halteband bis Top 20 % (Novy-Marx/Velikov: halbiert die Kosten)
-- Insider-Cluster-Käufe und Days-to-Cover (Short) als belegte Ereignis-Signale
+- Insider-Cluster-Käufe und Days-to-Cover (Short) als Ereignis-Signale (laut Runde 22/27 nicht belegt)
 - Marktfilter: Shorts nur bei Index unter MA200 und nicht in der Erholung nach Bärenmärkten
 - Kurzfristiges Reversal allein verliert nach Kosten, daher nur als Pullback IM Trend (Heuristik)
 """
@@ -19,13 +19,16 @@ from . import config
 SETUPS = {
     # name: (Seite, Standard-Horizont, Beschreibung, Evidenz)
     "momentum_trend": ("long", "mittel",
-                       "Composite top 10 %: Residual-Momentum, 52W-Hoch, Qualität, Low-Vol, Value", "belegt"),
+                       "Composite top 10 %: Residual-Momentum, 52W-Hoch, Qualität, Low-Vol, Value",
+                       "schwach"),  # Runde 3/9: nur mit heutigen Indexlisten, zeitpunktgenau Alpha je Trade −0,36 %
     "pullback": ("long", "swing", "Rücksetzer im Aufwärtstrend bei Top-Momentum, dreht wieder hoch", "Heuristik"),
     "breakout": ("long", "kurz", "Ausbruch auf neues 52-Wochen-Hoch bei Top-Momentum", "teilweise belegt"),
-    "insider_cluster": ("long", "swing", "Mehrere Insider-Käufe (US, Form 4)", "belegt"),
+    "insider_cluster": ("long", "swing", "Mehrere Insider-Käufe (US, Form 4)",
+                        "nicht belegt"),  # Runde 27: zeitpunktgenau negativ
     "momentum_down": ("short", "mittel", "Composite unterste 10 % im Abwärtsmarkt (halbe Größe)",
                       "nicht belegt"),  # Runde 11: −8 % je Trade nach Kosten, t −35, in beiden Hälften
-    "dtc_short": ("short", "swing", "Hohe Days-to-Cover + negatives Momentum unter MA200", "belegt"),
+    "dtc_short": ("short", "swing", "Hohe Days-to-Cover + negatives Momentum unter MA200",
+                  "nicht belegt"),  # Runde 22: keine Short-Regel besteht
     "rebound_fail": ("short", "swing", "Erholung im Abwärtstrend scheitert", "Heuristik"),
     "breakdown": ("short", "kurz", "Bruch des 20-Tage-Tiefs bei negativem Momentum", "Heuristik"),
 }

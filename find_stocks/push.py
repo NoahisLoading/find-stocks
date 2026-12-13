@@ -54,14 +54,11 @@ DEFAULT_KINDS = tuple(k for k in KINDS if k not in QUIET_KINDS)
 RUHE_VERSION = "1"                               # einmalig auf die neuen Standard-Arten umstellen
 PRIORITY = {"stop_hit": 5, "stop_nah": 4, "verkauf": 4, "ziel": 4, "ampel": 4, "rebalancing": 3, "signal": 3,
             "stop": 3, "sparplan": 3, "kursalarm": 3, "woche": 2}
-TAGS = {"stop_hit": ["rotating_light"], "stop_nah": ["warning"], "verkauf": ["red_circle"], "ziel": ["dart"],
-        "signal": ["chart_with_upwards_trend"], "stop": ["arrow_up"], "watch": ["eyes"], "news": ["newspaper"],
-        "ampel": ["vertical_traffic_light"], "sparplan": ["moneybag"], "rebalancing": ["scales"],
-        "kursalarm": ["bell"], "woche": ["calendar"], "todo": ["clipboard"]}
+TAGS: dict[str, list[str]] = {}   # keine ntfy-Tags: ntfy zeigt sie als Emojis (Projektvorgabe: keine Emojis)
 # Kurzname je Art für die Sammelnachricht und die Wochenzusammenfassung
 SHORT = {"stop_hit": "Stop erreicht", "stop_nah": "nahe am Stop", "ziel": "Ziel erreicht", "verkauf": "Regel ausgelöst",
          "stop": "Neuer Stop laut Regel", "ampel": "Makro-Ampel", "signal": "Kaufsignal", "sparplan": "Sparplan",
-         "rebalancing": "Umschichten", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
+         "rebalancing": "Screener über Obergrenze", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
          "markt": "Markt", "warnung": "Hinweise zu Positionen", "dividende": "Dividenden", "split": "Splits"}
 
 _local = threading.local()
