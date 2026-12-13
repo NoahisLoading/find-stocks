@@ -230,11 +230,12 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
     market_light: Marktampel, keine neuen Longs, solange der Index des Markts unter seiner 200-Tage-Linie liegt
         (gleiche Regel wie Variante N1 in docs/experimente.md).
     members: Ticker -> bool-Reihe "war an diesem Tag im Index" (zeitpunktgenaue Indexliste). Ticker, die fehlen,
-        sind unbeschränkt.
+        sind unbeschränkt. Die Ränge (factors.build) werden dann nur über die Mitglieder des Tages gebildet.
     """
     horizons = horizons or list(config.settings()["horizons"])
     feats = {tk: features(df) for tk, df in data.items() if len(df) > 260}
-    panel = factors.build(feats, markets, sectors or {}, benchmarks)
+    # zeitpunktgenau: Ränge nur über die an dem Tag gültigen Indexmitglieder (sonst ranken spätere Mitglieder mit)
+    panel = factors.build(feats, markets, sectors or {}, benchmarks, members=members)
     comp = panel.comp_rank
     mom = panel.mom_rank
     s = config.settings()

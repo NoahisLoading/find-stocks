@@ -142,7 +142,7 @@ def run_aktien(conn, cache: Path, markets, fm, position_eur=530.0, first_test_ye
         members, _, note = survivorship.prepare(conn, dfs, mk, sc)
         log(note)
     log(f"Runde 31 über {len(dfs)} Aktien, Test ab {first_test_year}.")
-    prep = research.prepare(dfs, mk, sc, bench, shares)
+    prep = research.prepare(dfs, mk, sc, bench, shares, members=members)   # Rang nur über damalige Mitglieder
     base = research.run_variant(prep, Variant("basis", "-", "Standardregel"), fm, position_eur, members=members)
     log(f"  {len(base)} Trades der Standardregel")
     closes = {tk: df["Close"] for tk, df in dfs.items()}

@@ -195,10 +195,26 @@ def _sector_indices(closes: pd.DataFrame, groups: dict[str, str], markets: dict[
 FILL_DAYS = 5
 
 
+def member_mask(members: dict[str, pd.Series] | None, index: pd.Index, tickers: list[str]) -> pd.DataFrame | None:
+    """Datum × Ticker: True, wenn die Aktie an dem Tag zum Index gehörte. Ticker ohne Reihe sind unbeschränkt."""
+    if not members:
+        return None
+    m = pd.DataFrame(True, index=index, columns=tickers)
+    for tk in tickers:
+        ser = members.get(tk)
+        if ser is not None:
+            m[tk] = ser.reindex(index, method="ffill").fillna(False).astype(bool).to_numpy()
+    return m
+
+
 def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict[str, str],
           benchmarks: dict[str, pd.DataFrame] | None = None, fundamentals: dict[str, dict] | None = None,
-          with_residual: bool = True) -> Panel:
-    """Berechnet alle Querschnitts-Bausteine für die übergebenen Aktien (feats aus indicators.features)."""
+          with_residual: bool = True, members: dict[str, pd.Series] | None = None) -> Panel:
+    """Berechnet alle Querschnitts-Bausteine für die übergebenen Aktien (feats aus indicators.features).
+
+    members (zeitpunktgenauer Lauf, survivorship.prepare): z-Werte und Ränge nur über die Aktien, die an dem Tag zum
+    Index gehörten (wie runde22 ivol.where(mem)); spätere Mitglieder verschieben die Ränge früherer Tage nicht mehr.
+    Nicht-Mitglieder bekommen an diesen Tagen keinen Rang. Die Sektor-Indizes bleiben über alle geladenen Aktien."""
     s = config.settings()
     w = s.get("composite_weights", {})
     benchmarks = benchmarks or {}
@@ -207,6 +223,10 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
         empty = pd.DataFrame()
         return Panel(empty, empty, {}, pd.DataFrame())
     tickers = list(closes.columns)
+    mask = member_mask(members, closes.index, tickers)
+
+    def only_members(X: pd.DataFrame) -> pd.DataFrame:
+        return X if mask is None else X.where(mask.reindex(index=X.index, columns=X.columns).fillna(True).astype(bool))
 
     # Sektor-Indizes (gleichgewichtet je Markt und Sektor)
     sidx = _sector_indices(closes, sectors, markets)
@@ -256,16 +276,16 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
         return pd.DataFrame({tk: f[col] for tk, f in feats.items()}).reindex(closes.index).ffill(limit=FILL_DAYS)
 
     z: dict[str, pd.DataFrame] = {}
-    z_raw = zscore(raw_mom, sectors, markets)
-    z_res = zscore(resid, sectors, markets)
+    z_raw = zscore(only_members(raw_mom), sectors, markets)
+    z_res = zscore(only_members(resid), sectors, markets)
     z["momentum"] = z_res.where(z_res.notna(), z_raw)
-    z["high52"] = zscore(frame("near_high"), sectors, markets)
-    z["lowvol"] = zscore(-frame("vol_ann"), sectors, markets)
+    z["high52"] = zscore(only_members(frame("near_high")), sectors, markets)
+    z["lowvol"] = zscore(only_members(-frame("vol_ann")), sectors, markets)
     if sector_mom_daily:
         sm = pd.DataFrame({tk: sector_mom_daily.get((markets.get(tk, "us"), sectors.get(tk)),
                                                      pd.Series(np.nan, index=closes.index)).reindex(closes.index)
                            for tk in tickers})
-        z["sector"] = zscore(sm, {}, markets)
+        z["sector"] = zscore(only_members(sm), {}, markets)
     if fundamentals:
         def static(fn) -> pd.DataFrame:
             vals = {tk: fn(fundamentals.get(tk) or {}) for tk in tickers}

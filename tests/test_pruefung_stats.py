@@ -295,3 +295,45 @@ def test_switch_sim_monthly_rate_from_next_month():
     rate = pd.Series([0.0, 12.0], index=pd.to_datetime(["2020-01-01", "2020-02-01"]))   # Februar-Mittel 12 %
     r = runde11.switch_sim(px, off, rate, 1, days[0], days[-1])
     assert r["cagr"] == pytest.approx(0.0, abs=1e-9)  # Februar-Zins steht erst Ende Februar fest
+
+
+# ---------------------------------------------------------------- 6. Rang nur über damalige Mitglieder
+
+def test_factors_rank_only_over_members_of_the_day(home):
+    from find_stocks import factors
+    from find_stocks.indicators import features
+    data_ = {f"T{k}": make_prices(n=500, drift=0.0004 * k, seed=k, volume=5_000_000) for k in range(8)}
+    mk = {tk: "us" for tk in data_}
+    feats = {tk: features(df) for tk, df in data_.items()}
+    idx = feats["T0"].index
+    cut = idx[420]
+    members = {"T7": pd.Series(idx >= cut, index=idx)}   # T7 (stärkster Wert) erst später im Index
+    full = factors.build(feats, mk, {}, {}, with_residual=False)
+    pit = factors.build(feats, mk, {}, {}, with_residual=False, members=members)
+    d = idx[400]
+    assert np.isnan(pit.comp_rank.loc[d, "T7"]) and np.isfinite(full.comp_rank.loc[d, "T7"])
+    others = [f"T{k}" for k in range(7)]
+    exp = full.comp_rank.loc[d, others]
+    assert not np.allclose(pit.comp_rank.loc[d, others].to_numpy(), exp.to_numpy())   # Ränge ohne T7
+    assert pit.comp_rank.loc[d, others].max() == pytest.approx(1.0)
+    d2 = idx[-1]
+    assert pit.comp_rank.loc[d2].to_dict() == pytest.approx(full.comp_rank.loc[d2].to_dict())
+
+
+def test_backtest_run_ranks_with_members(home, monkeypatch):
+    from find_stocks import factors
+    seen = {}
+    orig = factors.build
+
+    def spy(*a, **k):
+        seen["members"] = k.get("members")
+        return orig(*a, **k)
+
+    monkeypatch.setattr(factors, "build", spy)
+    data_ = {f"T{k}": make_prices(n=400, seed=k, volume=5_000_000) for k in range(6)}
+    mem = {"T1": pd.Series(True, index=data_["T1"].index)}
+    backtest.run(data_, {tk: "us" for tk in data_}, {}, fees.model("tr", "bestpreis"), 500.0, horizons=["mittel"],
+                 members=mem)
+    assert seen["members"] is mem
+    research.prepare(data_, {tk: "us" for tk in data_}, {}, {}, members=mem)
+    assert seen["members"] is mem

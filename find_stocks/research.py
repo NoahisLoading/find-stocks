@@ -235,20 +235,30 @@ class Prepared:
 
 
 def prepare(data: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict[str, str],
-            benchmarks: dict[str, pd.DataFrame], shares: dict[str, float] | None = None) -> Prepared:
+            benchmarks: dict[str, pd.DataFrame], shares: dict[str, float] | None = None,
+            members: dict[str, pd.Series] | None = None) -> Prepared:
+    """members (zeitpunktgenaue Indexliste): Ränge und Zusatz-z-Werte nur über die Mitglieder des Tages. Wer
+    run_variant(members=...) zeitpunktgenau rechnet, sollte dieselben members hier übergeben; sonst ranken spätere
+    Mitglieder mit (Prüfer-Fund 6). run_variant(members=...) bleibt zusätzlich der Einstiegsfilter."""
     feats = {tk: features(df) for tk, df in data.items() if len(df) > 260}
-    panel = factors.build(feats, markets, sectors, benchmarks)
+    panel = factors.build(feats, markets, sectors, benchmarks, members=members)
     idx = panel.comp_rank.index
+    mask = factors.member_mask(members, idx, list(feats))
+
+    def zm(X: pd.DataFrame) -> pd.DataFrame:
+        X = X if mask is None else X.where(mask.reindex(index=X.index, columns=X.columns).fillna(True).astype(bool))
+        return factors.zscore(X, sectors, markets)
+
     close = pd.DataFrame({tk: f["close"] for tk, f in feats.items()}).reindex(idx)
     vol = pd.DataFrame({tk: data[tk]["Volume"] for tk in feats}).reindex(idx)
     fip = pd.DataFrame({tk: information_discreteness(f["close"]) for tk, f in feats.items()}).reindex(idx)
     extra = {
-        "fip": factors.zscore(-fip, sectors, markets),  # hoch = gleichmäßiger
-        "stm": factors.zscore(short_term_momentum(close, vol, shares or {}, markets), sectors, markets),
-        "season": factors.zscore(same_month_seasonality(close), sectors, markets),
-        "riskmom": factors.zscore(pd.DataFrame({tk: f["mom_12_1"] / f["vol_ann"].replace(0, np.nan)
-                                                for tk, f in feats.items()}).reindex(idx), sectors, markets),
-        "news": factors.zscore(news_jumps(data, feats, idx), sectors, markets),
+        "fip": zm(-fip),  # hoch = gleichmäßiger
+        "stm": zm(short_term_momentum(close, vol, shares or {}, markets)),
+        "season": zm(same_month_seasonality(close)),
+        "riskmom": zm(pd.DataFrame({tk: f["mom_12_1"] / f["vol_ann"].replace(0, np.nan)
+                                    for tk, f in feats.items()}).reindex(idx)),
+        "news": zm(news_jumps(data, feats, idx)),
     }
     return Prepared(data, feats, markets, panel, extra, market_flags(benchmarks))
 
