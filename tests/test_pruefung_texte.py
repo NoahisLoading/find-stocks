@@ -176,3 +176,10 @@ def test_survivorship_hinweis_alle_maerkte():
     src = _read("find_stocks/survivorship.py")
     assert "Deutsche Indizes ohne Änderungsliste" not in src
     assert "Alle anderen Indizes" in src
+
+
+# 13. "letzte 30 %" ist keine unabhängige Kontrolle
+def test_letzte_30_prozent_keine_unabhaengige_kontrolle():
+    hint = "keine unabhängige Kontrolle"
+    assert hint in _read("find_stocks/cli.py")
+    assert hint in _fn(APP.read_text(encoding="utf-8"), "backtestCard")

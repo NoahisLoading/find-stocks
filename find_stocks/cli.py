@@ -659,9 +659,10 @@ def cmd_backtest(args, conn) -> None:
                   _num(r["avg_days"], 0), f"{_pct(r['oos_avg_net_pct'])} (n={r['oos_trades']})", verdict)
     console.print(t)
     console.print("[dim]robust = netto > 0, t ≥ 3, Deflated Sharpe (DSR) > 0,95, genug Trades, Mehrheit der Jahre positiv "
-                  "und letzte 30 % positiv. Alpha = Rendite minus Index im selben Zeitraum (vor Kosten). "
+                  "und letzte 30 % positiv. Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % sind "
+                  "daher keine unabhängige Kontrolle. Alpha = Rendite minus Index im selben Zeitraum (vor Kosten). "
                   "Kosten ×2 = netto bei doppelten Kosten. Veröffentlichte Effekte verlieren danach im Schnitt rund die "
-                  "Hälfte (McLean/Pontiff): plane mit der halben Rendite. Indexlisten enthalten nur heutige Mitglieder "
+                  "Hälfte (McLean/Pontiff). Indexlisten enthalten nur heutige Mitglieder "
                   "(Survivorship-Bias): Long-Ergebnisse eher zu gut.[/dim]")
     if args.nicht_speichern:
         console.print("[dim]Trefferquoten nicht gespeichert (A/B-Vergleich).[/dim]")
