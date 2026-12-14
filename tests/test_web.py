@@ -787,3 +787,42 @@ def test_bull_flags_follow_index_and_sector_trend():
     assert scanner.bull_flags(ctx, "BBB", "us") == {"land_trend": True, "sektor_trend": None}
     assert scanner.bull_flags(ctx, "CCC", "jp") == {"land_trend": None, "sektor_trend": None}
     assert scanner.bull_flags(None, "AAA", "us") == {"land_trend": None, "sektor_trend": None}
+
+
+def test_zwischenlauf_stuendlich_nur_geschlossene_boersen(home, monkeypatch):
+    """Zwischenläufe: werktags ab 08:00 höchstens stündlich, nur Werte mit geschlossener Börse und fehlendem Schlusskurs."""
+    from datetime import datetime, timedelta, timezone
+    db.connect().close()
+    runs = []
+
+    def fake():
+        runs.append(1)
+        conn = server._conn()
+        server._kv_set(conn, "last_early", fake.now.isoformat(timespec="seconds"))
+        conn.close()
+        server.STATE.set_job(running=False)
+
+    t0 = datetime(2026, 12, 14, 7, 30)   # Montag vor 08:00
+    try:
+        for minute, expected in ((0, 0), (30, 1), (31, 1), (89, 1), (90, 2), (151, 3)):
+            fake.now = t0 + timedelta(minutes=minute)
+            server._early_tick(fake.now, fake)
+            assert len(runs) == expected, minute
+        fake.now = datetime(2026, 12, 12, 12, 0)   # Samstag
+        server._early_tick(fake.now, fake)
+        assert len(runs) == 3
+    finally:
+        server.STATE.set_job(error=None, running=False)
+
+    conn = server._conn()
+    monkeypatch.setattr(server.universe, "load", lambda c, screener=False: [{"ticker": "SAP.DE"}, {"ticker": "AAPL"},
+                                                                          {"ticker": "ALV.DE"}])
+    monkeypatch.setattr(server.markets_mod, "benchmarks", lambda: {})
+    monkeypatch.setattr(server.markets_mod, "fx_tickers", lambda: [])
+    conn.execute("INSERT INTO prices (ticker, date, close) VALUES ('ALV.DE', '2026-12-14', 1)")
+    conn.commit()
+    abends = datetime(2026, 12, 14, 17, 0, tzinfo=timezone.utc)   # 18:00 Berlin, 12:00 New York
+    assert server.closed_today_tickers(conn, abends) == ["SAP.DE"]
+    nachts = datetime(2026, 12, 14, 21, 30, tzinfo=timezone.utc)  # 22:30 Berlin, 16:30 New York
+    assert server.closed_today_tickers(conn, nachts) == ["SAP.DE", "AAPL"]
+    conn.close()

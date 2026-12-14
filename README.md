@@ -70,7 +70,7 @@ Die App zeigt Depot, Hinweise, Marktlage, Zinsen, Signale mit Kursverlauf, Posit
 
 Schutz ohne Passwort: Die App nimmt nur Anfragen an, deren Adresse lokal ist (localhost, IP-Adresse, Name ohne Punkt, `.local`, `.ts.net` für Tailscale). Änderungen (Kauf, Verkauf, Push, Profil löschen) gehen nur als JSON von der App selbst, damit keine fremde Webseite im selben Browser etwas über `127.0.0.1:8765` buchen kann. Eine andere Adresse (z. B. eigener DNS-Name) mit `FIND_STOCKS_ALLOWED_HOSTS=name1,name2` erlauben.
 
-Solange `find-stocks web` läuft, startet werktags um 22:45 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = Ausstiegsregel ausgelöst, orange = neuer Stop laut Regel oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
+Solange `find-stocks web` läuft, startet werktags um 22:20 Uhr (nach US-Börsenschluss, einstellbar unter `web.auto_time`) der **Tageslauf**: Kurse laden, Positionen prüfen und Stops nachziehen, Scan, wöchentlich die Indexlisten und monatlich die Fundamentaldaten. Das Ergebnis erscheint in der App als Hinweis (rot = Ausstiegsregel ausgelöst, orange = neuer Stop laut Regel oder Warnung, grün = neues Signal). Den Lauf kannst du auch per Knopf starten. Zusätzlich holt die App werktags ab 8 Uhr stündlich (`web.early_from`, `web.early_minutes`) die Schlusskurse der Börsen, die schon geschlossen haben: morgens Asien, ab etwa 18 Uhr Europa. Diese Zwischenläufe laden nur Kurse, Signale und Hinweise kommen weiter aus dem Tageslauf. Der Mac muss dafür an sein und das Terminal-Fenster offen bleiben (oder Docker, siehe unten).
 
 **Depotkurse aktualisieren** auf Start oder im Depot ruft die Kurse des ausgewählten Profils ab, einschließlich
 Sparplänen, Watchlist, Vergleichsindizes und benötigten Wechselkursen. Der vollständige Tageslauf ist separat
@@ -129,7 +129,7 @@ in Vorschau und Buchung. Prüfen oder nachholen: `find-stocks vorabpauschale [--
 
 ## Mac-App mit Docker (dauerhaft im Hintergrund)
 
-Wie der bisherige Aktien Screener: Der Server läuft als Docker-Container `find_stocks` (`restart: unless-stopped`, Zeitzone Europe/Berlin für den 22:45-Tageslauf), die Mac-App ist ein natives Fenster darum.
+Wie der bisherige Aktien Screener: Der Server läuft als Docker-Container `find_stocks` (`restart: unless-stopped`, Zeitzone Europe/Berlin für den 22:20-Tageslauf), die Mac-App ist ein natives Fenster darum.
 
 ```bash
 # Datenordner festlegen (Profile, Positionen, Kurse); sonst ~/.find_stocks

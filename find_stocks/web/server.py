@@ -19,6 +19,7 @@ import threading
 import time
 import traceback
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -530,7 +531,7 @@ def overview(conn, profile: str | None) -> dict:
         "cash_interest": {**cashzinsen.get(conn, prof["name"]), "year": cashzinsen.year_total(conn, prof["name"], year)},
         "alerts": alerts, "unseen": sum(1 for a in alerts if not a["seen"]), "job": job,
         "scan_time": scan["time"] if scan else None, "last_price_date": last_price,
-        "auto_time": config.settings().get("web", {}).get("auto_time", "22:45"), "build": BUILD,
+        "auto_time": config.settings().get("web", {}).get("auto_time", "22:20"), "build": BUILD,
         "last_auto": _kv_get(conn, "last_auto"), "last_auto_start": _kv_get(conn, "last_auto_start"),
         "last_auto_seconds": _kv_get(conn, "last_auto_seconds"), "disclaimer": DISCLAIMER,
     })
@@ -1081,6 +1082,10 @@ def scheduler(stop: threading.Event) -> None:
             _scheduler_tick()
         except Exception:  # noqa: BLE001  (z. B. Datenbank kurz gesperrt: sonst endete der Thread und kein Tageslauf mehr bis zum Neustart)
             traceback.print_exc()
+        try:
+            _early_tick()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
 
 AUTO_RETRY_MINUTES = 30   # nach einem gescheiterten Tageslauf: 30, 60, 90 Min. warten, höchstens 4 Versuche je Tag
@@ -1094,7 +1099,7 @@ def _scheduler_tick(now: datetime | None = None, run=None) -> None:
     if not cfg.get("auto", True):
         return
     now = now or datetime.now()
-    hh, mm = (int(x) for x in str(cfg.get("auto_time", "22:45")).split(":"))
+    hh, mm = (int(x) for x in str(cfg.get("auto_time", "22:20")).split(":"))
     if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
         return
     conn = _conn()
@@ -1123,6 +1128,69 @@ def _scheduler_tick(now: datetime | None = None, run=None) -> None:
                           "weiter, oder in der App „Jetzt aktualisieren“.", level="warn")
             finally:
                 c.close()
+
+
+def closed_today_tickers(conn, now: datetime | None = None) -> list[str]:
+    """Alle Werte (Screener, Indizes, Währungen), deren Heimatbörse heute schon geschlossen hat und deren
+    heutiger Schlusskurs noch fehlt. Am frühen Abend sind das Europa und Asien, die USA nicht."""
+    now = now or datetime.now(timezone.utc)
+    tickers = ([x["ticker"] for x in universe.load(conn, screener=True)] + list(markets_mod.benchmarks().values())
+               + markets_mod.fx_tickers())
+    tickers += [r[0] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE ticker IS NOT NULL")]
+    result = []
+    for tk in dict.fromkeys(tickers):
+        hours = data.exchange_hours(tk)
+        if hours is None:
+            continue
+        local_day = now.astimezone(ZoneInfo(hours[0])).date()
+        if local_day.weekday() >= 5 or not data.session_closed(tk, local_day, now):
+            continue
+        if (data.last_date(conn, tk) or "") >= local_day.isoformat():
+            continue
+        result.append(tk)
+    return result
+
+
+def early_prices_job() -> None:
+    """Zwischenlauf: Schlusskurse aller Börsen, die schon geschlossen haben, ohne Signale und Push.
+    Den vollen Tageslauf (Signale, Stops, Hinweise) ersetzt er nicht."""
+    conn = None
+    try:
+        conn = _conn()
+        tickers = closed_today_tickers(conn)
+        _kv_set(conn, "last_early", datetime.now().isoformat(timespec="seconds"))
+    finally:
+        if conn is not None:
+            conn.close()
+    if not tickers:
+        STATE.set_job(running=False, finished=datetime.now().isoformat(timespec="seconds"))
+        return
+    STATE.set_job(step=f"Neue Schlusskurse laden ({len(tickers)} Werte)")
+    refresh_profile_prices(tickers, automatic=True)
+
+
+def _early_tick(now: datetime | None = None, run=None) -> None:
+    """Werktags ab web.early_from (Standard 08:00) alle web.early_minutes (Standard 60) die Schlusskurse der
+    Börsen holen, die inzwischen geschlossen haben: morgens Asien, gegen 18 Uhr Europa, nach 22 Uhr die USA.
+    Schon geladene Schlusskurse werden nicht noch einmal abgerufen."""
+    cfg = config.settings().get("web", {})
+    minutes = int(cfg.get("early_minutes", 60) or 0)
+    if not cfg.get("auto", True) or minutes <= 0:
+        return
+    now = now or datetime.now()
+    hh, mm = (int(x) for x in str(cfg.get("early_from", "08:00")).split(":"))
+    if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
+        return
+    conn = _conn()
+    try:
+        last = _kv_get(conn, "last_early") or ""
+    finally:
+        conn.close()
+    if last and datetime.fromisoformat(last) > now - timedelta(minutes=minutes):
+        return
+    if not STATE.start_job("prices", "Neue Schlusskurse laden"):
+        return
+    (run or early_prices_job)()
 
 
 class _Skip(Exception):
