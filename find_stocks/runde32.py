@@ -263,7 +263,7 @@ def anteil(px: np.ndarray, i: int, linien=LINIEN) -> float:
     return float(np.mean(ok)) if ok else 1.0
 
 
-def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = RATE, fb: str = "cash") -> dict:
+def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = RATE, fb: str = "cash", lz: float = 0.0, band: float = 0.0) -> dict:
     """Ensemble: Anteil f im Hebel-ETF (f = Anteil der Linien über dem Kurs), Rest Tagesgeld. Monatsende:
     Übergewicht wird verkauft (Gewinn anteilig, Steuer wie sonst), Erlös in das Untergewicht."""
     val = dict.fromkeys(KEYS, 0.0)
@@ -325,7 +325,9 @@ def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = 
                         vapt[k] += vap
         if i >= max(linien):
             neu = anteil(px, i, linien)
-            if abs(neu - f) > 1e-9:
+            if lz > 0:   # Lebenszyklus: Hebelanteil sinkt, wenn das Depot im Verhältnis zu den noch kommenden Raten groß wird
+                neu *= min(1.0, lz * rate * (n - i - 1) / max(sum(val.values()), 1.0))
+            if abs(neu - f) > max(1e-9, band):
                 tot = sum(val.values())
                 soll = {hebel: neu * tot, "cash": (1 - neu) * tot}
                 for k in (hebel, "cash"):
@@ -370,13 +372,13 @@ def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = 
             "eingezahlt": rate * n, "steuer": tax_paid + res.tax}
 
 
-def bewerte_e(r: pd.DataFrame, jahre: int, linien=LINIEN, fb: str = "cash"):
+def bewerte_e(r: pd.DataFrame, jahre: int, linien=LINIEN, fb: str = "cash", lz: float = 0.0, band: float = 0.0):
     n = jahre * 12
     rows = []
     for i in range(0, len(r) - n + 1):
         win = r.iloc[i:i + n]
         k0 = sparplan(win, "K0_ohne")
-        e = sparplan_e(win, linien=linien, fb=fb)
+        e = sparplan_e(win, linien=linien, fb=fb, lz=lz, band=band)
         rows.append({"start": win.index[0], "k0": k0["endwert"], "e": e["endwert"], "k0_dd": k0["dd"], "e_dd": e["dd"],
                      "umsatz": e["wechsel"]})
     df = pd.DataFrame(rows).set_index("start")
