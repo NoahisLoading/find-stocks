@@ -521,6 +521,7 @@ def test_delete_mail_names_link_login(multi_auth):
 
 def test_auth_handlers_do_not_block_event_loop():
     import inspect
+    pytest.importorskip("webauthn")
 
     from find_stocks.api import auth
     src = inspect.getsource(auth.router)

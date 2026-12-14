@@ -491,3 +491,40 @@ def test_news_deutsche_komposita_treffen():
     assert news.classify("Sammelklage gegen Bayer eingereicht")[0] == "klage_ermittlung"
     assert news.classify("Varta stellt Insolvenzantrag")[0] == "insolvenz"
     assert news.classify("Nvidia issued record revenue forecast")[0] != "klage_ermittlung"
+
+
+def test_scanner_bevorzugt_signale_ohne_nicht_belegt(conn, monkeypatch):
+    from find_stocks import portfolio, scanner
+    from find_stocks.signals import Signal
+    from tests.test_integration import seed_universe
+
+    seed_universe(conn, 25)
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    # T00.DE und T01.DE erhalten künstlich Signale: T00 nur 'insider_cluster' (nicht belegt, hoher Score),
+    # T01 erhält 'momentum_trend' (schwach, kleinerer Score) UND 'insider_cluster' (nicht belegt, höherer Score).
+    def fake_detect(tk, *_args, **_kwargs):
+        if tk == "T01.DE":
+            return [
+                Signal(tk, "momentum_trend", "long", "mittel", 60.0, ["test"]),
+                Signal(tk, "insider_cluster", "long", "swing", 95.0, ["insider"]),
+            ]
+        if tk == "T00.DE":
+            return [Signal(tk, "insider_cluster", "long", "swing", 95.0, ["insider"])]
+        return []
+
+    monkeypatch.setattr(scanner, "detect_row", fake_detect)
+    monkeypatch.setattr(scanner.news, "recent_insider_cluster", lambda *_a, **_k: None)
+    monkeypatch.setattr(scanner.markets_mod, "evidence_table",
+                        lambda: {"momentum_trend": {"de": "schwach"}})
+
+    cands, _ = scanner.scan(conn, "P", markets=["de"], show_all=True, top=1)
+    assert len(cands) == 1
+    assert cands[0].ticker == "T01.DE"
+    assert cands[0].setup == "momentum_trend"
+
+
+def test_app_has_belegt_signal_filter():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "find_stocks" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    assert '["belegt", "Ohne „nicht belegt“"]' in js
+    assert 'S.filter === "belegt"' in js
