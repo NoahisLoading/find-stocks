@@ -3132,3 +3132,30 @@ Das ist **kein belastbarer Gewinner**, sondern ein Kandidat mit denselben Vorbeh
 Nachbau, kein echtes Produkt mit Tracking-Fehler, ~45 Wechsel je 30 Jahre, USA-Daten, effektiv nur 3 unabhängige
 30-Jahres-Zeiträume). Der Rückgang bleibt bei etwa −46 % (wie der ungehebelte ETF), nur im Mittel; schlimmster
 Fall −64 %. Nichts in die App ohne Noahs Entscheid; als Vorwärtstest würde es ein Jahrzehnt dauern.
+
+
+## Runde 32b: Linien-Ensemble (nach Runde 32 entwickelt, 14. 12. 2026)
+
+**Idee (Noahs Wunsch, selbst entwickeln):** L1 hing an einer einzelnen Linie. Statt einer Linie mitteln: Anteil im 2x-ETF =
+Anteil der Linien {6, 8, 10, 12 Monate}, über denen der 1x-Index am Monatsende liegt, Rest Tagesgeld (monatlich
+angepasst, Übergewicht wird verkauft, Steuer anteilig auf den Gewinn, 0,1 % Kosten). **Ehrlicher Vorbehalt:** Entwickelt
+*nach* Kenntnis der L1-Empfindlichkeit; deshalb zwei weitere Liniensätze (6–12 alle, 3/6/9/12) und ein fremder Markt als Gegenprobe.
+
+`python -m find_stocks.runde32 --ordner DATEN --ensemble`. Sparplan 50 €/Monat nach Steuern, Median gegen 1x-ETF:
+
+| Satz | A USA 1926 (30 J.): Median / 5 % | Hälften (≤1960 / >1960) | Rückgang Median (1x −44) / schlimmster | B SPY 1993 (20 J.): Median / 5 % | Rückgang B (1x −43) |
+|---|---|---|---|---|---|
+| E1 6/8/10/12 | +52 % / +0,1 % | +89 / +47 | −46 / −64 | +73 % / +64 % | −29 |
+| E2 6–12 | +48 % / +0,6 % | +87 / +43 | −46 / −64 | +77 % / +67 % | −30 |
+| E3 3/6/9/12 | +40 % / +4,1 % | +72 / +32 | −46 / −69 | +63 % / +52 % | −28 |
+
+**Gegenprobe Developed World 1990–2026** (Ken French monatlich, 20-J.-Fenster, Hebel-Abschlag 0,5·r² bzw. streng r²): E1 Median
++59 % / +50 %, 5 % +53 % / +44 %, Rückgang −30 % gegen −49 %. Einzel-Linie L1 dort +41 % / +32 %.
+
+**Urteil:** Alle drei Sätze erfüllen die Kriterien von Runde 32 (Rückgang höchstens 10 Punkte schlechter, in beiden Hälften
+vorn), und die Aussage hängt nicht mehr an einer Linie. Das ist der bisher stärkste Kandidat gegen den ETF, **aber nicht
+bewiesen:** Nachbau mit Tagesdaten statt echtem Produkt (Amundi MSCI World 2x, FR0014010HV4: Tracking, Finanzierung,
+Handelbarkeit im TR-Sparplan offen), nach Kenntnis der Ergebnisse entwickelt, ~3 unabhängige 30-Jahres-Zeiträume, im
+5-%-Quantil in A nur gleichauf mit dem 1x-ETF, Umschichtungen im Steuermodell stark vereinfacht (Tagesgeld ohne Freibetrag),
+und die Rückgänge zwischendurch bleiben bei −46 % im Median, −64 % schlimmster Fall. Nichts in die App ohne Noahs Entscheid;
+nächster ehrlicher Schritt wäre ein Vorwärtstest als Papier-Depot ab Januar 2027.
