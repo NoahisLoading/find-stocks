@@ -3098,3 +3098,37 @@ momentum_trend (9,1 → 6,1) und pullback (9,0 → 5,1); alle Shorts und alle lo
 Das Universum ist seit 1. 12. etwa dreimal so groß, alt/neu vermischt daher Methodik und Universum. Markt-Etiketten
 (runde9, Standardregel): einzige Änderung de schwach → nicht belegt (t Alpha 2,3 → 1,9); us 1,9 → 2,4, „alle“ 6,9 → 6,1
 weiter schwach; cn/in/kr/tw nicht in der Datenkopie. Logs: ~/.find_stocks/neu-rechnen-20261213-2208/host auf dem Mac.
+
+
+# Runde 32: Gehebelter ETF mit Trendfilter gegen den ungehebelten ETF (festgelegt 14. 12. 2026, vor dem ersten Lauf)
+
+**Frage:** Noah will etwas, das den Welt-ETF nach Steuern schlägt. Neu gegenüber Runde 26 (Hebel ohne Filter) und
+Runde 4/11/29 (Trend ohne Hebel): 2x-ETF nur über seiner 10-Monats-Linie, sonst Tagesgeld, mit Steuer auf jeden Wechsel.
+
+**Varianten** (Sparplan 50 €/Monat, Signal am Monatsende auf den 1x-Index, wirksam ab dem Folgemonat, Wechsel kostet
+0,1 %, Verkauf realisiert Gewinn mit Teilfreistellung 30 % und Freibetrag, Tagesgeldzins voll versteuert, Vorabpauschale
+wie Runde 26): K0 1x halten; H3 halb 1x/halb 2x (Referenz aus Runde 26); T1 1x/Tagesgeld; L1 2x/Tagesgeld; L2 2x/1x.
+Versuchszähler 3 (T1, L1, L2). Linie fest 10 Monate, Werte 6/8/12 nur als Robustheitsprüfung.
+
+**Kriterien (alle):** (1) A: USA täglich ab 1926, 845 Fenster à 30 Jahre, Median-Endvermögen ≥ +10 % gegen K0;
+(2) 5-%-Quantil ≥ K0; (3) Median in beiden Hälften der Startjahre (≤ 1960 / > 1960) über K0; (4) Median-Rückgang höchstens
+10 Punkte tiefer als K0; (5) B: SPY täglich 1993–2026, 166 Fenster à 20 Jahre, Median über K0 und 5-%-Quantil ≥ −10 %.
+
+**Lauf 14. 12. 2026** (`python -m find_stocks.runde32 --ordner DATEN [--sma N]`, Daten Runde 16). Linie 10 Monate:
+
+| Variante | A Median / 5 % vs K0 | A Rückgang Median (K0 −44) | B Median / 5 % vs K0 | Kriterien | Urteil |
+|---|---|---|---|---|---|
+| T1_1x_trend | −31 % / −19 % | −23 | −11 % / −4 % | ✗✗✗✓✗ | nein |
+| L1_2x_trend | +72 % / +13 % | −46 | +42 % / +38 % | ✓✓✓✓✓ | besteht |
+| L2_2x_oder_1x | +73 % / +30 % | −56 | +58 % / +41 % | ✓✓✓✗✓ | nein (Rückgang) |
+| H3 (Runde 26) | +41 % / +20 % | −64 | +31 % / +2 % | ✓✓✓✗✓ | nein (Rückgang) |
+
+**Robustheit (nur berichtet), L1 gegen K0, A Median / 5 %:** Linie 6: +22 % / −29 % (nein); 8: +17 % / −32 % (nein);
+10: +72 % / +13 % (ja); 12: +72 % / +33 % (ja). B ist bei allen Linien klar vorn (+42 bis +104 %).
+
+**Urteil:** Formal besteht L1 mit der vorab festgelegten Linie. Aber das Ergebnis hängt an der Linie: Bei 6 und 8
+Monaten fällt das 5-%-Quantil in A (1929–32 mit vielen Fehlsignalen und 2x-Hebel) 30 % unter den ungehebelten ETF.
+Das ist **kein belastbarer Gewinner**, sondern ein Kandidat mit denselben Vorbehalten wie Runde 26 (Tagesdaten-
+Nachbau, kein echtes Produkt mit Tracking-Fehler, ~45 Wechsel je 30 Jahre, USA-Daten, effektiv nur 3 unabhängige
+30-Jahres-Zeiträume). Der Rückgang bleibt bei etwa −46 % (wie der ungehebelte ETF), nur im Mittel; schlimmster
+Fall −64 %. Nichts in die App ohne Noahs Entscheid; als Vorwärtstest würde es ein Jahrzehnt dauern.
