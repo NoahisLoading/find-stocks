@@ -3186,6 +3186,22 @@ Anleihen-Reihe synthetisch (keine Kreditrisiken, kein echter ETF, Rendite ab 187
 Aktien und Anleihen gleichzeitig im Minus ist in A/B enthalten, aber nur einmal; entwickelt nach Kenntnis von 32b. **Kandidat,
 nicht bewiesen; nichts in die App ohne Noahs Entscheid.** Nächster ehrlicher Schritt: Vorwärtstest als Papier-Depot.
 
+## Runde 32e: Wie weit trägt der Hebel mit 3x? Gibt es „25 % im Monat“? (14. 12. 2026, Noahs Wunsch)
+
+`python -m find_stocks.runde32e --ordner DATEN_RUNDE16`. Täglicher 3x-Nachbau (3r − 2·(rf+0,3 %) − 0,75 % TER), USA 1926–2026, sonst wie 32c
+(vier Linien, Anleihen als Ausweichanlage, streng versteuert, 50 €/Monat, 30 Jahre).
+
+**Monatsrenditen der Anlage selbst:** 1x: bester Monat +39 %, ≥ 25 % in 3 von 1.204 Monaten. 2x: 17 Monate, schlechtester −51 %.
+3x: 49 Monate ≥ 25 % (4 %), bester +150 %, aber 7 Monate ≤ −50 %, schlechtester −67 %. Ein Plus von 25 % **pro Monat dauerhaft** gibt es in keiner Reihe.
+
+**Sparplan nach Steuern (Median gegen 1x-ETF, A):** 2x-Mix +72 % (5 % +1,5 %, Rückgang −46 / −63 %); **3x-Mix +235 %** (5 % −5,8 %,
+Rückgang −66 / schlimmster −84 %). Endwert je eingezahltem Euro nach 30 Jahren: 1x 5,8 (5 %: 3,9), 2x-Mix 10,1 (3,9), 3x-Mix 19,7 (3,6); in keinem
+Fenster unter der Einzahlung. Das sind grob 8 %, 11 % und 15 % im Jahr.
+
+**Einordnung:** Mehr Hebel gibt mehr Median-Rendite, aber bei gleichem schlechtem Rand und tiefem Zwischenrückgang (−66 %, schlimmster −84 %).
+Grenzen: ideale tägliche Nachbildung (kein Tracking-Fehler, keine Produktpause), 3x-UCITS-Produkte sind selten, 1929–32 hätten reale 3x-Fonds
+mit Tagesbewegungen über 30 % ausgelöst werden können, Monatssignal. **Kein Kaufvorschlag;** als Experiment, nichts in die App.
+
 ## Runde 32d: Hebelanteil nach Depotgröße im Verhältnis zu den noch kommenden Raten (eigene Idee, 14. 12. 2026) – durchgefallen
 
 **Idee:** Wie Lebenszyklus-Investieren, aber wertabhängig statt zeitabhängig: Hebelanteil = Trendanteil (32c) × min(1, c · noch kommende Raten / Depotwert);
