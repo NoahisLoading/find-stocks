@@ -34,10 +34,10 @@ TICKERS = {"us10y": "^TNX", "us3m": "^IRX", "hy": "HYG", "ig": "IEF", "vix": "^V
 def all_tickers() -> list[str]:
     """Hilfsreihen, die jeder Kurs-Update mitlädt: Zinsen/Kredit/VIX, der Vergleichs-ETF samt Ersatzreihen
     die US-Sektor-ETFs für die Sektor-Rotation und die Faktor-ETFs für die Faktor-Rotation."""
-    from . import etf_rotation, faktorrotation, vergleich
+    from . import etf_rotation, faktorrotation, hebeltrend, vergleich
     # ^GSPC: Makro-Ampel wie in Runde 11 getestet (S&P 500 Kursindex statt SPY)
     return list(dict.fromkeys(list(TICKERS.values()) + ["^GSPC"] + vergleich.tickers() + etf_rotation.tickers()
-                              + faktorrotation.tickers()))
+                              + faktorrotation.tickers() + hebeltrend.tickers()))
 
 
 @dataclass

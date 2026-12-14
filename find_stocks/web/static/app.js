@@ -1955,13 +1955,13 @@ async function renderLernen() {
     <h2 class="section">Tests</h2><div id="mk">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
   loadJournal();
   try {
-    const [bt, jr, vg, er, gw, tf, ad, fr] = await Promise.all([api(`/api/backtest?${q()}`), api(`/api/journal?${q()}`).catch(() => null),
+    const [bt, jr, vg, er, gw, tf, ad, fr, ht] = await Promise.all([api(`/api/backtest?${q()}`), api(`/api/journal?${q()}`).catch(() => null),
       api(`/api/vergleich?${q()}`).catch(() => null), api("/api/etfrotation").catch(() => null), api("/api/gewinnwachstum").catch(() => null),
-      api("/api/trendfolge").catch(() => null), api("/api/analystendepot").catch(() => null), api("/api/faktorrotation").catch(() => null)]);
+      api("/api/trendfolge").catch(() => null), api("/api/analystendepot").catch(() => null), api("/api/faktorrotation").catch(() => null), api("/api/hebeltrend").catch(() => null)]);
     if (!$("#mk")) return;
     $("#vg").innerHTML = vg ? `<div class="grid">${vergleichCards(vg)}</div>` : '<div class="empty">Vergleich mit dem ETF gerade nicht verfügbar.</div>';
     $("#mk").innerHTML = `<div class="grid">${forwardCard(jr, vg)}${backtestCard(bt)}
-      ${gw ? gewinnwachstumCard(gw) : ""}${tf ? trendfolgeCard(tf) : ""}${ad ? analystenDepotCard(ad) : ""}${fr ? faktorRotationCard(fr) : ""}${er ? etfRotationCard(er) : ""}</div>`;
+      ${gw ? gewinnwachstumCard(gw) : ""}${tf ? trendfolgeCard(tf) : ""}${ad ? analystenDepotCard(ad) : ""}${fr ? faktorRotationCard(fr) : ""}${ht ? hebelTrendCard(ht) : ""}${er ? etfRotationCard(er) : ""}</div>`;
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -2048,6 +2048,28 @@ function faktorRotationCard(fr) {
       <tr><td>Welt-ETF</td><td class="${cls(ss.welt)}">${p(ss.welt)}</td></tr>
       <tr><td>feste Mischung der vier Faktoren</td><td class="${cls(ss.fest)}">${p(ss.fest)}</td></tr></tbody></table></div>` : ""}
     <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(fr.regel || "")}.</p>${foot}</article>`;
+}
+
+/* ---------- Hebel-Trend-Mix (Kandidat aus Runde 32c, nur Beobachtung) ---------- */
+
+function hebelTrendCard(ht) {
+  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Hebel-Trend-Mix</h3><div class="card-sub">${esc(ht.version)} · Papierdepot: Anteil im 2x-Welt-ETF nach vier Trendlinien, Rest Staatsanleihen · ab ${esc(monatName(ht.start))} · keine Order, kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  const foot = `<p class="foot-note" style="margin:10px 0 0">Im Nachbau (USA ab 1926, SPY seit 1993, Developed World ab 1990) nach Steuern deutlich vor dem Welt-ETF, aber mit Rückgängen von rund −46 % im Median und −63 % im schlimmsten Fall. Nachgebildet, nicht handelbar so wie hier. 2x-ETF aus Tagesrenditen gerechnet, Anleihen in Dollar, vor Steuern. Erste Auswertung am ${esc(deDate(ht.pruefung))}, entschieden wird am ${esc(deDate(ht.pruefung_2))}.</p>`;
+  if (ht.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf.</div>${foot}</article>`;
+  if (ht.fehlt && ht.fehlt.length) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc(ht.fehlt.join(", "))}. Der nächste Tageslauf lädt sie.</div>${foot}</article>`;
+  const a = ht.aktuell || {}, u = ht.urteil || {}, ss = ht.seit_start || {};
+  const col = { "hält": "green", "hält nicht": "red", "Zwischenstand": "grey" };
+  const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
+  const p = (x) => (x == null ? "–" : pct(x));
+  const n = ht.n_monate || 0;
+  return `<article class="card" style="grid-column:1/-1">${head}
+    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+    ${a.anteil != null ? `<p class="reason" style="padding:0;margin-top:8px">Wahl der Regel für ${esc(monatName(a.monat))}: <b>${Math.round(a.anteil * 100)} % im 2x-ETF</b>, ${Math.round((1 - a.anteil) * 100)} % in Anleihen.</p>` : ""}
+    ${n ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>seit Start (${n} Monate)</th><th>Rendite</th></tr></thead><tbody>
+      <tr><td>Hebel-Trend-Mix</td><td class="${cls(ss.mix)}">${p(ss.mix)}</td></tr>
+      <tr><td>Welt-ETF</td><td class="${cls(ss.welt)}">${p(ss.welt)}</td></tr>
+      <tr><td>2x-ETF ohne Filter</td><td class="${cls(ss.x2)}">${p(ss.x2)}</td></tr></tbody></table></div>` : ""}
+    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(ht.regel || "")}.</p>${foot}</article>`;
 }
 
 /* ---------- Trendfolge am 52-Wochen-Hoch (Kandidat aus Runde 9, nur Beobachtung) ---------- */

@@ -68,6 +68,7 @@ GET_CASES: list[tuple[str, str]] = [
     ("/api/billing/angebot", "intervall=monat"),
     ("/api/gewinnwachstum", ""),
     ("/api/faktorrotation", ""),
+    ("/api/hebeltrend", ""),
     ("/api/trendfolge", ""),
     ("/api/analystendepot", ""),
     # zwischengespeicherte Ansichten (_route_get)
