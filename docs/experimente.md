@@ -3201,3 +3201,12 @@ Fenster unter der Einzahlung. Das sind grob 8 %, 11 % und 15 % im Jahr.
 **Einordnung:** Mehr Hebel gibt mehr Median-Rendite, aber bei gleichem schlechtem Rand und tiefem Zwischenrückgang (−66 %, schlimmster −84 %).
 Grenzen: ideale tägliche Nachbildung (kein Tracking-Fehler, keine Produktpause), 3x-UCITS-Produkte sind selten, 1929–32 hätten reale 3x-Fonds
 mit Tagesbewegungen über 30 % ausgelöst werden können, Monatssignal. **Kein Kaufvorschlag;** als Experiment, nichts in die App.
+
+## Runde 32d: Hebelanteil nach Depotgröße im Verhältnis zu den noch kommenden Raten (eigene Idee, 14. 12. 2026) – durchgefallen
+
+**Idee:** Wie Lebenszyklus-Investieren, aber wertabhängig statt zeitabhängig: Hebelanteil = Trendanteil (32c) × min(1, c · noch kommende Raten / Depotwert);
+je größer das Depot gegenüber der Zukunft, desto weniger Hebel; Band 10 Punkte. c vorab 1, Empfindlichkeit 0,5 und 2. Basis: 32c (Anleihen, streng versteuert).
+
+**Ergebnis (Median gegen 1x-ETF, A USA 30 J. / B SPY 20 J. / Developed 20 J.):** 32c ohne: +72 / +88 / +76 %. c=1: −43 / −11 / +2 %. c=0,5: −53 / −25 / −14 %.
+c=2: −34 / +4 / +21 %. Der Rückgang sinkt (−46 → −28 % in A bei c=1), aber das Depot wird mit 50 €/Monat schnell größer als die restlichen Raten, der Hebel
+verschwindet früh und der Vorteil mit ihm. **Nicht bestanden, nichts in die App.** Eine Hebel-Obergrenze nach Depotgröße kostet hier mehr Rendite, als sie Risiko spart.
