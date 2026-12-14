@@ -1011,6 +1011,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             faktorrotation.tageslauf(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        STATE.set_job(step="Hebel-Trend-Mix beobachten (nur Vorwärtstest)")
+        try:
+            from .. import hebeltrend
+            hebeltrend.tageslauf(conn, log=lambda *_: None)
+        except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         STATE.set_job(step="Analysten-Depot Mittelwerte beobachten (nur Vorwärtstest)")
         try:
             from .. import analystendepot
@@ -1485,6 +1491,12 @@ class Handler(BaseHTTPRequestHandler):
                     "leer": True, "start": gewinnwachstum.START, "pruefung": gewinnwachstum.CHECK,
                     "regel": gewinnwachstum.REGEL}
                 return self._json({"version": gewinnwachstum.VERSION, **report})
+            if u.path == "/api/hebeltrend":   # Beobachtung Hebel-Trend-Mix (Kandidat aus Runde 32c)
+                from .. import hebeltrend
+                report = hebeltrend.gespeichert(conn) or {
+                    "leer": True, "start": hebeltrend.START, "pruefung": hebeltrend.CHECK,
+                    "pruefung_2": hebeltrend.CHECK_2, "regel": hebeltrend.REGEL}
+                return self._json({"version": hebeltrend.VERSION, **report})
             if u.path == "/api/faktorrotation":   # Beobachtung Faktor-Rotation (Kandidat aus Runde 25)
                 from .. import faktorrotation
                 report = faktorrotation.gespeichert(conn) or {

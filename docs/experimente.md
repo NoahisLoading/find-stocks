@@ -3210,3 +3210,12 @@ je größer das Depot gegenüber der Zukunft, desto weniger Hebel; Band 10 Punkt
 **Ergebnis (Median gegen 1x-ETF, A USA 30 J. / B SPY 20 J. / Developed 20 J.):** 32c ohne: +72 / +88 / +76 %. c=1: −43 / −11 / +2 %. c=0,5: −53 / −25 / −14 %.
 c=2: −34 / +4 / +21 %. Der Rückgang sinkt (−46 → −28 % in A bei c=1), aber das Depot wird mit 50 €/Monat schnell größer als die restlichen Raten, der Hebel
 verschwindet früh und der Vorteil mit ihm. **Nicht bestanden, nichts in die App.** Eine Hebel-Obergrenze nach Depotgröße kostet hier mehr Rendite, als sie Risiko spart.
+
+## Runde 32f: Hebel-Trend-Mix als Vorwärtstest (festgelegt 14. 12. 2026, Noahs Entscheid)
+
+Papierdepot ohne Order, `find_stocks/hebeltrend.py`, Tabellen ht_monate/ht_state, Tageslauf-Schritt, `/api/hebeltrend`, Karte im Heatmap-Tab.
+Regel: Monatsende, Anteil f = Anteil der Linien (6/8/10/12 Monatsschlüsse) unter dem Welt-ETF-Kurs; f im nachgebauten 2x-Welt-ETF
+(2·r − Zins − 0,3 % − 0,6 % TER, Tagesrenditen des Welt-ETFs, Zins ^IRX), Rest in IEF (Dollar). Vor Steuern, Kosten 0,1 % je umgeschichtetem
+Anteil. Start Januar 2027 (Wahl Ende Dezember 2026). Zwischenstand 10. 1. 2028, Entscheid 10. 1. 2031.
+**Kriterium (vorab):** Mix über dem Welt-ETF und Rückgang höchstens 15 Punkte tiefer. Hält es nicht, bleibt der Kern 100 % Welt.
+Nichts davon ändert Kern-Plan oder Signale.
