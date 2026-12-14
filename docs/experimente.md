@@ -3159,3 +3159,29 @@ Handelbarkeit im TR-Sparplan offen), nach Kenntnis der Ergebnisse entwickelt, ~3
 5-%-Quantil in A nur gleichauf mit dem 1x-ETF, Umschichtungen im Steuermodell stark vereinfacht (Tagesgeld ohne Freibetrag),
 und die Rückgänge zwischendurch bleiben bei −46 % im Median, −64 % schlimmster Fall. Nichts in die App ohne Noahs Entscheid;
 nächster ehrlicher Schritt wäre ein Vorwärtstest als Papier-Depot ab Januar 2027.
+
+## Runde 32c: Hebel-Trend-Mix mit Anleihen als Ausweichanlage (eigene Entwicklung, 14. 12. 2026)
+
+**Idee:** Im Ensemble von Runde 32b geht der Teil unter der Linie nicht ins Tagesgeld, sondern in einen Staatsanleihen-ETF
+(Laufzeit 7 Jahre, aus der Shiller-10-Jahres-Rendite nachgebaut wie Runde 30, TER 0,1 %). Anleihen fallen in Aktien-
+Bärenmärkten meist nicht mit; der Hebel-Teil läuft nur im Aufwärtstrend. Gold als Alternative getestet (nur ab 1972, Preis
+monatlich, TER 0,2 %). Steuer der Ausweichanlage in der Hauptrechnung erst beim Verkauf (ohne Teilfreistellung), in der
+strengen Rechnung jede positive Monatsrendite sofort mit 26,375 %.
+
+Median Sparplan nach Steuern gegen 1x-ETF (Linien 6/8/10/12, 50 €/Monat):
+
+| Ausweichanlage | A USA 1926, 30 J.: Median / 5 % | Hälften | Rückgang Median (1x −44) / schlimmster | B SPY 1993, 20 J.: Median / 5 % |
+|---|---|---|---|---|
+| Tagesgeld (32b) | +52 % / +0,1 % | +89 / +47 | −46 / −64 | +73 % / +64 % |
+| **Anleihen** | **+97 % / +17 %** | +103 / +98 | −46 / −63 | **+105 % / +105 %** |
+| Anleihen, Rendite laufend voll versteuert | +72 % / +1,5 % | +90 / +71 | −46 / −63 | +88 % / +87 % |
+| Gold (nur 1972–2026, 30 J.) | +129 % / +34 % | +20 / +229 | −46 / −50 | (20 J.: +61 % / +12 %, 1. Hälfte −9 %) |
+
+Gegenproben: 1941–1981 (Anleihen-Bärenmarkt, 20 J.) Anleihen +63 % / +10 % gegen Tagesgeld +52 % / +6 %. Developed World
+1990–2026 (streng versteuert, Hebel-Abschlag 0,5·r²): +76 % / +70 %, Rückgang −30 % gegen −49 %.
+
+**Urteil:** Bestes Ergebnis bisher und in allen Proben vorn, auch im Anleihen-Bärenmarkt der 1940er–80er und mit laufender
+Steuer. Gold hilft im Median, ist aber in der ersten Hälfte schwach (Goldbärenmarkt 1980–2000). Vorbehalte wie 32b, dazu:
+Anleihen-Reihe synthetisch (keine Kreditrisiken, kein echter ETF, Rendite ab 1871 aus Jahresdurchschnitten), 2022 mit
+Aktien und Anleihen gleichzeitig im Minus ist in A/B enthalten, aber nur einmal; entwickelt nach Kenntnis von 32b. **Kandidat,
+nicht bewiesen; nichts in die App ohne Noahs Entscheid.** Nächster ehrlicher Schritt: Vorwärtstest als Papier-Depot.

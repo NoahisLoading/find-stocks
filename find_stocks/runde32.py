@@ -263,7 +263,7 @@ def anteil(px: np.ndarray, i: int, linien=LINIEN) -> float:
     return float(np.mean(ok)) if ok else 1.0
 
 
-def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = RATE) -> dict:
+def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = RATE, fb: str = "cash") -> dict:
     """Ensemble: Anteil f im Hebel-ETF (f = Anteil der Linien über dem Kurs), Rest Tagesgeld. Monatsende:
     Übergewicht wird verkauft (Gewinn anteilig, Steuer wie sonst), Erlös in das Untergewicht."""
     val = dict.fromkeys(KEYS, 0.0)
@@ -275,6 +275,7 @@ def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = 
     tax_paid = 0.0
     peak, dd = 0.0, 0.0
     arr = r[["x1", "x2", "rf"]].to_numpy()
+    fbarr = r[fb].to_numpy() if fb != "cash" else None
     idx = r.index
     n = len(r)
     px = (1 + r["x1"]).cumprod().to_numpy()
@@ -300,7 +301,9 @@ def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = 
             flow[k] += rate * w
         for k, j in (("x1", 0), ("x2", 1)):
             val[k] *= 1 + arr[i, j]
-        if val["cash"] > 0:
+        if fb != "cash":      # Ausweichanlage Gold/Anleihe: Rendite wird erst beim Verkauf versteuert
+            val["cash"] *= 1 + fbarr[i]
+        elif val["cash"] > 0:
             g = val["cash"] * arr[i, 2]
             t = g * ST_RATE
             val["cash"] += g - t
@@ -337,6 +340,13 @@ def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = 
                             cost[k] *= 1 - teil
                             vapt[k] *= 1 - teil
                             erloes = zu * (1 - SWITCH_COST) - res.tax
+                        elif fb != "cash":
+                            teil = zu / val[k]
+                            pnl = zu * (1 - SWITCH_COST) - teil * cost[k]
+                            res = tax.apply(st(d.year), tax.taxable_part(pnl, "fonds"), False, r16.FREIBETRAG)
+                            tax_paid += res.tax
+                            cost[k] *= 1 - teil
+                            erloes = zu * (1 - SWITCH_COST) - res.tax
                         else:
                             teil = zu / val[k]
                             cost[k] *= 1 - teil
@@ -351,18 +361,22 @@ def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = 
     gross = sum(val.values())
     gain = sum(val[k] - cost[k] - vapt[k] for k in ("x1", "x2"))
     res = tax.apply(st(idx[-1].year), tax.taxable_part(gain, "etf"), False, r16.FREIBETRAG)
-    net = gross - tax_paid - res.tax
+    extra = 0.0
+    if fb != "cash":
+        res2 = tax.apply(st(idx[-1].year), tax.taxable_part(val["cash"] - cost["cash"], "fonds"), False, r16.FREIBETRAG)
+        extra = res2.tax
+    net = gross - tax_paid - res.tax - extra
     return {"endwert": net, "irr": r16.irr([-rate] * n + [net]), "dd": dd * 100, "wechsel": umsatz / max(rate * n, 1),
             "eingezahlt": rate * n, "steuer": tax_paid + res.tax}
 
 
-def bewerte_e(r: pd.DataFrame, jahre: int, linien=LINIEN):
+def bewerte_e(r: pd.DataFrame, jahre: int, linien=LINIEN, fb: str = "cash"):
     n = jahre * 12
     rows = []
     for i in range(0, len(r) - n + 1):
         win = r.iloc[i:i + n]
         k0 = sparplan(win, "K0_ohne")
-        e = sparplan_e(win, linien=linien)
+        e = sparplan_e(win, linien=linien, fb=fb)
         rows.append({"start": win.index[0], "k0": k0["endwert"], "e": e["endwert"], "k0_dd": k0["dd"], "e_dd": e["dd"],
                      "umsatz": e["wechsel"]})
     df = pd.DataFrame(rows).set_index("start")
