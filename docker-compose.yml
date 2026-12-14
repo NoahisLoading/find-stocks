@@ -11,7 +11,7 @@ services:
       # Profile, Positionen und Kurse. Pfad in .env über FIND_STOCKS_HOME änderbar.
       - "${FIND_STOCKS_HOME:-${HOME}/.find_stocks}:/data"
     environment:
-      - TZ=Europe/Berlin  # Tageslauf werktags 22:45 deutscher Zeit
+      - TZ=Europe/Berlin  # Tageslauf werktags 22:20 deutscher Zeit
       - FIND_STOCKS_HOME=/data
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - SEC_USER_AGENT=${SEC_USER_AGENT:-}

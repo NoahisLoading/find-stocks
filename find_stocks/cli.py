@@ -882,7 +882,7 @@ def cmd_web(args, conn) -> None:
         except OSError:
             pass
     if not args.ohne_auto:
-        console.print(f"Tageslauf werktags um {config.settings().get('web', {}).get('auto_time', '22:45')} Uhr, "
+        console.print(f"Tageslauf werktags um {config.settings().get('web', {}).get('auto_time', '22:20')} Uhr, "
                       "solange dieses Fenster offen ist.")
     if not args.kein_browser and not args.lan:
         import threading

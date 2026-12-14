@@ -205,7 +205,9 @@ push:
 
 web:
   auto: true
-  auto_time: "22:45"
+  auto_time: "22:20"     # voller Tageslauf (Signale, Stops, Hinweise); US-Schlusskurse gibt es ab 22:20 Uhr
+  early_from: "08:00"    # ab hier werktags Zwischenläufe: nur neue Schlusskurse geschlossener Börsen
+  early_minutes: 60      # Abstand der Zwischenläufe (0 = aus)
   port: 8765
 
 # News-Tab: kostenlose RSS-Feeds (Überschrift + Link; Artikel öffnet beim Verlag). Feeds ändern sich ab und zu,
