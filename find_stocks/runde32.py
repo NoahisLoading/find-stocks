@@ -211,7 +211,18 @@ def urteil(a: pd.Series, k0a: pd.Series, b: pd.Series) -> tuple[str, str]:
     return s, "besteht" if all(k) else "nicht bestanden"
 
 
+def main_e(o: Path) -> None:
+    ra, rb = reihe_a(o), reihe_b(o)
+    for lab, l in (("E1 6/8/10/12", (6, 8, 10, 12)), ("E2 6..12", tuple(range(6, 13))), ("E3 3/6/9/12", (3, 6, 9, 12))):
+        print(lab, "A", {k: round(float(v), 1) for k, v in bewerte_e(ra, JAHRE_A, l).items()})
+        print(lab, "B", {k: round(float(v), 1) for k, v in bewerte_e(rb, JAHRE_B, l).items()})
+
+
 def main(argv=None):
+    import sys
+    if argv is None and "--ensemble" in sys.argv:
+        main_e(Path(sys.argv[sys.argv.index("--ordner") + 1]))
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("--ordner", required=True)
     ap.add_argument("--csv")
@@ -240,3 +251,138 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+# ---------------------------------------------------------------- Runde 32b: Linien-Ensemble (vorab festgelegt)
+LINIEN = (6, 8, 10, 12)
+
+
+def anteil(px: np.ndarray, i: int, linien=LINIEN) -> float:
+    """Anteil der Linien, über denen der Index am Monatsende i liegt (0..1)."""
+    ok = [px[i] > px[i - s:i].mean() for s in linien if i >= s]
+    return float(np.mean(ok)) if ok else 1.0
+
+
+def sparplan_e(r: pd.DataFrame, hebel: str = "x2", linien=LINIEN, rate: float = RATE, fb: str = "cash") -> dict:
+    """Ensemble: Anteil f im Hebel-ETF (f = Anteil der Linien über dem Kurs), Rest Tagesgeld. Monatsende:
+    Übergewicht wird verkauft (Gewinn anteilig, Steuer wie sonst), Erlös in das Untergewicht."""
+    val = dict.fromkeys(KEYS, 0.0)
+    cost = dict.fromkeys(KEYS, 0.0)
+    vapt = dict.fromkeys(KEYS, 0.0)
+    start_val = dict.fromkeys(KEYS, 0.0)
+    flow = dict.fromkeys(KEYS, 0.0)
+    state: dict = {}
+    tax_paid = 0.0
+    peak, dd = 0.0, 0.0
+    arr = r[["x1", "x2", "rf"]].to_numpy()
+    fbarr = r[fb].to_numpy() if fb != "cash" else None
+    idx = r.index
+    n = len(r)
+    px = (1 + r["x1"]).cumprod().to_numpy()
+    f = 1.0
+    umsatz = 0.0
+
+    def st(y):
+        if state.get("year") != y:
+            pots = {k: state.get(k, 0.0) for k in ("stock_loss_pot", "general_loss_pot")}
+            state.clear()
+            state.update({"profile": "r32e", "year": y, "allowance_used": 0.0, "tax_paid": 0.0,
+                          "taxed_stock_base": 0.0, "taxed_other_base": 0.0, **pots})
+        return state
+
+    for i in range(n):
+        d = idx[i]
+        if i == 0 or d.year != idx[i - 1].year:
+            for k in KEYS:
+                start_val[k], flow[k] = val[k], 0.0
+        for k, w in ((hebel, f), ("cash", 1 - f)):
+            val[k] += rate * w
+            cost[k] += rate * w
+            flow[k] += rate * w
+        for k, j in (("x1", 0), ("x2", 1)):
+            val[k] *= 1 + arr[i, j]
+        if fb != "cash":      # Ausweichanlage Gold/Anleihe: Rendite wird erst beim Verkauf versteuert
+            val["cash"] *= 1 + fbarr[i]
+        elif val["cash"] > 0:
+            g = val["cash"] * arr[i, 2]
+            t = g * ST_RATE
+            val["cash"] += g - t
+            cost["cash"] += g - t
+            tax_paid += t
+        tot = sum(val.values())
+        peak = max(peak, tot)
+        if peak > 0:
+            dd = min(dd, tot / peak - 1)
+        if d.month == 12 and i < n - 1:
+            z = basiszins(d.year)
+            if z > 0:
+                for k in ("x1", "x2"):
+                    gain = val[k] - start_val[k] - flow[k]
+                    vap = max(0.0, min(start_val[k] * z / 100 * 0.7, gain))
+                    if vap > 0:
+                        res = tax.apply(st(d.year + 1), tax.taxable_part(vap, "etf"), False, r16.FREIBETRAG)
+                        tax_paid += res.tax
+                        vapt[k] += vap
+        if i >= max(linien):
+            neu = anteil(px, i, linien)
+            if abs(neu - f) > 1e-9:
+                tot = sum(val.values())
+                soll = {hebel: neu * tot, "cash": (1 - neu) * tot}
+                for k in (hebel, "cash"):
+                    zu = val[k] - soll[k]
+                    if zu > 1e-9:   # verkaufen
+                        umsatz += zu
+                        if k == hebel:
+                            teil = zu / val[k]
+                            pnl = zu * (1 - SWITCH_COST) - teil * (cost[k] + vapt[k])
+                            res = tax.apply(st(d.year), tax.taxable_part(pnl, "etf"), False, r16.FREIBETRAG)
+                            tax_paid += res.tax
+                            cost[k] *= 1 - teil
+                            vapt[k] *= 1 - teil
+                            erloes = zu * (1 - SWITCH_COST) - res.tax
+                        elif fb != "cash":
+                            teil = zu / val[k]
+                            pnl = zu * (1 - SWITCH_COST) - teil * cost[k]
+                            res = tax.apply(st(d.year), tax.taxable_part(pnl, "fonds"), False, r16.FREIBETRAG)
+                            tax_paid += res.tax
+                            cost[k] *= 1 - teil
+                            erloes = zu * (1 - SWITCH_COST) - res.tax
+                        else:
+                            teil = zu / val[k]
+                            cost[k] *= 1 - teil
+                            erloes = zu
+                        val[k] -= zu
+                        flow[k] -= zu
+                        o = "cash" if k == hebel else hebel
+                        val[o] += erloes
+                        cost[o] += erloes
+                        flow[o] += erloes
+                f = neu
+    gross = sum(val.values())
+    gain = sum(val[k] - cost[k] - vapt[k] for k in ("x1", "x2"))
+    res = tax.apply(st(idx[-1].year), tax.taxable_part(gain, "etf"), False, r16.FREIBETRAG)
+    extra = 0.0
+    if fb != "cash":
+        res2 = tax.apply(st(idx[-1].year), tax.taxable_part(val["cash"] - cost["cash"], "fonds"), False, r16.FREIBETRAG)
+        extra = res2.tax
+    net = gross - tax_paid - res.tax - extra
+    return {"endwert": net, "irr": r16.irr([-rate] * n + [net]), "dd": dd * 100, "wechsel": umsatz / max(rate * n, 1),
+            "eingezahlt": rate * n, "steuer": tax_paid + res.tax}
+
+
+def bewerte_e(r: pd.DataFrame, jahre: int, linien=LINIEN, fb: str = "cash"):
+    n = jahre * 12
+    rows = []
+    for i in range(0, len(r) - n + 1):
+        win = r.iloc[i:i + n]
+        k0 = sparplan(win, "K0_ohne")
+        e = sparplan_e(win, linien=linien, fb=fb)
+        rows.append({"start": win.index[0], "k0": k0["endwert"], "e": e["endwert"], "k0_dd": k0["dd"], "e_dd": e["dd"],
+                     "umsatz": e["wechsel"]})
+    df = pd.DataFrame(rows).set_index("start")
+    h = df.index.year <= (1960 if df.index.year.min() < 1950 else df.index.year.min() + (df.index.year.max() - df.index.year.min()) // 2)
+    return {"fenster": len(df), "median_vs_k0": (df.e.median() / df.k0.median() - 1) * 100,
+            "q05_vs_k0": (df.e.quantile(.05) / df.k0.quantile(.05) - 1) * 100,
+            "h1": (df.e[h].median() / df.k0[h].median() - 1) * 100, "h2": (df.e[~h].median() / df.k0[~h].median() - 1) * 100,
+            "dd_e": df.e_dd.median(), "dd_k0": df.k0_dd.median(), "min_dd_e": df.e_dd.min(),
+            "vor_k0": (df.e > df.k0).mean() * 100, "umsatz_je_eingezahlt": df.umsatz.median()}
