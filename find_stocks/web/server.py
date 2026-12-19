@@ -1555,10 +1555,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(clean(szenario.payload(conn, prof, q["ticker"], int(q.get("monate") or 3),
                                                          shares=fnum("stueck"), amount=fnum("betrag"),
                                                          stop_pct=fnum("stop"))))
-            if u.path in ("/api/rechner/kaufen-mieten", "/api/rechner/vermietung"):   # Immobilien-Rechner (Finanz-Kern)
+            if u.path in ("/api/rechner/kaufen-mieten", "/api/rechner/vermietung", "/api/rechner/kredit"):   # Immobilien-Rechner (Finanz-Kern)
                 from ..finanzkern import rechner
                 try:
-                    fn = rechner.kaufen_mieten if u.path.endswith("kaufen-mieten") else rechner.vermieten
+                    fn = {"kaufen-mieten": rechner.kaufen_mieten, "vermietung": rechner.vermieten,
+                          "kredit": rechner.kredit_rechner}[u.path.rsplit("/", 1)[1]]
                     return self._json(fn(q))
                 except (ValueError, KeyError) as exc:
                     return self._json({"error": str(exc)}, 400)

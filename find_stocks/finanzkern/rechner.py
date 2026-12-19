@@ -88,3 +88,51 @@ def vermieten(q: dict) -> dict:
             "immobilie": _punkte(e.immobilie, a.jahre), "etf": _punkte(e.etf, a.jahre),
             "ende": {"immobilie": round(e.immobilie.monate[-1], 2), "etf": round(e.etf.monate[-1], 2)},
             "zinsszenarien": _stufen(vermietung.Vermietung, vermietung.rechne, kw, ("immobilie", "etf"))}
+
+
+def _zahl(q: dict, k: str, default: float | None = None, prozent: bool = False) -> float:
+    v = q.get(k)
+    if v in (None, ""):
+        if default is None:
+            raise ValueError(f"Es fehlt: {k}")
+        return default
+    try:
+        x = float(v)
+    except ValueError:
+        raise ValueError(f"Ungültiger Wert für {k}")
+    return x / 100 if prozent else x
+
+
+def kredit_rechner(q: dict) -> dict:
+    """Modus: sondertilgung, umschuldung oder ratenkredit."""
+    from . import kredit_rechner as kr
+    modus = q.get("modus") or "sondertilgung"
+    z = _zahl
+    if modus == "sondertilgung":
+        r = kr.sondertilgung(z(q, "darlehen"), z(q, "zins", prozent=True), z(q, "tilgung", prozent=True),
+                             z(q, "sonder_pa", 0.0))
+        r["restschuld_ohne"] = [{"jahr": j, "wert": round(v, 2)} for j, v in r["restschuld_ohne"].items() if j % 5 == 0]
+        r["restschuld_mit"] = [{"jahr": j, "wert": round(v, 2)} for j, v in r["restschuld_mit"].items() if j % 5 == 0]
+    elif modus == "umschuldung":
+        r = kr.umschuldung(z(q, "restschuld"), z(q, "zins_alt", prozent=True), z(q, "rate"),
+                           z(q, "zins_neu", prozent=True), z(q, "kosten", 0.0))
+    elif modus == "ratenkredit":
+        wert = z(q, "etf_wert")
+        r = kr.ratenkredit_gegen_etf(z(q, "betrag"), z(q, "kredit_zins", prozent=True), int(z(q, "jahre")), wert,
+                                     z(q, "etf_kosten", wert), z(q, "etf_rendite", 6.0, True),
+                                     z(q, "kirchensteuer", 0.0, True))
+        if r["etf_rendite_schwelle"] is not None:
+            r["etf_rendite_schwelle"] = round(r["etf_rendite_schwelle"] * 100, 2)
+    else:
+        raise ValueError("Unbekannter Modus")
+    return {"modus": modus, "haftung": HAFTUNG, **_runden(r)}
+
+
+def _runden(x):
+    if isinstance(x, float):
+        return round(x, 2)
+    if isinstance(x, dict):
+        return {k: _runden(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_runden(v) for v in x]
+    return x
