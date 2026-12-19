@@ -42,7 +42,8 @@ def ensure_all_schemas(conn) -> None:
                    autopilot.ensure, kernplan.ensure_schema, newsfeed.ensure_schema, trimport.ensure_schema,
                    stock.ensure_schema, speicher.ensure_schema, extras.ensure_schema):
         ensure(conn)
-    from . import konten, kundenstand, wochenbericht
+    from . import konten, kundenstand, vermoegen, wochenbericht
+    vermoegen.ensure_schema(conn)
     conn.executescript(wochenbericht.SCHEMA)
     kundenstand.ensure(conn)
     from . import webpush

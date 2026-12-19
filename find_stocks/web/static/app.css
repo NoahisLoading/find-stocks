@@ -650,3 +650,9 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 
 /* Rechner: Zahlen nicht umbrechen */
 .rechner-t th, .rechner-t td { white-space: nowrap; font-size: 13.5px; }
+
+/* Vermögen: Posten mit Stand-Feld */
+.vm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+.vm-row .vm-t { flex: 1 1 100%; }
+.vm-row .vm-t .d { color: var(--text-3); font-size: 13px; margin-top: 2px; }
+.vm-row .vm-in { flex: 1 1 120px; min-width: 0; height: 40px; border-radius: 14px; border: 1px solid var(--line); background: rgba(0,0,0,0.18); color: var(--text); padding: 0 12px; }

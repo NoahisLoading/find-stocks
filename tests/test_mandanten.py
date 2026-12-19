@@ -41,7 +41,8 @@ def test_every_profile_table_is_protected(home):
     conn = db.connect()
     tables = mandanten.user_tables(conn)
     assert {"profiles", "positions", "trades", "tax_state", "deposits", "watchlist", "alerts",
-            "kern_plan", "savings_plans", "tr_imports", "autopilot_orders", "weekly_history"} <= set(tables)
+            "kern_plan", "savings_plans", "tr_imports", "autopilot_orders", "weekly_history", "vermoegen_posten",
+            "vermoegen_staende"} <= set(tables)
     rls = {r[0]: (r[1], r[2]) for r in conn.execute(
         "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = ANY(?)", (tables,))}
     assert all(rls[t] == (True, True) for t in tables), rls

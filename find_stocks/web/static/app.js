@@ -16,7 +16,7 @@ try {
 const TOP = {
   heute: { pages: [["heute", ""]] },
   kern: { title: "Kern", sub: "Dein ETF, die Hauptsache", pages: [["kern", "Stand"], ["sparplaene", "Sparpläne"], ["planen", "Planen"], ["check", "Check"]] },
-  depot: { title: "Depot", sub: "Was dir gehört", pages: [["depot", "Bestand"], ["aktivitaet", "Aktivität"], ["verteilung", "Verteilung"], ["steuer", "Steuer"]] },
+  depot: { title: "Depot", sub: "Was dir gehört", pages: [["depot", "Bestand"], ["aktivitaet", "Aktivität"], ["verteilung", "Verteilung"], ["steuer", "Steuer"], ["vermoegen", "Vermögen"]] },
   screener: { title: "Screener", sub: "Der Lernteil neben dem Kern", pages: [["signale", "Signale"], ["watch", "Watchlist"], ["lernen", "Lernen"]] },
   markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["termine", "Termine"], ["zinsen", "Zinsen"]] },
   rechner: { title: "Rechner", sub: "Immobilie, Kredit und Ziele, nur Rechnung mit deinen Annahmen", pages: [["kaufmiete", "Kaufen oder mieten"], ["vermietung", "Vermieten"], ["kredit", "Kredit"], ["ziel", "Ziel"]] },
@@ -949,6 +949,7 @@ async function renderDepot() {
   }
   if (page === "verteilung") { view.innerHTML = `${head(page)}<div id="risk"><div class="skeleton"></div></div>`; return loadRisk(); }
   if (page === "steuer") { view.innerHTML = `${head(page)}<div id="tax"><div class="skeleton"></div></div>`; return loadTax(); }
+  if (page === "vermoegen") { view.innerHTML = `${head(page)}<div id="vm"><div class="skeleton"></div></div>`; return loadVermoegen(); }
   view.innerHTML = `${head("depot")}
     <div class="btn-row" style="margin-top:0"><button class="btn ghost" id="quick-prices" ${S.overview?.job?.running ? "disabled" : ""}>${ICON.refresh} Depotkurse aktualisieren</button></div>
     <p id="view-price-status" class="foot-note" role="status"></p>
@@ -962,6 +963,53 @@ async function renderDepot() {
   loadDepotDay();
   loadRendite();
   loadDepotPositions();
+}
+
+// Vermögensübersicht: Depot aus der App plus eigene Posten (Cash, Immobilie, Sonstiges, Schulden) zum Nettovermögen
+async function loadVermoegen() {
+  const box = $("#vm");
+  let r;
+  try { r = await api(`/api/vermoegen?${q()}`); } catch (e) { if (box) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (!box || !box.isConnected) return;
+  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
+  const verlauf = r.verlauf.map((p) => p.netto);
+  box.innerHTML = `<article class="card" data-part="vermoegen"><div class="card-head"><div><h3 class="card-title">${eur(r.netto)}</h3>
+      <div class="card-sub">Nettovermögen: ${eur(r.vermoegen)} Vermögen minus ${eur(r.schulden)} Schulden</div></div></div>
+      ${verlauf.length > 1 ? `<div style="margin-top:10px">${sparkSVG(verlauf)}</div><div class="card-sub">Monatsenden ab ${esc(r.verlauf[0].datum)}</div>` : ""}</article>
+    <article class="card" data-part="vermoegen"><div class="card-head"><div><h3 class="card-title">Aufteilung</h3></div></div>
+      <div class="rows">${r.anteile.length ? rows(r.anteile.map((a) => [a.name, `${eur(a.betrag)} · ${num(a.anteil_pct, 1)} %`])) : '<div class="empty">Noch nichts erfasst.</div>'}</div></article>
+    <article class="card" data-part="vermoegen"><div class="card-head"><div><h3 class="card-title">Deine Posten</h3>
+      <div class="card-sub">Das Depot kommt automatisch aus der App. Alles andere trägst du selbst ein und passt den Stand an, wenn er sich ändert.</div></div></div>
+      ${r.posten.length ? r.posten.map((p) => `<div class="vm-row" data-pid="${p.id}"><div class="vm-t"><div class="t">${esc(p.name)}</div>
+        <div class="d">${esc(p.art_label)} · Stand ${esc(p.datum || "–")} · ${eur(p.betrag)}</div></div>
+        <input class="vm-in" inputmode="decimal" aria-label="Neuer Stand" placeholder="Neuer Stand">
+        <button class="btn ghost vm-save" type="button">Speichern</button><button class="btn ghost vm-del" type="button">Löschen</button></div>`).join("") : '<div class="empty">Noch keine eigenen Posten.</div>'}</article>
+    <article class="card" data-part="vermoegen"><div class="card-head"><div><h3 class="card-title">Neuer Posten</h3></div></div>
+      <form id="vm-form" class="form"><div class="field"><label for="vm-n">Name</label><input id="vm-n" name="name" required maxlength="60" placeholder="z. B. Tagesgeld"></div>
+      <div class="field"><label for="vm-a">Art</label><select id="vm-a" name="art">${r.arten_liste.map((a) => `<option value="${a.art}">${esc(a.label)}</option>`).join("")}</select></div>
+      <div class="field"><label for="vm-b">Betrag in €</label><input id="vm-b" name="betrag" inputmode="decimal" required placeholder="1000"></div>
+      <div class="field"><label for="vm-d">Stand vom (leer = heute)</label><input id="vm-d" name="datum" type="date"></div>
+      <div class="field full"><button class="btn" type="submit">Hinzufügen</button></div></form></article>
+    <p class="card-sub">${esc(r.hinweis)}</p>`;
+  const neu = async (path, body, msg) => {
+    try { await api(path, { body: { profil: S.profile, ...body } }); toast(msg); loadVermoegen(); } catch (e) { toast(e.message); }
+  };
+  $("#vm-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const f = ev.target.elements;
+    neu("/api/vermoegen/posten", { name: f.name.value, art: f.art.value, betrag: parseDe(f.betrag.value), datum: f.datum.value }, "Posten angelegt");
+  });
+  box.addEventListener("click", (ev) => {
+    const row = ev.target.closest("[data-pid]");
+    if (!row) return;
+    const id = +row.dataset.pid;
+    if (ev.target.closest(".vm-save")) neu("/api/vermoegen/stand", { id, betrag: parseDe(row.querySelector(".vm-in").value) }, "Stand gespeichert");
+    else if (ev.target.closest(".vm-del")) {
+      const b = ev.target.closest(".vm-del");
+      if (b.dataset.sure) neu("/api/vermoegen/loeschen", { id }, "Posten gelöscht");
+      else { b.dataset.sure = "1"; b.textContent = "Wirklich löschen?"; }
+    }
+  });
 }
 
 // Rendite: TTWROR (wie gut liefen die Anlagen) und IZF (was hat das eingezahlte Geld verdient), gegen den Welt-ETF
@@ -3911,7 +3959,7 @@ function applyLiveQuotes(tab, quotes) {
 const PAGES = {
   heute: renderHeute,
   kern: renderKernPage, sparplaene: renderKernPage, planen: renderKernPage, check: renderKernPage,
-  depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot,
+  depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot, vermoegen: renderDepot,
   signale: () => renderSignale(), watch: renderWatch, lernen: renderLernen,
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
   kaufmiete: renderRechner, vermietung: renderRechner, kredit: renderRechner, ziel: renderRechner,

@@ -1618,6 +1618,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(stock.etf_list())
             if u.path == "/api/compare":
                 return self._json(extras.compare_payload(conn, q["ticker"], int(q.get("days", 255))))
+            if u.path == "/api/vermoegen":   # Vermögensübersicht: Depot, Cash, Immobilie, Schulden, Nettovermögen
+                from .. import vermoegen
+                return self._json(clean(vermoegen.payload(conn, prof)))
             if u.path == "/api/rendite":   # TTWROR und IZF je Zeitraum, mit ETF-Schatten
                 from .. import rendite
                 return self._json(clean(rendite.payload(conn, prof)))
@@ -1870,6 +1873,15 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/dividends/kalender":   # Abo-Adresse anlegen oder erneuern
                 token = dividends.ical_token(conn, b["profil"], renew=bool(b.get("neu")))
                 return self._json({"path": f"/kalender/{token}.ics"})
+            if u.path in ("/api/vermoegen/posten", "/api/vermoegen/stand", "/api/vermoegen/loeschen"):
+                from .. import vermoegen
+                if u.path.endswith("posten"):
+                    return self._json(vermoegen.add_posten(conn, b["profil"], b.get("name"), b.get("art"),
+                                                           b.get("betrag"), b.get("datum") or None))
+                if u.path.endswith("stand"):
+                    return self._json(vermoegen.set_stand(conn, b["profil"], b.get("id"), b.get("betrag"),
+                                                          b.get("datum") or None))
+                return self._json(vermoegen.remove_posten(conn, b["profil"], b.get("id")))
             if u.path == "/api/cashflow":   # Ein- oder Auszahlung im Profil buchen
                 from .. import rendite
                 return self._json(rendite.book_cash_flow(conn, b["profil"], b.get("amount"), b.get("date") or None))
