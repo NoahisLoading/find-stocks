@@ -1143,7 +1143,8 @@ function drawDepotCards() {
     <div class="cards">${list.map((p, j) => positionCard(p, ps.indexOf(p), j)).join("")}</div>` : "";
   box.innerHTML = (ps.length > 1 ? sortBar("dsort", DEPOT_SORT, f) : "")
     + (ps.length ? group("Kern", "ETFs", core) + group("Screener", "Aktien und Knock-outs", rest)
-      : '<div class="empty">Keine offenen Positionen.<br>Käufe lassen sich unter „Signale“ eintragen oder als Abrechnung unter Aktivität einlesen.</div>');
+      : `<div class="empty">Noch keine offenen Positionen.<br>Lies deine Abrechnungen ein oder trage einen Kauf bei einem Signal ein.
+        <div class="btn-row" style="justify-content:center;margin-top:14px"><button class="btn" data-page="aktivitaet" type="button">Abrechnung einlesen</button><button class="btn ghost" data-page="signale" type="button">Zu den Signalen</button></div></div>`);
   bindSortBar("dsort", f, (k) => (DEPOT_SORT.find((c) => c[0] === k) || DEPOT_SORT[0])[3], drawDepotCards);
   box.querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
   hydrateCharts(box);
