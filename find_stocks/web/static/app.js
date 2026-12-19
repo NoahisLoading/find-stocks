@@ -19,7 +19,7 @@ const TOP = {
   depot: { title: "Depot", sub: "Was dir gehört", pages: [["depot", "Bestand"], ["aktivitaet", "Aktivität"], ["verteilung", "Verteilung"], ["steuer", "Steuer"], ["vermoegen", "Vermögen"]] },
   screener: { title: "Screener", sub: "Der Lernteil neben dem Kern", pages: [["signale", "Signale"], ["watch", "Watchlist"], ["lernen", "Lernen"]] },
   markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["termine", "Termine"], ["zinsen", "Zinsen"]] },
-  rechner: { title: "Rechner", sub: "Immobilie, Kredit, Ziele, Budget, Vorsorge und Absicherung, nur Rechnung mit deinen Annahmen", pages: [["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"], ["vorsorge", "Vorsorge"], ["absicherung", "Absicherung"]] },
+  rechner: { title: "Rechner", sub: "Nur Rechnung mit deinen Annahmen", pages: [["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"], ["vorsorge", "Vorsorge"], ["absicherung", "Absicherung"]] },
 };
 const OLD_PAGES = { start: "heute", markt: "heatmap", kaufmiete: "immobilie", vermietung: "immobilie" };   // gespeicherte Seiten aus der Zeit vor dem Umbau
 if (S.tab === "vermietung") rechnerSpeichern("immobilie", { modus: "vermietung" });   // Seite hieß früher so, jetzt Modus von Immobilie
@@ -449,7 +449,7 @@ async function renderHeute() {
     + (amp.available ? `<span class="chip ${amp.risk_off ? "red" : "green"}">${ICON.signal}Makro-Ampel ${amp.risk_off ? "Risiko aus" : "Risiko an"}</span>` : "");
   view.innerHTML = `
   <h1 class="page">Guten ${hour < 11 ? "Morgen" : hour < 18 ? "Tag" : "Abend"}</h1>
-  <p class="page-sub">Kurse bis ${esc(o.last_price_date || "–")} · Tageslauf <span id="job-sub">${lastRun}</span></p>
+  <p class="page-sub">${o.last_price_date ? `Kurse bis ${esc(o.last_price_date)}` : "Noch keine Kurse geladen"} · Tageslauf <span id="job-sub">${lastRun}</span></p>
   <div class="quick">
     <button class="pill-btn" id="quick-prices" ${job.running ? "disabled" : ""}>${ICON.refresh} Kurse</button>
     <button class="pill-btn" data-go="sparplaene">Sparplan</button>
@@ -770,9 +770,10 @@ function signalCard(c, i) {
 // Offenlegung zu den Signalen (Art. 20 MAR): Ersteller, Methode, Stand, eigene Bestände
 function offenlegungCard(o) {
   if (!o) return "";
-  return `<article class="card" style="margin-top:18px"><div class="card-head"><div><h3 class="card-title">Über diese Signale</h3><div class="card-sub">Erstellt von ${esc(o.ersteller)}${o.stand ? ` · Stand ${when(o.stand)}` : ""}</div></div></div>
-    <p class="reason" style="padding:0">${esc(o.methode)}</p>
-    <p class="foot-note" style="margin:8px 0 0">${esc(o.konflikte_text)}</p></article>`;
+  return `<details class="card offen" style="margin-top:18px"><summary><span class="card-title">Über diese Signale</span>
+    <span class="card-sub">Erstellt von ${esc(o.ersteller)}${o.stand ? ` · Stand ${when(o.stand)}` : ""} · Methode und Grenzen anzeigen</span></summary>
+    <p class="reason" style="padding:8px 0 0">${esc(o.methode)}</p>
+    <p class="foot-note" style="margin:8px 0 0">${esc(o.konflikte_text)}</p></details>`;
 }
 
 // Positionsgrößen-Rechner: rechnet nur mit dem, was der Nutzer selbst einträgt (kein Startkapital oder Profil-Risiko).
@@ -3058,8 +3059,10 @@ async function renderRechner() {
   view.innerHTML = `${head(page)}${modi}
     <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Deine Annahmen</h3>
       <div class="card-sub">Alles ist frei gewählt. Die Werte bleiben nur in diesem Browser.</div></div></div>
-      <div class="form" id="r-form">${cfg.felder.map(feld).join("")}</div></article>
+      <div class="form" id="r-form">${cfg.felder.map(feld).join("")}</div>
+      <div class="btn-row r-jump"><button class="btn ghost" type="button" id="r-jump">Zum Ergebnis</button></div></article>
     <div id="r-out"></div>`;
+  $("#r-jump").addEventListener("click", () => $("#r-out").scrollIntoView({ behavior: "smooth", block: "start" }));
   let timer = null, seq = 0;
   const lies = () => {
     const vals = {}, query = [];
@@ -3291,7 +3294,9 @@ function bindDepositPlanner(profile) {
 
 // Kern-Check: belegte Stellschrauben (Kosten, Rhythmus, Freibetrag, Vorabpauschale), keine Kaufempfehlung.
 function kernCheck(items) {
-  if (!items || !items.length) return "";
+  if (!items || !items.length) return `<article class="card" data-part="check" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Kern-Check</h3>
+      <div class="card-sub">Kosten, Rhythmus, Steuern</div></div></div>
+    <div class="empty">Noch nichts zu prüfen.<br>Der Check braucht Kern-Käufe oder einen Sparplan und geladene ETF-Kurse. Lege unter „Sparpläne“ einen Plan an oder lies Abrechnungen unter Depot › Aktivität ein.</div></article>`;
   const col = { ok: "green", tipp: "orange", achtung: "red" }, lbl = { ok: "im Rahmen", tipp: "Hinweis", achtung: "kostet Geld" };
   const n = items.filter((x) => x.status !== "ok").length;
   return `<article class="card" data-part="check" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Kern-Check</h3>
@@ -4088,6 +4093,8 @@ function go(tab) {
   $("#searchbtn").classList.toggle("active", tab === "suche" || tab === "filter");
   window.scrollTo({ top: 0, behavior: "smooth" });
   PAGES[tab]();
+  // Aktiven Unterteil sichtbar machen (am Handy ist die Leiste breiter als der Bildschirm)
+  requestAnimationFrame(() => { const on = document.querySelector(".subnav button.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" }); });
   refreshVisiblePrices(tab);
   startLivePrices(tab);
 }

@@ -135,7 +135,8 @@ def data_age_warning(benches: dict[str, pd.DataFrame], today: date | None = None
             old.append(f"{m.upper()}: letzter Kurs {last:%d.%m.%Y}")
     if not old:
         return None
-    return "Kursdaten nicht aktuell (" + ", ".join(old) + "). Erst 'find-stocks daten update' ausführen."
+    detail = ", ".join(old) if len(old) <= 3 else f"{len(old)} von {len(benches)} Märkten"
+    return "Kursdaten nicht aktuell (" + detail + "). Der Tageslauf holt sie nach, oder oben auf Aktualisieren tippen (Kommandozeile: find-stocks daten update)."
 
 
 _CTX_CACHE: dict = {}            # Schlüssel -> (Zeit, Context); wenige Einträge, je einige 100 MB
