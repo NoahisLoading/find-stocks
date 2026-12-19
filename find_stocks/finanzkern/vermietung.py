@@ -87,7 +87,8 @@ def rechne(a: Vermietung) -> Ergebnis:
             cf1 = cf
         pos.append(max(cf, 0.0))
         neg.append(max(-cf, 0.0))
-    etf_i = vergleich.etf_sparplan(0.0, pos, a.etf_rendite, a.kirchensteuer, a.freibetrag)
+    uebrig = max(a.eigenkapital - a.kaufpreis - nk, 0.0)   # Eigenkapital über dem Kaufpreis bleibt im ETF
+    etf_i = vergleich.etf_sparplan(uebrig, pos, a.etf_rendite, a.kirchensteuer, a.freibetrag)
     etf_a = vergleich.etf_sparplan(a.eigenkapital, neg, a.etf_rendite, a.kirchensteuer, a.freibetrag,
                                    name="ETF-Sparplan")
     ver = vergleich.Verlauf("Vermietung", eingezahlt=a.eigenkapital + sum(neg))

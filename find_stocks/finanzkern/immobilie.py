@@ -71,6 +71,8 @@ def rechne(a: KaufMiete) -> Ergebnis:
     hinweise: list[str] = []
     if a.eigenkapital < nk:
         hinweise.append("Das Eigenkapital deckt die Kaufnebenkosten nicht; sie sind mitfinanziert.")
+    if a.eigenkapital > a.kaufpreis + nk:
+        hinweise.append("Das Eigenkapital übersteigt Kaufpreis und Nebenkosten; der Rest liegt im ETF.")
     r = kredit.rate_aus_tilgung(darlehen, a.zins, a.tilgung)
     n_total = len(kredit.plan(darlehen, a.zins, r, 1200)) or 1
     bind = a.bindung_jahre * 12 if a.bindung_jahre else None
@@ -84,7 +86,8 @@ def rechne(a: KaufMiete) -> Ergebnis:
         kaufen_kosten.append(rate_m + wert * a.instandhaltung / 12 + hausgeld)
         mieten_kosten.append(a.miete * (1 + a.mietsteigerung) ** (m // 12))
     budget = [max(k, mi) for k, mi in zip(kaufen_kosten, mieten_kosten)]
-    etf_k = vergleich.etf_sparplan(0.0, [b - k for b, k in zip(budget, kaufen_kosten)], a.etf_rendite,
+    uebrig = max(a.eigenkapital - a.kaufpreis - nk, 0.0)   # Eigenkapital über dem Kaufpreis bleibt im ETF
+    etf_k = vergleich.etf_sparplan(uebrig, [b - k for b, k in zip(budget, kaufen_kosten)], a.etf_rendite,
                                    a.kirchensteuer, a.freibetrag)
     etf_m = vergleich.etf_sparplan(a.eigenkapital, [b - mi for b, mi in zip(budget, mieten_kosten)],
                                    a.etf_rendite, a.kirchensteuer, a.freibetrag)
