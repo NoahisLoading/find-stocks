@@ -35,7 +35,7 @@ def test_higher_follow_up_rate_lowers_buyer():
 
 
 def test_debt_free_buyer_keeps_value_without_costs():
-    e = im.rechne(_a(eigenkapital=400_000 * 1.1257, miete=0.0, wertsteigerung=0.0, instandhaltung=0.0))
+    e = im.rechne(_a(eigenkapital=400_000 * 1.1207, miete=0.0, wertsteigerung=0.0, instandhaltung=0.0))
     assert e.darlehen == pytest.approx(0.0, abs=1e-6)
     assert e.kaufen.nach_jahren(10) == pytest.approx(400_000, rel=1e-6)
 
@@ -47,3 +47,11 @@ def test_open_loan_hint_and_validation():
         im.rechne(_a(land="XX"))
     with pytest.raises(ValueError):
         im.rechne(_a(kaufpreis=0))
+
+
+def test_equity_above_price_stays_in_etf_for_the_buyer():
+    e = im.rechne(_a(kaufpreis=100_000, eigenkapital=300_000, wertsteigerung=0.0, etf_rendite=0.0, miete=0.0,
+                     instandhaltung=0.0))
+    assert e.darlehen == 0.0
+    assert any("übersteigt" in h for h in e.hinweise)
+    assert e.kaufen.nach_jahren(10) == pytest.approx(300_000 - e.kaufnebenkosten)   # Haus plus Rest im ETF
