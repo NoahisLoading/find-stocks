@@ -1,0 +1,23 @@
+{
+  "env": {
+    "SUPERPOWERS_DISABLE_TELEMETRY": "1",
+    "GRAPHIFY_NO_TIPS": "1"
+  },
+  "extraKnownMarketplaces": {
+    "superpowers-dev": {
+      "source": { "source": "github", "repo": "obra/superpowers", "ref": "v7.1.0" }
+    }
+  },
+  "enabledPlugins": {
+    "superpowers@superpowers-dev": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/session-start.sh" }
+        ]
+      }
+    ]
+  }
+}
