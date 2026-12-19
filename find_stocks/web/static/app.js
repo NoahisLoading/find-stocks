@@ -19,7 +19,7 @@ const TOP = {
   depot: { title: "Depot", sub: "Was dir gehört", pages: [["depot", "Bestand"], ["aktivitaet", "Aktivität"], ["verteilung", "Verteilung"], ["steuer", "Steuer"], ["vermoegen", "Vermögen"]] },
   screener: { title: "Screener", sub: "Der Lernteil neben dem Kern", pages: [["signale", "Signale"], ["watch", "Watchlist"], ["lernen", "Lernen"]] },
   markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["termine", "Termine"], ["zinsen", "Zinsen"]] },
-  rechner: { title: "Rechner", sub: "Immobilie, Kredit, Ziele, Budget und Vorsorge, nur Rechnung mit deinen Annahmen", pages: [["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"], ["vorsorge", "Vorsorge"]] },
+  rechner: { title: "Rechner", sub: "Immobilie, Kredit, Ziele, Budget, Vorsorge und Absicherung, nur Rechnung mit deinen Annahmen", pages: [["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"], ["vorsorge", "Vorsorge"], ["absicherung", "Absicherung"]] },
 };
 const OLD_PAGES = { start: "heute", markt: "heatmap", kaufmiete: "immobilie", vermietung: "immobilie" };   // gespeicherte Seiten aus der Zeit vor dem Umbau
 if (S.tab === "vermietung") rechnerSpeichern("immobilie", { modus: "vermietung" });   // Seite hieß früher so, jetzt Modus von Immobilie
@@ -3019,6 +3019,17 @@ RECHNER.vorsorge_vergleich = { modus: "vergleich", pfad: "/api/rechner/vorsorge?
   ["kosten_etf", "Kosten ETF (% p. a.)", 0.2], ["kosten_av", "Kosten Altersvorsorgedepot (% p. a.)", 1], ["kosten_bav", "Kosten bAV (% p. a.)", 1],
   ["kosten_rurup", "Kosten Basisrente (% p. a.)", 1.2], ["rendite_auszahlung", "Rendite in der Auszahlung (% p. a.)", 3],
   ["auszahlung_jahre", "Auszahlung über (Jahre)", 20], ["inflation", "Inflation (% p. a.)", 2], ["kirchensteuer", "Kirchensteuer (0, 8 oder 9 %)", 0]] };
+const ABSICHERUNG_MODI = [["notgroschen", "Notgroschen"], ["ausfall", "Einkommensausfall"], ["todesfall", "Todesfall"]];
+RECHNER.absicherung_notgroschen = { modus: "notgroschen", pfad: "/api/rechner/absicherung?modus=notgroschen", felder: [
+  ["fixkosten", "Fixkosten (€/Monat: Wohnen, Essen, Versicherungen, Raten)", 1800], ["monate", "Gewünschte Monate Rücklage", 3],
+  ["vorhanden", "Schon vorhandene Rücklage (€)", 1000], ["sparrate", "Du legst dafür zurück (€/Monat)", 200], ["zins", "Zins auf das Tagesgeld (% p. a.)", 2]] };
+RECHNER.absicherung_ausfall = { modus: "ausfall", pfad: "/api/rechner/absicherung?modus=ausfall", felder: [
+  ["netto", "Nettoeinkommen (€/Monat)", 2800], ["bedarf_pct", "Davon willst du mindestens halten (%)", 100], ["fixkosten", "Deine Fixkosten (€/Monat)", 1800],
+  ["leistung", "Schon abgesicherte Leistung (€/Monat, z. B. aus Verträgen)", 0], ["rente_sonst", "Staatliche Erwerbsminderungsrente (€/Monat, aus Renteninformation)", 0],
+  ["ruecklage", "Vorhandene Rücklage (€)", 3000]] };
+RECHNER.absicherung_todesfall = { modus: "todesfall", pfad: "/api/rechner/absicherung?modus=todesfall", felder: [
+  ["bedarf", "Monatlicher Bedarf der Hinterbliebenen (€)", 2500], ["jahre", "Für wie viele Jahre", 10], ["einkommen_hinterbliebene", "Eigenes Einkommen der Hinterbliebenen (€/Monat)", 1500],
+  ["schulden", "Offene Schulden (€)", 0], ["vermoegen", "Vorhandenes Vermögen (€)", 0], ["leistungen", "Schon abgesicherte Leistungen (€)", 0], ["rendite", "Rendite beim Aufzehren (% p. a.)", 3]] };
 const dauer = (m) => `${Math.floor(m / 12)} ${Math.floor(m / 12) === 1 ? "Jahr" : "Jahre"}${m % 12 ? ` ${m % 12} ${m % 12 === 1 ? "Monat" : "Monate"}` : ""}`;
 function rechnerWerte(page) {
   let saved = {};
@@ -3034,7 +3045,7 @@ function rechnerSpeichern(page, vals) {
 }
 async function renderRechner() {
   const page = S.tab;
-  const modiListe = page === "kredit" ? KREDIT_MODI : page === "ziel" ? ZIEL_MODI : page === "immobilie" ? IMMO_MODI : page === "vorsorge" ? VORSORGE_MODI : null;
+  const modiListe = page === "kredit" ? KREDIT_MODI : page === "ziel" ? ZIEL_MODI : page === "immobilie" ? IMMO_MODI : page === "vorsorge" ? VORSORGE_MODI : page === "absicherung" ? ABSICHERUNG_MODI : null;
   const modus = modiListe ? (rechnerWerte(page).modus || modiListe[0][0]) : null;
   const key = modus ? `${page}_${modus}` : page, cfg = RECHNER[key], saved = rechnerWerte(key);
   const feld = ([k, label, def]) => {
@@ -3145,6 +3156,25 @@ function vorsorgeErgebnis(page, cfg, r) {
   }
   return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
 }
+function absicherungErgebnis(page, cfg, r) {
+  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
+  const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
+  let out;
+  if (cfg.modus === "notgroschen") {
+    out = karte(r.fehlt > 0 ? `${eur(r.fehlt)} fehlen noch` : "Rücklage erreicht", `Ziel ${eur(r.soll)}, vorhanden ${eur(r.vorhanden)}`,
+      `<div class="rows">${rows([["Reichweite jetzt", `${num(r.reichweite_monate, 1)} Monate`],
+        ["Zeit bis zum Ziel", r.monate_bis_ziel == null ? "mit diesen Angaben nie" : r.monate_bis_ziel === 0 ? "schon erreicht" : dauer(r.monate_bis_ziel)]])}</div>`);
+  } else if (cfg.modus === "ausfall") {
+    out = karte(r.luecke > 0 ? `${eur(r.luecke)} im Monat fehlen` : "Bedarf gedeckt", "Bei dauerhaftem Wegfall des Einkommens",
+      `<div class="rows">${rows([["Monatlicher Bedarf", eur(r.bedarf)], ["Abgesichert", eur(r.abgesichert)], ["Deckung", `${num(r.deckung_pct, 0)} %`],
+        ["Rücklage reicht für", r.monate_aus_ruecklage == null ? "–" : `${num(r.monate_aus_ruecklage, 1)} Monate`]])}</div>`);
+  } else {
+    out = karte(r.fehlt > 0 ? `${eur(r.fehlt)} fehlen` : "Bedarf gedeckt", "Kapital für die Hinterbliebenen, über den gewählten Zeitraum aufgezehrt",
+      `<div class="rows">${rows([["Fehlbetrag im Monat", eur(r.luecke_monat)], ["Kapital dafür", eur(r.kapital_bedarf)], ["Schulden", eur(r.schulden)],
+        ["Gesamtbedarf", eur(r.gesamt)], ["Schon vorhanden", eur(r.vorhanden)]])}</div>`);
+  }
+  return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
+}
 function kreditErgebnis(page, cfg, r) {
   const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
   const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
@@ -3174,6 +3204,7 @@ function rechnerErgebnis(page, cfg, r) {
   if (page === "kredit") return kreditErgebnis(page, cfg, r);
   if (page === "budget") return budgetErgebnis(page, cfg, r);
   if (page === "vorsorge") return vorsorgeErgebnis(page, cfg, r);
+  if (page === "absicherung") return absicherungErgebnis(page, cfg, r);
   const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
   const a = r[cfg.ak], b = r[cfg.bk], ende = r.ende;
   const diff = ende[cfg.ak] - ende[cfg.bk];
@@ -4038,7 +4069,7 @@ const PAGES = {
   depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot, vermoegen: renderDepot,
   signale: () => renderSignale(), watch: renderWatch, lernen: renderLernen,
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
-  immobilie: renderRechner, kredit: renderRechner, ziel: renderRechner, budget: renderRechner, vorsorge: renderRechner,
+  immobilie: renderRechner, kredit: renderRechner, ziel: renderRechner, budget: renderRechner, vorsorge: renderRechner, absicherung: renderRechner,
   suche: renderSuche, filter: renderFilter, profil: renderProfil,
 };
 // Mac-App (FindStocks.swift) rückt den Inhalt wegen der Fensterknöpfe 44 px nach unten; die Seitenleiste folgt
