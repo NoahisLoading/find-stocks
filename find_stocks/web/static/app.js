@@ -19,7 +19,7 @@ const TOP = {
   depot: { title: "Depot", sub: "Was dir gehört", pages: [["depot", "Bestand"], ["aktivitaet", "Aktivität"], ["verteilung", "Verteilung"], ["steuer", "Steuer"], ["vermoegen", "Vermögen"]] },
   screener: { title: "Screener", sub: "Der Lernteil neben dem Kern", pages: [["signale", "Signale"], ["watch", "Watchlist"], ["lernen", "Lernen"]] },
   markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["termine", "Termine"], ["zinsen", "Zinsen"]] },
-  rechner: { title: "Rechner", sub: "Immobilie, Kredit, Ziele und Budget, nur Rechnung mit deinen Annahmen", pages: [["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"]] },
+  rechner: { title: "Rechner", sub: "Immobilie, Kredit, Ziele, Budget und Vorsorge, nur Rechnung mit deinen Annahmen", pages: [["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"], ["vorsorge", "Vorsorge"]] },
 };
 const OLD_PAGES = { start: "heute", markt: "heatmap", kaufmiete: "immobilie", vermietung: "immobilie" };   // gespeicherte Seiten aus der Zeit vor dem Umbau
 if (S.tab === "vermietung") rechnerSpeichern("immobilie", { modus: "vermietung" });   // Seite hieß früher so, jetzt Modus von Immobilie
@@ -3004,6 +3004,21 @@ RECHNER.budget = { pfad: "/api/rechner/budget", felder: [
   ["abos", "Abos und Mitgliedschaften (€)", 50], ["sonstiges", "Sonstiges (€)", 100], ["sparrate", "Das sparst du schon (€/Monat)", 300],
   ["rendite", "ETF-Rendite (% p. a.)", 6], ["darlehen", "Offener Kredit für den Vergleich (€, leer = keiner)", ""],
   ["zins", "Kreditzins (% p. a.)", 4], ["tilgung", "Anfängliche Tilgung (% p. a.)", 2]] };
+const VORSORGE_MODI = [["luecke", "Rentenlücke"], ["vergleich", "Produkte vergleichen"]];
+RECHNER.vorsorge_luecke = { modus: "luecke", pfad: "/api/rechner/vorsorge?modus=luecke", felder: [
+  ["alter", "Dein Alter", 30], ["rentenalter", "Rentenalter", 67], ["wunsch_netto", "Gewünschtes Netto im Alter (€/Monat, heutige Kaufkraft)", 2500],
+  ["gesetzliche_rente", "Gesetzliche Rente brutto laut Renteninformation (€/Monat, heutige Kaufkraft)", 1500],
+  ["abzug", "Abzüge auf die gesetzliche Rente (Steuer, Kranken- und Pflegeversicherung, %)", 15],
+  ["inflation", "Inflation (% p. a.)", 2], ["rendite", "ETF-Rendite bis zur Rente (% p. a.)", 6],
+  ["rendite_auszahlung", "Rendite in der Auszahlung (% p. a.)", 3], ["auszahlung_jahre", "Auszahlung über (Jahre)", 25],
+  ["start", "Schon vorhandenes Kapital (€)", 0], ["dynamik", "Sparrate steigt pro Jahr um (%)", 0]] };
+RECHNER.vorsorge_vergleich = { modus: "vergleich", pfad: "/api/rechner/vorsorge?modus=vergleich", felder: [
+  ["aufwand", "Dein Netto-Aufwand (€/Monat, nach Steuer- und Sozialvorteil)", 300], ["jahre", "Jahre bis zur Rente", 30],
+  ["rendite", "Rendite vor Kosten (% p. a.)", 6], ["t_jetzt", "Grenzsteuersatz jetzt (%)", 35], ["t_alter", "Steuersatz auf Rente im Alter (%)", 25],
+  ["sv_satz", "Sozialabgaben auf Gehalt (%)", 20], ["kv_pv", "Kranken- und Pflegeabgabe auf bAV-Rente (%)", 18],
+  ["kosten_etf", "Kosten ETF (% p. a.)", 0.2], ["kosten_av", "Kosten Altersvorsorgedepot (% p. a.)", 1], ["kosten_bav", "Kosten bAV (% p. a.)", 1],
+  ["kosten_rurup", "Kosten Basisrente (% p. a.)", 1.2], ["rendite_auszahlung", "Rendite in der Auszahlung (% p. a.)", 3],
+  ["auszahlung_jahre", "Auszahlung über (Jahre)", 20], ["inflation", "Inflation (% p. a.)", 2], ["kirchensteuer", "Kirchensteuer (0, 8 oder 9 %)", 0]] };
 const dauer = (m) => `${Math.floor(m / 12)} ${Math.floor(m / 12) === 1 ? "Jahr" : "Jahre"}${m % 12 ? ` ${m % 12} ${m % 12 === 1 ? "Monat" : "Monate"}` : ""}`;
 function rechnerWerte(page) {
   let saved = {};
@@ -3019,7 +3034,7 @@ function rechnerSpeichern(page, vals) {
 }
 async function renderRechner() {
   const page = S.tab;
-  const modiListe = page === "kredit" ? KREDIT_MODI : page === "ziel" ? ZIEL_MODI : page === "immobilie" ? IMMO_MODI : null;
+  const modiListe = page === "kredit" ? KREDIT_MODI : page === "ziel" ? ZIEL_MODI : page === "immobilie" ? IMMO_MODI : page === "vorsorge" ? VORSORGE_MODI : null;
   const modus = modiListe ? (rechnerWerte(page).modus || modiListe[0][0]) : null;
   const key = modus ? `${page}_${modus}` : page, cfg = RECHNER[key], saved = rechnerWerte(key);
   const feld = ([k, label, def]) => {
@@ -3108,6 +3123,28 @@ function budgetErgebnis(page, cfg, r) {
   }
   return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
 }
+function vorsorgeErgebnis(page, cfg, r) {
+  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
+  const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
+  let out;
+  if (cfg.modus === "luecke") {
+    out = karte(r.luecke_heute > 0 ? `${eur(r.luecke_heute)} im Monat fehlen` : "Keine Lücke", `In ${r.jahre_bis_rente} Jahren, gerechnet in heutiger Kaufkraft`,
+      `<div class="rows">${rows([["Gesetzliche Rente netto", eur(r.gesetzlich_netto_heute)], ["Deckung des Wunsches", `${num(r.deckung_pct, 0)} %`],
+        ["Lücke in dann nötigem Geldwert", eur(r.luecke_nominal)], ["Nötiges Kapital (heutige Kaufkraft)", eur(r.kapital_heute)],
+        ["Nötiges Kapital (nominal)", eur(r.kapital_nominal)], ["Dafür anfängliche Sparrate", `${eur(r.sparrate)} im Monat`]])}</div>`);
+  } else {
+    const p = r.produkte, kurz = ["ETF", "Altersvorsorgedepot", "bAV", "Basisrente"];
+    out = karte("Netto-Rente je Produkt", `Gleicher Netto-Aufwand, Rente nach Abzügen in heutiger Kaufkraft, Rentenbeginn ${r.rentenbeginn_jahr}`,
+      `<div style="overflow-x:auto"><table class="div-t rechner-t"><thead><tr><th></th><th>Beitrag</th><th>Kapital</th><th>Rente netto</th><th>heute</th></tr></thead><tbody>${
+        p.map((x, i) => `<tr><td>${kurz[i]}</td><td>${eur(x.beitrag)}</td><td>${eur(x.kapital)}</td><td>${eur(x.rente_netto)}</td><td>${eur(x.rente_netto_heute)}</td></tr>`).join("")}</tbody></table></div>`);
+    const namen = ["ETF", "Altersvorsorgedepot", "bAV", "Basisrente"];
+    out += karte("Wenn der Steuersatz im Alter anders ausfällt", "Netto-Rente in heutiger Kaufkraft",
+      `<div style="overflow-x:auto"><table class="div-t rechner-t"><thead><tr><th>Steuersatz</th>${namen.map((n) => `<th>${n}</th>`).join("")}</tr></thead><tbody>${
+        r.szenarien.map((s) => `<tr><td>${num(s.t_alter_pct, 0)} %</td><td>${eur(s.netto_heute.etf)}</td><td>${eur(s.netto_heute.altersvorsorgedepot)}</td><td>${eur(s.netto_heute.bav)}</td><td>${eur(s.netto_heute.basisrente)}</td></tr>`).join("")}</tbody></table></div>`);
+    out += `<p class="card-sub">Annahmen: Regeln Stand 12/2026. Altersvorsorgedepot mit Zulage (50 Cent je Euro bis 360 Euro, 25 Cent bis 1.800 Euro) und Sonderausgabenabzug bis 2.100 Euro; bAV steuerfrei bis 8 %, sozialabgabenfrei bis 4 % der Beitragsbemessungsgrenze, volle Kranken- und Pflegeabgabe auf die Rente; Basisrente mit Besteuerungsanteil des Rentenbeginns. Nicht gerechnet: Kinderzulage, Lebenserwartung, Freibeträge im Alter, Garantien, Vertragsabschlusskosten.</p>`;
+  }
+  return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
+}
 function kreditErgebnis(page, cfg, r) {
   const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
   const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
@@ -3136,6 +3173,7 @@ function rechnerErgebnis(page, cfg, r) {
   if (page === "ziel") return zielErgebnis(page, cfg, r);
   if (page === "kredit") return kreditErgebnis(page, cfg, r);
   if (page === "budget") return budgetErgebnis(page, cfg, r);
+  if (page === "vorsorge") return vorsorgeErgebnis(page, cfg, r);
   const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
   const a = r[cfg.ak], b = r[cfg.bk], ende = r.ende;
   const diff = ende[cfg.ak] - ende[cfg.bk];
@@ -4000,7 +4038,7 @@ const PAGES = {
   depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot, vermoegen: renderDepot,
   signale: () => renderSignale(), watch: renderWatch, lernen: renderLernen,
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
-  immobilie: renderRechner, kredit: renderRechner, ziel: renderRechner, budget: renderRechner,
+  immobilie: renderRechner, kredit: renderRechner, ziel: renderRechner, budget: renderRechner, vorsorge: renderRechner,
   suche: renderSuche, filter: renderFilter, profil: renderProfil,
 };
 // Mac-App (FindStocks.swift) rückt den Inhalt wegen der Fensterknöpfe 44 px nach unten; die Seitenleiste folgt
