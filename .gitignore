@@ -14,3 +14,6 @@ venv/
 mac/build/
 .find_stocks_demo/
 deploy/.env
+
+# Graphify-Wissenskarte
+graphify-out/
