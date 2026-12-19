@@ -1556,12 +1556,13 @@ class Handler(BaseHTTPRequestHandler):
                                                          shares=fnum("stueck"), amount=fnum("betrag"),
                                                          stop_pct=fnum("stop"))))
             if u.path in ("/api/rechner/kaufen-mieten", "/api/rechner/vermietung", "/api/rechner/kredit",
-                      "/api/rechner/ziel", "/api/rechner/budget", "/api/rechner/vorsorge"):   # Immobilien-Rechner (Finanz-Kern)
+                      "/api/rechner/ziel", "/api/rechner/budget", "/api/rechner/vorsorge", "/api/rechner/absicherung"):   # Immobilien-Rechner (Finanz-Kern)
                 from ..finanzkern import rechner
                 try:
                     fn = {"kaufen-mieten": rechner.kaufen_mieten, "vermietung": rechner.vermieten,
                           "kredit": rechner.kredit_rechner, "ziel": rechner.ziel_rechner,
-                          "budget": rechner.budget_rechner, "vorsorge": rechner.vorsorge_rechner}[u.path.rsplit("/", 1)[1]]
+                          "budget": rechner.budget_rechner, "vorsorge": rechner.vorsorge_rechner,
+                          "absicherung": rechner.absicherung_rechner}[u.path.rsplit("/", 1)[1]]
                     return self._json(fn(q))
                 except (ValueError, KeyError) as exc:
                     return self._json({"error": str(exc)}, 400)

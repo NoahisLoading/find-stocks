@@ -79,6 +79,9 @@ GET_CASES: list[tuple[str, str]] = [
     ("/api/rechner/budget", "netto=2800&wohnen=900&lebensmittel=350&sparrate=300&darlehen=100000&zins=4"),
     ("/api/rechner/vorsorge", "modus=luecke&alter=30&wunsch_netto=2500&gesetzliche_rente=1500"),
     ("/api/rechner/vorsorge", "modus=vergleich&aufwand=300&jahre=30"),
+    ("/api/rechner/absicherung", "modus=notgroschen&fixkosten=1800"),
+    ("/api/rechner/absicherung", "modus=ausfall&netto=2800&fixkosten=1800&leistung=900"),
+    ("/api/rechner/absicherung", "modus=todesfall&bedarf=2500&jahre=10"),
     # zwischengespeicherte Ansichten (_route_get)
     ("/api/journal", "profil={p}"),
     ("/api/heatmap", "profil={p}"),

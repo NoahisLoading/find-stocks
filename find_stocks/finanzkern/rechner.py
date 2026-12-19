@@ -230,3 +230,23 @@ def vorsorge_rechner(q: dict) -> dict:
     else:
         raise ValueError("Unbekannter Modus")
     return _runden(out)
+
+
+def absicherung_rechner(q: dict) -> dict:
+    """Modus: notgroschen, ausfall (Einkommensausfall) oder todesfall. Rechnung, keine Produktempfehlung."""
+    from . import absicherung as ab
+    z = _zahl
+    modus = q.get("modus") or "notgroschen"
+    out: dict = {"modus": modus, "haftung": HAFTUNG + " Es werden keine Versicherungen oder Anbieter empfohlen; die Zahlen zeigen nur den Bedarf."}
+    if modus == "notgroschen":
+        out.update(ab.notgroschen(z(q, "fixkosten"), z(q, "monate", 3.0), z(q, "vorhanden", 0.0), z(q, "sparrate", 0.0),
+                                  z(q, "zins", 2.0, True)))
+    elif modus == "ausfall":
+        out.update(ab.einkommensausfall(z(q, "netto"), z(q, "fixkosten", 0.0), z(q, "leistung", 0.0),
+                                        z(q, "rente_sonst", 0.0), z(q, "ruecklage", 0.0), z(q, "bedarf_pct", 100.0, True)))
+    elif modus == "todesfall":
+        out.update(ab.todesfall(z(q, "bedarf"), z(q, "jahre", 10.0), z(q, "einkommen_hinterbliebene", 0.0),
+                                z(q, "schulden", 0.0), z(q, "vermoegen", 0.0), z(q, "leistungen", 0.0), z(q, "rendite", 3.0, True)))
+    else:
+        raise ValueError("Unbekannter Modus")
+    return _runden(out)
