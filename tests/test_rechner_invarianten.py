@@ -100,3 +100,19 @@ def test_ziel_ohne_steuerpfad_stimmt_mit_formel(rendite):
     n = 240
     fv = 10_000 * (1 + m) ** n + (rate * n if m == 0 else rate * ((1 + m) ** n - 1) / m)
     assert fv == pytest.approx(120_000, rel=1e-6)
+
+
+def test_fehlende_prozentfelder_nehmen_die_vorgabe_in_prozent():
+    """Leeres Feld = Vorgabe, und die gilt in Prozent (6 = 6 %), nicht als 600 %."""
+    from find_stocks.finanzkern import rechner
+    mit = rechner.ziel_rechner({"modus": "rate", "ziel": "100000", "jahre": "15", "rendite": "6"})
+    ohne = rechner.ziel_rechner({"modus": "rate", "ziel": "100000", "jahre": "15"})
+    assert ohne["rate"] == mit["rate"]
+    b1 = rechner.budget_rechner({"netto": "2800", "wohnen": "900", "rendite": "6"})
+    b2 = rechner.budget_rechner({"netto": "2800", "wohnen": "900"})
+    assert b1["freier_betrag_etf"] == b2["freier_betrag_etf"]
+    k1 = rechner.kredit_rechner({"modus": "ratenkredit", "betrag": "5000", "kredit_zins": "6", "jahre": "3",
+                                 "etf_wert": "30000", "etf_rendite": "6"})
+    k2 = rechner.kredit_rechner({"modus": "ratenkredit", "betrag": "5000", "kredit_zins": "6", "jahre": "3",
+                                 "etf_wert": "30000"})
+    assert k1["unterschied"] == k2["unterschied"]

@@ -77,6 +77,8 @@ GET_CASES: list[tuple[str, str]] = [
     ("/api/rechner/kredit", "modus=sondertilgung&darlehen=300000&zins=3.6&tilgung=2&sonder_pa=5000"),
     ("/api/rechner/ziel", "modus=rate&ziel=100000&jahre=15"),
     ("/api/rechner/budget", "netto=2800&wohnen=900&lebensmittel=350&sparrate=300&darlehen=100000&zins=4"),
+    ("/api/rechner/vorsorge", "modus=luecke&alter=30&wunsch_netto=2500&gesetzliche_rente=1500"),
+    ("/api/rechner/vorsorge", "modus=vergleich&aufwand=300&jahre=30"),
     # zwischengespeicherte Ansichten (_route_get)
     ("/api/journal", "profil={p}"),
     ("/api/heatmap", "profil={p}"),

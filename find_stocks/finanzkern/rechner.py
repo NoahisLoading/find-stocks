@@ -95,7 +95,7 @@ def _zahl(q: dict, k: str, default: float | None = None, prozent: bool = False) 
     if v in (None, ""):
         if default is None:
             raise ValueError(f"Es fehlt: {k}")
-        return default
+        return default / 100 if prozent else default
     try:
         x = float(v)
     except ValueError:
@@ -189,4 +189,44 @@ def budget_rechner(q: dict) -> dict:
         s = out["tilgung_oder_etf"]["etf_rendite_schwelle"]
         if s is not None:
             out["tilgung_oder_etf"]["etf_rendite_schwelle"] = round(s * 100, 2)
+    return _runden(out)
+
+
+def vorsorge_rechner(q: dict) -> dict:
+    """Modus: luecke (Rentenlücke und nötige Sparrate) oder vergleich (ETF gegen Altersvorsorgedepot, bAV, Basisrente)."""
+    from datetime import date
+
+    from . import vorsorge as vs
+    z = _zahl
+    modus = q.get("modus") or "luecke"
+    p = lambda k, d: z(q, k, d, True)   # noqa: E731
+    out: dict = {"modus": modus, "haftung": HAFTUNG + " Steuer- und Förderregeln ändern sich; hier gilt der Stand 12/2026 (siehe Annahmen)."}
+    if modus == "luecke":
+        r = vs.luecke(int(z(q, "alter")), int(z(q, "rentenalter", 67.0)), z(q, "wunsch_netto"), z(q, "gesetzliche_rente"),
+                      p("abzug", 15.0), p("inflation", 2.0), p("rendite_auszahlung", 3.0),
+                      int(z(q, "auszahlung_jahre", 25.0)), p("rendite", 6.0), p("kirchensteuer", 0.0),
+                      z(q, "start", 0.0), p("dynamik", 0.0))
+        out.update(r)
+    elif modus == "vergleich":
+        jahre = int(z(q, "jahre"))
+        beginn = int(z(q, "rentenbeginn_jahr", float(date.today().year + jahre)))
+
+        def lauf(t_alter: float) -> dict:
+            return vs.vergleich_produkte(z(q, "aufwand"), jahre, beginn, p("rendite", 6.0), p("kosten_etf", 0.2),
+                                         p("kosten_av", 1.0), p("kosten_bav", 1.0), p("kosten_rurup", 1.2),
+                                         p("t_jetzt", 35.0), t_alter, p("sv_satz", 20.0), p("az_pct", 15.0),
+                                         p("kv_pv", 18.0), p("rendite_auszahlung", 3.0),
+                                         int(z(q, "auszahlung_jahre", 20.0)), p("inflation", 2.0), p("kirchensteuer", 0.0))
+        t_alt = p("t_alter", 25.0)
+        basis = lauf(t_alt)
+        out["produkte"] = list(basis["produkte"].values())
+        out["rentenbeginn_jahr"] = beginn
+        out["jahre"] = jahre
+        out["szenarien"] = []
+        for t in sorted({max(t_alt - 0.10, 0.0), t_alt, min(t_alt + 0.10, 0.6)}):
+            res = lauf(t)["produkte"]
+            out["szenarien"].append({"t_alter_pct": round(t * 100, 1),
+                                     "netto_heute": {k: round(v["rente_netto_heute"], 2) for k, v in res.items()}})
+    else:
+        raise ValueError("Unbekannter Modus")
     return _runden(out)
