@@ -71,6 +71,8 @@ GET_CASES: list[tuple[str, str]] = [
     ("/api/hebeltrend", ""),
     ("/api/trendfolge", ""),
     ("/api/analystendepot", ""),
+    ("/api/rechner/kaufen-mieten", "kaufpreis=400000&eigenkapital=100000&zins=3.6&tilgung=2&miete=1300&bindung_jahre=10"),
+    ("/api/rechner/vermietung", "kaufpreis=300000&eigenkapital=80000&zins=3.6&tilgung=2&kaltmiete=1100"),
     # zwischengespeicherte Ansichten (_route_get)
     ("/api/journal", "profil={p}"),
     ("/api/heatmap", "profil={p}"),
