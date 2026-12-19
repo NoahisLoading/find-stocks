@@ -79,6 +79,11 @@ class Candidate:
     sektor_trend: bool | None = None   # Sektorindex des Markts über seiner 200-Tage-Linie, None = unbekannt
 
 
+def _has_evidence(c: Candidate) -> bool:
+    """Signale ohne „nicht belegt“ auf Regel- oder Marktebene haben Vorrang."""
+    return c.evidence != "nicht belegt" and c.market_evidence != "nicht belegt"
+
+
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
     return data.load_prices(conn, markets_mod.benchmark(market))
 
@@ -420,13 +425,13 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                 cand.reasons.append("bereits im Depot")
             out.append(cand)
 
-    # Pro Aktie und Richtung nur das beste Setup, sortiert nach Score
+    # Pro Aktie und Richtung nur das beste Setup (belegte Regeln/Märkte vor „nicht belegt“), sortiert nach Score
     best: dict[tuple[str, str], Candidate] = {}
     for c in out:
         key = (c.ticker, c.side)
-        if key not in best or c.score > best[key].score:
+        if key not in best or (_has_evidence(c), c.score) > (_has_evidence(best[key]), best[key].score):
             best[key] = c
-    ranked = sorted(best.values(), key=lambda c: (c.sizing_ok, c.score), reverse=True)
+    ranked = sorted(best.values(), key=lambda c: (c.sizing_ok, _has_evidence(c), c.score), reverse=True)
 
     if check_insider:
         for c in [c for c in ranked if c.market == "us"][: top * 2]:
@@ -469,7 +474,7 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     limits.apply(ranked, trade_pos, lctx, returns, ctx.panel.sector_of,
                  {tk: v[0]["market"] for tk, v in ctx.loaded.items()}, limits.open_risk_eur(trade_pos, fxmap))
     info["limits"] = lctx
-    ranked = sorted(ranked, key=lambda c: (c.sizing_ok, c.score), reverse=True)
+    ranked = sorted(ranked, key=lambda c: (c.sizing_ok, _has_evidence(c), c.score), reverse=True)
     if not show_all:
         info["dropped_size"] = sum(1 for c in ranked if not c.sizing_ok)
     ranked = ranked[:top]

@@ -549,7 +549,7 @@ async function renderSignale(force = false) {
   view.innerHTML = `${head("signale")}
     <div class="toolbar sig-tools">
       <label class="mini-sel">Horizont <select id="hzsel" class="pill-btn">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<option value="${h}" ${(S.hz || "") === h ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label class="mini-sel">Zeigen <select id="fsel" class="pill-btn">${[["alle", "Alle"], ["regel", "Regel erfüllt"], ["long", "Long"], ["short", "Short"]].map(([f, l]) => `<option value="${f}" ${S.filter === f ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="mini-sel">Zeigen <select id="fsel" class="pill-btn">${[["alle", "Alle"], ["belegt", "Ohne „nicht belegt“"], ["regel", "Regel erfüllt"], ["long", "Long"], ["short", "Short"]].map(([f, l]) => `<option value="${f}" ${S.filter === f ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
     <div class="nfilter bull-f" id="bullf" role="group" aria-label="Bullenfilter"></div>
     <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
@@ -585,6 +585,12 @@ function drawSignals() {
   const scan = S.hz ? S.hscan : S.scan;
   const list = $("#list"); if (!list || !scan) return;
   let cs = scan.cands || [];
+  let evHidden = 0;
+  if (S.filter === "belegt") {
+    const beforeEv = cs.length;
+    cs = cs.filter((c) => c.evidence !== "nicht belegt" && c.market_evidence !== "nicht belegt");
+    evHidden = beforeEv - cs.length;
+  }
   if (S.filter === "long" || S.filter === "short") cs = cs.filter((c) => c.side === S.filter);
   const bf = bullPref(), before = cs.length;
   cs = cs.filter((c) => bullOk(c, bf));
@@ -598,13 +604,14 @@ function drawSignals() {
     db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
   list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
+    (evHidden ? `<p class="page-sub">${evHidden} Signal${evHidden === 1 ? "" : "e"} mit Status „nicht belegt“ ausgeblendet.</p>` : "") +
     (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
     (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Depot-Backtest sagte der Score unter den Signalen eines Tages nichts voraus. Ein Vorteil der Regel zeigte sich im Test nur im Schnitt über viele Signale.</p>` : "") +
     (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
-      : `<div class="empty"><b>Heute keine Signale.</b><br>${cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : "Keine Aktie erfüllt heute die Regeln."}</div>`) +
+      : `<div class="empty"><b>Heute keine Signale.</b><br>${cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : evHidden ? "Alle heutigen Signale hatten den Status „nicht belegt“ (Filter „Alle“ zeigt sie)." : "Keine Aktie erfüllt heute die Regeln."}</div>`) +
     (S.filter === "short" && !cs.length ? shortEmptyNote(scan) : "") +
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · Regel nicht erfüllt</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
