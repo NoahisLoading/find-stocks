@@ -136,3 +136,36 @@ def _runden(x):
     if isinstance(x, list):
         return [_runden(v) for v in x]
     return x
+
+
+def ziel_rechner(q: dict) -> dict:
+    """Modus: rate (Sparrate für Ziel und Dauer) oder dauer (Dauer für Ziel und Sparrate)."""
+    from . import ziel as zl
+    z = _zahl
+    modus = q.get("modus") or "rate"
+    ziel, start = z(q, "ziel"), z(q, "start", 0.0)
+    rendite, dyn = z(q, "rendite", 6.0, True), z(q, "dynamik", 0.0, True)
+    infl, kirche = z(q, "inflation", 0.0, True), z(q, "kirchensteuer", 0.0, True)
+    stufen = sorted({max(rendite - 0.04, 0.0), max(rendite - 0.02, 0.0), rendite})
+    out: dict = {"modus": modus, "haftung": HAFTUNG, "ziel": ziel, "szenarien": []}
+    if modus == "rate":
+        jahre = int(z(q, "jahre"))
+        for r in stufen:
+            rate = zl.rate_fuer_ziel(ziel, start, r, jahre, dyn, infl, kirche)
+            out["szenarien"].append({"rendite_pct": round(r * 100, 2), "rate": round(rate, 2),
+                                     "eingezahlt": round(zl.eingezahlt(start, rate, jahre * 12, dyn), 2)})
+        main = out["szenarien"][-1]
+        out.update(rate=main["rate"], eingezahlt=main["eingezahlt"], jahre=jahre,
+                   ziel_nominal=round(zl.ziel_nominal(ziel, jahre, infl), 2),
+                   ertrag=round(zl.ziel_nominal(ziel, jahre, infl) - main["eingezahlt"], 2))
+    elif modus == "dauer":
+        rate = z(q, "rate")
+        for r in stufen:
+            m = zl.dauer_fuer_ziel(ziel, start, rate, r, dyn, infl, kirche)
+            out["szenarien"].append({"rendite_pct": round(r * 100, 2), "monate": m,
+                                     "eingezahlt": None if m is None else round(zl.eingezahlt(start, rate, m, dyn), 2)})
+        main = out["szenarien"][-1]
+        out.update(rate=rate, monate=main["monate"], eingezahlt=main["eingezahlt"])
+    else:
+        raise ValueError("Unbekannter Modus")
+    return out

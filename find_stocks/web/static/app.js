@@ -19,7 +19,7 @@ const TOP = {
   depot: { title: "Depot", sub: "Was dir gehört", pages: [["depot", "Bestand"], ["aktivitaet", "Aktivität"], ["verteilung", "Verteilung"], ["steuer", "Steuer"]] },
   screener: { title: "Screener", sub: "Der Lernteil neben dem Kern", pages: [["signale", "Signale"], ["watch", "Watchlist"], ["lernen", "Lernen"]] },
   markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["termine", "Termine"], ["zinsen", "Zinsen"]] },
-  rechner: { title: "Rechner", sub: "Immobilie und Kredit gegen ETF, nur Rechnung mit deinen Annahmen", pages: [["kaufmiete", "Kaufen oder mieten"], ["vermietung", "Vermieten"], ["kredit", "Kredit"]] },
+  rechner: { title: "Rechner", sub: "Immobilie, Kredit und Ziele, nur Rechnung mit deinen Annahmen", pages: [["kaufmiete", "Kaufen oder mieten"], ["vermietung", "Vermieten"], ["kredit", "Kredit"], ["ziel", "Ziel"]] },
 };
 const OLD_PAGES = { start: "heute", markt: "heatmap" };   // gespeicherte Seiten aus der Zeit vor dem Umbau
 S.tab = OLD_PAGES[S.tab] || S.tab;
@@ -2927,6 +2927,7 @@ const RECHNER = {
     ],
   },
 };
+const ZIEL_MODI = [["rate", "Sparrate gesucht"], ["dauer", "Dauer gesucht"]];
 const KREDIT_MODI = [["sondertilgung", "Sondertilgung"], ["umschuldung", "Umschuldung"], ["ratenkredit", "Ratenkredit"]];
 RECHNER.kredit_sondertilgung = { modus: "sondertilgung", pfad: "/api/rechner/kredit?modus=sondertilgung", felder: [
   ["darlehen", "Darlehen (€)", 300000], ["zins", "Sollzins (% p. a.)", 3.6], ["tilgung", "Anfängliche Tilgung (% p. a.)", 2],
@@ -2937,7 +2938,13 @@ RECHNER.kredit_umschuldung = { modus: "umschuldung", pfad: "/api/rechner/kredit?
 RECHNER.kredit_ratenkredit = { modus: "ratenkredit", pfad: "/api/rechner/kredit?modus=ratenkredit", felder: [
   ["betrag", "Anschaffung (€)", 10000], ["kredit_zins", "Kreditzins effektiv (% p. a.)", 6], ["jahre", "Laufzeit (Jahre)", 3],
   ["etf_wert", "Dein ETF-Wert jetzt (€)", 30000], ["etf_kosten", "Davon eingezahlt (€)", 20000], ["etf_rendite", "ETF-Rendite (% p. a.)", 6]] };
-const dauer = (m) => `${Math.floor(m / 12)} Jahre${m % 12 ? ` ${m % 12} Monate` : ""}`;
+RECHNER.ziel_rate = { modus: "rate", pfad: "/api/rechner/ziel?modus=rate", felder: [
+  ["ziel", "Zielvermögen (€, in heutiger Kaufkraft)", 100000], ["start", "Startkapital (€)", 0], ["jahre", "In wie vielen Jahren", 15],
+  ["rendite", "ETF-Rendite (% p. a.)", 6], ["inflation", "Inflation (% p. a.)", 2], ["dynamik", "Sparrate steigt pro Jahr um (%)", 0]] };
+RECHNER.ziel_dauer = { modus: "dauer", pfad: "/api/rechner/ziel?modus=dauer", felder: [
+  ["ziel", "Zielvermögen (€, in heutiger Kaufkraft)", 100000], ["start", "Startkapital (€)", 0], ["rate", "Sparrate (€/Monat)", 300],
+  ["rendite", "ETF-Rendite (% p. a.)", 6], ["inflation", "Inflation (% p. a.)", 2], ["dynamik", "Sparrate steigt pro Jahr um (%)", 0]] };
+const dauer = (m) => `${Math.floor(m / 12)} ${Math.floor(m / 12) === 1 ? "Jahr" : "Jahre"}${m % 12 ? ` ${m % 12} ${m % 12 === 1 ? "Monat" : "Monate"}` : ""}`;
 function rechnerWerte(page) {
   let saved = {};
   try { saved = (JSON.parse(localStorage.getItem("fs.rechner") || "{}") || {})[page] || {}; } catch (e) {}
@@ -2952,15 +2959,16 @@ function rechnerSpeichern(page, vals) {
 }
 async function renderRechner() {
   const page = S.tab;
-  const modus = page === "kredit" ? (rechnerWerte("kredit").modus || "sondertilgung") : null;
-  const key = modus ? `kredit_${modus}` : page, cfg = RECHNER[key], saved = rechnerWerte(key);
+  const modiListe = page === "kredit" ? KREDIT_MODI : page === "ziel" ? ZIEL_MODI : null;
+  const modus = modiListe ? (rechnerWerte(page).modus || modiListe[0][0]) : null;
+  const key = modus ? `${page}_${modus}` : page, cfg = RECHNER[key], saved = rechnerWerte(key);
   const feld = ([k, label, def]) => {
     const v = saved[k] ?? def;
     return k === "land"
       ? `<div class="field"><label for="r-${k}">${esc(label)}</label><select id="r-${k}" data-k="${k}">${LAENDER.map(([c, n]) => `<option value="${c}" ${c === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`
       : `<div class="field"><label for="r-${k}">${esc(label)}</label><input id="r-${k}" data-k="${k}" inputmode="decimal" value="${esc(typeof v === "number" ? deIn(v, Number.isInteger(v) ? 0 : 2).replace(/,00$/, "") : v)}"></div>`;
   };
-  const modi = modus ? `<div class="toolbar"><div class="segmented" id="r-modus">${KREDIT_MODI.map(([k, l]) => `<button data-modus="${k}" class="${k === modus ? "on" : ""}">${l}</button>`).join("")}</div></div>` : "";
+  const modi = modus ? `<div class="toolbar"><div class="segmented" id="r-modus">${modiListe.map(([k, l]) => `<button data-modus="${k}" class="${k === modus ? "on" : ""}">${l}</button>`).join("")}</div></div>` : "";
   view.innerHTML = `${head(page)}${modi}
     <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Deine Annahmen</h3>
       <div class="card-sub">Alles ist frei gewählt. Die Werte bleiben nur in diesem Browser.</div></div></div>
@@ -2993,10 +3001,27 @@ async function renderRechner() {
   };
   if (modus) $("#r-modus").addEventListener("click", (e) => {
     const b = e.target.closest("[data-modus]");
-    if (b) { rechnerSpeichern("kredit", { modus: b.dataset.modus }); renderRechner(); }
+    if (b) { rechnerSpeichern(page, { modus: b.dataset.modus }); renderRechner(); }
   });
   $("#r-form").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(rechne, 350); });
   rechne();
+}
+function zielErgebnis(page, cfg, r) {
+  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
+  const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
+  let out;
+  if (cfg.modus === "rate") {
+    out = karte(`${eur(r.rate)} im Monat`, `Anfangsrate, um in ${r.jahre} Jahren ${eur(r.ziel)} (heutige Kaufkraft) zu haben`,
+      `<div class="rows">${rows([["Ziel in dann nötigem Geldwert", eur(r.ziel_nominal)], ["Davon eingezahlt", eur(r.eingezahlt)], ["Davon Ertrag nach Steuern", eur(r.ertrag)]])}</div>`)
+      + karte("Wenn die Rendite niedriger ausfällt", "", `<table class="div-t rechner-t"><thead><tr><th>Rendite</th><th>Sparrate</th><th>Eingezahlt</th></tr></thead><tbody>${
+        r.szenarien.map((x) => `<tr><td>${num(x.rendite_pct)} %</td><td>${eur(x.rate)}</td><td>${eur(x.eingezahlt)}</td></tr>`).join("")}</tbody></table>`);
+  } else {
+    out = karte(r.monate == null ? "In 60 Jahren nicht erreicht" : dauer(r.monate), `Bis ${eur(r.ziel)} (heutige Kaufkraft) bei ${eur(r.rate)} im Monat`,
+      r.monate == null ? `<div class="card-sub">Mit dieser Rate und Rendite wächst das Vermögen langsamer als das Ziel durch die Inflation.</div>` : `<div class="rows">${rows([["Davon eingezahlt", eur(r.eingezahlt)]])}</div>`)
+      + karte("Wenn die Rendite niedriger ausfällt", "", `<table class="div-t rechner-t"><thead><tr><th>Rendite</th><th>Dauer</th><th>Eingezahlt</th></tr></thead><tbody>${
+        r.szenarien.map((x) => `<tr><td>${num(x.rendite_pct)} %</td><td>${x.monate == null ? "nie" : dauer(x.monate)}</td><td>${x.eingezahlt == null ? "–" : eur(x.eingezahlt)}</td></tr>`).join("")}</tbody></table>`);
+  }
+  return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
 }
 function kreditErgebnis(page, cfg, r) {
   const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
@@ -3023,6 +3048,7 @@ function kreditErgebnis(page, cfg, r) {
   return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
 }
 function rechnerErgebnis(page, cfg, r) {
+  if (page === "ziel") return zielErgebnis(page, cfg, r);
   if (cfg.modus) return kreditErgebnis(page, cfg, r);
   const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
   const a = r[cfg.ak], b = r[cfg.bk], ende = r.ende;
@@ -3888,7 +3914,7 @@ const PAGES = {
   depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot,
   signale: () => renderSignale(), watch: renderWatch, lernen: renderLernen,
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
-  kaufmiete: renderRechner, vermietung: renderRechner, kredit: renderRechner,
+  kaufmiete: renderRechner, vermietung: renderRechner, kredit: renderRechner, ziel: renderRechner,
   suche: renderSuche, filter: renderFilter, profil: renderProfil,
 };
 // Mac-App (FindStocks.swift) rückt den Inhalt wegen der Fensterknöpfe 44 px nach unten; die Seitenleiste folgt
