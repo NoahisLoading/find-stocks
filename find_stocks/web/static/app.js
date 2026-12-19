@@ -10,7 +10,7 @@ try {
   S.last = JSON.parse(localStorage.getItem("fs.last") || "{}") || {};
 } catch (e) {}
 
-/* ---------- Navigation: 5 Bereiche, jeder mit Unterteilen ----------
+/* ---------- Navigation: 6 Bereiche, jeder mit Unterteilen ----------
    S.tab ist die offene Seite (z. B. "sparplaene"), TOP ordnet jede Seite einem Bereich der Tableiste zu.
    Suche, Filter und Einstellungen sind Seiten ohne eigenen Tab. */
 const TOP = {
@@ -19,6 +19,7 @@ const TOP = {
   depot: { title: "Depot", sub: "Was dir gehört", pages: [["depot", "Bestand"], ["aktivitaet", "Aktivität"], ["verteilung", "Verteilung"], ["steuer", "Steuer"]] },
   screener: { title: "Screener", sub: "Der Lernteil neben dem Kern", pages: [["signale", "Signale"], ["watch", "Watchlist"], ["lernen", "Lernen"]] },
   markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["termine", "Termine"], ["zinsen", "Zinsen"]] },
+  rechner: { title: "Rechner", sub: "Immobilie gegen ETF, nur Rechnung mit deinen Annahmen", pages: [["kaufmiete", "Kaufen oder mieten"], ["vermietung", "Vermieten"]] },
 };
 const OLD_PAGES = { start: "heute", markt: "heatmap" };   // gespeicherte Seiten aus der Zeit vor dem Umbau
 S.tab = OLD_PAGES[S.tab] || S.tab;
@@ -2892,6 +2893,120 @@ function showParts(box) {
   box.querySelectorAll("[data-part]").forEach((el) => { el.hidden = !el.dataset.part.split(" ").includes(S.tab); });
 }
 
+/* ---------- Rechner: Immobilie gegen ETF-Sparplan (Finanz-Kern, nur Rechnung, keine Empfehlung) ----------
+   Alle Werte gibst du selbst ein und sie bleiben im Browser (localStorage fs.rechner). Der Server rechnet
+   (/api/rechner/*). Prozentfelder in Prozent, Beträge in Euro. */
+const LAENDER = [["BW", "Baden-Württemberg"], ["BY", "Bayern"], ["BE", "Berlin"], ["BB", "Brandenburg"], ["HB", "Bremen"], ["HH", "Hamburg"], ["HE", "Hessen"], ["MV", "Mecklenburg-Vorpommern"], ["NI", "Niedersachsen"], ["NW", "Nordrhein-Westfalen"], ["RP", "Rheinland-Pfalz"], ["SL", "Saarland"], ["SN", "Sachsen"], ["ST", "Sachsen-Anhalt"], ["SH", "Schleswig-Holstein"], ["TH", "Thüringen"]];
+const RECHNER = {
+  kaufmiete: {
+    pfad: "/api/rechner/kaufen-mieten", a: "Kaufen", b: "Mieten", ak: "kaufen", bk: "mieten",
+    felder: [
+      ["kaufpreis", "Kaufpreis (€)", 400000], ["eigenkapital", "Eigenkapital (€)", 100000],
+      ["zins", "Sollzins (% p. a.)", 3.6], ["tilgung", "Anfängliche Tilgung (% p. a.)", 2],
+      ["miete", "Kaltmiete der Vergleichswohnung (€/Monat)", 1300], ["land", "Bundesland", "NW"],
+      ["makler", "Makler, Käuferanteil (%)", 3.57], ["notar_grundbuch", "Notar und Grundbuch (%)", 2],
+      ["wertsteigerung", "Wertsteigerung der Wohnung (% p. a.)", 2], ["mietsteigerung", "Mietsteigerung (% p. a.)", 2],
+      ["instandhaltung", "Instandhaltung (% vom Wert p. a.)", 1], ["hausgeld_nicht_umlegbar", "Nicht umlegbares Hausgeld (€/Monat)", 0],
+      ["etf_rendite", "ETF-Rendite (% p. a.)", 6], ["jahre", "Zeitraum (Jahre)", 20],
+      ["bindung_jahre", "Zinsbindung (Jahre, leer = keine)", 10], ["anschlusszins", "Zins danach (%, leer = wie Sollzins)", ""],
+    ],
+  },
+  vermietung: {
+    pfad: "/api/rechner/vermietung", a: "Vermietung", b: "ETF-Sparplan", ak: "immobilie", bk: "etf",
+    felder: [
+      ["kaufpreis", "Kaufpreis (€)", 300000], ["eigenkapital", "Eigenkapital (€)", 80000],
+      ["zins", "Sollzins (% p. a.)", 3.6], ["tilgung", "Anfängliche Tilgung (% p. a.)", 2],
+      ["kaltmiete", "Kaltmiete (€/Monat)", 1100], ["land", "Bundesland", "NW"],
+      ["makler", "Makler, Käuferanteil (%)", 3.57], ["notar_grundbuch", "Notar und Grundbuch (%)", 2],
+      ["wertsteigerung", "Wertsteigerung (% p. a.)", 2], ["mietsteigerung", "Mietsteigerung (% p. a.)", 2],
+      ["leerstand", "Leerstand (% der Miete)", 3], ["instandhaltung", "Instandhaltung (% vom Wert p. a.)", 1],
+      ["nicht_umlegbar", "Nicht umlegbare Kosten (€/Monat)", 0], ["afa_satz", "AfA (% p. a., Standard 2)", 2],
+      ["gebaeudeanteil", "Gebäudeanteil am Kaufpreis (%)", 80], ["grenzsteuersatz", "Dein Grenzsteuersatz (%)", 35],
+      ["etf_rendite", "ETF-Rendite (% p. a.)", 6], ["jahre", "Zeitraum (Jahre)", 20],
+      ["bindung_jahre", "Zinsbindung (Jahre, leer = keine)", 10], ["anschlusszins", "Zins danach (%, leer = wie Sollzins)", ""],
+    ],
+  },
+};
+function rechnerWerte(page) {
+  let saved = {};
+  try { saved = (JSON.parse(localStorage.getItem("fs.rechner") || "{}") || {})[page] || {}; } catch (e) {}
+  return saved;
+}
+function rechnerSpeichern(page, vals) {
+  try {
+    const all = JSON.parse(localStorage.getItem("fs.rechner") || "{}") || {};
+    all[page] = vals;
+    localStorage.setItem("fs.rechner", JSON.stringify(all));
+  } catch (e) {}
+}
+async function renderRechner() {
+  const page = S.tab, cfg = RECHNER[page], saved = rechnerWerte(page);
+  const feld = ([k, label, def]) => {
+    const v = saved[k] ?? def;
+    return k === "land"
+      ? `<div class="field"><label for="r-${k}">${esc(label)}</label><select id="r-${k}" data-k="${k}">${LAENDER.map(([c, n]) => `<option value="${c}" ${c === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`
+      : `<div class="field"><label for="r-${k}">${esc(label)}</label><input id="r-${k}" data-k="${k}" inputmode="decimal" value="${esc(typeof v === "number" ? deIn(v, Number.isInteger(v) ? 0 : 2).replace(/,00$/, "") : v)}"></div>`;
+  };
+  view.innerHTML = `${head(page)}
+    <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Deine Annahmen</h3>
+      <div class="card-sub">Alles ist frei gewählt. Die Werte bleiben nur in diesem Browser.</div></div></div>
+      <div class="form" id="r-form">${cfg.felder.map(feld).join("")}</div></article>
+    <div id="r-out"></div>`;
+  let timer = null, seq = 0;
+  const lies = () => {
+    const vals = {}, query = [];
+    $$("#r-form [data-k]").forEach((el) => {
+      const k = el.dataset.k, raw = el.value.trim();
+      vals[k] = raw;
+      if (raw === "") return;
+      const n = k === "land" ? raw : parseDe(raw);
+      if (k !== "land" && Number.isNaN(n)) return;
+      query.push(`${k}=${encodeURIComponent(n)}`);
+    });
+    return { vals, query: query.join("&") };
+  };
+  const rechne = async () => {
+    const mine = ++seq, { vals, query } = lies();
+    rechnerSpeichern(page, vals);
+    const out = $("#r-out");
+    try {
+      const r = await api(`${cfg.pfad}?${query}`);
+      if (mine !== seq || !out) return;
+      out.innerHTML = rechnerErgebnis(page, cfg, r);
+    } catch (e) {
+      if (mine === seq && out) out.innerHTML = `<article class="card"><div class="warn-line">${esc(e.message)}</div></article>`;
+    }
+  };
+  $("#r-form").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(rechne, 350); });
+  rechne();
+}
+function rechnerErgebnis(page, cfg, r) {
+  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
+  const a = r[cfg.ak], b = r[cfg.bk], ende = r.ende;
+  const diff = ende[cfg.ak] - ende[cfg.bk];
+  const verlauf = `<table class="div-t rechner-t"><thead><tr><th>Nach</th><th>${esc(cfg.a)}</th><th>${esc(cfg.b)}</th></tr></thead><tbody>${
+    a.map((p, i) => `<tr><td>${p.jahr} Jahren</td><td>${eur(p.wert)}</td><td>${eur(b[i].wert)}</td></tr>`).join("")}</tbody></table>`;
+  const kenn = page === "vermietung"
+    ? rows([["Kaufpreisfaktor", `${num(r.kaufpreisfaktor, 1)}-fache Jahresmiete`], ["Mietrendite brutto", `${num(r.mietrendite_brutto)} %`],
+        ["Mietrendite netto vor Zins und Steuer", `${num(r.mietrendite_netto)} %`], ["Cashflow nach Steuer, 1. Monat", eur(r.cashflow_monat1)],
+        ["Nachschüsse aus eigener Tasche gesamt", eur(r.nachschuss_gesamt)]])
+    : rows([["Zinsen über den Zeitraum", eur(r.zinsen_gesamt)]]);
+  const stufen = r.zinsszenarien.length
+    ? `<table class="div-t rechner-t"><thead><tr><th>Zins nach der Bindung</th><th>${esc(cfg.a)}</th><th>${esc(cfg.b)}</th></tr></thead><tbody>${
+        r.zinsszenarien.map((z) => `<tr><td>${num(z.anschlusszins_pct)} %${z.plus_punkte ? ` (+${num(z.plus_punkte, 0)} Punkte)` : ""}</td><td>${eur(z.a)}</td><td>${eur(z.b)}</td></tr>`).join("")}</tbody></table>`
+    : `<div class="card-sub">Gib oben eine Zinsbindung an, dann siehst du hier, was ein höherer Zins danach ausmacht.</div>`;
+  return `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Nach ${r.jahre} Jahren</h3>
+      <div class="card-sub">Vermögen nach Steuern, gleiches Eigenkapital und gleiches Monatsbudget</div></div></div>
+    <div class="rows">${rows([[cfg.a, eur(ende[cfg.ak])], [cfg.b, eur(ende[cfg.bk])], ["Unterschied", `${diff >= 0 ? "+" : ""}${eur(diff)} für ${esc(cfg.a)}`]])}</div>
+    ${r.hinweise.map((h) => `<div class="warn-line">${esc(h)}</div>`).join("")}</article>
+    <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Verlauf</h3></div></div>${verlauf}</article>
+    <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Kredit und Kennzahlen</h3></div></div>
+      <div class="rows">${rows([["Kaufnebenkosten", eur(r.kaufnebenkosten)], ["Darlehen", eur(r.darlehen)], ["Monatsrate", eur(r.rate)]])}${kenn}</div></article>
+    <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Wenn der Zins steigt</h3>
+      <div class="card-sub">Vermögen am Ende bei höherem Anschlusszins</div></div></div>${stufen}</article>
+    <p class="card-sub">${esc(r.haftung)}</p>`;
+}
+
 // Kern: Stand (Aufteilung und Entwicklung), Sparpläne, Planen (Aufteilung, Einzahlung, Hochrechnung), Check
 function renderKernPage() {
   const page = S.tab;
@@ -3730,6 +3845,7 @@ const PAGES = {
   depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot,
   signale: () => renderSignale(), watch: renderWatch, lernen: renderLernen,
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
+  kaufmiete: renderRechner, vermietung: renderRechner,
   suche: renderSuche, filter: renderFilter, profil: renderProfil,
 };
 // Mac-App (FindStocks.swift) rückt den Inhalt wegen der Fensterknöpfe 44 px nach unten; die Seitenleiste folgt
@@ -3787,9 +3903,9 @@ document.addEventListener("visibilitychange", async () => {
 });
 /* ---------- Tastenkürzel (Mac-App und Browser; ⌘ am Mac, Strg sonst) ----------
    Die Mac-App zeigt dieselben Kürzel im Menü „Gehe zu“ und ruft dafür fsKey() auf. */
-const AREAS = ["heute", "kern", "depot", "screener", "markt"];
+const AREAS = ["heute", "kern", "depot", "screener", "markt", "rechner"];
 const SHORTCUTS = [
-  ["⌘ 1 bis 5", "Heute, Kern, Depot, Screener, Markt"],
+  ["⌘ 1 bis 6", "Heute, Kern, Depot, Screener, Markt, Rechner"],
   ["⌥ ⌘ → / ←", "nächster / voriger Unterteil, z. B. Bestand → Aktivität"],
   ["⌘ K  oder  /", "Suche"],
   ["⌘ ,", "Einstellungen"],
@@ -3829,7 +3945,7 @@ function stepRow(dir) {
 }
 // Gemeinsamer Einstieg für Tastatur und Mac-Menü
 window.fsKey = (cmd) => {
-  if (/^area[1-5]$/.test(cmd)) { closeSheet(); go(AREAS[+cmd.slice(4) - 1]); }
+  if (/^area[1-6]$/.test(cmd)) { closeSheet(); go(AREAS[+cmd.slice(4) - 1]); }
   else if (cmd === "next") { closeSheet(); stepPage(1); }
   else if (cmd === "prev") { closeSheet(); stepPage(-1); }
   else if (cmd === "search") focusSearch();
@@ -3841,7 +3957,7 @@ document.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
   let cmd = null;
-  if (mod && !e.altKey && !e.shiftKey && /^[1-5]$/.test(e.key)) cmd = "area" + e.key;
+  if (mod && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key)) cmd = "area" + e.key;
   else if (mod && e.altKey && e.key === "ArrowRight") cmd = "next";
   else if (mod && e.altKey && e.key === "ArrowLeft") cmd = "prev";
   else if ((mod && k === "k") || (e.key === "/" && !typing && !mod)) cmd = "search";

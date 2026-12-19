@@ -646,16 +646,16 @@ def test_allocation_by_asset_class_and_country():
     assert extras._shares(rows, "country") == [{"label": "USA", "pct": 35.0}, {"label": "Japan", "pct": 10.0}]
 
 
-def test_navigation_has_five_labelled_areas_and_every_page_is_routed():
-    """Tableiste: 5 beschriftete Bereiche, jede Unterseite hat einen Renderer, keine Emojis in der Oberfläche."""
+def test_navigation_has_six_labelled_areas_and_every_page_is_routed():
+    """Tableiste: 6 beschriftete Bereiche, jede Unterseite hat einen Renderer, keine Emojis in der Oberfläche."""
     import re
     from pathlib import Path
     static = Path(server.__file__).parent / "static"
     html, js = (static / "index.html").read_text(), (static / "app.js").read_text()
     tabs = re.findall(r'class="tab" data-tab="(\w+)"', html)
     labels = re.findall(r'<span class="tl">([^<]+)</span>', html)
-    assert tabs == ["heute", "kern", "depot", "screener", "markt"]
-    assert labels[:5] == ["Heute", "Kern", "Depot", "Screener", "Markt"] and "Suche" in labels
+    assert tabs == ["heute", "kern", "depot", "screener", "markt", "rechner"]
+    assert labels[:6] == ["Heute", "Kern", "Depot", "Screener", "Markt", "Rechner"] and "Suche" in labels
     top = js[js.index("const TOP = {"):js.index("const OLD_PAGES")]
     pages = js[js.index("const PAGES = {"):js.index("function go(tab)")]
     for page in re.findall(r'\["(\w+)", "[^"]*"\]', top):
@@ -698,8 +698,8 @@ def test_delete_profile_needs_name_and_removes_everything(home):
         conn.close()
 
 
-def test_shortcuts_follow_the_five_areas():
-    """Tastenkürzel ⌘1–5 folgen der Reihenfolge der Tableiste, die Mac-App nutzt denselben Einstieg fsKey."""
+def test_shortcuts_follow_the_six_areas():
+    """Tastenkürzel ⌘1–6 folgen der Reihenfolge der Tableiste, die Mac-App nutzt denselben Einstieg fsKey."""
     import re
     from pathlib import Path
     static = Path(server.__file__).parent / "static"

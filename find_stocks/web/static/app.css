@@ -647,3 +647,6 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 @media (max-width: 520px) { .sz-cases { grid-template-columns: 1fr; } }
 .sz-case .small { font-size: 12px; line-height: 1.4; }
 .row.tap { cursor: pointer; }
+
+/* Rechner: Zahlen nicht umbrechen */
+.rechner-t th, .rechner-t td { white-space: nowrap; font-size: 13.5px; }
