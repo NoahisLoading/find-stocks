@@ -656,3 +656,11 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 .vm-row .vm-t { flex: 1 1 100%; }
 .vm-row .vm-t .d { color: var(--text-3); font-size: 13px; margin-top: 2px; }
 .vm-row .vm-in { flex: 1 1 120px; min-width: 0; height: 40px; border-radius: 14px; border: 1px solid var(--line); background: rgba(0,0,0,0.18); color: var(--text); padding: 0 12px; }
+
+/* Nutzerfreundlichkeit: Felder unten ausrichten, Ergebnis-Sprung am Handy, einklappbare Offenlegung */
+.form .field { align-content: end; }
+.r-jump { display: none; }
+@media (max-width: 700px) { .r-jump { display: flex; } }
+details.offen > summary { cursor: pointer; list-style: none; display: grid; gap: 4px; }
+details.offen > summary::-webkit-details-marker { display: none; }
+details.offen[open] > summary .card-sub { opacity: .6; }
