@@ -169,3 +169,24 @@ def ziel_rechner(q: dict) -> dict:
     else:
         raise ValueError("Unbekannter Modus")
     return out
+
+
+def budget_rechner(q: dict) -> dict:
+    """Einnahmen und Ausgaben je Monat; optional Kredit für den Vergleich Tilgung gegen ETF."""
+    from . import budget as bd
+    z = _zahl
+    einnahmen = z(q, "netto") + z(q, "sonstige_einnahmen", 0.0)
+    posten = {k: z(q, k, 0.0) for k in (*bd.NOTWENDIG, *bd.WUENSCHE)}
+    sparrate = z(q, "sparrate", 0.0)
+    rendite, kirche = z(q, "rendite", 6.0, True), z(q, "kirchensteuer", 0.0, True)
+    out = {"haftung": HAFTUNG, **bd.uebersicht(einnahmen, posten, sparrate)}
+    out["freier_betrag_etf"] = bd.etf_verlauf(out["frei"], rendite, [10, 20, 30], kirche) if out["frei"] > 0 else []
+    out["sparrate_etf"] = bd.etf_verlauf(sparrate, rendite, [10, 20, 30], kirche) if sparrate > 0 else []
+    out["tilgung_oder_etf"] = None
+    if z(q, "darlehen", 0.0) > 0 and out["frei"] > 0:
+        out["tilgung_oder_etf"] = bd.tilgung_oder_etf(z(q, "darlehen"), z(q, "zins", prozent=True),
+                                                      z(q, "tilgung", 2.0, True), out["frei"], rendite, kirche)
+        s = out["tilgung_oder_etf"]["etf_rendite_schwelle"]
+        if s is not None:
+            out["tilgung_oder_etf"]["etf_rendite_schwelle"] = round(s * 100, 2)
+    return _runden(out)
