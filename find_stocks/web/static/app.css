@@ -664,3 +664,39 @@ tr.kbd-focus td { background: rgba(255,255,255,.05); }
 details.offen > summary { cursor: pointer; list-style: none; display: grid; gap: 4px; }
 details.offen > summary::-webkit-details-marker { display: none; }
 details.offen[open] > summary .card-sub { opacity: .6; }
+
+/* Heute als Cockpit: Depot und Hinweise oben, darunter Positionen und Signale links, Watchlist und Termine rechts */
+.cp-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 18px 0 4px; }
+.cp-kpis > div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.cp-kpis b { font-size: 18px; font-weight: 400; color: var(--text); font-variant-numeric: tabular-nums; }
+.cp-markets { margin-top: 14px; cursor: pointer; }
+.cp-more { height: 34px; padding: 0 6px 0 12px; font-size: 13.5px; margin-left: auto; flex: none; }
+.cp-more .arrow { width: 18px; height: 18px; margin-left: 0; }
+.cp-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 8px 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.cp-row:first-child { border-top: 0; padding-top: 8px; }
+.cp-name b { font-size: 17px; font-weight: 400; margin-right: 4px; }
+.cp-name .mut { font-size: 13px; margin-top: 3px; }
+.cp-spark .spark { height: 40px; }
+.cp-res { text-align: right; display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; font-size: 13px; }
+.cp-res b { font-size: 19px; font-weight: 400; }
+.cp-range { grid-column: 1 / -1; }
+.cp-sig { padding: 12px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.cp-sig:first-child { border-top: 0; padding-top: 8px; }
+.cp-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.cp-nums span { display: flex; flex-direction: column; gap: 1px; }
+.cp-nums small { font-size: 11.5px; }
+.cp-nums b { font-weight: 400; }
+.cp-sub { display: block; font-size: 12px; margin-top: 2px; }
+.cp-row:hover, .cp-sig:hover { background: rgba(255,255,255,.02); }
+@media (min-width: 980px) {
+  .cockpit-top { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 16px; }
+  .cockpit { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .cockpit-top > .card, .cp-col > .card:last-child { margin-bottom: 0; }
+  .cp-col > .card { margin-bottom: 16px; }
+}
+@media (max-width: 520px) {
+  .cp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cp-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cp-spark { display: none; }
+  .cp-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

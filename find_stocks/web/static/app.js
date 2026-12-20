@@ -432,7 +432,7 @@ function bindTageslauf() {
   $("#quick-prices")?.addEventListener("click", refreshDepotPrices);
 }
 
-/* ---------- Heute: muss ich etwas tun? ---------- */
+/* ---------- Heute: Cockpit mit Depot, Hinweisen, Positionen, Signalen, Watchlist und Terminen ---------- */
 async function renderHeute() {
   const o = S.overview;
   if (!o || !o.profile) {
@@ -445,8 +445,12 @@ async function renderHeute() {
   const other = (o.alerts || []).filter((a) => !todo.includes(a)).slice(0, 8);
   const hour = new Date().getHours();
   const lastRun = job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr" : "noch nicht gelaufen";
-  const marketLine = ["us", "de"].filter((m) => mk[m]).map((m) => `<span class="chip ${mk[m].bull ? "green" : "red"}">${ICON.layers}${m === "us" ? "USA" : "DAX"} ${mk[m].bull ? "über" : "unter"} MA200</span>`).join("")
+  const marketLine = ["us", "de"].filter((m) => mk[m]).map((m) => `<span class="chip ${mk[m].bull ? (mk[m].nervous ? "orange" : "green") : "red"}" title="${esc(mk[m].text || "")}">${ICON.layers}${m === "us" ? "USA" : "DAX"} ${mk[m].bull ? "über" : "unter"} MA200${mk[m].nervous ? ", nervös" : ""}</span>`).join("")
     + (amp.available ? `<span class="chip ${amp.risk_off ? "red" : "green"}">${ICON.signal}Makro-Ampel ${amp.risk_off ? "Risiko aus" : "Risiko an"}</span>` : "");
+  const p = o.profile, tax = o.tax || {};
+  const kpi = (k, v) => `<div><span class="mut">${k}</span><b>${v}</b></div>`;
+  const cardHead = (title, sub, go, label) => `<div class="card-head"><div><h3 class="card-title">${title}</h3><div class="card-sub">${sub}</div></div>
+    ${go ? `<button class="pill-btn cp-more" data-go="${go}" type="button">${label}${ICON.arrow}</button>` : ""}</div>`;
   view.innerHTML = `
   <h1 class="page">Guten ${hour < 11 ? "Morgen" : hour < 18 ? "Tag" : "Abend"}</h1>
   <p class="page-sub">${o.last_price_date ? `Kurse bis ${esc(o.last_price_date)}` : "Noch keine Kurse geladen"} · Tageslauf <span id="job-sub">${lastRun}</span></p>
@@ -456,43 +460,123 @@ async function renderHeute() {
     <button class="pill-btn" id="h-import">Import</button>
     <button class="pill-btn" data-go="watch">Alarm</button>
   </div>
-  <div class="grid">
-  <article class="card tap" data-go="kern" id="h-total"><div class="skeleton" style="height:120px"></div></article>
+  <div class="cockpit-top">
+  <article class="card tap" data-go="kern" id="h-total">
+    <div class="card-head"><div><h3 class="card-title">Depot ${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff || "")}</div></div>${ICON.arrow}</div>
+    <div class="split" style="margin-top:12px"><div>${bigNumber(o.equity, "€", 2)}<div class="big-label" id="h-total-sub">Depot ohne Sparpläne</div></div>
+      <div style="text-align:right">${status(pct(o.pnl_pct), o.pnl_pct >= 0 ? "green" : "red")}<div class="big-label">seit Start</div></div></div>
+    <div class="kpis cp-kpis">${kpi("Cash", eur(p.cash))}${kpi("Investiert", eur(o.invested))}${kpi("Startkapital", eur(p.capital))}${kpi("Freibetrag übrig", eur(tax.allowance_left))}</div>
+    <div id="h-kern"></div>
+    <div class="chips cp-markets" data-go="zinsen">${marketLine || '<span class="mut">Noch keine Marktdaten</span>'}</div>
+  </article>
   <article class="card" id="h-alerts">
     <div class="card-head"><div><h3 class="card-title">Zu tun</h3><div class="card-sub">${todo.length ? todo.length + " offen" : "nichts offen"}</div></div></div>
     <div style="margin-top:8px">${todo.length ? todo.map(alertRow).join("") : '<p class="reason" style="padding:0">Keine Regel ausgelöst. Ausgelöste Regeln und neue Stops erscheinen hier.</p>'}</div>
-    ${other.length ? `<details class="more-alerts"><summary>Weitere Hinweise (${other.length}${o.unseen ? `, ${o.unseen} neu` : ""}): Signale, Markt, Infos</summary>${other.map(alertRow).join("")}</details>` : ""}
+    ${other.length ? `<details class="more-alerts" ${todo.length || innerWidth < 980 ? "" : "open"}><summary>Weitere Hinweise (${other.length}${o.unseen ? `, ${o.unseen} neu` : ""}): Signale, Markt, Infos</summary>${other.map(alertRow).join("")}</details>` : ""}
   </article>
-  <article class="card tap" data-go="termine" id="h-dates"><div class="card-head"><div><h3 class="card-title">Nächste Termine</h3><div class="card-sub">Sparplan, Zahlen, Dividenden</div></div>${ICON.arrow}</div>
-    <div class="rows" id="h-dates-rows"><div class="skeleton" style="height:60px"></div></div></article>
-  <article class="card tap" data-go="zinsen"><div class="card-head"><div><h3 class="card-title">Markt</h3><div class="card-sub">Zinsen, Kredit und Inflation unter Markt</div></div>${ICON.arrow}</div>
-    <div class="chips">${marketLine || '<span class="mut">Noch keine Marktdaten</span>'}</div></article>
+  </div>
+  <div class="cockpit">
+    <div class="cp-col">
+      <article class="card" id="h-pos">${cardHead("Offene Positionen", `${o.positions ?? 0} im Depot`, "depot", "Depot")}
+        <div id="h-pos-rows"><div class="skeleton" style="height:90px"></div></div></article>
+      <article class="card" id="h-sig">${cardHead("Signale", "aus dem letzten Scan", "signale", "Alle")}
+        <div id="h-sig-rows"><div class="skeleton" style="height:90px"></div></div></article>
+    </div>
+    <div class="cp-col">
+      <article class="card" id="h-watch">${cardHead("Watchlist", "Kurs heute und seit Aufnahme", "watch", "Watchlist")}
+        <div id="h-watch-rows"><div class="skeleton" style="height:60px"></div></div></article>
+      <article class="card" id="h-dates">${cardHead("Nächste Termine", "Sparplan, Zahlen, Dividenden", "termine", "Alle")}
+        <div class="rows" id="h-dates-rows"><div class="skeleton" style="height:60px"></div></div></article>
+    </div>
   </div>
   <p class="foot-note">${esc(o.disclaimer)}</p>`;
   bindTageslauf();
   $("#h-import").addEventListener("click", openTrImport);
   $("#h-alerts").addEventListener("click", markSeen);
   const profile = S.profile;
+  const here = () => S.tab === "heute" && S.profile === profile && $("#h-total");
+  // Jede Karte lädt für sich: eine langsame Quelle (Scan) hält die anderen nicht auf
+  api(`/api/positions?${q()}`).then((ps) => { if (here()) { S.positions = ps; drawHeutePositions(ps); } })
+    .catch((e) => { if (here()) $("#h-pos-rows").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+  (S.scan ? Promise.resolve(S.scan) : api(`/api/scan?${q()}`)).then((sc) => { if (here()) { S.scan = sc; drawHeuteSignals(sc); } })
+    .catch((e) => { if (here()) $("#h-sig-rows").innerHTML = `<div class="empty">Scan nicht geladen: ${esc(e.message)}</div>`; });
+  api(`/api/watchlist?${q("&leicht=1")}`).then((ws) => { if (here()) { S.watchRows = ws; drawHeuteWatch(ws); } })
+    .catch((e) => { if (here()) $("#h-watch-rows").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   const [kp, cal, plans] = await Promise.all([api(`/api/kernplan?${q()}`).catch(() => null), api(`/api/calendar?${q()}`).catch(() => []), api(`/api/plans?${q()}`).catch(() => null)]);
-  if (S.tab !== "heute" || S.profile !== profile || !$("#h-total")) return;
+  if (!here()) return;
   if (kp) {
     const n = kp.now, st = kp.settings, sp = n.screener_pct;
-    $("#h-total").innerHTML = `<div class="card-head"><div><h3 class="card-title">Gesamt</h3><div class="card-sub">alles, was dir in ${esc(o.profile.name)} gehört</div></div>${ICON.arrow}</div>
-      <div class="inset split"><div>${bigNumber(n.total, "€", 2)}<div class="big-label">Depot ${eur(o.equity)} · Sparpläne ${eur(plans?.value || 0)}</div></div>
-        <div style="text-align:right">${status(pct(o.pnl_pct), o.pnl_pct >= 0 ? "green" : "red")}<div class="big-label">Depot seit Start</div></div></div>
-      <div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${n.total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
+    $("#h-total-sub").textContent = `Gesamt mit Sparplänen ${eur(n.total)} · Sparpläne ${eur(plans?.value || 0)}`;
+    $("#h-kern").innerHTML = `<div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${n.total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
         <b class="kmark" style="left:${100 - st.max_pct}%"></b></div>
       <div class="cmp-legend"><span><i style="background:${C_CORE}"></i>Kern ${sp != null ? num(100 - sp, 0) + " %" : "–"}</span><span><i style="background:${C_SCR}"></i>Screener ${sp != null ? num(sp, 0) + " %" : "–"}</span><span>Grenze ${num(st.max_pct, 0)} %</span></div>
       ${st.max_pct_own && sp != null && sp > st.max_pct + 0.05 ? `<p class="warn-line" style="margin-top:8px">Screener über deiner Grenze. Die Rechnung dazu steht unter Kern.</p>` : ""}`;
-  } else {
-    $("#h-total").innerHTML = `<div class="card-head"><div><h3 class="card-title">Depot ${esc(o.profile.name)}</h3></div></div>${bigNumber(o.equity, "€", 2)}`;
   }
   const dated = [];
-  (plans?.plans || []).forEach((p) => p.next && dated.push({ date: p.next, text: `Sparplan ${esc(p.name)} · ${eur(p.amount)}` }));
-  (Array.isArray(cal) ? cal : cal.events || []).forEach((e) => e.date && dated.push({ date: e.date, text: `${esc(e.kind || "Termin")} · ${esc(e.name || e.ticker || "")}` }));
+  (plans?.plans || []).forEach((pl) => pl.next && dated.push({ date: pl.next, text: `Sparplan ${esc(pl.name)} · ${eur(pl.amount)}`, tag: "Sparplan" }));
+  (Array.isArray(cal) ? cal : cal.events || []).forEach((e) => e.date && dated.push({ date: e.date, text: `${esc(e.kind || "Termin")} · ${esc(e.name || e.ticker || "")}`,
+    tag: { depot: "Depot", watch: "Watchlist", signal: "Signal", makro: "Markt" }[e.group] || "" }));
   dated.sort((x, y) => String(x.date).localeCompare(String(y.date)));
-  $("#h-dates-rows").innerHTML = dated.length ? dated.slice(0, 3).map((d) => `<div class="row"><span class="k">${d.text}</span><span class="v">${dayFmt(d.date, false)}</span></div>`).join("")
+  $("#h-dates-rows").innerHTML = dated.length ? dated.slice(0, 8).map((d) => `<div class="row"><span class="k">${d.text}${d.tag ? ` <small class="mut">${esc(d.tag)}</small>` : ""}</span><span class="v">${dayFmt(d.date, false)}</span></div>`).join("")
     : '<div class="empty" style="padding:10px 0">Keine Termine in den nächsten Wochen.</div>';
+}
+
+// Positionen kompakt: Kursverlauf, Ergebnis und die Lage zwischen Stop und Ziel
+function drawHeutePositions(ps) {
+  const box = $("#h-pos-rows");
+  if (!box) return;
+  if (!ps.length) {
+    box.innerHTML = `<div class="empty" style="padding:10px 0">Noch keine offenen Positionen.
+      <div class="btn-row" style="justify-content:center;margin-top:12px"><button class="btn ghost" data-page="signale" type="button">Zu den Signalen</button></div></div>`;
+    return;
+  }
+  box.innerHTML = ps.map((x, i) => {
+    const target = x.tp1 ?? x.tp2, long = x.side !== "short";
+    const dist = x.stop != null && x.price ? (long ? x.price - x.stop : x.stop - x.price) / x.price * 100 : null;
+    return `<div class="cp-row tap" data-hp="${i}">
+      <div class="cp-name"><b>${esc(x.ticker)}</b> ${actionStatus(x)}<div class="mut">${esc(String(x.name ?? "").slice(0, 34))} · ${num(x.shares, x.shares % 1 ? 3 : 0)} Stk · seit ${shortDate(x.entry_date)}</div></div>
+      <div class="cp-spark" data-chart="${esc(x.ticker)}" ${x.stop != null ? `data-stop="${x.stop}"` : ""} ${target ? `data-target="${target}"` : ""}><svg class="spark"></svg></div>
+      <div class="cp-res"><b class="${(x.pnl_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(x.pnl_pct)}</b><span class="mut">${x.value_eur != null ? eur(x.value_eur) : num(x.price) + " " + esc(cur(x.currency))}</span></div>
+      ${x.stop != null ? `<div class="cp-range">${rangeBar(x.stop, x.price, target, x.side, ["Stop " + num(x.stop) + (dist != null ? ` · ${num(dist, 1)} % entfernt` : ""), target ? "Ziel " + num(target) : exitName(x.horizon)])}</div>` : ""}
+    </div>`;
+  }).join("");
+  box.querySelectorAll("[data-hp]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.hp])));
+  hydrateCharts(box);
+}
+
+// Signale kompakt: was die Regel heute zeigt, ohne Stückzahl (die rechnet jeder im Signal-Blatt selbst)
+function drawHeuteSignals(sc) {
+  const box = $("#h-sig-rows");
+  if (!box) return;
+  const all = sc?.cands || [], ok = all.filter((c) => c.rule_ok !== false), off = all.filter((c) => c.rule_ok === false);
+  const why = {};
+  off.forEach((c) => { const k = c.rule_note || "Regel greift heute nicht"; why[k] = (why[k] || 0) + 1; });
+  const sub = $("#h-sig .card-sub");
+  if (sub && sc?.time) sub.textContent = "Scan vom " + new Date(sc.time).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr";
+  box.innerHTML = (ok.length ? ok.slice(0, 6).map((c) => {
+    const st = c.stats, target = c.tp1 ?? c.tp2, long = c.side === "long";
+    return `<div class="cp-sig tap" data-hs="${all.indexOf(c)}">
+      <div class="cp-name"><b>${esc(c.ticker)}</b> ${status(long ? "Long" : "Short", long ? "green" : "red")}<div class="mut">${esc(String(c.name ?? "").slice(0, 34))} · ${esc(c.horizon_label || "")}</div></div>
+      <div class="cp-nums"><span><small class="mut">Kurs</small>${num(c.price)} ${esc(cur(c.currency))}</span><span><small class="mut">Stop</small>${num(c.stop)}</span>
+        <span><small class="mut">Ziel</small>${target ? num(target) : "–"}</span><span><small class="mut">Backtest Ø netto</small><b class="${(st?.avg_net_pct ?? 0) >= 0 ? "up" : "dn"}">${st ? pct(st.avg_net_pct) : "–"}</b></span></div>
+    </div>`;
+  }).join("") : '<div class="empty" style="padding:10px 0">Heute keine Signale, bei denen die Regel greift.</div>')
+    + (ok.length > 6 ? `<p class="foot-note" style="margin:8px 0 0">${ok.length - 6} weitere unter Signale.</p>` : "")
+    + (off.length ? `<p class="foot-note" style="margin:8px 0 0">${off.length} weitere, bei denen die Regel heute nicht greift: ${Object.entries(why).map(([k, n]) => `${esc(k)} (${n})`).join(", ")}</p>` : "");
+  box.querySelectorAll("[data-hs]").forEach((el) => el.addEventListener("click", () => openSignal(all[+el.dataset.hs])));
+}
+
+function drawHeuteWatch(ws) {
+  const box = $("#h-watch-rows");
+  if (!box) return;
+  if (!ws.length) { box.innerHTML = '<div class="empty" style="padding:10px 0">Noch nichts auf der Watchlist.</div>'; return; }
+  box.innerHTML = `<div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th>Seit Aufn.</th></tr></thead><tbody>
+    ${ws.slice(0, 10).map((w, i) => `<tr class="tap" data-hw="${i}"><td>${esc(w.ticker)}${w.signal ? ` ${status("Signal", "green")}` : ""}${w.triggered ? ` ${status("Alarm", "orange")}` : ""}<small class="mut cp-sub">${esc(String(w.name ?? "").slice(0, 30))}</small></td>
+      <td>${w.price == null ? "–" : num(w.price) + " " + esc(cur(w.currency))}</td>
+      <td class="${(w.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
+      <td class="${(w.since_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.since_pct)}</td></tr>`).join("")}</tbody></table></div>
+    ${ws.length > 10 ? `<p class="foot-note" style="margin:8px 0 0">${ws.length - 10} weitere unter Watchlist.</p>` : ""}`;
+  box.querySelectorAll("[data-hw]").forEach((el) => el.addEventListener("click", () => openWatch(ws[+el.dataset.hw])));
 }
 
 function alertRow(a) {
