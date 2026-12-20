@@ -1,0 +1,360 @@
+{
+  "$defs": {
+    "NewsItem": {
+      "additionalProperties": false,
+      "properties": {
+        "ticker": {
+          "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
+          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "title": "Ticker",
+          "type": "string"
+        },
+        "headline": {
+          "minLength": 1,
+          "title": "Headline",
+          "type": "string"
+        },
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "published_at": {
+          "format": "date",
+          "title": "Published At",
+          "type": "string"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary"
+        },
+        "sentiment_or_event_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sentiment Or Event Type"
+        }
+      },
+      "required": [
+        "ticker",
+        "headline",
+        "source",
+        "published_at"
+      ],
+      "title": "NewsItem",
+      "type": "object"
+    },
+    "RiskGates": {
+      "additionalProperties": false,
+      "properties": {
+        "watchlist_size": {
+          "default": 5,
+          "description": "Exakte Zielgröße der Watchlist",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Watchlist Size",
+          "type": "integer"
+        },
+        "max_per_sector": {
+          "default": 2,
+          "description": "Maximale Anzahl Titel je Sektor",
+          "minimum": 1,
+          "title": "Max Per Sector",
+          "type": "integer"
+        },
+        "max_single_factor_share": {
+          "default": 0.4,
+          "description": "Maximaler Anteil eines Faktors über die Liste",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Max Single Factor Share",
+          "type": "number"
+        },
+        "max_stale_sources_per_position": {
+          "default": 1,
+          "description": "Mehr veraltete Quellen als das: ein KEEP muss in den Hinweisen begründet werden",
+          "minimum": 0,
+          "title": "Max Stale Sources Per Position",
+          "type": "integer"
+        },
+        "stale_after_days": {
+          "default": 30,
+          "description": "Quellen älter als so viele Tage gelten als veraltet",
+          "minimum": 1,
+          "title": "Stale After Days",
+          "type": "integer"
+        },
+        "min_fcf_or_quality_check": {
+          "default": false,
+          "description": "Bilanz-/Cashflow-Prüfung verlangen",
+          "title": "Min Fcf Or Quality Check",
+          "type": "boolean"
+        }
+      },
+      "title": "RiskGates",
+      "type": "object"
+    },
+    "UniverseItem": {
+      "additionalProperties": false,
+      "properties": {
+        "ticker": {
+          "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
+          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "title": "Ticker",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "sector": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sector"
+        },
+        "industry": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Industry"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z]{3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Currency"
+        },
+        "delta_1m_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta 1M Pct"
+        },
+        "delta_ytd_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta Ytd Pct"
+        },
+        "forward_pe": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Forward Pe"
+        },
+        "ev_ebitda": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ev Ebitda"
+        },
+        "fcf_yield_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fcf Yield Pct"
+        },
+        "net_debt_to_ebitda": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Net Debt To Ebitda"
+        },
+        "factor_tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Factor Tags",
+          "type": "array"
+        },
+        "liquidity_flag": {
+          "anyOf": [
+            {
+              "enum": [
+                "ok",
+                "low",
+                "n/a"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Liquidity Flag"
+        },
+        "data_as_of": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Data As Of"
+        }
+      },
+      "required": [
+        "ticker"
+      ],
+      "title": "UniverseItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "as_of_date": {
+      "format": "date",
+      "title": "As Of Date",
+      "type": "string"
+    },
+    "horizon": {
+      "examples": [
+        "12M / 2027"
+      ],
+      "minLength": 1,
+      "title": "Horizon",
+      "type": "string"
+    },
+    "base_currency": {
+      "enum": [
+        "EUR",
+        "USD"
+      ],
+      "title": "Base Currency",
+      "type": "string"
+    },
+    "current_watchlist": {
+      "items": {
+        "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
+        "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Current Watchlist",
+      "type": "array"
+    },
+    "tool_universe": {
+      "items": {
+        "$ref": "#/$defs/UniverseItem"
+      },
+      "minItems": 1,
+      "title": "Tool Universe",
+      "type": "array"
+    },
+    "recent_news": {
+      "items": {
+        "$ref": "#/$defs/NewsItem"
+      },
+      "title": "Recent News",
+      "type": "array"
+    },
+    "risk_gates": {
+      "$ref": "#/$defs/RiskGates"
+    }
+  },
+  "required": [
+    "as_of_date",
+    "horizon",
+    "base_currency",
+    "current_watchlist",
+    "tool_universe"
+  ],
+  "title": "ReviewInput",
+  "type": "object"
+}

@@ -1,0 +1,337 @@
+{
+  "$defs": {
+    "Action": {
+      "enum": [
+        "KEEP",
+        "WATCH_PULLBACK",
+        "TRIM_OR_EXIT",
+        "REPLACE"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "Position": {
+      "additionalProperties": false,
+      "properties": {
+        "ticker": {
+          "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
+          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "title": "Ticker",
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/Action"
+        },
+        "role": {
+          "examples": [
+            "core_tech"
+          ],
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        },
+        "sector": {
+          "description": "Sektor laut Universum oder 'n/a'",
+          "minLength": 1,
+          "title": "Sector",
+          "type": "string"
+        },
+        "price_snapshot": {
+          "$ref": "#/$defs/PriceSnapshot"
+        },
+        "factor_tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Factor Tags",
+          "type": "array"
+        },
+        "thesis_status": {
+          "$ref": "#/$defs/ThesisStatus"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        },
+        "main_risk": {
+          "minLength": 1,
+          "title": "Main Risk",
+          "type": "string"
+        },
+        "execution_rule": {
+          "minLength": 1,
+          "title": "Execution Rule",
+          "type": "string"
+        },
+        "data_gaps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Data Gaps",
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ticker",
+        "action",
+        "role",
+        "sector",
+        "price_snapshot",
+        "thesis_status",
+        "rationale",
+        "main_risk",
+        "execution_rule"
+      ],
+      "title": "Position",
+      "type": "object"
+    },
+    "PriceSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "price": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z]{3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Währung des Instruments laut Universum",
+          "title": "Currency"
+        },
+        "delta_1m_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta 1M Pct"
+        },
+        "delta_ytd_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta Ytd Pct"
+        }
+      },
+      "title": "PriceSnapshot",
+      "type": "object"
+    },
+    "Replacement": {
+      "additionalProperties": false,
+      "properties": {
+        "out": {
+          "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
+          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "title": "Out",
+          "type": "string"
+        },
+        "in": {
+          "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
+          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "title": "In",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "gate_impact": {
+          "minLength": 1,
+          "title": "Gate Impact",
+          "type": "string"
+        }
+      },
+      "required": [
+        "out",
+        "in",
+        "reason",
+        "gate_impact"
+      ],
+      "title": "Replacement",
+      "type": "object"
+    },
+    "RiskGateReport": {
+      "additionalProperties": false,
+      "properties": {
+        "watchlist_size_ok": {
+          "title": "Watchlist Size Ok",
+          "type": "boolean"
+        },
+        "sector_cap_ok": {
+          "title": "Sector Cap Ok",
+          "type": "boolean"
+        },
+        "factor_concentration_ok": {
+          "title": "Factor Concentration Ok",
+          "type": "boolean"
+        },
+        "sector_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Sector Counts",
+          "type": "object"
+        },
+        "factor_shares_approx": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Factor Shares Approx",
+          "type": "object"
+        },
+        "violations_or_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Violations Or Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "watchlist_size_ok",
+        "sector_cap_ok",
+        "factor_concentration_ok"
+      ],
+      "title": "RiskGateReport",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "headline": {
+          "minLength": 1,
+          "title": "Headline",
+          "type": "string"
+        },
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "published_at": {
+          "description": "Pflicht: jede Quelle trägt ein Datum (YYYY-MM-DD)",
+          "format": "date",
+          "title": "Published At",
+          "type": "string"
+        },
+        "stale_flag": {
+          "title": "Stale Flag",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "headline",
+        "source",
+        "published_at",
+        "stale_flag"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "ThesisStatus": {
+      "enum": [
+        "intact",
+        "challenged",
+        "stale",
+        "extended"
+      ],
+      "title": "ThesisStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "as_of_date": {
+      "format": "date",
+      "title": "As Of Date",
+      "type": "string"
+    },
+    "horizon": {
+      "minLength": 1,
+      "title": "Horizon",
+      "type": "string"
+    },
+    "base_currency": {
+      "enum": [
+        "EUR",
+        "USD"
+      ],
+      "title": "Base Currency",
+      "type": "string"
+    },
+    "stayed_with_prior_list": {
+      "title": "Stayed With Prior List",
+      "type": "boolean"
+    },
+    "executive_summary": {
+      "minLength": 1,
+      "title": "Executive Summary",
+      "type": "string"
+    },
+    "positions": {
+      "items": {
+        "$ref": "#/$defs/Position"
+      },
+      "minItems": 1,
+      "title": "Positions",
+      "type": "array"
+    },
+    "replacements": {
+      "items": {
+        "$ref": "#/$defs/Replacement"
+      },
+      "title": "Replacements",
+      "type": "array"
+    },
+    "risk_gate_report": {
+      "$ref": "#/$defs/RiskGateReport"
+    }
+  },
+  "required": [
+    "as_of_date",
+    "horizon",
+    "base_currency",
+    "stayed_with_prior_list",
+    "executive_summary",
+    "positions",
+    "risk_gate_report"
+  ],
+  "title": "WatchlistReviewOutput",
+  "type": "object"
+}
