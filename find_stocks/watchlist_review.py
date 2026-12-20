@@ -65,6 +65,23 @@ class RiskGates(BaseModel):
     stale_after_days: int = Field(30, ge=1, description="Quellen älter als so viele Tage gelten als veraltet")
     min_fcf_or_quality_check: bool = Field(False, description="Bilanz-/Cashflow-Prüfung verlangen")
 
+    @classmethod
+    def fuer_kapital(cls, kapital: float, **abweichend) -> RiskGates:
+        """Gates passend zur Depotgröße, damit die Watchlist nicht mehr Titel hat, als das Depot halten soll.
+
+        Größe wie der Depotplan (`limits.base_positions`), mindestens 3: unter 1.000 € 3, bis 5.000 € 5,
+        bis 25.000 € 8 (`max_open_positions`), darüber 10. Sektor-Cap 1 bis 3 Titel, 2 bis 9, ab 10 drei.
+        Faktor-Anteil so, dass höchstens 1 (bis 3 Titel), 2 (bis 5) oder 3 Titel einen Faktor teilen.
+        """
+        from .limits import base_positions
+
+        n = max(3, int(base_positions(float(kapital))))
+        sektor = 1 if n <= 3 else (2 if n < 10 else 3)
+        je_faktor = 1 if n <= 3 else (2 if n <= 5 else 3)
+        werte = {"watchlist_size": n, "max_per_sector": sektor, "max_single_factor_share": je_faktor / n}
+        werte.update(abweichend)
+        return cls(**werte)
+
 
 class UniverseItem(BaseModel):
     model_config = ConfigDict(extra="forbid")

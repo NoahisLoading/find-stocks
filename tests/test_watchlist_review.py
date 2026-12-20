@@ -54,6 +54,21 @@ def test_standardwerte_der_gates():
     assert (g.watchlist_size, g.max_per_sector, g.max_single_factor_share, g.stale_after_days) == (5, 2, 0.40, 30)
 
 
+@pytest.mark.parametrize("kapital, groesse, sektor, je_faktor", [
+    (200, 3, 1, 1), (800, 3, 1, 1), (2500, 5, 2, 2), (10000, 8, 2, 3), (50000, 10, 3, 3),
+])
+def test_gates_je_kapital(kapital, groesse, sektor, je_faktor):
+    g = wr.RiskGates.fuer_kapital(kapital)
+    assert (g.watchlist_size, g.max_per_sector) == (groesse, sektor)
+    # genau je_faktor Titel passen, einer mehr nicht
+    assert je_faktor / groesse <= g.max_single_factor_share + 1e-9 < (je_faktor + 1) / groesse
+    assert g.stale_after_days == 30
+
+
+def test_gates_je_kapital_mit_abweichung():
+    assert wr.RiskGates.fuer_kapital(2500, stale_after_days=14).stale_after_days == 14
+
+
 def test_ohne_kontext_nur_strukturpruefung(out):
     out["horizon"] = "anderer Horizont"
     wr.ReviewOutput.model_validate(out)  # ohne Eingabe kein Abgleich
