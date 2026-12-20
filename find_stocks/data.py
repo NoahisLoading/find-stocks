@@ -5,7 +5,9 @@ nur fehlende Tage nachladen, kleine Pakete, Wiederholungen mit Wartezeit.
 """
 from __future__ import annotations
 
+import hashlib
 import sqlite3
+import threading
 import time
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -16,6 +18,11 @@ import numpy as np
 import pandas as pd
 
 FX_TICKER = "EURUSD=X"
+
+# yfinance hält beim Download einen prozessweiten Zwischenspeicher. Laufen zwei Downloads gleichzeitig
+# (Tageslauf, Stop-Wächter, Frühkurse im Web-Server), können Kursreihen beim falschen Kürzel landen.
+# Darum geht jeder yf.download über diese eine Sperre (übernommen aus stock-screener/data_integrity.py).
+YAHOO_LOCK = threading.RLock()
 
 
 def load_prices(conn: sqlite3.Connection, ticker: str, start: str | None = None, clean: bool = True) -> pd.DataFrame:
@@ -274,17 +281,51 @@ def _split(raw: pd.DataFrame, tickers: list[str]) -> dict[str, pd.DataFrame]:
     return out
 
 
+def ohlcv_fingerprint(df: pd.DataFrame | None, periods: int = 30) -> str | None:
+    """Prüfsumme der letzten `periods` Kerzen (Datum, Hoch, Tief, Schluss, Umsatz).
+
+    None, wenn sich nichts sicher vergleichen lässt: leere Reihe oder kein Umsatz (Devisen, Indizes, ausgesetzte
+    Werte liefern Umsatz 0 und können sich zufällig gleichen)."""
+    cols = ["High", "Low", "Close", "Volume"]
+    if df is None or df.empty or any(c not in df.columns for c in cols):
+        return None
+    frame = df[cols].dropna().tail(periods)
+    if frame.empty or not (frame["Volume"] > 0).any():
+        return None
+    payload = frame.astype(float).round(8).to_csv(date_format="%Y-%m-%d").encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def drop_cross_wired(frames: dict[str, pd.DataFrame], log=print) -> dict[str, pd.DataFrame]:
+    """Verschiedene Kürzel mit genau gleichen Kerzen samt Umsatz sind ein vertauschter Download, kein Zufall.
+    Welche Reihe stimmt, lässt sich nicht sagen: alle betroffenen Kürzel dieses Pakets verwerfen, der nächste
+    Lauf lädt sie neu."""
+    groups: dict[str, list[str]] = {}
+    for tk, df in frames.items():
+        fp = ohlcv_fingerprint(df)
+        if fp:
+            groups.setdefault(fp, []).append(tk)
+    bad = {tk for tks in groups.values() if len(tks) > 1 for tk in tks}
+    if not bad:
+        return frames
+    log(f"[yellow]Gleiche Kursreihe für verschiedene Kürzel ({', '.join(sorted(bad))}), "
+        "nicht gespeichert, nächster Lauf lädt neu[/yellow]")
+    return {tk: df for tk, df in frames.items() if tk not in bad}
+
+
 def download(tickers: list[str], start: str, retries: int = 3, log=print) -> dict[str, pd.DataFrame]:
     import yfinance as yf
 
     for attempt in range(retries):
         try:
-            raw = yf.download(
-                tickers, start=start, auto_adjust=True, progress=False,
-                group_by="ticker", threads=True,
-            )
+            with YAHOO_LOCK:
+                raw = yf.download(
+                    tickers, start=start, auto_adjust=True, progress=False,
+                    group_by="ticker", threads=True,
+                )
             # Laufende Tageskerze nicht als Schlusskurs übernehmen (Heimatbörse noch offen)
-            return {tk: drop_running_candle(tk, df) for tk, df in _split(raw, tickers).items()}
+            frames = {tk: drop_running_candle(tk, df) for tk, df in _split(raw, tickers).items()}
+            return drop_cross_wired(frames, log=log)
         except Exception as exc:  # noqa: BLE001
             if attempt + 1 == retries:
                 log(f"[yellow]Download fehlgeschlagen ({exc})[/yellow]")

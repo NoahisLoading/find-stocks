@@ -483,8 +483,10 @@ def intraday(tickers: list[str]) -> dict[str, dict]:
     import yfinance as yf
     if not tickers:
         return {}
-    raw = yf.download(tickers, period="1d", interval="5m", progress=False, auto_adjust=False,
-                      group_by="ticker", threads=True)
+    from . import data
+    with data.YAHOO_LOCK:   # nicht gleichzeitig mit dem Tageslauf (data.YAHOO_LOCK)
+        raw = yf.download(tickers, period="1d", interval="5m", progress=False, auto_adjust=False,
+                          group_by="ticker", threads=True)
     out = {}
     for t in tickers:
         try:
