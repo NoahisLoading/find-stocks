@@ -28,3 +28,38 @@ def test_job_view_liefert_was_die_anzeige_braucht():
         with server.STATE.lock:
             server.STATE.job.clear()
             server.STATE.job.update(saved)
+
+
+def test_zwischenlauf_sofort_nach_boersenschluss_und_pause_vor_tageslauf(home):
+    """Europa-Schlusskurse ab 17:50 Uhr gleich laden, nicht erst beim nächsten Stundentakt; ab 22:00 kein
+    Zwischenlauf mehr, damit der Tageslauf um 22:20 pünktlich startet."""
+    from datetime import datetime
+    from find_stocks import db
+    db.connect().close()
+    runs = []
+
+    def fake():
+        runs.append(fake.now)
+        conn = server._conn()
+        server._kv_set(conn, "last_early", fake.now.isoformat(timespec="seconds"))
+        conn.close()
+        server.STATE.set_job(running=False)
+
+    try:
+        for hh, mm in ((17, 30), (17, 45), (17, 52), (18, 10)):
+            fake.now = datetime(2026, 12, 21, hh, mm)
+            server._early_tick(fake.now, fake)
+        assert [(t.hour, t.minute) for t in runs] == [(17, 30), (17, 52)]   # 17:50 Xetra/London
+        runs.clear()
+        for hh, mm in ((21, 30), (22, 5), (22, 59)):
+            fake.now = datetime(2026, 12, 21, hh, mm)
+            server._early_tick(fake.now, fake)
+        assert [(t.hour, t.minute) for t in runs] == [(21, 30)]
+    finally:
+        server.STATE.set_job(error=None, running=False)
+
+
+def test_schlusszeiten_beruecksichtigen_zeitzone_und_wochenende():
+    from datetime import datetime
+    assert server.close_due_between(datetime(2026, 12, 21, 22, 0), datetime(2026, 12, 21, 22, 21))   # New York
+    assert not server.close_due_between(datetime(2026, 12, 19, 10, 0), datetime(2026, 12, 19, 23, 0))   # Samstag

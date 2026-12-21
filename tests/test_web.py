@@ -806,13 +806,13 @@ def test_zwischenlauf_stuendlich_nur_geschlossene_boersen(home, monkeypatch):
 
     t0 = datetime(2026, 12, 14, 7, 30)   # Montag vor 08:00
     try:
-        for minute, expected in ((0, 0), (30, 1), (31, 1), (89, 1), (90, 2), (151, 3)):
+        for minute, expected in ((0, 0), (30, 1), (31, 1), (49, 1), (51, 2), (89, 2), (111, 3), (172, 4)):   # 08:20 Shanghai, 09:30 Hongkong schließen
             fake.now = t0 + timedelta(minutes=minute)
             server._early_tick(fake.now, fake)
             assert len(runs) == expected, minute
         fake.now = datetime(2026, 12, 12, 12, 0)   # Samstag
         server._early_tick(fake.now, fake)
-        assert len(runs) == 3
+        assert len(runs) == 4
     finally:
         server.STATE.set_job(error=None, running=False)
 
