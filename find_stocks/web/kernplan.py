@@ -68,7 +68,7 @@ def save_settings(conn: sqlite3.Connection, profile: str, body: dict) -> dict:
            "max_pct": num("max_pct", 1, 100), "mu_core": num("mu_core", -20, 30, True),
            "mu_screener": num("mu_screener", -50, 60, True)}
     if new["monthly_total"] is not None and new["screener_monthly"] > new["monthly_total"]:
-        raise portfolio.ProfileError("Der Screener-Betrag ist größer als der Monatsbetrag gesamt")
+        raise portfolio.ProfileError("Der Betrag für Einzelaktien ist größer als der Monatsbetrag gesamt")
     ensure_schema(conn)
     sql.upsert(conn, "kern_plan",
                  (profile, json.dumps(new), date.today().isoformat()))
@@ -459,9 +459,9 @@ def payload(conn: sqlite3.Connection, profile: str) -> dict:
         hints.append({"level": "gelb", "text": kerncheck.rebalance_hint(conn, prof, now, cfg["max_pct"])})
     if abs(plans["monthly"] - core_m) > 0.5 and total_m > 0:
         hints.append({"level": "info", "text": f"Deine Sparpläne summieren {_de(plans['monthly'])} € im Monat, geplant "
-                      f"sind {_de(core_m)} € für den Kern. Ein geänderter Sparplan beim Broker gehört auch hier eingetragen."})
+                      f"sind {_de(core_m)} € für die ETF-Basis. Ein geänderter Sparplan beim Broker gehört auch hier eingetragen."})
     if mu_scr < mu_core and proj["cost_p50"] >= 1:
-        hints.append({"level": "info", "text": f"Mit diesen Annahmen kostet der Screener-Teil in 10 Jahren im Mittel "
+        hints.append({"level": "info", "text": f"Mit diesen Annahmen kostet der Teil der Einzelaktien in 10 Jahren im Mittel "
                       f"rund {_de(proj['cost_p50'])} € gegenüber „alles in den ETF“. Das ist der Preis "
                       "fürs Lernen, solange der Vorwärtstest nichts Besseres zeigt."})
     return {"settings": cfg, "assumptions": {**a, "mu_core": mu_core, "mu_screener": mu_scr,

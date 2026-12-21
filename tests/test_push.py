@@ -188,7 +188,7 @@ def test_signals_quiet_when_screener_over_cap(sconn, sent, monkeypatch):
     kernplan.save_settings(sconn, "P", {"max_pct": 10})
     room = server.screener_room(sconn, "P")
     assert room["ok"] is False and len(sent) == 1
-    assert sent[0][1]["title"].startswith("Screener bei 14,3 %, Obergrenze 10 %")
+    assert sent[0][1]["title"].startswith("Einzelaktien bei 14,3 %, Obergrenze 10 %")
     assert server.screener_room(sconn, "P")["ok"] is False and len(sent) == 1   # höchstens alle 30 Tage
     state.update(screener=500.0, total=9_500.0, screener_pct=500 / 95)
     assert server.screener_room(sconn, "P")["ok"] is True

@@ -271,5 +271,5 @@ def core_hint(core_eur: float, equity: float) -> str | None:
     share = core_eur / equity * 100
     if share + 1e-9 >= target:
         return None
-    return (f"Kern (breite ETFs) {share:.0f} % des Depots. Faustregel: {target:.0f}–80 % Kern, Einzelaktien nur mit "
+    return (f"ETF-Basis (breite ETFs) {share:.0f} % des Depots. Faustregel: {target:.0f}–80 % ETF-Basis, Einzelaktien nur mit "
             f"dem Rest. Neues Geld zuerst in den Sparplan, bis das passt.")
