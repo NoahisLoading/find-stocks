@@ -18,7 +18,7 @@ dependencies = [
   "requests>=2.31",
   "pypdf>=4.0",
   "anthropic>=2.17",
-  "pydantic>=2.6",    # Kontrakt des Watchlist-Reviewers (watchlist_review.py)
+  "pydantic>=2.6",    # Kontrakte von Watchlist-Reviewer und Kandidaten-Prüfung (watchlist_review.py, candidate_review.py)
   "pywebpush>=2.0",   # Web-Push an Browser/Home-Bildschirm-App (webpush.py)
 ]
 
