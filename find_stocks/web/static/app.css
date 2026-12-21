@@ -241,6 +241,9 @@ tr.mut td { opacity: .55; }
 .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,.2); border-top-color: #fff;
   animation: rot 0.9s linear infinite; display: inline-block; vertical-align: middle; }
 @keyframes rot { to { transform: rotate(360deg); } }
+.bt-run { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+.bt-prog { height: 6px; border-radius: 3px; background: var(--glass-2); margin-top: 10px; overflow: hidden; }
+.bt-prog i { display: block; height: 100%; background: var(--text-2); transition: width .4s ease; }
 .skeleton { height: 150px; border-radius: var(--radius); background: linear-gradient(100deg, var(--glass-2) 40%, var(--glass) 50%, var(--glass-2) 60%);
   background-size: 200% 100%; animation: shimmer 1.4s linear infinite; margin-bottom: 14px; }
 @keyframes shimmer { to { background-position: -200% 0; } }

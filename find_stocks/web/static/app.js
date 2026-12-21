@@ -637,9 +637,17 @@ function pollJob() {
   jobTimer = setInterval(async () => {
     const j = await api("/api/job");
     if (S.overview) S.overview.job = j;
+    if (j.mode === "backtest" && $("#bt-box")) $("#bt-box").innerHTML = backtestRunHtml(S.btRows);
     if (!j.running) {
       clearInterval(jobTimer);
       if (j.mode === "view-prices") return;
+      if (j.mode === "backtest") {
+        S.scan = null; S.hscan = null; S.scrData = null;
+        toast(j.error ? "Backtest abgebrochen" : j.warning || j.step || "Backtest fertig");
+        await refreshOverview();
+        if (S.tab === "lernen") renderLernen();   // neue Trefferquoten und Depot-Simulation zeigen
+        return;
+      }
       S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null;
       await refreshOverview();
       if (j.mode === "prices" && S.tab === "depot") renderDepot();
@@ -2096,14 +2104,44 @@ function limitsCard(lim) {
       </div>${(lim.notes || []).map((n) => `<div class="warn-line">${esc(n)}</div>`).join("")}` : '<div class="empty">Noch kein Scan.</div>'}
     </article>`;
 }
+// Backtest neu rechnen: Stand des Laufs (läuft, Fortschritt, Ergebnis oder Fehler des letzten Laufs)
+function backtestRunHtml(bt) {
+  const job = S.overview?.job || {};
+  const mine = job.mode === "backtest";
+  const last = (bt || []).map((r) => r.computed).filter(Boolean).sort().pop();
+  const p = mine && job.running && job.progress && job.progress.total ? Math.round(100 * job.progress.done / job.progress.total) : null;
+  const line = mine && job.running ? esc(job.step || "Backtest läuft")
+    : mine && job.error ? `<span class="neg">${esc(job.error)}</span>`
+    : mine && job.finished && (job.step || job.warning) ? esc([job.step, job.warning].filter(Boolean).join(" · "))
+    : last ? `zuletzt gerechnet am ${esc(deDate(last))}` : "noch nie gerechnet";
+  return `<div class="bt-run"><button class="btn ghost" id="bt-run" ${job.running ? "disabled" : ""}>${ICON.refresh} Backtest neu rechnen</button>
+      <span class="card-sub" id="bt-sub" style="margin:0">${mine && job.running ? '<span class="spin"></span>' : ""}${line}</span></div>
+    ${p != null ? `<div class="bt-prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></div>` : ""}
+    <p class="foot-note" style="margin:8px 0 0">Rechnet alle Märkte des Signal-Scans mit den Kosten dieses Profils neu, danach auch die Depot-Simulation nach Steuern. Dauert je nach Rechner einige Minuten, in der Zeit ruht der Tageslauf. Die neuen Trefferquoten gelten sofort für die Signale.</p>`;
+}
+function bindBacktestRun() {
+  $("#bt-run")?.addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      await api("/api/run/backtest", { body: { profil: S.profile } });
+      S.overview = S.overview || {};
+      S.overview.job = { running: true, mode: "backtest", step: "Backtest vorbereiten" };
+      if ($("#bt-box")) $("#bt-box").innerHTML = backtestRunHtml(S.btRows);
+      toast("Backtest gestartet");
+      pollJob();
+    } catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+  });
+}
 function backtestCard(bt) {
+  S.btRows = bt;
   return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3 (t mit Monats-Clustern), DSR > 0,95, Jahre und letzte 30 % positiv · ${SURV}</div></div>${ICON.arrow}</div>
+      <div id="bt-box">${backtestRunHtml(bt)}</div>
       <p class="foot-note" style="margin:8px 0 0">Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle.</p>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
           <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td><td>${pct(r.alpha_pct)}</td>
           <td>${r.robust ? status("robust", "green") : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td></tr>`).join("")}
-      </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Im Terminal: find-stocks backtest --profil ' + esc(S.profile) + "</div>"}
+      </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Oben auf „Backtest neu rechnen“ tippen.</div>'}
     </article>`;
 }
 function forwardCard(jr, vg) {
@@ -2142,6 +2180,8 @@ async function renderLernen() {
     $("#vg").innerHTML = vg ? `<div class="grid">${vergleichCards(vg)}</div>` : '<div class="empty">Vergleich mit dem ETF gerade nicht verfügbar.</div>';
     $("#mk").innerHTML = `<div class="grid">${forwardCard(jr, vg)}${backtestCard(bt)}
       ${gw ? gewinnwachstumCard(gw) : ""}${tf ? trendfolgeCard(tf) : ""}${ad ? analystenDepotCard(ad) : ""}${fr ? faktorRotationCard(fr) : ""}${ht ? hebelTrendCard(ht) : ""}${er ? etfRotationCard(er) : ""}</div>`;
+    bindBacktestRun();
+    if (S.overview?.job?.running && S.overview.job.mode === "backtest") pollJob();
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -2332,7 +2372,7 @@ function vergleichCards(vg) {
       <td>${sp.runs ? num(sp.beat_etf_pct, 0) + " % der Läufe" : "–"}</td>
       <td>${pct(sp.dd_median ?? b.max_drawdown_pct, 0)} / ETF ${pct(b.etf_max_drawdown_pct, 0)}</td><td>${eur(b.tax_total)}</td></tr>`; }).join("")}
     </tbody></table></div>
-    <p class="foot-note" style="margin:10px 0 0">Mit nur 3 Plätzen entscheiden wenige Trades über ein Jahr, deshalb ${esc(String((bts.standard || bts[keys[0]]).streuung?.runs || ""))} Läufe mit zufälliger Auswahl unter den Signalen eines Tages. Ohne Steuern hätten die Einzelaktien (Standard) ${eur((bts.standard || bts[keys[0]]).ohne_steuer_final)} erreicht, ohne Steuern, Gebühren und Spread ${eur((bts.standard || bts[keys[0]]).ideal_final)}. Der ETF zahlt bis zum Verkauf kaum Steuer und nur auf 70 % des Gewinns. Indexlisten enthalten nur heutige Mitglieder (Variante „zeitpunktgenau“ korrigiert das teilweise). Neu rechnen im Terminal: find-stocks backtest --profil ${esc(S.profile)}</p></article>` : "";
+    <p class="foot-note" style="margin:10px 0 0">Mit nur 3 Plätzen entscheiden wenige Trades über ein Jahr, deshalb ${esc(String((bts.standard || bts[keys[0]]).streuung?.runs || ""))} Läufe mit zufälliger Auswahl unter den Signalen eines Tages. Ohne Steuern hätten die Einzelaktien (Standard) ${eur((bts.standard || bts[keys[0]]).ohne_steuer_final)} erreicht, ohne Steuern, Gebühren und Spread ${eur((bts.standard || bts[keys[0]]).ideal_final)}. Der ETF zahlt bis zum Verkauf kaum Steuer und nur auf 70 % des Gewinns. Indexlisten enthalten nur heutige Mitglieder (Variante „zeitpunktgenau“ korrigiert das teilweise). Neu rechnen: Knopf „Backtest neu rechnen“ unten unter Tests.</p></article>` : "";
   return live + sim;
 }
 

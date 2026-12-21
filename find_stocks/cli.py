@@ -620,8 +620,12 @@ def cmd_trades(args, conn) -> None:
 
 # ---------------- Backtest & Journal ----------------
 
-def cmd_backtest(args, conn) -> None:
+def cmd_backtest(args, conn) -> dict:
+    """Backtest rechnen. args.melde (optional, aus der App über backtest_lauf.py) bekommt Schritt und Fortschritt
+    statt der Fortschrittsleiste im Terminal. Gibt eine kurze Zusammenfassung zurück."""
+    melde = getattr(args, "melde", None) or (lambda **kw: None)
     prof = portfolio.get_profile(conn, args.profil)
+    melde(schritt="Kursdaten laden")
     fm = fees.model(prof["broker"], prof["tariff"])
     args.markt = args.markt or mkts.signal_keys()
     secs = universe.load(conn, args.markt)
@@ -638,7 +642,7 @@ def cmd_backtest(args, conn) -> None:
             sc[sec["ticker"]] = sectors.normalize((funda.get(sec["ticker"]) or {}).get("sector") or sec.get("sector"))
     if not dfs:
         console.print("[yellow]Keine Kursdaten. Zuerst: find-stocks daten update[/yellow]")
-        return
+        return {"hinweis": "Keine Kursdaten. Zuerst den Tageslauf starten."}
     bench = {m: data.load_prices(conn, mkts.benchmark(m)) for m in args.markt}
     ms = {k: data.load_prices(conn, t)["Close"] for k, t in macro.TICKERS.items()
           if not data.load_prices(conn, t).empty}
@@ -660,16 +664,26 @@ def cmd_backtest(args, conn) -> None:
                   f"{', Zinsfilter (Kreditstress) an' if args.makro else ''}{f', k fest {args.k}' if args.k else ''}"
                   f"{f', Timing-Filter {args.timing}' if args.timing else ''}"
                   f"{', ohne Einstiegsregel' if args.ohne_einstiegsregel else ''}.")
-    with Progress(console=console) as prog:
-        task = prog.add_task("Backtest", total=len(dfs))
-        res = backtest.run(dfs, mk, bench, fm, pos_eur, start=args.start, progress=lambda n: prog.advance(task, n),
-                           sectors=sc, macro_series=ms, macro_filter=args.makro, k_override=args.k,
-                           timing=args.timing, entry_rule=not args.ohne_einstiegsregel,
-                           market_light=args.marktampel, members=members)
+    run_kw = {"start": args.start, "sectors": sc, "macro_series": ms, "macro_filter": args.makro, "k_override": args.k,
+              "timing": args.timing, "entry_rule": not args.ohne_einstiegsregel, "market_light": args.marktampel,
+              "members": members}
+    if getattr(args, "melde", None):
+        done = [0]
+
+        def advance(n: int) -> None:
+            done[0] += n
+            melde(schritt="Backtest", fertig=done[0], gesamt=len(dfs))
+        melde(schritt="Backtest", fertig=0, gesamt=len(dfs))
+        res = backtest.run(dfs, mk, bench, fm, pos_eur, progress=advance, **run_kw)
+    else:
+        with Progress(console=console) as prog:
+            task = prog.add_task("Backtest", total=len(dfs))
+            res = backtest.run(dfs, mk, bench, fm, pos_eur, progress=lambda n: prog.advance(task, n), **run_kw)
+    melde(schritt="Trefferquoten auswerten")
     table = backtest.stats(res)
     if table.empty:
         console.print("Keine Trades im Zeitraum.")
-        return
+        return {"hinweis": "Keine Trades im Zeitraum."}
     if not args.nicht_speichern:
         backtest.save_stats(conn, table, f"{prof['broker']}:{prof['tariff']}")
     t = Table(title="Backtest nach Gebühren und Spread")
@@ -695,7 +709,11 @@ def cmd_backtest(args, conn) -> None:
                   "(Survivorship-Bias): Long-Ergebnisse eher zu gut.[/dim]")
     if args.nicht_speichern:
         console.print("[dim]Trefferquoten nicht gespeichert (A/B-Vergleich).[/dim]")
+    melde(schritt=f"Depot-Simulation nach Steuern ({args.laeufe} Läufe)")
     _depot_backtest(conn, args, prof, fm, dfs, res, table, save=not ab_test and not explicit_no_save)
+    rows = table.to_dict("records")
+    return {"aktien": len(dfs), "setups": len(rows), "robust": sum(1 for r in rows if backtest.robust(r)),
+            "gespeichert": not args.nicht_speichern}
 
 
 def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) -> None:

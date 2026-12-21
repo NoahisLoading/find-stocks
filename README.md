@@ -38,6 +38,7 @@ find-stocks daten historie               # einmalig 20 Jahre Kurse für Backtest
 find-stocks daten info                   # Sektor, Land, Qualität, Value, Days-to-Cover (monatlich reicht)
 
 # 3. Setups einmal historisch testen (liefert Trefferquoten für den Scan)
+#    In der App: Aktien-Ideen › Auswertung › „Backtest neu rechnen“ (gleicher Standardlauf, eigener Prozess)
 find-stocks backtest --profil Haupt
 
 # 4. Täglich: Kandidaten finden
