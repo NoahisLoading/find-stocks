@@ -720,7 +720,7 @@ def screener_room(conn, name: str, today: date | None = None) -> dict:
     if not last or last <= (today - timedelta(days=30)).isoformat():
         excess = now["screener"] - now["total"] * cap / 100
         de = lambda v, d=0: f"{v:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", ".")  # noqa: E731
-        add_alert(conn, "rebalancing", f"Screener bei {de(pct, 1)} %, Obergrenze {de(cap)} %",
+        add_alert(conn, "rebalancing", f"Einzelaktien bei {de(pct, 1)} %, Obergrenze {de(cap)} %",
                   f"Über deiner Grenze: rund {de(excess)} €. "
                   "Bis dahin kommen neue Kaufsignale nur in der App, nicht aufs Handy.", "warn", name)
         kundenstand.put(conn, key, today.isoformat())
@@ -738,10 +738,10 @@ def _autopilot_alerts(conn, name: str, events: list[dict]) -> None:
             add_alert(conn, "autopilot", f"{name}: {tk} verkauft",
                       (e.get("reason") or "Auftrag ausgeführt") + f", {de(e['price'])}", "sell", name, tk)
         elif a == "kern":
-            add_alert(conn, "autopilot", f"{name}: {de(e['amount'])} € in den Kern ({tk})",
+            add_alert(conn, "autopilot", f"{name}: {de(e['amount'])} € in die ETF-Basis ({tk})",
                       f"Papierkauf zur Eröffnung, {de(e['price'])}", "buy", name, tk)
         elif a == "kern_geplant":
-            add_alert(conn, "autopilot", f"{name}: Cash in den Kern zur nächsten Eröffnung", e.get("reason") or "",
+            add_alert(conn, "autopilot", f"{name}: Cash in die ETF-Basis zur nächsten Eröffnung", e.get("reason") or "",
                       "info", name, tk, quiet=True)
         elif a == "kauf_verworfen":
             add_alert(conn, "autopilot", f"{name}: {tk} nicht gekauft", "Eröffnung über dem Höchstkurs oder Limit voll",
@@ -978,7 +978,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             prev, now = _kv_get(conn, "makro_ampel"), "aus" if amp["risk_off"] else "an"
             if prev and prev != now and not first:
                 d = amp["decided_on"].split("-")
-                market_alerts.append(("ampel", f"Makro-Ampel: Risiko {now}",
+                market_alerts.append(("ampel", f"Konjunktur-Ampel: Risiko {now}",
                                       f"Monatsentscheid vom {d[2]}.{d[1]}.{d[0]}: {amp['text']}. "
                                       + makro_ampel.EVIDENCE, "warn" if now == "aus" else "info"))
             makro_ampel.remember(conn, amp)
@@ -1701,7 +1701,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(clean(kiscreener.run(conn, prof, scan, frage)))
             if u.path == "/api/buy":
                 if b.get("stop") in (None, ""):
-                    raise ValueError("Bitte einen Stop angeben (für Limits und Positionsgröße). ETFs für den Kern als Sparplan eintragen.")
+                    raise ValueError("Bitte einen Stop angeben (für Limits und Positionsgröße). ETFs für die ETF-Basis als Sparplan eintragen.")
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":

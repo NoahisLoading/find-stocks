@@ -700,3 +700,7 @@ details.offen[open] > summary .card-sub { opacity: .6; }
   .cp-spark { display: none; }
   .cp-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Knopf im Fließtext, z. B. „Begriffe erklärt“ unter dem Seitentitel */
+.link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.link-btn:hover { color: #fff; }

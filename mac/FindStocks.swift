@@ -116,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         // das Menü macht sie sichtbar und springt ein, falls die Seite sie nicht bekommt.
         let goItem = NSMenuItem()
         let goMenu = NSMenu(title: "Gehe zu")
-        for (i, title) in ["Heute", "Kern", "Depot", "Screener", "Markt", "Rechner"].enumerated() {
+        for (i, title) in ["Heute", "Depot", "Aktien-Ideen", "Markt", "Planen"].enumerated() {
             let item = goMenu.addItem(withTitle: title, action: #selector(runShortcut(_:)), keyEquivalent: "\(i + 1)")
             item.representedObject = "area\(i + 1)"
         }

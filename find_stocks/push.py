@@ -41,10 +41,10 @@ KINDS = {
     "ziel": "Ziel erreicht (sofort)",
     "verkauf": "Eigene Regel ausgelöst (Tageslauf)",
     "stop": "Nachzieh-Regel ergibt neuen Stop",
-    "ampel": "Makro-Ampel wechselt (Monatsentscheid)",
-    "signal": "Kaufsignale im erlaubten Screener-Anteil",
+    "ampel": "Konjunktur-Ampel wechselt (Monatsentscheid)",
+    "signal": "Kaufsignale im erlaubten Anteil für Einzelaktien",
     "sparplan": "Sparplan morgen fällig",
-    "rebalancing": "Screener über Obergrenze",
+    "rebalancing": "Einzelaktien über Obergrenze",
     "kursalarm": "Eigene Kursalarme",
     "woche": "Wochenzusammenfassung (freitags)",
     "watch": "Watchlist-Termine und -Signale",
@@ -59,8 +59,8 @@ PRIORITY = {"stop_hit": 5, "stop_nah": 4, "verkauf": 4, "ziel": 4, "ampel": 4, "
 TAGS: dict[str, list[str]] = {}   # keine ntfy-Tags: ntfy zeigt sie als Emojis (Projektvorgabe: keine Emojis)
 # Kurzname je Art für die Sammelnachricht und die Wochenzusammenfassung
 SHORT = {"stop_hit": "Stop erreicht", "stop_nah": "nahe am Stop", "ziel": "Ziel erreicht", "verkauf": "Regel ausgelöst",
-         "stop": "Neuer Stop laut Regel", "ampel": "Makro-Ampel", "signal": "Kaufsignal", "sparplan": "Sparplan",
-         "rebalancing": "Screener über Obergrenze", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
+         "stop": "Neuer Stop laut Regel", "ampel": "Konjunktur-Ampel", "signal": "Kaufsignal", "sparplan": "Sparplan",
+         "rebalancing": "Einzelaktien über Obergrenze", "kursalarm": "Kursalarm", "watch": "Watchlist", "news": "News",
          "markt": "Markt", "warnung": "Hinweise zu Positionen", "dividende": "Dividenden", "split": "Splits"}
 
 _local = threading.local()

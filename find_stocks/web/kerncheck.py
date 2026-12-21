@@ -146,7 +146,7 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
                             "kostet 1 € je Order 2 % jeder Rate, über 30 Jahre rund 1.100 € Endvermögen."})
     elif monthly_core > 0:
         out.append({"key": "sparplan", "status": "ok", "title": "Sparplan statt Einzelkauf",
-                    "text": "Der Kern wächst über den Sparplan, ohne Ordergebühr. So bleibt es am günstigsten."})
+                    "text": "Die ETF-Basis wächst über den Sparplan, ohne Ordergebühr. So bleibt es am günstigsten."})
 
     # 2. Laufende Kosten (TER)
     etfs = {e["ticker"]: e for e in stock.etf_list()}
@@ -232,7 +232,7 @@ def checks(conn: sqlite3.Connection, prof: dict, plans: dict, now: dict, cfg: di
         december = today.month == 12
         if saved >= 3 * cost:
             out.append({"key": "freibetrag", "status": "tipp" if december else "ok", "title": "Freibetrag nutzen",
-                        "text": f"Im ETF-Kern stecken {_de(gain)} € Buchgewinn, steuerfrei realisierbar sind dieses Jahr noch "
+                        "text": f"In der ETF-Basis stecken {_de(gain)} € Buchgewinn, steuerfrei realisierbar sind dieses Jahr noch "
                                 f"{_de(room['etf'])} €. Das entspricht heute rund {_de(sell)} € Verkaufswert. Ein Verkauf mit "
                                 f"sofortigem Rückkauf in dieser Höhe hätte später etwa {_de(saved)} € Steuer gespart, bei rund "
                                 f"{_de(cost, 2)} € Kosten (Gebühr und Spread). Der Freibetrag verfällt am 31.12. Im Test 2004–2025 "
@@ -254,7 +254,7 @@ def rebalance_hint(conn: sqlite3.Connection, prof: dict, now: dict, max_pct: flo
     hard = now["screener_pct"] is not None and now["screener_pct"] > max_pct + 5
     cash = max(0.0, float(prof.get("cash") or 0))
     # Nur Rechnung zur selbst gesetzten Grenze; was der Nutzer daraus macht, entscheidet er (rechtlicher Umbau)
-    txt = (f"Der Screener-Teil liegt bei {_de(now['screener_pct'], 1)} % und damit über deiner Grenze von {_de(max_pct)} %. "
+    txt = (f"Der Anteil der Einzelaktien liegt bei {_de(now['screener_pct'], 1)} % und damit über deiner Grenze von {_de(max_pct)} %. "
            f"Über der Grenze: rund {_de(excess)} €. Cash im Profil: {_de(cash)} € (ein Umschichten von Cash kostet keine "
            "Steuer). ")
     if cash >= excess:
