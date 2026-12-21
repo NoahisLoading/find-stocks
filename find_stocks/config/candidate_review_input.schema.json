@@ -1,0 +1,401 @@
+{
+  "$defs": {
+    "CandidateData": {
+      "additionalProperties": false,
+      "properties": {
+        "ticker": {
+          "description": "Börsenkürzel wie im Scanner, z. B. SAP.DE oder NVDA",
+          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "title": "Ticker",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "sector": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sector"
+        },
+        "country": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Country"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z]{3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Currency"
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Setup laut Scanner, z. B. momentum_trend",
+          "title": "Setup"
+        },
+        "horizon": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Horizont laut Scanner, z. B. mittel",
+          "title": "Horizon"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Schlusskurs in Handelswährung",
+          "title": "Price"
+        },
+        "stop_price": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Stop laut Scanner in Handelswährung",
+          "title": "Stop Price"
+        },
+        "dist_ma50_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Abstand Kurs zur 50-Tage-Linie in %",
+          "title": "Dist Ma50 Pct"
+        },
+        "dist_ma200_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Abstand Kurs zur 200-Tage-Linie in %",
+          "title": "Dist Ma200 Pct"
+        },
+        "mom_3m_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rendite der letzten 3 Monate in %",
+          "title": "Mom 3M Pct"
+        },
+        "rel_strength_rank": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rang im eigenen Markt, 1 = stärkste",
+          "title": "Rel Strength Rank"
+        },
+        "eps_surprise_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Gewinn je Aktie letztes Quartal gegen Schätzung in %",
+          "title": "Eps Surprise Pct"
+        },
+        "eps_revision_90d_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Änderung der Gewinnschätzung in 90 Tagen in %",
+          "title": "Eps Revision 90D Pct"
+        },
+        "free_cashflow": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Free Cashflow der letzten 12 Monate, Handelswährung",
+          "title": "Free Cashflow"
+        },
+        "net_debt_to_ebitda": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Net Debt To Ebitda"
+        },
+        "forward_pe": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Forward Pe"
+        },
+        "ev_ebitda": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ev Ebitda"
+        },
+        "next_earnings": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Earnings"
+        },
+        "data_as_of": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Data As Of"
+        }
+      },
+      "required": [
+        "ticker"
+      ],
+      "title": "CandidateData",
+      "type": "object"
+    },
+    "NewsItem": {
+      "additionalProperties": false,
+      "properties": {
+        "ticker": {
+          "description": "Börsenkürzel wie im Scanner, z. B. SAP.DE oder NVDA",
+          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "title": "Ticker",
+          "type": "string"
+        },
+        "headline": {
+          "minLength": 1,
+          "title": "Headline",
+          "type": "string"
+        },
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "published_at": {
+          "format": "date",
+          "title": "Published At",
+          "type": "string"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary"
+        }
+      },
+      "required": [
+        "ticker",
+        "headline",
+        "source",
+        "published_at"
+      ],
+      "title": "NewsItem",
+      "type": "object"
+    },
+    "Thresholds": {
+      "additionalProperties": false,
+      "description": "Schwellen der drei Ebenen. Werden in Python angewandt, nicht vom Modell.",
+      "properties": {
+        "min_eps_surprise_pct": {
+          "default": 0.0,
+          "title": "Min Eps Surprise Pct",
+          "type": "number"
+        },
+        "min_revision_pct": {
+          "default": 1.0,
+          "title": "Min Revision Pct",
+          "type": "number"
+        },
+        "max_net_debt_to_ebitda": {
+          "default": 2.5,
+          "title": "Max Net Debt To Ebitda",
+          "type": "number"
+        },
+        "max_forward_pe": {
+          "default": 30.0,
+          "title": "Max Forward Pe",
+          "type": "number"
+        },
+        "max_ev_ebitda": {
+          "default": 30.0,
+          "title": "Max Ev Ebitda",
+          "type": "number"
+        },
+        "min_rel_strength_rank": {
+          "default": 0.5,
+          "title": "Min Rel Strength Rank",
+          "type": "number"
+        }
+      },
+      "title": "Thresholds",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "as_of_date": {
+      "format": "date",
+      "title": "As Of Date",
+      "type": "string"
+    },
+    "universe_note": {
+      "description": "Woher die Kandidaten kommen und wie gefiltert wurde",
+      "minLength": 1,
+      "title": "Universe Note",
+      "type": "string"
+    },
+    "candidates": {
+      "items": {
+        "$ref": "#/$defs/CandidateData"
+      },
+      "minItems": 1,
+      "title": "Candidates",
+      "type": "array"
+    },
+    "recent_news": {
+      "items": {
+        "$ref": "#/$defs/NewsItem"
+      },
+      "title": "Recent News",
+      "type": "array"
+    },
+    "thresholds": {
+      "$ref": "#/$defs/Thresholds"
+    }
+  },
+  "required": [
+    "as_of_date",
+    "universe_note",
+    "candidates"
+  ],
+  "title": "ReviewInput",
+  "type": "object"
+}

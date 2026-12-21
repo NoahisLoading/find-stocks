@@ -501,6 +501,8 @@ async function renderHeute() {
     ${other.length ? `<details class="more-alerts" ${todo.length || innerWidth < 980 ? "" : "open"}><summary>Weitere Hinweise (${other.length}${o.unseen ? `, ${o.unseen} neu` : ""}): Signale, Markt, Infos</summary>${other.map(alertRow).join("")}</details>` : ""}
   </article>
   </div>
+  <article class="card" id="h-verlauf">${cardHead("Depot gegen Welt-ETF", "gleiche Einzahlungen im ETF angelegt", "depot", "Rendite")}
+    <div id="h-verlauf-body"><div class="skeleton" style="height:150px"></div></div></article>
   <div class="cockpit">
     <div class="cp-col">
       <article class="card" id="h-pos">${cardHead("Offene Positionen", `${o.positions ?? 0} im Depot`, "depot", "Depot")}
@@ -528,6 +530,8 @@ async function renderHeute() {
     .catch((e) => { if (here()) $("#h-sig-rows").innerHTML = `<div class="empty">Scan nicht geladen: ${esc(e.message)}</div>`; });
   api(`/api/watchlist?${q("&leicht=1")}`).then((ws) => { if (here()) { S.watchRows = ws; drawHeuteWatch(ws); } })
     .catch((e) => { if (here()) $("#h-watch-rows").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+  api(`/api/rendite?${q()}`).then((r) => { if (here()) drawHeuteVerlauf(r); })
+    .catch((e) => { if (here()) $("#h-verlauf-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   const [kp, cal, plans] = await Promise.all([api(`/api/kernplan?${q()}`).catch(() => null), api(`/api/calendar?${q()}`).catch(() => []), api(`/api/plans?${q()}`).catch(() => null)]);
   if (!here()) return;
   if (kp) {
@@ -548,6 +552,30 @@ async function renderHeute() {
   dated.sort((x, y) => String(x.date).localeCompare(String(y.date)));
   $("#h-dates-rows").innerHTML = dated.length ? dated.slice(0, 8).map((d) => `<div class="row"><span class="k">${d.text}${d.tag ? ` <small class="mut">${esc(d.tag)}</small>` : ""}</span><span class="v">${dayFmt(d.date, false)}</span></div>`).join("")
     : '<div class="empty" style="padding:10px 0">Keine Termine in den nächsten Wochen.</div>';
+}
+
+// Depotverlauf gegen den Welt-ETF mit denselben Einzahlungen (Daten wie Depot › Rendite)
+function drawHeuteVerlauf(r, key) {
+  const box = $("#h-verlauf-body");
+  if (!box) return;
+  const s = r.series;
+  if (!s || !s.etf || !r.periods.length) {
+    box.innerHTML = `<div class="empty" style="padding:10px 0">${esc(s && !s.etf ? "Für den Welt-ETF sind noch keine Kurse geladen." : r.note)}</div>`;
+    return;
+  }
+  const sel = r.periods.find((p) => p.key === key) || r.periods.find((p) => p.key === "start") || r.periods.at(-1);
+  const idx = s.dates.map((d, i) => i).filter((i) => s.dates[i] >= sel.start && s.dates[i] <= sel.end);
+  const e = sel.etf, diff = e ? sel.value_end - e.value_end : null, cls = (v) => (v == null ? "" : v >= 0 ? "up" : "dn");
+  box.innerHTML = `<div class="btn-row" style="margin-top:8px;flex-wrap:wrap">${r.periods.map((p) => `<button class="pill-btn${p.key === sel.key ? " on" : ""}" data-hk="${p.key}" aria-pressed="${p.key === sel.key}" type="button">${esc(p.label)}</button>`).join("")}</div>
+    <div class="kpis cp-kpis">
+      <div><span class="mut">Depot</span><b class="${cls(sel.ttwror)}">${pct(sel.ttwror * 100)}</b></div>
+      <div><span class="mut">${esc(r.etf_name)}</span><b class="${cls(e?.ttwror)}">${e?.ttwror == null ? "–" : pct(e.ttwror * 100)}</b></div>
+      <div><span class="mut">Abstand zum ETF heute</span><b class="${cls(diff)}">${diff == null ? "–" : (diff > 0 ? "+" : "") + eur(diff)}</b></div></div>
+    <div class="proj" id="h-vchart"></div>
+    <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.85)"></i>Depot ${eur(sel.value_end)}</span><span><i style="background:rgba(255,255,255,.45)"></i>Welt-ETF ${e ? eur(e.value_end) : "–"}</span></div>`;
+  box.querySelectorAll("[data-hk]").forEach((b) => b.addEventListener("click", () => drawHeuteVerlauf(r, b.dataset.hk)));
+  const lbl = idx.map((i) => new Date(s.dates[i]).toLocaleDateString("de-DE", idx.length > 70 ? { month: "short", year: "2-digit" } : { day: "2-digit", month: "2-digit" }));
+  drawLines($("#h-vchart"), lbl, [{ v: idx.map((i) => s.etf[i]), c: "rgba(255,255,255,.45)", dash: true }, { v: idx.map((i) => s.value[i]), c: "rgba(255,255,255,.85)" }], { fit: true });
 }
 
 // Positionen kompakt: Kursverlauf, Ergebnis und die Lage zwischen Stop und Ziel
@@ -1038,7 +1066,14 @@ function openSignal(c) {
         confirm = false; $("#b-go").textContent = "Kauf eintragen";
         $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Nicht eingetragen, das reißt deine Limits:</b></p>`
           + e.data.errors.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")
-          + `<p class="reason" style="padding:0">Schon beim Broker gekauft? Im Terminal: find-stocks kauf … --trotzdem</p>`;
+          + `<p class="reason" style="padding:0">Nur wenn der Kauf beim Broker schon ausgeführt ist: trotzdem eintragen. Die gerissenen Limits kommen ins Journal.</p>`
+          + `<div class="btn-row"><button class="btn ghost" id="b-late">Bereits ausgeführten Kauf trotzdem eintragen</button></div>`;
+        $("#b-late").addEventListener("click", async () => {
+          try {
+            await api("/api/buy", { body: { ...body(), bereits_ausgefuehrt: true } });
+            closeSheet(); toast(`${c.ticker} nachgetragen, Limits im Journal vermerkt. Stop beim Broker setzen!`); S.positions = null; await refreshOverview();
+          } catch (e2) { toast(e2.message); }
+        });
         return;
       }
       toast(e.message);
@@ -2409,6 +2444,50 @@ async function bindProfileForm() {
   });
 }
 
+// Profilwerte bearbeiten, die früher nur „find-stocks profil aendern“ setzen konnte
+const RISK_STEPS = ["auto", "0.5", "1", "1.5", "2", "3"];
+const HORIZON_OPTS = [["auto", "automatisch"], ["kurz", "kurz (Tage)"], ["swing", "Swing (Wochen)"], ["mittel", "mittel (Monate)"]];
+const RISK_CLASSES = ["niedrig", "mittel", "hoch", "sehr hoch"];
+function profileSettingsForm(p) {
+  const risk = p.risk === "auto" ? "auto" : String(+p.risk);
+  const risks = RISK_STEPS.includes(risk) ? RISK_STEPS : [...RISK_STEPS, risk];
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
+  const ct = String(Math.round((p.church_tax || 0) * 100));
+  return `<div class="form" id="ps-form">
+      <div class="field"><label for="ps-cap">Startkapital (€)</label><input id="ps-cap" inputmode="decimal" value="${deIn(p.capital, 2)}"></div>
+      <div class="field"><label for="ps-tar">Broker / Tarif</label><select id="ps-tar"><option value="${esc(p.broker)}|${esc(p.tariff)}">wird geladen …</option></select></div>
+      <div class="field"><label for="ps-risk">Risiko je Trade</label><select id="ps-risk">${risks.map((r) => opt(r, r === "auto" ? "automatisch (nach Risikoklasse)" : num(+r, 1) + " %", risk)).join("")}</select></div>
+      <div class="field"><label for="ps-max">Max. Risikoklasse</label><select id="ps-max">${RISK_CLASSES.map((c) => opt(c, c, p.max_risk_class)).join("")}</select></div>
+      <div class="field"><label for="ps-hz">Horizont</label><select id="ps-hz">${HORIZON_OPTS.map(([v, l]) => opt(v, l, p.horizon || "auto")).join("")}</select></div>
+      <div class="field"><label for="ps-short">Short-Signale</label><select id="ps-short">${opt("1", "erlaubt (nur über Knock-outs)", p.allow_short ? "1" : "0")}${opt("0", "aus", p.allow_short ? "1" : "0")}</select></div>
+      <div class="field"><label for="ps-ct">Kirchensteuer (alle Depots)</label><select id="ps-ct">${[["0", "keine"], ["8", "8 %"], ["9", "9 %"]].map(([v, l]) => opt(v, l, ct)).join("")}</select></div>
+    </div>
+    <p class="foot-note" style="margin:10px 0 0">Startkapital ändern korrigiert nur den Startwert: Cash steigt oder sinkt um denselben Betrag. Spätere Einzahlungen unter Depot bei der Rendite als Ein- oder Auszahlung buchen. Neue Werte gelten ab dem nächsten Scan.</p>
+    <div class="btn-row"><button class="btn" id="ps-go">Einstellungen speichern</button></div>`;
+}
+async function bindProfileSettings(p) {
+  const go = $("#ps-go"); if (!p || !go) return;
+  const sel = $("#ps-tar");
+  api("/api/tariffs").then((tars) => {
+    const cur = `${p.broker}|${p.tariff}`;
+    sel.innerHTML = tars.map((t) => { const v = `${t.broker}|${t.tariff}`; return `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(t.name)}</option>`; }).join("");
+  }).catch(() => {});
+  go.addEventListener("click", async () => {
+    const cap = parseDe($("#ps-cap").value);
+    if (!Number.isFinite(cap) || cap <= 0) return toast("Startkapital: bitte eine Zahl größer als 0");
+    const [broker, tariff] = sel.value.split("|");
+    const body = { profil: p.name, capital: cap, broker, tariff, risk: $("#ps-risk").value, max_risk_class: $("#ps-max").value,
+      horizon: $("#ps-hz").value, allow_short: $("#ps-short").value === "1", church_tax: +$("#ps-ct").value / 100 };
+    if (Math.abs(cap - p.capital) < 0.005) delete body.capital;
+    try {
+      await api("/api/profile/settings", { body });
+      S.scan = null; S.hscan = null; S.positions = null;
+      S.overview = await api(`/api/overview?${q()}`);
+      toast("Einstellungen gespeichert"); renderProfil();
+    } catch (e) { toast(e.message); }
+  });
+}
+
 /* ---------- Push-Alarme (ntfy) ---------- */
 
 function pushCard(ps) {
@@ -2576,15 +2655,10 @@ async function renderProfil() {
   view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
-        <div class="row"><span class="k">Startkapital</span><span class="v">${eur(p.capital)}</span></div>
-        <div class="row"><span class="k">Risiko je Trade</span><span class="v">${p.risk === "auto" ? "automatisch" : num(+p.risk, 1) + " %"}</span></div>
-        <div class="row"><span class="k">Max. Risikoklasse</span><span class="v">${esc(p.max_risk_class)}</span></div>
-        <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
         <div class="row"><span class="k">Index-Ampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (ETF-Basis), Einzelaktien nur bis zur eigenen Grenze, Signale und Regeln wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
-      </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
+      </div>${profileSettingsForm(p)}</article>
     ${p.autopilot ? autopilotCard(ap) : rulesCard(rg)}
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
@@ -2614,6 +2688,7 @@ async function renderProfil() {
       S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
     } catch (e) { toast(e.message); }
   });
+  bindProfileSettings(p);
   bindPushCard(ps);
   bindProfileForm();
   bindDeleteProfile(p);
@@ -3555,11 +3630,13 @@ function drawLines(el, labels, series, o = {}) {
   if (!el) return;
   const W = Math.max(320, Math.min(900, el.clientWidth || 600)), H = 210, n = Math.max(1, labels.length - 1);
   const all = series.flatMap((s) => s.v).concat(o.band ? o.band[1] : []).filter((v) => v != null);
-  const mx = Math.max(1, ...all) * 1.05;
-  const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - (v / mx) * (H - 34);
+  // fit: Achse vom kleinsten bis zum größten Wert statt ab null, damit kleine Abstände sichtbar werden
+  const hi = Math.max(1, ...all), lo = o.fit ? Math.min(...all) : 0, pad = o.fit ? (hi - lo || hi * 0.02) * 0.08 : 0;
+  const mx = o.fit ? hi + pad : hi * 1.05, mn = o.fit ? Math.max(0, lo - pad) : 0;
+  const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - ((v - mn) / (mx - mn)) * (H - 34);
   const line = (a) => a.map((v, i) => (v == null ? "" : `${i && a[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)).join("");
   const band = o.band ? line(o.band[1]) + o.band[0].map((v, i) => [i, v]).reverse().map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") + "Z" : "";
-  const ticks = [0, 0.5, 1].map((f) => mx * f / 1.05);
+  const ticks = o.fit ? [0, 0.5, 1].map((f) => lo + (hi - lo) * f) : [0, 0.5, 1].map((f) => mx * f / 1.05);
   const every = Math.max(1, Math.ceil(labels.length / (W < 500 ? 4 : 6)));
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
     ${ticks.map((t) => `<line x1="0" x2="${W - 46}" y1="${y(t)}" y2="${y(t)}" stroke="rgba(255,255,255,.06)"/><text x="${W - 42}" y="${y(t) + 4}" fill="rgba(255,255,255,.45)" font-size="11">${big(t)}</text>`).join("")}

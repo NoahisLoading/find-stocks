@@ -161,6 +161,8 @@ open ~/Applications/FindStocks.app
 
 Ohne Schlüssel läuft alles, nur ohne diese Extras.
 
+**Kandidaten-Prüfung mit Claude** (`find_stocks/candidate_review.py`, Lesehilfe, kein Kaufsignal): Python rechnet die drei Ebenen (Ertragsdynamik, Qualität/Bewertung, Trend), übernimmt den Stop aus dem Scanner und zählt Sektor, Land und Währung. Das Modell schreibt nur Thesis, Bear-Case und Invalidierung; jede Antwort wird gegen die Eingabe geprüft (gleiche Ticker, gleicher Stop, nur belegte Felder), bei Fehlern höchstens einmal nachgefragt. Aufruf: `python -m find_stocks.candidate_review run eingabe.json` (Schema: `find_stocks/config/candidate_review_input.schema.json`), Modell über `FIND_STOCKS_REVIEW_MODEL` (Standard `claude-opus-5-5`).
+
 ## Wie die Signale entstehen
 
 Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** beschrieben sind (Details: Recherche-Bericht im Projekt). Die eigenen Tests (docs/experimente.md) bestätigen das für keine Regel verlässlich: Mit zeitpunktgenauen Indexlisten fällt das Alpha je Trade der Standardregel auf −0,36 % (Runde 3), kein Markt ist belastbar (Runde 9). Jede Zeile im Scan zeigt die Evidenzstufe (Werte aus `signals.SETUPS`).

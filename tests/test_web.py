@@ -828,3 +828,13 @@ def test_zwischenlauf_stuendlich_nur_geschlossene_boersen(home, monkeypatch):
     nachts = datetime(2026, 12, 14, 21, 30, tzinfo=timezone.utc)  # 22:30 Berlin, 16:30 New York
     assert server.closed_today_tickers(conn, nachts) == ["SAP.DE", "AAPL"]
     conn.close()
+
+
+def test_heute_zeigt_depotverlauf_gegen_welt_etf():
+    """Heute: Karte Depot gegen Welt-ETF aus denselben Daten wie Depot › Rendite, Achse ohne Nullpunkt."""
+    from pathlib import Path
+    js = (Path(server.__file__).parent / "static" / "app.js").read_text()
+    heute = js[js.index("async function renderHeute()"):js.index("function drawHeutePositions(")]
+    assert 'id="h-verlauf"' in heute and "/api/rendite?" in heute and "drawHeuteVerlauf(r)" in heute
+    assert "{ fit: true }" in heute
+    assert "o.fit" in js[js.index("function drawLines("):]
