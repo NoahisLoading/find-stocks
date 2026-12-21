@@ -231,6 +231,14 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** besch
 
 A/B-Tests (werden nicht gespeichert): `--makro` (keine neuen Longs bei Kreditstress), `--mittel-variante chandelier`, `--k 3` (fester Multiplikator, Robustheit über k = 2,5 … 4).
 
+## Watchlist-Reviewer (Kontrakt für den KI-Prompt)
+`find_stocks/watchlist_review.py` legt Eingabe und Ausgabe des Watchlist-Review-Prompts (`find_stocks/config/watchlist_review_prompt.md`) als Pydantic-Modelle fest. Die Antwort des Modells wird hart geprüft: nur Ticker, Kurse, Sektoren, Faktor-Tags und Quellen aus `tool_universe` und `recent_news`, erlaubte Actions (`KEEP`, `WATCH_PULLBACK`, `TRIM_OR_EXIT`, `REPLACE`), Datum je Quelle, `stale_flag` ab `stale_after_days`, `stayed_with_prior_list` passend zur Tickermenge. Listengröße, Sektor-Cap und Faktor-Anteil werden nachgerechnet (`RiskGates.fuer_kapital(betrag)` setzt sie passend zur Depotgröße: unter 1.000 € 3 Titel, bis 5.000 € 5, bis 25.000 € 8, darüber 10); ein verletztes Gate ist erlaubt, muss aber als `false` gemeldet und begründet sein.
+```bash
+python -m find_stocks.watchlist_review check eingabe.json antwort.md   # Antwort prüfen
+python -m find_stocks.watchlist_review schema                          # JSON-Schemas in config/ neu schreiben
+```
+Beispiel mit Mock-Daten: `tests/fixtures/watchlist/`. Keine Anlageberatung.
+
 ## Konfiguration
 
 Gebühren, Spreads, Horizonte und Grenzen stehen in `find_stocks/config/brokers.yaml` und `settings.yaml`. Eigene Werte kannst du in `~/.find_stocks/brokers.yaml` bzw. `settings.yaml` überschreiben, z. B. wenn ein Broker die Preise ändert.
