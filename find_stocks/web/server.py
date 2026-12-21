@@ -1236,14 +1236,17 @@ EARLY_PAUSE_BEFORE_DAILY = timedelta(minutes=20)
 
 
 def close_due_between(since: datetime, now: datetime) -> bool:
-    """Ist zwischen `since` und `now` (naive Ortszeit) an einer Börse ein Schlusskurs fällig geworden
-    (Handelsende + Puffer, werktags in der Zeitzone der Börse)?"""
+    """Ist zwischen `since` und `now` (naive deutsche Zeit, wie web.auto_time) an einer Börse ein Schlusskurs fällig
+    geworden (Handelsende + Puffer, werktags in der Zeitzone der Börse)? Bewusst nicht die Systemzeitzone: Tests
+    und Rechner in UTC rechneten sonst eine Stunde daneben."""
+    local = ZoneInfo("Europe/Berlin")
+    since, now = since.replace(tzinfo=local), now.replace(tzinfo=local)
     for tz, _, end in set(data.EXCHANGE_HOURS.values()) | {data._NY}:
         zone = ZoneInfo(tz)
         for day in {since.astimezone(zone).date(), now.astimezone(zone).date()}:
             if day.weekday() >= 5:
                 continue
-            moment = (datetime.combine(day, end, tzinfo=zone) + data.CLOSE_BUFFER).astimezone().replace(tzinfo=None)
+            moment = datetime.combine(day, end, tzinfo=zone) + data.CLOSE_BUFFER
             if since < moment <= now:
                 return True
     return False
