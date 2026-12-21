@@ -15,6 +15,9 @@ import gzip
 import json
 import math
 import os
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -182,7 +185,7 @@ class State:
     def _begin_job(self, mode: str, step: str) -> None:
         # owner: wer den Lauf gestartet hat (Server: nur der sieht Schritt, Fehler und Hinweis, siehe job_view)
         self.job.update(running=True, mode=mode, step=step, started=datetime.now().isoformat(timespec="seconds"),
-                        finished=None, error=None, warning=None, owner=db.current_user())
+                        finished=None, error=None, warning=None, progress=None, owner=db.current_user())
 
     def start_view_prices(self, tickers: list[str]) -> list[str]:
         now = time.monotonic()
@@ -694,6 +697,60 @@ def refresh_profile_prices(tickers: list[str], *, automatic: bool = False) -> di
             conn.close()
         STATE.record_price_refresh(tickers, updated)
         STATE.set_job(running=False, finished=datetime.now().isoformat(timespec="seconds"))
+
+
+# Backtest per Knopf: eigener Prozess (find_stocks/backtest_lauf.py), damit ein Speicherabbruch nur den Backtest trifft
+BACKTEST_CMD = [sys.executable, "-m", "find_stocks.backtest_lauf"]
+BACKTEST_OOM = ("Der Backtest brauchte mehr Arbeitsspeicher, als die App hat, und wurde beendet. Die alten Trefferquoten "
+                "bleiben. Abhilfe: in Docker Desktop mehr Speicher zuweisen oder im Terminal auf dem Mac rechnen "
+                "(find-stocks backtest --profil …).")
+
+
+def backtest_job(profile: str, cmd: list[str] | None = None) -> None:
+    """Rechnet den Standard-Backtest des Profils neu und meldet den Fortschritt in STATE.job (mode 'backtest')."""
+    result: dict = {}
+    try:
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as err:
+            proc = subprocess.Popen([*(cmd or BACKTEST_CMD), "--profil", profile], stdout=subprocess.PIPE,
+                                    stderr=err, text=True, encoding="utf-8")
+            for line in proc.stdout:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                if msg.get("ende") or msg.get("fehler"):
+                    result = msg
+                elif msg.get("gesamt"):
+                    STATE.set_job(step=f"Backtest: {msg.get('fertig', 0)} von {msg['gesamt']} Aktien",
+                                  progress={"done": int(msg.get("fertig") or 0), "total": int(msg["gesamt"])})
+                elif msg.get("schritt"):
+                    STATE.set_job(step=str(msg["schritt"]), progress=None)
+            rc = proc.wait()
+            err.seek(0)
+            tail = [x for x in err.read().strip().splitlines() if x.strip()][-1:]
+        if result.get("fehler"):
+            STATE.set_job(step="Backtest abgebrochen", error=str(result["fehler"]))
+        elif rc in (-9, 137):   # SIGKILL: meist der Speicherwächter (OOM) von Linux bzw. Docker
+            STATE.set_job(step="Backtest abgebrochen", error=BACKTEST_OOM)
+        elif rc != 0 or not result:
+            STATE.set_job(step="Backtest abgebrochen",
+                          error=f"Backtest mit Fehler beendet (Code {rc})" + (f": {tail[0][:200]}" if tail else ""))
+        elif result.get("hinweis"):
+            STATE.set_job(step="Backtest nicht gerechnet", warning=str(result["hinweis"]))
+        else:
+            STATE.set_job(step=f"Backtest fertig: {result.get('setups', 0)} Setups über {result.get('aktien', 0)} "
+                               f"Aktien, davon {result.get('robust', 0)} robust")
+            # neue Trefferquoten: Scans (Horizontwahl, ausgeblendete Setups) und Zwischenspeicher neu rechnen
+            memo_clear()
+            with STATE.lock:
+                STATE.scans.clear()
+                STATE.hscans.clear()
+    except Exception as exc:  # noqa: BLE001  im Jobstatus anzeigen
+        STATE.set_job(step="Backtest abgebrochen", error=str(exc))
+    finally:
+        STATE.set_job(running=False, progress=None, finished=datetime.now().isoformat(timespec="seconds"))
 
 
 def screener_room(conn, name: str, today: date | None = None) -> dict:
@@ -1844,6 +1901,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not STATE.start_job("daily", "Kurse laden"):
                     return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
                 threading.Thread(target=daily_job, kwargs={"news": bool(b.get("news")), "reserved": True}, daemon=True).start()
+                return self._json({"ok": True})
+            if u.path == "/api/run/backtest":   # Standard-Backtest des Profils neu rechnen (sonst nur im Terminal)
+                if multi_mode():   # Server: zu speicherhungrig für einen geteilten Prozess
+                    return self._json({"error": "Der Backtest wird auf dem Server zentral gerechnet."}, 403)
+                profile = portfolio.get_profile(conn, b["profil"])["name"]
+                if not STATE.start_job("backtest", "Backtest vorbereiten"):
+                    return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
+                threading.Thread(target=backtest_job, args=(profile,), daemon=True).start()
                 return self._json({"ok": True})
             if u.path == "/api/run/prices":
                 profile = portfolio.get_profile(conn, b["profil"])["name"]
