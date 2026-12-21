@@ -704,3 +704,18 @@ details.offen[open] > summary .card-sub { opacity: .6; }
 /* Knopf im Fließtext, z. B. „Begriffe erklärt“ unter dem Seitentitel */
 .link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .link-btn:hover { color: #fff; }
+
+/* Aktualisierungs-Anzeige oben in der Leiste: läuft / abgeschlossen / fehlgeschlagen */
+.sync { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: min(46vw, 420px); height: 34px; padding: 0 13px;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--glass); color: var(--text); font: inherit; font-size: 13.5px;
+  white-space: nowrap; overflow: hidden; backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); cursor: pointer; animation: up .3s both; }
+.sync[hidden] { display: none; }
+.sync.run { cursor: default; }
+.sync .spin { width: 14px; height: 14px; flex: none; }
+.sync .sync-t, .sync .sync-s { flex: none; }
+.sync .sync-s { display: none; }
+.sync small { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sync .sync-ic { flex: none; font-weight: 500; }
+.sync.ok { color: var(--green); background: var(--green-bg); border-color: rgba(134,211,166,.18); }
+.sync.err { color: var(--red); background: var(--red-bg); border-color: rgba(229,84,79,.2); }
+@media (max-width: 520px) { .sync small, .sync .sync-t { display: none; } .sync .sync-s { display: inline; } .sync { padding: 0 10px; gap: 6px; flex: none; max-width: none; } }

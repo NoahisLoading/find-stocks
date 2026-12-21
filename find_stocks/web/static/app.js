@@ -4328,7 +4328,65 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+/* ---------- Aktualisierungs-Anzeige ---------- */
+// Oben in der Leiste: läuft gerade ein Neuladen (Tageslauf, stündlicher Kursabruf, Backtest), mit Schritt und Spinner;
+// danach "abgeschlossen um …" (grün, verschwindet nach 20 s) oder der Fehler (rot, bleibt bis zum Antippen).
+// Fragt /api/job selbst ab, also auch bei Läufen, die der Server von allein startet.
+const SYNC_NAME = { daily: "Tageslauf", prices: "Kursabruf", backtest: "Backtest" };
+const sync = { seen: null, timer: null, hide: null };
+const hhmm = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+
+function syncDraw(j) {
+  const el = $("#sync");
+  if (!el) return;
+  const name = SYNC_NAME[j.mode] || "Aktualisierung";
+  clearTimeout(sync.hide);
+  el.hidden = false;
+  if (j.running) {
+    el.className = "sync run";
+    el.innerHTML = `<span class="spin"></span><span class="sync-t">${esc(name)} läuft</span><span class="sync-s">Lädt …</span>${j.step ? `<small>${esc(j.step)}</small>` : ""}`;
+    el.title = `${name} läuft seit ${hhmm(j.started)} Uhr${j.step ? ": " + j.step : ""}`;
+    return;
+  }
+  const mins = j.started && j.finished ? Math.round((new Date(j.finished) - new Date(j.started)) / 60000) : null;
+  const dur = mins == null ? "" : mins < 1 ? " · unter 1 Min." : ` · ${mins} Min.`;
+  if (j.error) {
+    el.className = "sync err";
+    el.innerHTML = `<span class="sync-ic">!</span><span class="sync-t">${esc(name)} fehlgeschlagen</span><span class="sync-s">Fehler</span><small>${esc(j.error)}</small>`;
+    el.title = `${name} um ${hhmm(j.finished || j.started)} Uhr fehlgeschlagen: ` + j.error + " (antippen zum Ausblenden)";   // title ist Text, kein HTML
+    return;
+  }
+  el.className = "sync ok";
+  el.innerHTML = `<span class="sync-ic">✓</span><span class="sync-t">${esc(name)} abgeschlossen ${hhmm(j.finished)} Uhr</span><span class="sync-s">Fertig ${hhmm(j.finished)}</span><small>${esc([j.warning, dur.slice(3)].filter(Boolean).join(" · "))}</small>`;
+  el.title = `${name} erfolgreich abgeschlossen um ${hhmm(j.finished)} Uhr${dur}${j.warning ? ". Hinweis: " + j.warning : ""}`;
+  sync.hide = setTimeout(() => { el.hidden = true; }, 20000);
+}
+
+async function syncCheck() {
+  clearTimeout(sync.timer);
+  let wait = 30000;
+  try {
+    if (!document.hidden) {
+      const j = await api("/api/job");
+      if (j && j.mode !== "view-prices" && j.started) {
+        const key = j.started;
+        if (j.running) {
+          if (sync.seen !== key) { sync.seen = key; if (!S.overview?.job?.running) pollJob(); }   // Daten danach neu laden
+          syncDraw(j);
+          wait = 3000;
+        } else if (j.finished && (sync.seen === key || Date.now() - new Date(j.finished) < 5 * 60000)) {
+          if (sync.seen !== key + "|done") { sync.seen = key + "|done"; syncDraw(j); }   // Ende einmal melden
+        }
+      }
+    }
+  } catch { /* Server kurz weg: beim nächsten Mal erneut */ }
+  sync.timer = setTimeout(syncCheck, wait);
+}
+$("#sync")?.addEventListener("click", (e) => { if (!e.currentTarget.classList.contains("run")) e.currentTarget.hidden = true; });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncCheck(); });
+
 (async () => {
   try { await refreshOverview(); } catch (e) { view.innerHTML = `<div class="empty">Server nicht erreichbar: ${esc(e.message)}</div>`; return; }
   go(S.overview?.profile ? S.tab : "heute");
+  syncCheck();
 })();
