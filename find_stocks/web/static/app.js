@@ -1066,7 +1066,14 @@ function openSignal(c) {
         confirm = false; $("#b-go").textContent = "Kauf eintragen";
         $("#b-warn").innerHTML = `<p class="reason" style="padding:0"><b>Nicht eingetragen, das reißt deine Limits:</b></p>`
           + e.data.errors.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")
-          + `<p class="reason" style="padding:0">Schon beim Broker gekauft? Im Terminal: find-stocks kauf … --trotzdem</p>`;
+          + `<p class="reason" style="padding:0">Nur wenn der Kauf beim Broker schon ausgeführt ist: trotzdem eintragen. Die gerissenen Limits kommen ins Journal.</p>`
+          + `<div class="btn-row"><button class="btn ghost" id="b-late">Bereits ausgeführten Kauf trotzdem eintragen</button></div>`;
+        $("#b-late").addEventListener("click", async () => {
+          try {
+            await api("/api/buy", { body: { ...body(), bereits_ausgefuehrt: true } });
+            closeSheet(); toast(`${c.ticker} nachgetragen, Limits im Journal vermerkt. Stop beim Broker setzen!`); S.positions = null; await refreshOverview();
+          } catch (e2) { toast(e2.message); }
+        });
         return;
       }
       toast(e.message);
@@ -2437,6 +2444,50 @@ async function bindProfileForm() {
   });
 }
 
+// Profilwerte bearbeiten, die früher nur „find-stocks profil aendern“ setzen konnte
+const RISK_STEPS = ["auto", "0.5", "1", "1.5", "2", "3"];
+const HORIZON_OPTS = [["auto", "automatisch"], ["kurz", "kurz (Tage)"], ["swing", "Swing (Wochen)"], ["mittel", "mittel (Monate)"]];
+const RISK_CLASSES = ["niedrig", "mittel", "hoch", "sehr hoch"];
+function profileSettingsForm(p) {
+  const risk = p.risk === "auto" ? "auto" : String(+p.risk);
+  const risks = RISK_STEPS.includes(risk) ? RISK_STEPS : [...RISK_STEPS, risk];
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
+  const ct = String(Math.round((p.church_tax || 0) * 100));
+  return `<div class="form" id="ps-form">
+      <div class="field"><label for="ps-cap">Startkapital (€)</label><input id="ps-cap" inputmode="decimal" value="${deIn(p.capital, 2)}"></div>
+      <div class="field"><label for="ps-tar">Broker / Tarif</label><select id="ps-tar"><option value="${esc(p.broker)}|${esc(p.tariff)}">wird geladen …</option></select></div>
+      <div class="field"><label for="ps-risk">Risiko je Trade</label><select id="ps-risk">${risks.map((r) => opt(r, r === "auto" ? "automatisch (nach Risikoklasse)" : num(+r, 1) + " %", risk)).join("")}</select></div>
+      <div class="field"><label for="ps-max">Max. Risikoklasse</label><select id="ps-max">${RISK_CLASSES.map((c) => opt(c, c, p.max_risk_class)).join("")}</select></div>
+      <div class="field"><label for="ps-hz">Horizont</label><select id="ps-hz">${HORIZON_OPTS.map(([v, l]) => opt(v, l, p.horizon || "auto")).join("")}</select></div>
+      <div class="field"><label for="ps-short">Short-Signale</label><select id="ps-short">${opt("1", "erlaubt (nur über Knock-outs)", p.allow_short ? "1" : "0")}${opt("0", "aus", p.allow_short ? "1" : "0")}</select></div>
+      <div class="field"><label for="ps-ct">Kirchensteuer (alle Depots)</label><select id="ps-ct">${[["0", "keine"], ["8", "8 %"], ["9", "9 %"]].map(([v, l]) => opt(v, l, ct)).join("")}</select></div>
+    </div>
+    <p class="foot-note" style="margin:10px 0 0">Startkapital ändern korrigiert nur den Startwert: Cash steigt oder sinkt um denselben Betrag. Spätere Einzahlungen unter Depot bei der Rendite als Ein- oder Auszahlung buchen. Neue Werte gelten ab dem nächsten Scan.</p>
+    <div class="btn-row"><button class="btn" id="ps-go">Einstellungen speichern</button></div>`;
+}
+async function bindProfileSettings(p) {
+  const go = $("#ps-go"); if (!p || !go) return;
+  const sel = $("#ps-tar");
+  api("/api/tariffs").then((tars) => {
+    const cur = `${p.broker}|${p.tariff}`;
+    sel.innerHTML = tars.map((t) => { const v = `${t.broker}|${t.tariff}`; return `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(t.name)}</option>`; }).join("");
+  }).catch(() => {});
+  go.addEventListener("click", async () => {
+    const cap = parseDe($("#ps-cap").value);
+    if (!Number.isFinite(cap) || cap <= 0) return toast("Startkapital: bitte eine Zahl größer als 0");
+    const [broker, tariff] = sel.value.split("|");
+    const body = { profil: p.name, capital: cap, broker, tariff, risk: $("#ps-risk").value, max_risk_class: $("#ps-max").value,
+      horizon: $("#ps-hz").value, allow_short: $("#ps-short").value === "1", church_tax: +$("#ps-ct").value / 100 };
+    if (Math.abs(cap - p.capital) < 0.005) delete body.capital;
+    try {
+      await api("/api/profile/settings", { body });
+      S.scan = null; S.hscan = null; S.positions = null;
+      S.overview = await api(`/api/overview?${q()}`);
+      toast("Einstellungen gespeichert"); renderProfil();
+    } catch (e) { toast(e.message); }
+  });
+}
+
 /* ---------- Push-Alarme (ntfy) ---------- */
 
 function pushCard(ps) {
@@ -2604,15 +2655,10 @@ async function renderProfil() {
   view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
-        <div class="row"><span class="k">Startkapital</span><span class="v">${eur(p.capital)}</span></div>
-        <div class="row"><span class="k">Risiko je Trade</span><span class="v">${p.risk === "auto" ? "automatisch" : num(+p.risk, 1) + " %"}</span></div>
-        <div class="row"><span class="k">Max. Risikoklasse</span><span class="v">${esc(p.max_risk_class)}</span></div>
-        <div class="row"><span class="k">Shorts</span><span class="v">${p.allow_short ? "erlaubt" : "aus"}</span></div>
         <div class="row"><span class="k">Index-Ampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (ETF-Basis), Einzelaktien nur bis zur eigenen Grenze, Signale und Regeln wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Kirchensteuer</span><span class="v">${p.church_tax ? num(p.church_tax * 100, 0) + " %" : "nein"}</span></div>
-      </div><p class="foot-note" style="margin:14px 0 0">Ändern im Terminal: find-stocks profil aendern ${esc(p.name)} --risiko 1 …</p></article>
+      </div>${profileSettingsForm(p)}</article>
     ${p.autopilot ? autopilotCard(ap) : rulesCard(rg)}
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
@@ -2642,6 +2688,7 @@ async function renderProfil() {
       S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
     } catch (e) { toast(e.message); }
   });
+  bindProfileSettings(p);
   bindPushCard(ps);
   bindProfileForm();
   bindDeleteProfile(p);

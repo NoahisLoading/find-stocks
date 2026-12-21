@@ -58,11 +58,59 @@ def update_profile(conn: sqlite3.Connection, name: str, **changes) -> dict:
             continue
         if key not in allowed:
             raise ProfileError(f"Feld {key} kann nicht geändert werden")
+        value = check_field(key, value)
         conn.execute(f"UPDATE profiles SET {key}=? WHERE name=?", (value, name))
     p = get_profile(conn, name)
     fees.model(p["broker"], p["tariff"])
     conn.commit()
     return p
+
+
+PROFILE_HORIZONS = ("auto", "kurz", "swing", "mittel")
+
+
+def check_field(key: str, value):
+    """Prüft einen Profilwert wie beim Anlegen, damit App und Terminal nichts Ungültiges speichern."""
+    if key == "risk":
+        if str(value) == "auto":
+            return "auto"
+        try:
+            r = float(str(value).replace(",", "."))
+        except ValueError:
+            raise ProfileError("Risiko pro Trade muss eine Zahl oder 'auto' sein") from None
+        if not math.isfinite(r) or not 0 < r <= 10:
+            raise ProfileError("Risiko pro Trade muss zwischen 0 und 10 % liegen oder 'auto' sein")
+        return str(r)
+    if key == "max_risk_class" and value not in CLASS_ORDER:
+        raise ProfileError(f"Risikoklasse muss eine von {', '.join(CLASS_ORDER)} sein")
+    if key == "horizon" and value not in PROFILE_HORIZONS:
+        raise ProfileError(f"Horizont muss einer von {', '.join(PROFILE_HORIZONS)} sein")
+    if key == "church_tax" and round(float(value), 4) not in (0, 0.08, 0.09):
+        raise ProfileError("Kirchensteuer: 0, 0.08 oder 0.09")
+    if key in ("allow_short", "market_light", "autopilot"):
+        return int(bool(value))
+    return value
+
+
+def set_capital(conn: sqlite3.Connection, name: str, capital: float) -> dict:
+    """Startkapital korrigieren. Cash ändert sich um denselben Betrag; spätere Ein- und Auszahlungen bleiben."""
+    p = get_profile(conn, name)
+    if isinstance(capital, bool):
+        raise ProfileError("Startkapital muss eine Zahl sein")
+    try:
+        capital = float(capital)
+    except (TypeError, ValueError):
+        raise ProfileError("Startkapital muss eine Zahl sein") from None
+    if not math.isfinite(capital) or capital <= 0:
+        raise ProfileError("Startkapital muss eine endliche Zahl größer als 0 sein")
+    delta = capital - float(p["capital"])
+    if float(p["cash"]) + delta < -1e-6:
+        rest = f"{float(p['cash']) + delta:.2f}".replace(".", ",")
+        raise ProfileError(f"Startkapital zu klein: Cash würde negativ ({rest} €). "
+                           "Erst Positionen verkaufen oder eine Auszahlung buchen.")
+    conn.execute("UPDATE profiles SET capital=?, cash=cash+? WHERE name=?", (capital, delta, name))
+    conn.commit()
+    return get_profile(conn, name)
 
 
 def get_profile(conn: sqlite3.Connection, name: str) -> dict:
