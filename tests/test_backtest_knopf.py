@@ -137,3 +137,67 @@ def test_backtest_lauf_unknown_profile(home, capsys):
     db.connect().close()
     assert backtest_lauf.main(["--profil", "Gibt es nicht"]) == 1
     assert "fehler" in json.loads(capsys.readouterr().out.splitlines()[-1])
+
+
+# ---------------- Trefferquoten aus einem Datenstand übernehmen (Morgenbericht in der Cloud) ----------------
+
+def _row(setup, horizon, broker="tr:bestpreis", computed="2026-12-18T22:00:00", **kw):
+    r = {"setup": setup, "side": "long", "horizon": horizon, "broker": broker, "trades": 150, "win_rate": 55.0,
+         "avg_net_pct": 1.5, "t_stat": 3.4, "dsr": 0.97, "n_min": 50, "pos_years": "8/10", "oos_avg_net_pct": 0.8,
+         "oos_trades": 40, "computed": computed, "robust": True, "setup_text": "Text", "horizon_label": "Swing"}
+    return {**r, **kw}
+
+
+def test_stats_from_export_reads_snapshot_public_and_list():
+    snap = {"version": 1, "profiles": {
+        "A": {"backtest": [_row("pullback", "swing"), _row("pullback", "kurz", broker="scalable:free")]},
+        "B": {"backtest": [_row("pullback", "swing", computed="2026-12-20T22:00:00", avg_net_pct=2.0),
+                           _row("momentum_trend", "mittel", avg_net_pct=None)]},   # unvollständig: weglassen
+        "C": {"backtest": None}}}
+    rows = backtest.stats_from_export(snap, "tr:bestpreis")
+    assert len(rows) == 1 and rows[0]["avg_net_pct"] == 2.0   # jüngster Lauf gewinnt
+    assert backtest.stats_from_export({"profiles": {"Signale": {"backtest": [_row("x", "kurz")]}}}, "tr:bestpreis")
+    assert len(backtest.stats_from_export([_row("x", "kurz"), _row("y", "kurz")], "tr:bestpreis")) == 2
+    assert backtest.stats_from_export("kaputt", "tr:bestpreis") == []
+    assert backtest.stats_from_export(snap, "trade:republic") == []
+
+
+def test_cli_imports_stats_for_profile_tariff(home, tmp_path, capsys):
+    from find_stocks import cli
+    conn = db.connect()
+    portfolio.create_profile(conn, "Bericht", 10_000, "tr", "bestpreis")
+    backtest.import_stats(conn, [_row("alt", "kurz")], "tr:bestpreis")
+    conn.close()
+    f = tmp_path / "snapshot.json"
+    f.write_text(json.dumps({"profiles": {"Haupt": {"backtest": [_row("pullback", "swing"),
+                                                                   _row("momentum_trend", "mittel", t_stat=1.2)]}}}))
+    assert cli.main(["backtest", "--profil", "Bericht", "--aus-datei", str(f)]) == 0
+    assert "2 Trefferquoten für tr:bestpreis übernommen (gerechnet am 2026-12-18), davon 1 robust" in \
+        " ".join(capsys.readouterr().out.split())
+    conn = db.connect()
+    try:
+        stats = backtest.load_stats(conn, "tr:bestpreis")
+        assert set(stats) == {("pullback", "swing"), ("momentum_trend", "mittel")}   # alte Zeilen ersetzt
+        assert stats[("pullback", "swing")]["computed"] == "2026-12-18T22:00:00"
+        assert backtest.setup_usable(stats, "pullback", "swing") is True
+    finally:
+        conn.close()
+
+
+def test_cli_import_keeps_stats_when_file_has_none(home, tmp_path, capsys):
+    from find_stocks import cli
+    conn = db.connect()
+    portfolio.create_profile(conn, "Bericht", 10_000, "tr", "bestpreis")
+    backtest.import_stats(conn, [_row("alt", "kurz")], "tr:bestpreis")
+    conn.close()
+    f = tmp_path / "snapshot.json"
+    f.write_text(json.dumps({"profiles": {"Haupt": {"backtest": [_row("pullback", "swing", broker="scalable:free")]}}}))
+    assert cli.main(["backtest", "--profil", "Bericht", "--aus-datei", str(f)]) == 1
+    assert cli.main(["backtest", "--profil", "Bericht", "--aus-datei", str(tmp_path / "fehlt.json")]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "keine Trefferquoten für tr:bestpreis" in out and "nicht lesbar" in out
+    conn = db.connect()
+    try:
+        assert set(backtest.load_stats(conn, "tr:bestpreis")) == {("alt", "kurz")}
+    finally:
+        conn.close()

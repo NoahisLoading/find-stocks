@@ -529,6 +529,46 @@ def save_stats(conn: sqlite3.Connection, table: pd.DataFrame, broker_key: str) -
     conn.commit()
 
 
+_REQUIRED = ("setup", "side", "horizon", "trades", "avg_net_pct", "t_stat")
+
+
+def stats_from_export(doc, broker_key: str) -> list[dict]:
+    """Trefferquoten aus einem Datenstand lesen: snapshot.json oder public.json (je Profil ein Feld 'backtest',
+    so wie /api/backtest sie liefert) oder eine bloße Liste solcher Zeilen. Nur Zeilen mit passendem Broker-Tarif
+    (z. B. 'tr:bestpreis'), jede Kombination Setup, Seite, Horizont einmal."""
+    if isinstance(doc, list):
+        groups = [doc]
+    elif isinstance(doc, dict) and isinstance(doc.get("profiles"), dict):
+        groups = [p.get("backtest") or [] for p in doc["profiles"].values() if isinstance(p, dict)]
+    elif isinstance(doc, dict):
+        groups = [doc.get("backtest") or []]
+    else:
+        groups = []
+    seen: dict[tuple, dict] = {}
+    for rows in groups:
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict) or r.get("broker") != broker_key or any(r.get(k) is None for k in _REQUIRED):
+                continue
+            key = (r["setup"], r["side"], r["horizon"])
+            # mehrere Profile mit gleichem Tarif: den jüngsten Lauf nehmen
+            if key not in seen or str(r.get("computed") or "") > str(seen[key].get("computed") or ""):
+                seen[key] = r
+    return list(seen.values())
+
+
+def import_stats(conn: sqlite3.Connection, rows: list[dict], broker_key: str) -> int:
+    """Übernommene Trefferquoten (stats_from_export) speichern wie save_stats, mit dem Rechendatum des Originals.
+    Ersetzt die bisherigen Zeilen dieses Tarifs. Ohne Zeilen bleibt alles unverändert."""
+    if not rows:
+        return 0
+    conn.execute("DELETE FROM backtest_stats WHERE broker=?", (broker_key,))
+    for r in rows:
+        r = {**r, "broker": broker_key}
+        sql.upsert(conn, "backtest_stats", [r.get(c) for c in _STAT_COLS], _STAT_COLS)
+    conn.commit()
+    return len(rows)
+
+
 def load_stats(conn: sqlite3.Connection, broker_key: str) -> dict[tuple[str, str], dict]:
     rows = conn.execute("SELECT * FROM backtest_stats WHERE broker=?", (broker_key,)).fetchall()
     return {(r["setup"], r["horizon"]): dict(r) for r in rows}

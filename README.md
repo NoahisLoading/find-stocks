@@ -40,6 +40,8 @@ find-stocks daten info                   # Sektor, Land, Qualität, Value, Days-
 # 3. Setups einmal historisch testen (liefert Trefferquoten für den Scan)
 #    In der App: Aktien-Ideen › Auswertung › „Backtest neu rechnen“ (gleicher Standardlauf, eigener Prozess)
 find-stocks backtest --profil Haupt
+#    Ohne lange Kurshistorie (z. B. Cloud): Trefferquoten aus einem Datenstand übernehmen
+find-stocks backtest --profil Haupt --aus-datei snapshot.json
 
 # 4. Täglich: Kandidaten finden
 find-stocks scan --profil Haupt
