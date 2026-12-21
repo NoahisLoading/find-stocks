@@ -3219,3 +3219,23 @@ Regel: Monatsende, Anteil f = Anteil der Linien (6/8/10/12 Monatsschlüsse) unte
 Anteil. Start Januar 2027 (Wahl Ende Dezember 2026). Zwischenstand 10. 1. 2028, Entscheid 10. 1. 2031.
 **Kriterium (vorab):** Mix über dem Welt-ETF und Rückgang höchstens 15 Punkte tiefer. Hält es nicht, bleibt der Kern 100 % Welt.
 Nichts davon ändert Kern-Plan oder Signale.
+
+# Echtgeld-Versuch Einzelaktien gegen den Welt-ETF (festgelegt 21. 12. 2026, vor dem Zwischenblick; Noahs Entscheid)
+
+Kein neues Signal und keine Regeländerung: festgelegt wird, wie lange der Screener mit echtem Geld läuft und wann er
+endet. Anlass: Runde 11 Teil B (Standardregel nach Kosten und Steuern 11,2 % pro Jahr gegen 11,5 % im Welt-ETF, mit
+heutigen Indexlisten, also eher zu gut) und der realistische Depot-Backtest (zeitpunktgenau in 27 % der Läufe vor dem ETF).
+
+- **Deckel:** Der Einzelaktien-Teil (Screener-Teil mit Cash) bleibt bei höchstens 10 % des Gesamtvermögens, wie die
+  Obergrenze in der App (Kern › Stand). Kein Aufstocken über den Deckel, solange der Versuch läuft.
+- **Regeln:** wie heute, Bullenfilter aus. Ändern sich Regel, Datenfilter oder Kriterien, beginnt eine neue Version mit
+  eigenem Protokoll; der laufende Stand wird dabei getrennt ausgewiesen.
+- **Messung:** `find-stocks vergleich` für die echten Profile: jeder Screener-Trade gegen denselben Euro-Betrag am selben
+  Tag im Vanguard FTSE All-World, nach Gebühren, Spread und Steuern. Daneben der Vorwärtstest der Testprofile
+  (`find-stocks journal`). Gezählt wird ab dem 1. 12. 2026.
+- **Zwischenblick 1. 12. 2027:** Liegt der Screener-Teil mehr als 10 Prozentpunkte hinter dem Schatten-ETF, endet der
+  Versuch und der Topf geht in den ETF.
+- **Entscheid frühestens 1. 6. 2028** und erst mit mindestens 30 abgeschlossenen Signalen je mittelfristiger Regel
+  (momentum_trend, breakout, pullback) im Vorwärtstest. Weiter nur, wenn der Screener-Teil nach Kosten und Steuern
+  vor dem Schatten-ETF liegt. Sonst geht der Topf in den ETF.
+- Ein positives Zwischenergebnis ändert nichts am Deckel; erst der Entscheid und danach Noah.
