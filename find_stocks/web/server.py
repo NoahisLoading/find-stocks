@@ -1722,6 +1722,11 @@ class Handler(BaseHTTPRequestHandler):
                     # Nur für Käufe, die beim Broker schon ausgeführt sind: buchen und im Journal vermerken
                     chk = {"block": [], "warn": [msg + " Als bereits ausgeführter Kauf nachgetragen."]}
                     b["confirm"] = True
+                if chk["block"] and b.get("bereits_ausgefuehrt"):
+                    # wie „find-stocks kauf --trotzdem“: beim Broker schon ausgeführt, also buchen und
+                    # die gerissenen Limits als bestätigte Hinweise im Journal vermerken
+                    chk = {"block": [], "warn": chk["warn"] + chk["block"]}
+                    b["confirm"] = True
                 if chk["block"]:
                     return self._json({"blocked": True, "errors": chk["block"],
                                        "error": "Kauf nicht eingetragen: " + " ".join(chk["block"])}, 409)
@@ -1811,6 +1816,30 @@ class Handler(BaseHTTPRequestHandler):
                                              b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")),
                                              church_tax=tax.person_settings(conn)["church_tax"])
                 return self._json(p)
+            if u.path == "/api/profile/settings":   # Profilwerte, die sonst „find-stocks profil aendern“ setzt
+                name = portfolio.get_profile(conn, b["profil"])["name"]
+                changes = {k: b.get(k) for k in ("risk", "allow_short", "horizon", "max_risk_class")}
+                if b.get("broker") is not None or b.get("tariff") is not None:
+                    old_p = portfolio.get_profile(conn, name)
+                    changes["broker"] = b.get("broker") or old_p["broker"]
+                    changes["tariff"] = b.get("tariff") or old_p["tariff"]
+                    fees.model(changes["broker"], changes["tariff"])   # vor dem Speichern prüfen
+                for k, v in changes.items():   # erst alles prüfen, dann speichern: nichts halb übernehmen
+                    if v is not None:
+                        portfolio.check_field(k, v)
+                if b.get("church_tax") is not None:
+                    portfolio.check_field("church_tax", b["church_tax"])
+                if b.get("capital") not in (None, ""):
+                    portfolio.set_capital(conn, name, b["capital"])
+                p = portfolio.update_profile(conn, name, **changes)
+                if b.get("church_tax") is not None:   # gilt für die Person, also alle Depots (wie Depot › Steuer)
+                    tax.set_person_settings(conn, church_tax=b["church_tax"])
+                    p = portfolio.get_profile(conn, name)
+                with STATE.lock:   # Signale und Positionsgrößen mit den neuen Werten neu rechnen
+                    STATE.scans.pop(name, None)
+                    for key in [k for k in STATE.hscans if k[0] == name]:
+                        STATE.hscans.pop(key, None)
+                return self._json(clean(p))
             if u.path == "/api/profile/delete":   # nur mit dem Namen als Bestätigung
                 name = b["profil"]
                 if (b.get("confirm") or "").strip() != name:
