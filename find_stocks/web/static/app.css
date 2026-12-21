@@ -256,6 +256,10 @@ table.bt { width: 100%; border-collapse: collapse; font-size: 13.5px; font-varia
 table.bt th { color: var(--text-3); font-weight: 300; text-align: right; padding: 6px 4px; }
 table.bt th:first-child, table.bt td:first-child { text-align: left; }
 table.bt td { padding: 8px 4px; border-top: 1px solid rgba(255,255,255,.05); text-align: right; }
+table.sec-t th, table.sec-t td { text-align: left; vertical-align: top; }
+table.sec-t small { white-space: nowrap; }
+#sec-m { max-width: 170px; }
+table.sec-t td button { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-3); cursor: pointer; }
 .scroll-x { overflow-x: auto; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .toolbar .segmented { margin-bottom: 0; }

@@ -33,7 +33,8 @@ find-stocks profil neu Test --kapital 100 --broker scalable --tarif prime --risi
 find-stocks tarife                       # alle Broker/Tarife
 
 # 2. Indexlisten und Kurse laden (erstes Mal dauert einige Minuten)
-find-stocks daten update                 # US + DE + Zinsen/VIX/Kreditspread; nur DE: --markt de
+find-stocks daten update                 # alle Märkte + Zinsen/VIX/Kreditspread; nur DE: --markt de
+find-stocks daten update --aus-datei snapshot.json   # fehlende Aktien und Sektoren aus einem Datenstand ergänzen
 find-stocks daten historie               # einmalig 20 Jahre Kurse für Backtests über mehrere Crashs (2008, 2011, 2020, 2022)
 find-stocks daten info                   # Sektor, Land, Qualität, Value, Days-to-Cover (monatlich reicht)
 
@@ -46,7 +47,7 @@ find-stocks backtest --profil Haupt --aus-datei snapshot.json
 # 4. Täglich: Kandidaten finden
 find-stocks scan --profil Haupt
 find-stocks scan --profil Haupt --seite long --horizont swing --risiko-max mittel --news
-find-stocks scan --profil Haupt --sektoren   # Sektor-Übersicht je Land mit Trend und Zinsbeta
+find-stocks scan --profil Haupt --sektoren   # Sektor-Übersicht je Markt mit Trend und Zinsbeta
 
 # 5. Kauf eintragen, dann täglich prüfen, ob eine Ausstiegsregel ausgelöst hat
 find-stocks kauf SAP.DE 2 --preis 210.50 --profil Haupt --horizont swing

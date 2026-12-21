@@ -157,6 +157,9 @@ function render() {
 addEventListener("hashchange", () => { if (D) { closeSheet(); render(); scrollTo(0, 0); } });
 
 /* ---------- Start ---------- */
+// Märkte wie find_stocks/markets.py (gleiche Reihenfolge)
+const MK_NAMES = { us: "USA", de: "Deutschland", us_mid: "USA Mittelwerte", us_small: "USA Nebenwerte", eu: "Euro-Länder", uk: "Großbritannien",
+  ch_nord: "Schweiz/Skandinavien", jp: "Japan", au: "Australien", ca: "Kanada", cn: "China (HK)", asien: "Hongkong/Singapur", in: "Indien", kr: "Südkorea", tw: "Taiwan" };
 function start() {
   const o = P.overview || {}, p = o.profile || {}, t = o.tax || {}, mk = o.markets || {}, rt = o.rates || {};
   const rr = (l, eu, us) => `<tr><td>${l}</td><td>${ok(eu) ? num(eu) + " %" : "–"}</td><td>${ok(us) ? num(us) + " %" : "–"}</td></tr>`;
@@ -167,7 +170,7 @@ function start() {
       <li><b>Signale</b>: heutige Kandidaten mit Einstiegslimit, Stop und Backtest nach Kosten.</li>
       <li><b>Mittel</b> (2–12 Monate) ist der einzige Horizont, der im Backtest robust positiv war.</li>
       <li>Positionsgröße selbst rechnen: höchstens ~1 % deines Kontos bis zum Stop riskieren.</li></ul></section>
-    <section class="card"><h3>Marktlage</h3><div class="rows">${["us", "de"].filter((m) => mk[m]).map((m) => `<div class="row"><span class="k">${m === "us" ? "USA" : "Deutschland"}</span><span class="v" style="white-space:normal;max-width:70%">${esc(mk[m].text)}</span></div>`).join("")}</div>
+    <section class="card"><h3>Marktlage</h3><div class="rows">${Object.keys(MK_NAMES).filter((m) => mk[m]).map((m) => `<div class="row"><span class="k">${MK_NAMES[m]}</span><span class="v" style="white-space:normal;max-width:70%">${esc(mk[m].text)}</span></div>`).join("")}</div>
       ${o.macro_text ? `<p class="note">${esc(o.macro_text)}</p>` : ""}</section>` : `
     <h2>Start</h2><p class="sub">Profil ${esc(p.name)} · ${esc(o.tariff || "")}</p>
     <section class="card"><div class="big">${eur(o.equity)}</div>
@@ -182,7 +185,7 @@ function start() {
         ${o.dividends_year ? `<div class="row"><span class="k">Dividenden dieses Jahr (netto)</span><span class="v pos">${eur(o.dividends_year)}</span></div>` : ""}
       </div></section>
     <section class="card"><h3>Hinweise</h3>${(o.alerts || []).length ? o.alerts.map((a) => `<div class="alert" ${a.ticker ? `data-t="${esc(a.ticker)}"` : ""}><i class="dot ${esc(a.level)}"></i><div><div class="t">${esc(a.title)}</div><div class="d">${dt(a.created)}${a.detail ? " · " + esc(a.detail) : ""}</div></div></div>`).join("") : '<div class="empty">Keine Hinweise.</div>'}</section>
-    <section class="card"><h3>Marktlage</h3><div class="rows">${["us", "de"].filter((m) => mk[m]).map((m) => `<div class="row"><span class="k">${m === "us" ? "USA" : "Deutschland"}</span><span class="v" style="white-space:normal;max-width:70%">${esc(mk[m].text)}</span></div>`).join("")}</div>
+    <section class="card"><h3>Marktlage</h3><div class="rows">${Object.keys(MK_NAMES).filter((m) => mk[m]).map((m) => `<div class="row"><span class="k">${MK_NAMES[m]}</span><span class="v" style="white-space:normal;max-width:70%">${esc(mk[m].text)}</span></div>`).join("")}</div>
       ${o.macro_text ? `<p class="note">${esc(o.macro_text)}</p>` : ""}</section>
     ${rt.available ? `<section class="card"><h3>Zinsen, Kredit, Inflation</h3><div class="scroll-x"><table><thead><tr><th></th><th>Euroraum</th><th>USA</th></tr></thead><tbody>
       ${rr("Leitzins", rt.ecb, rt.fed)}${rr("Anleihen 10 Jahre", rt.eu10 ?? rt.bund10, null)}${rr("Anleihen 3 Monate", rt.eu3m, null)}
@@ -513,7 +516,7 @@ function markt() {
   const hl = (s) => ({ kurzfristig: "1–2 Wochen", swing: "2–6 Wochen", mittelfristig: "2–12 Monate" })[s] || s || "";
   $("#view").innerHTML = `<h2>Markt</h2><p class="sub">Sektoren, Limits und wie die Strategien historisch abgeschnitten haben.</p>
     ${sec.length ? `<section class="card"><h3>Sektoren</h3><p class="note" style="margin:0 0 6px">12-1-Momentum, gleichgewichtet je Land</p><div class="scroll-x"><table><thead><tr><th>Sektor</th><th>Markt</th><th>12-1</th><th>3 M</th><th>über MA200</th><th>Aktien</th></tr></thead><tbody>
-      ${sec.map((s) => `<tr><td>${esc(s.sector)}</td><td>${esc((s.market || "").toUpperCase())}</td><td class="${cls(s.mom_12_1)}">${pct(ok(s.mom_12_1) ? s.mom_12_1 * 100 : null)}</td><td class="${cls(s.mom_3m)}">${pct(ok(s.mom_3m) ? s.mom_3m * 100 : null)}</td><td>${s.above_ma200 ? "ja" : "nein"}</td><td>${num(s.members, 0)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
+      ${sec.map((s) => `<tr><td>${esc(s.sector)}</td><td>${esc(MK_NAMES[s.market] || (s.market || "").toUpperCase())}</td><td class="${cls(s.mom_12_1)}">${pct(ok(s.mom_12_1) ? s.mom_12_1 * 100 : null)}</td><td class="${cls(s.mom_3m)}">${pct(ok(s.mom_3m) ? s.mom_3m * 100 : null)}</td><td>${s.above_ma200 ? "ja" : "nein"}</td><td>${num(s.members, 0)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
     ${lim ? `<section class="card"><h3>Limits für dein Profil</h3><p class="note" style="margin:0">${esc(typeof lim === "string" ? lim : lim.summary || "")}</p>${(lim.notes || []).map((n) => `<p class="warn">${esc(n)}</p>`).join("")}</section>` : ""}
     ${bt.length ? `<section class="card"><h3>Backtest nach Kosten</h3><div class="scroll-x"><table><thead><tr><th>Setup</th><th>Seite</th><th>Horizont</th><th>Trades</th><th>Treffer</th><th>Ø netto</th><th>Jahre im Plus</th><th>robust</th></tr></thead><tbody>
       ${bt.map((b) => `<tr><td style="white-space:normal;min-width:180px">${esc(b.setup_text || b.setup)}</td><td>${b.side === "long" ? "Long" : "Short"}</td><td>${esc(b.horizon_label || hl(b.horizon))}</td><td>${num(b.trades, 0)}</td><td>${num((b.win_rate || 0) * (b.win_rate <= 1 ? 100 : 1), 0)} %</td><td class="${cls(b.avg_net_pct)}">${pct(b.avg_net_pct)}</td><td>${esc(b.pos_years || "–")}</td><td>${b.robust ? '<span class="pill g">ja</span>' : '<span class="pill n">nein</span>'}</td></tr>`).join("")}</tbody></table></div>
