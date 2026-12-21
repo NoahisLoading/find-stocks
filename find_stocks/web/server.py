@@ -1206,6 +1206,7 @@ class _Skip(Exception):
 def news_loop(stop: threading.Event) -> None:
     """Live-News: alle paar Minuten neue Schlagzeilen für Depot, Watchlist und Markt holen.
     Wichtige Meldungen (Stärke >= 3) zu Depot- und Watchlist-Werten werden als Hinweis gemeldet."""
+    wait = 0   # nach gesperrter Datenbank: kürzer warten
     while True:
         minutes = float(config.settings().get("news_feeds", {}).get("live_minutes", 5))
         start = datetime.now().isoformat(timespec="seconds")
@@ -1240,13 +1241,17 @@ def news_loop(stop: threading.Event) -> None:
                                   "warn" if (r["direction"] or 0) < 0 else "info", name, r["ticker"])
         except _Skip:
             pass
-        except Exception:  # noqa: BLE001  (Netz weg o. Ä.: beim nächsten Durchlauf erneut)
-            traceback.print_exc()
+        except Exception as exc:  # noqa: BLE001  (Netz weg o. Ä.: beim nächsten Durchlauf erneut)
+            if "database is locked" in str(exc):   # anderer Schreiber (Tageslauf, Start-Scan): in 1 Min. erneut
+                wait = 60
+            else:
+                traceback.print_exc()
         finally:
             if conn is not None:
                 conn.close()
-        if stop.wait(minutes * 60):
+        if stop.wait(wait if wait else minutes * 60):
             return
+        wait = 0
 
 
 def stop_watch(stop: threading.Event) -> None:
