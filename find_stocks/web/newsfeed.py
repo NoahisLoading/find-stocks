@@ -156,22 +156,25 @@ def refresh(conn: sqlite3.Connection, tickers: list[str], general: bool = True, 
 
     n = 0
     now = datetime.now().isoformat(timespec="seconds")
+    # Erst alle Feeds laden, dann in einem kurzen Schreibvorgang speichern: Vorher lief die Schreibsperre über die
+    # ganzen Netzabrufe, und andere Schreiber (Tageslauf, App) bzw. der Commit liefen in "database is locked".
     with ThreadPoolExecutor(max_workers=8) as ex:
-        for key, tk, items, err in ex.map(work, jobs):
-            if err:
-                log(f"News-Feed {key}: {err}")
-                continue
-            if not tk:   # allgemeine Feeds: nur Markt-/Wirtschaftsthemen oder bekannte Firmen, keine Ratgeber-Spalten
-                names = _universe_names(conn)
-                items = [i for i in items if not _ADVICE.search(i["title"]) and _relevant(i["title"], names)]
-            for i in items[:40]:
-                ev, d, st = news.classify(i["title"])
-                hid = hashlib.sha1(f"{tk}|{_norm_title(i['title'])}".encode()).hexdigest()[:20]
-                cur = sql.insert_ignore(conn, "news_items",
-                                   (hid, tk or None, key, _source_label(key, i["source"]), i["title"][:300],
-                                    i["link"][:1000], i["published"], ev, d, st, now))
-                n += cur.rowcount
-            sql.upsert(conn, "news_fetch", (key, now))
+        results = list(ex.map(work, jobs))
+    for key, tk, items, err in results:
+        if err:
+            log(f"News-Feed {key}: {err}")
+            continue
+        if not tk:   # allgemeine Feeds: nur Markt-/Wirtschaftsthemen oder bekannte Firmen, keine Ratgeber-Spalten
+            names = _universe_names(conn)
+            items = [i for i in items if not _ADVICE.search(i["title"]) and _relevant(i["title"], names)]
+        for i in items[:40]:
+            ev, d, st = news.classify(i["title"])
+            hid = hashlib.sha1(f"{tk}|{_norm_title(i['title'])}".encode()).hexdigest()[:20]
+            cur = sql.insert_ignore(conn, "news_items",
+                               (hid, tk or None, key, _source_label(key, i["source"]), i["title"][:300],
+                                i["link"][:1000], i["published"], ev, d, st, now))
+            n += cur.rowcount
+        sql.upsert(conn, "news_fetch", (key, now))
     conn.commit()
     # aufräumen: älter als 60 Tage
     conn.execute("DELETE FROM news_items WHERE published < ?",
