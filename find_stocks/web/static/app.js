@@ -4353,7 +4353,7 @@ function syncDraw(j) {
   if (j.error) {
     el.className = "sync err";
     el.innerHTML = `<span class="sync-ic">!</span><span class="sync-t">${esc(name)} fehlgeschlagen</span><span class="sync-s">Fehler</span><small>${esc(j.error)}</small>`;
-    el.title = `${name} um ${hhmm(j.finished || j.started)} Uhr fehlgeschlagen: ${j.error} (antippen zum Ausblenden)`;
+    el.title = `${name} um ${hhmm(j.finished || j.started)} Uhr fehlgeschlagen: ` + j.error + " (antippen zum Ausblenden)";   // title ist Text, kein HTML
     return;
   }
   el.className = "sync ok";
