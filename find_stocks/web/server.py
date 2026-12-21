@@ -1175,6 +1175,23 @@ def early_prices_job() -> None:
     refresh_profile_prices(tickers, automatic=True)
 
 
+EARLY_PAUSE_BEFORE_DAILY = timedelta(minutes=20)
+
+
+def close_due_between(since: datetime, now: datetime) -> bool:
+    """Ist zwischen `since` und `now` (naive Ortszeit) an einer Börse ein Schlusskurs fällig geworden
+    (Handelsende + Puffer, werktags in der Zeitzone der Börse)?"""
+    for tz, _, end in set(data.EXCHANGE_HOURS.values()) | {data._NY}:
+        zone = ZoneInfo(tz)
+        for day in {since.astimezone(zone).date(), now.astimezone(zone).date()}:
+            if day.weekday() >= 5:
+                continue
+            moment = (datetime.combine(day, end, tzinfo=zone) + data.CLOSE_BUFFER).astimezone().replace(tzinfo=None)
+            if since < moment <= now:
+                return True
+    return False
+
+
 def _early_tick(now: datetime | None = None, run=None) -> None:
     """Werktags ab web.early_from (Standard 08:00) alle web.early_minutes (Standard 60) die Schlusskurse der
     Börsen holen, die inzwischen geschlossen haben: morgens Asien, gegen 18 Uhr Europa, nach 22 Uhr die USA.
@@ -1187,12 +1204,20 @@ def _early_tick(now: datetime | None = None, run=None) -> None:
     hh, mm = (int(x) for x in str(cfg.get("early_from", "08:00")).split(":"))
     if now.weekday() >= 5 or (now.hour, now.minute) < (hh, mm):
         return
+    # Kurz vor dem Tageslauf keinen Zwischenlauf mehr starten: sonst blockiert er den Tageslauf (18.12. erst 22:28
+    # statt 22:20 gestartet), und die US-Schlusskurse lädt der Tageslauf ohnehin selbst.
+    ah, am = (int(x) for x in str(cfg.get("auto_time", "22:20")).split(":"))
+    if now >= now.replace(hour=ah, minute=am, second=0, microsecond=0) - EARLY_PAUSE_BEFORE_DAILY:
+        return
     conn = _conn()
     try:
         last = _kv_get(conn, "last_early") or ""
     finally:
         conn.close()
-    if last and datetime.fromisoformat(last) > now - timedelta(minutes=minutes):
+    # Fällig nach dem Stundenabstand oder sobald seit dem letzten Lauf eine Börse ihren Schlusskurs hat
+    # (z. B. Xetra/London 17:50 Uhr statt erst beim nächsten Stundentakt bis zu einer Stunde später).
+    if last and datetime.fromisoformat(last) > now - timedelta(minutes=minutes) \
+            and not close_due_between(datetime.fromisoformat(last), now):
         return
     if not STATE.start_job("prices", "Neue Schlusskurse laden"):
         return
