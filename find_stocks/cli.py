@@ -625,6 +625,8 @@ def cmd_backtest(args, conn) -> dict:
     statt der Fortschrittsleiste im Terminal. Gibt eine kurze Zusammenfassung zurück."""
     melde = getattr(args, "melde", None) or (lambda **kw: None)
     prof = portfolio.get_profile(conn, args.profil)
+    if getattr(args, "aus_datei", None):
+        return _backtest_import(conn, prof, args.aus_datei)
     melde(schritt="Kursdaten laden")
     fm = fees.model(prof["broker"], prof["tariff"])
     args.markt = args.markt or mkts.signal_keys()
@@ -714,6 +716,28 @@ def cmd_backtest(args, conn) -> dict:
     rows = table.to_dict("records")
     return {"aktien": len(dfs), "setups": len(rows), "robust": sum(1 for r in rows if backtest.robust(r)),
             "gespeichert": not args.nicht_speichern}
+
+
+def _backtest_import(conn, prof, path: str) -> dict:
+    """Trefferquoten aus einem Datenstand übernehmen statt rechnen (z. B. für den Morgenbericht in der Cloud,
+    der nur 2 Jahre Kurse hat). Quelle: snapshot.json oder public.json eines Rechners mit vollem Backtest."""
+    import json
+    from pathlib import Path
+    key = f"{prof['broker']}:{prof['tariff']}"
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Datenstand nicht lesbar: {path} ({exc})") from exc
+    rows = backtest.stats_from_export(doc, key)
+    if not rows:
+        raise ValueError(f"Im Datenstand stehen keine Trefferquoten für {key}. Dort zuerst den Backtest rechnen "
+                         "(App: Aktien-Ideen › Auswertung oder find-stocks backtest).")
+    n = backtest.import_stats(conn, rows, key)
+    robust = sum(1 for r in rows if backtest.robust(r))
+    computed = max(str(r.get("computed") or "") for r in rows)[:10] or "?"
+    console.print(f"{n} Trefferquoten für {key} übernommen (gerechnet am {computed}), davon {robust} robust. "
+                  "Der Scan nutzt sie ab jetzt für Horizontwahl und Ausblenden negativer Setups.")
+    return {"uebernommen": n, "robust": robust, "gerechnet": computed}
 
 
 def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) -> None:
@@ -1065,6 +1089,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="alte Rechnung: Horizont und Setups im Depot-Backtest mit der Statistik des ganzen Zeitraums "
                          "wählen (Vorausschau); Standard ist walk-forward, je Jahr nur vorher geschlossene Trades")
     bt.add_argument("--laeufe", type=int, default=200, help="Läufe mit zufälliger Signalauswahl für die Streuung")
+    bt.add_argument("--aus-datei", metavar="DATEI",
+                    help="nicht rechnen, sondern Trefferquoten aus einem Datenstand (snapshot.json oder public.json) "
+                         "für den Tarif des Profils übernehmen, z. B. für den Morgenbericht in der Cloud")
 
     vg = sub.add_parser("vergleich", help="echte Screener-Trades gegen den Welt-ETF (Vorwärtstest)")
     vg.add_argument("--profil", required=True)
