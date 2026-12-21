@@ -426,7 +426,8 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "id": p["id"], "ticker": p["ticker"], "name": sec.get("name"), "side": p["side"], "shares": p["shares"],
             "entry": p["entry_price"], "entry_date": p["entry_date"], "price": c.price, "price_eur": c.price_eur,
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
-            "tp2": p["tp2"], "tp2_from_profile": bool(p.get("tp2_from_profile")), "horizon": p["horizon"], "k": p.get("k"),
+            "tp2": p["tp2"], "tp2_from_profile": bool(p.get("tp2_from_profile")),
+            "tp1_from_profile": bool(p.get("tp1_from_profile")), "trail_from_r": p.get("trail_from_r"), "horizon": p["horizon"], "k": p.get("k"),
             "avg_win_pct": (stats_map.get((p["setup"], p["horizon"])) or {}).get("avg_win_pct"),
             "vol_scale": scanner.vol_scale(vctx, p["ticker"], p["horizon"]),
             "horizon_label": (rules.ROLE_TEXT.get(c.role) if c.role in ("kern", "restposten", "ohne_stop")
@@ -1894,6 +1895,12 @@ class Handler(BaseHTTPRequestHandler):
                 with STATE.lock:
                     STATE.scans.pop(b["profil"], None)
                 return self._json({"ok": True, "autopilot": bool(p.get("autopilot"))})
+            if u.path == "/api/ausstieg":   # Teilverkauf +x R und Stop nachziehen ab +x R je Profil (0 = aus)
+                name = portfolio.get_profile(conn, b["profil"])["name"]
+                p = portfolio.update_profile(conn, name, tp1_r=b.get("tp1_r"), trail_from_r=b.get("trail_from_r"))
+                with STATE.lock:
+                    STATE.scans.pop(name, None)
+                return self._json({"ok": True, "tp1_r": p.get("tp1_r"), "trail_from_r": p.get("trail_from_r")})
             if u.path == "/api/marktampel":
                 p = portfolio.update_profile(conn, b["profil"], market_light=1 if b.get("on") else 0)
                 with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft (alle Horizonte)
