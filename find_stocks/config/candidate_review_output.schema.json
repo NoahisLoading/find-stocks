@@ -1,0 +1,89 @@
+{
+  "$defs": {
+    "Assessment": {
+      "additionalProperties": false,
+      "properties": {
+        "ticker": {
+          "title": "Ticker",
+          "type": "string"
+        },
+        "thesis_summary": {
+          "description": "Investment-Case, höchstens 3 Sätze und 400 Zeichen",
+          "title": "Thesis Summary",
+          "type": "string"
+        },
+        "bear_case": {
+          "description": "Was die These kaputt macht, höchstens 400 Zeichen",
+          "title": "Bear Case",
+          "type": "string"
+        },
+        "invalidation_note": {
+          "description": "Wann die These nicht mehr gilt, höchstens 300 Zeichen",
+          "title": "Invalidation Note",
+          "type": "string"
+        },
+        "stop_price": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Genau der stop_price aus der Eingabe, sonst null",
+          "title": "Stop Price"
+        },
+        "fields_used": {
+          "description": "Eingabefelder, auf die sich der Text stützt",
+          "items": {
+            "type": "string"
+          },
+          "title": "Fields Used",
+          "type": "array"
+        },
+        "data_gaps": {
+          "description": "Eingabefelder, die fehlen (null sind) und für die Einschätzung zählen",
+          "items": {
+            "type": "string"
+          },
+          "title": "Data Gaps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ticker",
+        "thesis_summary",
+        "bear_case",
+        "invalidation_note",
+        "stop_price",
+        "fields_used",
+        "data_gaps"
+      ],
+      "title": "Assessment",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Antwort des Modells. Längen und Abgleich mit der Eingabe prüft `validate_output` (Kontext nötig).",
+  "properties": {
+    "as_of_date": {
+      "format": "date",
+      "title": "As Of Date",
+      "type": "string"
+    },
+    "candidates": {
+      "items": {
+        "$ref": "#/$defs/Assessment"
+      },
+      "title": "Candidates",
+      "type": "array"
+    }
+  },
+  "required": [
+    "as_of_date",
+    "candidates"
+  ],
+  "title": "ModelOutput",
+  "type": "object"
+}
