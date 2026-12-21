@@ -284,6 +284,7 @@ table.t { width: 100%; border-collapse: collapse; font-size: 14.5px; margin-top:
 .t tr.tap { cursor: pointer; } .t tr.tap:hover td { background: rgba(255,255,255,.03); }
 .t .mut, .mut { color: var(--text-3); }
 .up { color: var(--green); } .dn { color: var(--red); }
+.kpis b.up { color: var(--green); } .kpis b.dn { color: var(--red); }   /* Kennzahlen im Vergleich farbig, trotz eigener Farbe der Kachel */
 .tscroll { overflow-x: auto; margin: 0 -6px; }
 .wbar { height: 9px; border-radius: 6px; background: rgba(255,255,255,.07); overflow: hidden; margin: 6px 0 2px; }
 .wbar i { display: block; height: 100%; border-radius: 6px; }

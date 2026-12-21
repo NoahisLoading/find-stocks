@@ -501,6 +501,8 @@ async function renderHeute() {
     ${other.length ? `<details class="more-alerts" ${todo.length || innerWidth < 980 ? "" : "open"}><summary>Weitere Hinweise (${other.length}${o.unseen ? `, ${o.unseen} neu` : ""}): Signale, Markt, Infos</summary>${other.map(alertRow).join("")}</details>` : ""}
   </article>
   </div>
+  <article class="card" id="h-verlauf">${cardHead("Depot gegen Welt-ETF", "gleiche Einzahlungen im ETF angelegt", "depot", "Rendite")}
+    <div id="h-verlauf-body"><div class="skeleton" style="height:150px"></div></div></article>
   <div class="cockpit">
     <div class="cp-col">
       <article class="card" id="h-pos">${cardHead("Offene Positionen", `${o.positions ?? 0} im Depot`, "depot", "Depot")}
@@ -528,6 +530,8 @@ async function renderHeute() {
     .catch((e) => { if (here()) $("#h-sig-rows").innerHTML = `<div class="empty">Scan nicht geladen: ${esc(e.message)}</div>`; });
   api(`/api/watchlist?${q("&leicht=1")}`).then((ws) => { if (here()) { S.watchRows = ws; drawHeuteWatch(ws); } })
     .catch((e) => { if (here()) $("#h-watch-rows").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+  api(`/api/rendite?${q()}`).then((r) => { if (here()) drawHeuteVerlauf(r); })
+    .catch((e) => { if (here()) $("#h-verlauf-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   const [kp, cal, plans] = await Promise.all([api(`/api/kernplan?${q()}`).catch(() => null), api(`/api/calendar?${q()}`).catch(() => []), api(`/api/plans?${q()}`).catch(() => null)]);
   if (!here()) return;
   if (kp) {
@@ -548,6 +552,30 @@ async function renderHeute() {
   dated.sort((x, y) => String(x.date).localeCompare(String(y.date)));
   $("#h-dates-rows").innerHTML = dated.length ? dated.slice(0, 8).map((d) => `<div class="row"><span class="k">${d.text}${d.tag ? ` <small class="mut">${esc(d.tag)}</small>` : ""}</span><span class="v">${dayFmt(d.date, false)}</span></div>`).join("")
     : '<div class="empty" style="padding:10px 0">Keine Termine in den nächsten Wochen.</div>';
+}
+
+// Depotverlauf gegen den Welt-ETF mit denselben Einzahlungen (Daten wie Depot › Rendite)
+function drawHeuteVerlauf(r, key) {
+  const box = $("#h-verlauf-body");
+  if (!box) return;
+  const s = r.series;
+  if (!s || !s.etf || !r.periods.length) {
+    box.innerHTML = `<div class="empty" style="padding:10px 0">${esc(s && !s.etf ? "Für den Welt-ETF sind noch keine Kurse geladen." : r.note)}</div>`;
+    return;
+  }
+  const sel = r.periods.find((p) => p.key === key) || r.periods.find((p) => p.key === "start") || r.periods.at(-1);
+  const idx = s.dates.map((d, i) => i).filter((i) => s.dates[i] >= sel.start && s.dates[i] <= sel.end);
+  const e = sel.etf, diff = e ? sel.value_end - e.value_end : null, cls = (v) => (v == null ? "" : v >= 0 ? "up" : "dn");
+  box.innerHTML = `<div class="btn-row" style="margin-top:8px;flex-wrap:wrap">${r.periods.map((p) => `<button class="pill-btn${p.key === sel.key ? " on" : ""}" data-hk="${p.key}" aria-pressed="${p.key === sel.key}" type="button">${esc(p.label)}</button>`).join("")}</div>
+    <div class="kpis cp-kpis">
+      <div><span class="mut">Depot</span><b class="${cls(sel.ttwror)}">${pct(sel.ttwror * 100)}</b></div>
+      <div><span class="mut">${esc(r.etf_name)}</span><b class="${cls(e?.ttwror)}">${e?.ttwror == null ? "–" : pct(e.ttwror * 100)}</b></div>
+      <div><span class="mut">Abstand zum ETF heute</span><b class="${cls(diff)}">${diff == null ? "–" : (diff > 0 ? "+" : "") + eur(diff)}</b></div></div>
+    <div class="proj" id="h-vchart"></div>
+    <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.85)"></i>Depot ${eur(sel.value_end)}</span><span><i style="background:rgba(255,255,255,.45)"></i>Welt-ETF ${e ? eur(e.value_end) : "–"}</span></div>`;
+  box.querySelectorAll("[data-hk]").forEach((b) => b.addEventListener("click", () => drawHeuteVerlauf(r, b.dataset.hk)));
+  const lbl = idx.map((i) => new Date(s.dates[i]).toLocaleDateString("de-DE", idx.length > 70 ? { month: "short", year: "2-digit" } : { day: "2-digit", month: "2-digit" }));
+  drawLines($("#h-vchart"), lbl, [{ v: idx.map((i) => s.etf[i]), c: "rgba(255,255,255,.45)", dash: true }, { v: idx.map((i) => s.value[i]), c: "rgba(255,255,255,.85)" }], { fit: true });
 }
 
 // Positionen kompakt: Kursverlauf, Ergebnis und die Lage zwischen Stop und Ziel
@@ -3555,11 +3583,13 @@ function drawLines(el, labels, series, o = {}) {
   if (!el) return;
   const W = Math.max(320, Math.min(900, el.clientWidth || 600)), H = 210, n = Math.max(1, labels.length - 1);
   const all = series.flatMap((s) => s.v).concat(o.band ? o.band[1] : []).filter((v) => v != null);
-  const mx = Math.max(1, ...all) * 1.05;
-  const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - (v / mx) * (H - 34);
+  // fit: Achse vom kleinsten bis zum größten Wert statt ab null, damit kleine Abstände sichtbar werden
+  const hi = Math.max(1, ...all), lo = o.fit ? Math.min(...all) : 0, pad = o.fit ? (hi - lo || hi * 0.02) * 0.08 : 0;
+  const mx = o.fit ? hi + pad : hi * 1.05, mn = o.fit ? Math.max(0, lo - pad) : 0;
+  const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - ((v - mn) / (mx - mn)) * (H - 34);
   const line = (a) => a.map((v, i) => (v == null ? "" : `${i && a[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)).join("");
   const band = o.band ? line(o.band[1]) + o.band[0].map((v, i) => [i, v]).reverse().map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") + "Z" : "";
-  const ticks = [0, 0.5, 1].map((f) => mx * f / 1.05);
+  const ticks = o.fit ? [0, 0.5, 1].map((f) => lo + (hi - lo) * f) : [0, 0.5, 1].map((f) => mx * f / 1.05);
   const every = Math.max(1, Math.ceil(labels.length / (W < 500 ? 4 : 6)));
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
     ${ticks.map((t) => `<line x1="0" x2="${W - 46}" y1="${y(t)}" y2="${y(t)}" stroke="rgba(255,255,255,.06)"/><text x="${W - 42}" y="${y(t) + 4}" fill="rgba(255,255,255,.45)" font-size="11">${big(t)}</text>`).join("")}
