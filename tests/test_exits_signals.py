@@ -143,3 +143,39 @@ def test_regime():
     assert regime(up)[0] is True
     down = make_prices(300, drift=-0.002, seed=9)
     assert regime(down)[0] is False
+
+
+def test_mittel_trailing_nur_mit_profil_einstellung(home):
+    """Mittel-Horizont zieht nicht nach; mit trail_from_r aus dem Profil ab +x R schon (Testkunden 21. 12. 2026)."""
+    hist = make_prices(260, drift=0.001, seed=5, end=pd.Timestamp("2026-01-02"))
+    rows = [[100 + 3 * i, 101 + 3 * i, 99.5 + 3 * i, 100.5 + 3 * i] for i in range(10)]   # bis +27, Stop 95 → 5 R
+    df = pd.concat([hist, _frame(rows)])
+    pos = _pos(entry_date="2026-01-05", horizon="mittel", tp1=None, tp2=None, k=4.0)
+    assert not [r for r in check_position(pos, df, features(df)) if r.action == "stop_nachziehen"]
+    moves = [r for r in check_position({**pos, "trail_from_r": 2.0}, df, features(df)) if r.action == "stop_nachziehen"]
+    assert moves and moves[0].new_stop > 95
+    # noch nicht bei +2 R: kein Nachziehen
+    assert not [r for r in check_position({**pos, "trail_from_r": 50.0}, df, features(df))
+                if r.action == "stop_nachziehen"]
+
+
+def test_exit_plan_aus_dem_profil(home):
+    from find_stocks import scanner
+    pos = {"entry_price": 100.0, "initial_stop": 90.0, "stop": 92.0, "tp1": None, "tp2": None, "side": "long"}
+    out = scanner.with_exit_plan(pos, {"tp1_r": 3.0, "trail_from_r": 2.0})
+    assert out["tp1"] == 130.0 and out["tp1_from_profile"] and out["trail_from_r"] == 2.0
+    assert scanner.with_exit_plan(pos, {"tp1_r": None, "trail_from_r": None}) == pos
+    assert scanner.with_exit_plan({**pos, "tp1": 120.0}, {"tp1_r": 3.0})["tp1"] == 120.0   # eigenes Ziel bleibt
+    kern = {**pos, "stop": None, "initial_stop": None}
+    assert scanner.with_exit_plan(kern, {"tp1_r": 3.0, "trail_from_r": 2.0}) == kern
+
+
+def test_ausstieg_im_profil_speichern(conn):
+    from find_stocks import portfolio
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    p = portfolio.update_profile(conn, "P", tp1_r="3", trail_from_r=2)
+    assert p["tp1_r"] == 3.0 and p["trail_from_r"] == 2.0
+    p = portfolio.update_profile(conn, "P", tp1_r=0, trail_from_r="")
+    assert p["tp1_r"] is None and p["trail_from_r"] is None
+    with pytest.raises(portfolio.ProfileError):
+        portfolio.update_profile(conn, "P", trail_from_r=-1)

@@ -162,7 +162,11 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame, rules: dict
     be = hz.get("breakeven_r")
     if be is not None and gain_r >= be and on("nachziehen"):
         new_stop = ratchet(new_stop, entry, side)
-    if hz.get("trailing") and on("nachziehen") and np.isfinite(atr) and gain_r >= float(hz.get("trail_from_r") or 0):
+    # Profil-Einstellung "Stop nachziehen ab +x R" (scanner.with_exit_plan) gilt auch in Horizonten ohne Trailing
+    prof_trail = pos.get("trail_from_r")
+    trailing = bool(hz.get("trailing")) or prof_trail is not None
+    trail_from = float(prof_trail if prof_trail is not None else (hz.get("trail_from_r") or 0))
+    if trailing and on("nachziehen") and np.isfinite(atr) and gain_r >= trail_from:
         lb = int(hz.get("trail_lookback", 22))
         window = since.iloc[-lb:]
         new_stop = ratchet(new_stop, trail_level(window["High"].to_numpy(), window["Low"].to_numpy(), atr, k, side),

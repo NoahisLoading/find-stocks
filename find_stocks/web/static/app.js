@@ -2657,6 +2657,8 @@ async function renderProfil() {
       <div class="rows">
         <div class="row"><span class="k">Index-Ampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Teilverkauf +3 R<br><small class="mut">Hälfte verkaufen, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht, der Rest läuft weiter. Nicht als Standard getestet: ein festes Ziel kostete je Trade (Runde 8)</small></span><span class="v"><button class="btn ghost" id="tp1-go" style="height:36px;padding:0 14px">${p.tp1_r ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Stop nachziehen ab +2 R<br><small class="mut">Ab +2 R Buchgewinn zieht der Stop mit Abstand k × ATR unter dem Hoch nach, nur nach oben, auch im Mittel-Horizont. Im Test (Runde 8b/8c) je Trade rund −2 % gegenüber Halten, dafür kleinerer größter Rückgang</small></span><span class="v"><button class="btn ghost" id="tr-go" style="height:36px;padding:0 14px">${p.trail_from_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (ETF-Basis), Einzelaktien nur bis zur eigenen Grenze, Signale und Regeln wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
       </div>${profileSettingsForm(p)}</article>
     ${p.autopilot ? autopilotCard(ap) : rulesCard(rg)}
@@ -2682,6 +2684,14 @@ async function renderProfil() {
       S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
     } catch (e) { toast(e.message); }
   });
+  const ausstieg = (body) => async () => {
+    try {
+      await api("/api/ausstieg", { body: { profil: S.profile, ...body } });
+      S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
+    } catch (e) { toast(e.message); }
+  };
+  $("#tp1-go")?.addEventListener("click", ausstieg({ tp1_r: p.tp1_r ? 0 : 3 }));
+  $("#tr-go")?.addEventListener("click", ausstieg({ trail_from_r: p.trail_from_r ? 0 : 2 }));
   $("#ap-go")?.addEventListener("click", async () => {
     try {
       await api("/api/autopilot", { body: { profil: S.profile, on: !p.autopilot } });

@@ -164,6 +164,12 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
     ("profiles", "sell_target_r", "REAL"),
     # Verwaltetes Papier-Profil (Claude): Tageslauf kauft/verkauft streng nach den Regeln (autopilot.py)
     ("profiles", "autopilot", "INTEGER NOT NULL DEFAULT 0"),
+    # Ausstieg je Profil (Noahs Wunsch 21. 12. 2026, Testkunden): beides aus = NULL, Standard bleibt ohne.
+    # trail_from_r: Stop ab +x R Buchgewinn nachziehen (Chandelier, Faktor k der Position), auch im Mittel-Horizont.
+    #   Runde 8b/8c (T8/A1, ab +2 R): je Trade −1,8 bis −2,0 Punkte (t −4,2 bis −4,5), größter Rückgang kleiner.
+    # tp1_r: Teilverkauf der Hälfte bei +x R (Ziel 1), der Rest läuft weiter (Halteband, Stop).
+    ("profiles", "trail_from_r", "REAL"),
+    ("profiles", "tp1_r", "REAL"),
 ] + [
     # Trade-Journal: Grund, Gefühl, Notiz, eigene Angabe "nach Plan", Empfehlung der App, erkannte Abweichungen
     ("trades", c, t) for c, t in (

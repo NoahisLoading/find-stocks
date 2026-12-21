@@ -52,9 +52,12 @@ def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: 
 def update_profile(conn: sqlite3.Connection, name: str, **changes) -> dict:
     get_profile(conn, name)
     allowed = {"broker", "tariff", "risk", "allow_short", "horizon", "max_risk_class", "church_tax", "allowance",
-               "market_light", "sell_target_r", "autopilot"}
+               "market_light", "sell_target_r", "autopilot", "trail_from_r", "tp1_r"}
     for key, value in changes.items():
         if value is None:
+            continue
+        if key in ("trail_from_r", "tp1_r") and value in ("", 0, 0.0, "0", "aus", False):
+            conn.execute(f"UPDATE profiles SET {key}=NULL WHERE name=?", (name,))   # aus
             continue
         if key not in allowed:
             raise ProfileError(f"Feld {key} kann nicht geändert werden")
@@ -89,6 +92,14 @@ def check_field(key: str, value):
         raise ProfileError("Kirchensteuer: 0, 0.08 oder 0.09")
     if key in ("allow_short", "market_light", "autopilot"):
         return int(bool(value))
+    if key in ("trail_from_r", "tp1_r"):
+        try:
+            r = float(str(value).replace(",", "."))
+        except ValueError:
+            raise ProfileError(f"{key}: keine Zahl (Vielfaches von R, z. B. 2)") from None
+        if not math.isfinite(r) or not 0 < r <= 20:
+            raise ProfileError(f"{key} muss zwischen 0 und 20 R liegen (0 = aus)")
+        return r
     return value
 
 
