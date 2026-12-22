@@ -1,9 +1,62 @@
 """Zinsen auf Cash: je Tag min(Cash, Grenze) × Satz / 365, Gutschrift am Ersten des Folgemonats, mit Steuer."""
+import json
+import shutil
+import subprocess
 from datetime import date
+from pathlib import Path
 
 import pytest
 
 from find_stocks import cashzinsen, portfolio, tax
+from find_stocks.web import server
+
+APP = Path(server.__file__).parent / "static" / "app.js"
+
+# Führt das echte Formular aus app.js mit nachgebauten Feldern aus und gibt die gesendete Einstellung zurück
+FORM_JS = r"""
+const [src, z, steps] = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const els = {}, sent = [], toasts = [];
+const $ = (s) => els[s] ??= { value: "", on: {}, addEventListener(t, f) { this.on[t] = f; } };
+const ICON = {}, S = { profile: "P" }, num = String, openSheet = () => {}, closeSheet = () => {};
+const toast = (t) => toasts.push(t), refreshOverview = async () => {}, renderDepot = () => {};
+const api = async (u, o) => { sent.push(o.body); return o.body; };
+eval(src + "; openCashInterest(z)");
+(async () => {
+  $("#ci-cap").value = z.cap ? String(z.cap) : "";
+  for (const [id, v, ev] of steps) { $(id).value = v; $(id).on[ev]?.(); }
+  await $("#ci-go").on.click();
+  console.log(JSON.stringify({ sent: sent[0] ?? null, toast: toasts[0] }));
+})();
+"""
+
+
+def _form(z: dict, *steps) -> dict:
+    js = APP.read_text(encoding="utf-8")
+    parse = js[js.index("const parseDe = "):js.index("/* ---------- Depot ---------- */")]
+    form = js[js.index("function openCashInterest("):js.index("function positionCard(")]
+    r = subprocess.run(["node", "-e", FORM_JS], input=json.dumps([parse + form, z, steps]), text=True,
+                       capture_output=True, check=True, timeout=30)
+    return json.loads(r.stdout)
+
+
+RATE, CAP, ON = (lambda v: ("#ci-rate", v, "input")), (lambda v: ("#ci-cap", v, "input")), (lambda v: ("#ci-on", v, "change"))
+AUS = {"on": False, "rate_pa": 0}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node fehlt")
+def test_formular_satz_schaltet_ein_und_grenze_mit_tausenderpunkt():
+    assert _form(AUS, RATE("2,75"))["sent"] == {"profil": "P", "on": True, "rate_pa": 2.75, "cap": None}
+    assert _form(AUS, ON("0"), RATE("2,75"))["sent"]["on"] is False   # selbst ausgeschaltet bleibt aus
+    for text in ("50.000", "50000", "50.000 €", "50.000,00"):
+        assert _form(AUS, RATE("2"), CAP(text))["sent"]["cap"] == 50_000
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node fehlt")
+def test_formular_meldet_fehlende_werte():
+    r = _form(AUS, ON("1"), RATE("0"))
+    assert r["sent"] is None and "Zinssatz" in r["toast"]
+    r = _form(AUS, RATE("2"), CAP("abc"))
+    assert r["sent"] is None and "Obergrenze" in r["toast"]
 
 
 def test_aus_bucht_nichts(conn):

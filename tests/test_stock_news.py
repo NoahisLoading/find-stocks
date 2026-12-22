@@ -1,5 +1,6 @@
 """Steckbrief, Sparplan und News-Feed (ohne Netz)."""
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import numpy as np
 import pandas as pd
@@ -46,7 +47,8 @@ def test_news_payload_dedupes(home, monkeypatch):
     conn = server._conn()
     portfolio.create_profile(conn, "N", 1000, "tr", "bestpreis")
     conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('SAP.DE','SAP SE','de','EUR')")
-    monkeypatch.setattr(newsfeed, "_get", lambda url: GOOGLE if "google" in url else "<rss/>")
+    feed = GOOGLE.replace("Tue, 01 Dec 2026", format_datetime(datetime.now(timezone.utc) - timedelta(days=1))[:16])   # alte News fallen raus
+    monkeypatch.setattr(newsfeed, "_get", lambda url: feed if "google" in url else "<rss/>")
     r = newsfeed.news_payload(conn, "N", None, ticker="SAP.DE")
     assert len(r["items"]) == 1 and r["items"][0]["ticker"] == "SAP.DE"
     assert r["items"][0]["topic"] == "Prognose"
