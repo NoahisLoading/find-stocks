@@ -376,6 +376,7 @@ def cmd_kauf(args, conn) -> None:
     _entry, stop, tp1, tp2, k = _levels_for(conn, t, side, args.horizont)
     if args.stop:
         stop = args.stop
+        portfolio.check_stop(side, args.preis, stop)
     fx = data.fx_rate(conn, sec["currency"], _day(args.datum))   # Wechselkurs vom Buchungstag
     from .web import extras   # gleiche Limit-Prüfung wie in der App
     try:

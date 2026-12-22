@@ -357,12 +357,14 @@ def plan_add(conn: sqlite3.Connection, profile: str, b: dict) -> dict:
     rhythm = b.get("rhythm", "monatlich")
     if rhythm not in RHYTHMS:
         raise ValueError("Rhythmus unbekannt")
-    amount = float(str(b.get("amount")).replace(",", "."))
+    amount = portfolio.parse_amount(b.get("amount"), "Betrag")
     if amount <= 0:
         raise ValueError("Betrag muss größer als 0 sein")
     universe.ensure_security(conn, ticker)
     if data.load_prices(conn, ticker).empty:
         data.update(conn, [ticker], years=20, log=lambda *_: None)
+        if data.load_prices(conn, ticker).empty:
+            raise ValueError(f"Keine Kurse für {ticker} gefunden. Kürzel wie bei Yahoo schreiben, z. B. EUNL.DE.")
     start = b.get("start") or date.today().isoformat()
     conn.execute("INSERT INTO savings_plans (profile, name, isin, ticker, amount, rhythm, day, start, created) "
                  "VALUES (?,?,?,?,?,?,?,?,?)",

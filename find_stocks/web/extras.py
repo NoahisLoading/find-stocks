@@ -195,6 +195,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
 def watch_add(conn: sqlite3.Connection, profile: str, ticker: str, above=None, below=None, note=None) -> dict:
     ensure_schema(conn)
     portfolio.get_profile(conn, profile)
+    above, below = _f(above), _f(below)
     sec = universe.ensure_security(conn, ticker.upper())
     if data.load_prices(conn, sec["ticker"]).empty:
         data.update(conn, [sec["ticker"]], log=lambda *_: None)
@@ -207,7 +208,7 @@ def watch_add(conn: sqlite3.Connection, profile: str, ticker: str, above=None, b
                  "ON CONFLICT(profile, ticker) DO UPDATE SET above=excluded.above, below=excluded.below, "
                  "note=COALESCE(excluded.note, watchlist.note), last_alert=NULL, "
                  "added_price=COALESCE(watchlist.added_price, excluded.added_price)",
-                 (profile, sec["ticker"], date.today().isoformat(), _f(above), _f(below), note, px0))
+                 (profile, sec["ticker"], date.today().isoformat(), above, below, note, px0))
     conn.commit()
     return {"ok": True, "ticker": sec["ticker"]}
 
@@ -222,7 +223,7 @@ def watch_remove(conn: sqlite3.Connection, profile: str, ticker: str) -> dict:
 def _f(v):
     if v in (None, ""):
         return None
-    return float(str(v).replace(",", "."))
+    return portfolio.parse_amount(v, "Alarm")
 
 
 def _added_price(conn: sqlite3.Connection, w: dict, df: pd.DataFrame) -> float | None:
