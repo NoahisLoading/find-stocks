@@ -1998,8 +1998,8 @@ function depotSummary(ps) {
 function cashInterestRow(z) {
   if (!z) return "";
   const sub = z.on
-    ? `${num(z.rate_pa, 2)} % im Jahr${z.cap ? ` bis ${eur(z.cap)}` : ""} · diesen Monat aufgelaufen ${eur(z.accrued)}${z.year?.n ? ` · ${z.year.n}× gutgeschrieben, netto ${eur(z.year.net)}` : ""}`
-    : "Zinssatz deines Brokers eintragen";
+    ? `${num(z.rate_pa, 2)} % im Jahr${z.cap ? ` bis ${eur(z.cap)}` : ""} · ${z.accrued > 0 ? `diesen Monat aufgelaufen ${eur(z.accrued)}` : "zählt ab dem Tag nach dem Einschalten, beim Tageslauf"}${z.year?.n ? ` · ${z.year.n}× gutgeschrieben, netto ${eur(z.year.net)}` : ""}`
+    : z.rate_pa > 0 ? `${num(z.rate_pa, 2)} % eingetragen, aber ausgeschaltet` : "Zinssatz deines Brokers eintragen";
   return `<div class="row tap" id="ci-row"><span class="k">Zinsen auf Cash<br><small class="mut">${sub}</small></span><span class="v">${z.on ? `${num(z.rate_pa, 2)} %` : "aus"}</span></div>`;
 }
 
@@ -2016,11 +2016,19 @@ function openCashInterest(z) {
     <p class="reason" style="padding:0">Gerechnet wird je Tag mit dem Cash beim Tageslauf, gutgeschrieben am Ersten des Folgemonats. Die Zinsen sind Kapitalerträge: Freibetrag, allgemeiner Verlusttopf, Soli und Kirchensteuer wie bei Dividenden. Wer Zinsbuchungen aus der Broker-Abrechnung einliest, lässt das aus, sonst zählen sie doppelt.</p>
     <div class="btn-row"><button class="btn" id="ci-go">Speichern</button></div></div>`);
   $("#ci-on").value = z.on ? "1" : "0";
+  // Wer einen Satz einträgt, will Zinsen: „an“ mitstellen, außer der Schalter wurde selbst bedient
+  let chosen = false;
+  $("#ci-on").addEventListener("change", () => { chosen = true; });
+  $("#ci-rate").addEventListener("input", () => { if (!chosen && !z.on) $("#ci-on").value = parseDe($("#ci-rate").value) > 0 ? "1" : "0"; });
   $("#ci-go").addEventListener("click", async () => {
     try {
-      const cap = $("#ci-cap").value.trim();
-      await api("/api/cashzinsen", { body: { profil: S.profile, on: $("#ci-on").value === "1", rate_pa: parseDe($("#ci-rate").value), cap: cap ? parseDe(cap) : null } });
-      closeSheet(); toast("Zinsen auf Cash gespeichert"); await refreshOverview(); renderDepot();
+      const on = $("#ci-on").value === "1", rate = parseDe($("#ci-rate").value), capText = $("#ci-cap").value.replace(/[\s€]/g, "");
+      // „50.000“ heißt hier fünfzigtausend: Bei einer Obergrenze ist ein Punkt vor drei Ziffern nie ein Komma
+      const cap = !capText ? null : parseDe(/^\d{1,3}(\.\d{3})+$/.test(capText) ? capText.replace(/\./g, "") : capText);
+      if (on && !(rate > 0)) return toast("Bitte einen Zinssatz über 0 % eintragen");
+      if (Number.isNaN(cap)) return toast("Obergrenze bitte als Zahl eintragen");
+      const r = await api("/api/cashzinsen", { body: { profil: S.profile, on, rate_pa: rate, cap } });
+      closeSheet(); toast(r.on ? `Zinsen auf Cash an: ${num(r.rate_pa, 2)} % im Jahr` : "Zinsen auf Cash sind aus"); await refreshOverview(); renderDepot();
     } catch (e) { toast(e.message); }
   });
 }
