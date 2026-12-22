@@ -515,7 +515,7 @@ def overview(conn, profile: str | None) -> dict:
     with STATE.lock:
         scan = STATE.scans.get(prof["name"])
     job = job_view()   # Server: fremde Profilnamen/Fehler nicht zeigen
-    states = _shared(conn, "market_states", lambda: scanner.market_states(conn, ["us", "de"]))
+    states = _shared(conn, "market_states", lambda: scanner.market_states(conn, markets_mod.signal_keys()))
     mac = _shared(conn, "macro", lambda: macro.state(conn))
     alerts = [dict(r) for r in conn.execute(
         "SELECT * FROM alerts WHERE profile IS NULL OR profile=? ORDER BY id DESC LIMIT 30", (prof["name"],))]

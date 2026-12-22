@@ -422,6 +422,52 @@ def refresh(conn: sqlite3.Connection, markets: list[str] | None = None, log=prin
     return len(found)
 
 
+def fill_from_export(conn: sqlite3.Connection, doc, markets: list[str] | None = None) -> tuple[int, int]:
+    """Lücken der Indexlisten aus einem Datenstand füllen (snapshot.json oder public.json, Liste "screener"):
+    fehlende Aktien anlegen und leere Sektoren ergänzen. Vorhandene Angaben bleiben unverändert.
+
+    Für Rechner, die nicht alle Listenquellen erreichen (Cloud-Bericht: ohne ja/zh.wikipedia fehlen Japan und Taiwan,
+    ohne Fundamentaldaten die Sektoren in Hongkong). Gelesen werden nur Ticker, Name, Markt, Sektor und Indizes.
+    Rückgabe: (neue Aktien, ergänzte Sektoren)."""
+    keys = [m for m in (markets or mk.all_keys()) if m in mk.MARKETS]
+    lists: list[list] = []
+
+    def walk(o, depth: int = 0) -> None:
+        if not isinstance(o, dict) or depth > 3:
+            return
+        if isinstance(o.get("screener"), list):
+            lists.append(o["screener"])
+            return
+        for v in o.values():
+            walk(v, depth + 1)
+
+    walk(doc)
+    rows = max(lists, key=len, default=[])
+    have = {r["ticker"]: r["sector"] or "" for r in conn.execute("SELECT ticker, sector FROM securities")}
+    new = filled = 0
+    today = date.today().isoformat()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        tk, market = r.get("ticker"), r.get("market")
+        indices = [i for i in str(r.get("indices") or "").split(",") if i in INDEX_SOURCES]
+        if not isinstance(tk, str) or not tk or market not in keys or not indices:
+            continue   # einzeln hinzugefügte und ausgeschiedene Werte gehören nicht ins Universum
+        sector = normalize_sector(r.get("sector"))
+        if tk not in have:
+            conn.execute("INSERT INTO securities (ticker, name, market, currency, sector, indices, updated) "
+                         "VALUES (?,?,?,?,?,?,?)",
+                         (tk, str(r.get("name") or tk), market, mk.currency_of(tk), sector, ",".join(indices), today))
+            have[tk] = sector
+            new += 1
+        elif sector and not normalize_sector(have[tk]):
+            conn.execute("UPDATE securities SET sector=? WHERE ticker=?", (sector, tk))
+            have[tk] = sector
+            filled += 1
+    conn.commit()
+    return new, filled
+
+
 # Listen, die früher im Markt "us"/"de" nur für Screener und Suche geladen wurden. Bis zum nächsten Laden der
 # Indexlisten stehen ihre Werte noch mit dem alten Markt in der Datenbank und dürfen nicht in den Signal-Scan.
 _LEGACY_SCREENER_ONLY = {"sp400", "sp600", "cac40", "aex", "amx", "ftsemib", "ibex35", "omxh25", "psi"}

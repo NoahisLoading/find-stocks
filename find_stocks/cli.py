@@ -118,6 +118,15 @@ def cmd_daten(args, conn) -> None:
         n = universe.refresh(conn, all_m, log=console.print)
         sectors.normalize_universe(conn)
         console.print(f"Universum: {n} Aktien ({', '.join(all_m)}).")
+        if args.aus_datei:
+            import json
+            from pathlib import Path
+            try:
+                new, filled = universe.fill_from_export(
+                    conn, json.loads(Path(args.aus_datei).read_text(encoding="utf-8")), all_m)
+                console.print(f"Aus dem Datenstand ergänzt: {new} fehlende Aktien, {filled} fehlende Sektoren.")
+            except (OSError, ValueError) as exc:   # Kurse trotzdem laden, nur ohne die Ergänzung
+                console.print(f"[yellow]Datenstand nicht lesbar: {args.aus_datei} ({exc})[/yellow]")
     if args.aktion == "info":
         secs = universe.load(conn, all_m, screener=True)
         console.print(f"Lade Sektor, Land, Qualität, Value und Short-Daten für {len(secs)} Aktien "
@@ -194,7 +203,7 @@ def _cand_table(cands, title: str) -> Table:
                     ("Backtest", {}), ("Score", {"justify": "right"})]:
         t.add_column(col, **kw)
     for i, c in enumerate(cands, 1):
-        cur = "$" if c.currency == "USD" else "€"
+        cur = mkts.SYMBOL.get(c.currency, c.currency or "€")
         side = "[green]Long[/green]" if c.side == "long" else "[red]Short[/red] (Turbo Put)"
         if c.sizing_ok:
             size = f"{_num(c.shares, 3)} / {_eur(c.position_eur)}"
@@ -274,10 +283,11 @@ def _sector_table(info: dict) -> None:
     if tbl is None or tbl.empty:
         return
     betas = info.get("rate_betas", {})
-    t = Table(title="Sektoren (gleichgewichtet je Land)")
-    for col in ("Land", "Sektor", "Aktien", "12-1 Mom.", "3 Mon.", "Rang", "MA200", "Zinsbeta"):
+    t = Table(title="Sektoren je Markt, stärkste zuerst (gleichgewichtet)")
+    for col in ("Markt", "Sektor", "Aktien", "12-1 Mom.", "3 Mon.", "Rang", "MA200", "Zinsbeta"):
         t.add_column(col)
-    for (m, sec), r in tbl.sort_values("rank", ascending=False).iterrows():
+    order = {m: i for i, m in enumerate(mkts.all_keys())}
+    for (m, sec), r in sorted(tbl.iterrows(), key=lambda x: (order.get(x[0][0], 99), -(x[1]["rank"] if x[1]["rank"] == x[1]["rank"] else 0))):
         b = betas.get(f"{m}|{sec}")
         t.add_row(m.upper(), sec, str(int(r["members"])), _pct(r["mom_12_1"] * 100), _pct(r["mom_3m"] * 100),
                   f"{r['rank']:.0%}", "über" if r["above_ma200"] else "unter", _num(b, 1) if b is not None else "–")
@@ -979,6 +989,8 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--markt", nargs="+", choices=mkts.all_keys(), default=None,
                    help="Märkte (Standard: Signal-Scan laut settings.yaml)")
     d.add_argument("--jahre", type=int, default=6, help="Historie beim ersten Laden")
+    d.add_argument("--aus-datei", metavar="DATEI",
+                   help="bei update/universum: fehlende Aktien und Sektoren aus snapshot.json oder public.json ergänzen")
 
     sc = sub.add_parser("scan", help="Kauf- und Short-Kandidaten finden")
     sc.add_argument("--profil", required=True)
@@ -994,7 +1006,7 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--insider", action="store_true", help="US-Insiderkäufe prüfen (SEC_USER_AGENT nötig)")
     sc.add_argument("--short-im-bullenmarkt", action="store_true", help="Short auch bei steigendem Markt (strenger)")
     sc.add_argument("--alle", action="store_true", help="auch ausgeblendete Signale zeigen")
-    sc.add_argument("--sektoren", action="store_true", help="Sektor-Übersicht je Land mit Trend und Zinsbeta")
+    sc.add_argument("--sektoren", action="store_true", help="Sektor-Übersicht je Markt mit Trend und Zinsbeta")
 
     pf = sub.add_parser("pruefe", help="einzelne Aktien prüfen")
     pf.add_argument("ticker", nargs="+", help="Yahoo-Ticker, z. B. SAP.DE NVDA")

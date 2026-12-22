@@ -404,7 +404,19 @@ function marketCards(o) {
       <span class="chip ${mk[m].nervous ? "orange" : "green"}">${ICON.signal}Vola ${num((mk[m].vol20 || 0) * 100, 0)} %</span>
       ${mk[m].rebound ? `<span class="chip orange">${ICON.shield}Crash-Gefahr Momentum</span>` : ""}
     </div>
-  </article>`).join("")}`;
+  </article>`).join("")}${otherMarketsCard(mk)}`;
+}
+// Alle übrigen Märkte des Signal-Scans: je eine Zeile, gleiche Regel wie bei USA und Deutschland (Index gegen MA200)
+const marketName = (m) => (MARKETS.find((x) => x[0] === m) || [m, String(m).toUpperCase()])[1];
+const marketKnown = (st) => !!st && st.vol20 != null;
+function otherMarketsCard(mk) {
+  const keys = MARKETS.map((x) => x[0]).filter((m) => mk[m] && m !== "us" && m !== "de");
+  if (!keys.length) return "";
+  const known = keys.filter((m) => marketKnown(mk[m]));
+  return `<article class="card">
+    <div class="card-head"><div><h3 class="card-title">Marktlage übrige Märkte</h3><div class="card-sub">${known.filter((m) => mk[m].bull).length} von ${known.length} Vergleichsindizes über der 200-Tage-Linie</div></div></div>
+    <div class="rows">${keys.map((m) => `<div class="row"><span class="k">${esc(marketName(m))}${marketKnown(mk[m]) ? ` <small class="mut">Vola ${num(mk[m].vol20 * 100, 0)} %</small>` : ""}</span><span class="v">${marketKnown(mk[m]) ? marketStatus(mk[m]) : status("keine Daten", "grey")}</span></div>`).join("")}</div>
+  </article>`;
 }
 function ratesCard(o) {
   const rt = o.rates || {}, mac = o.macro || {};
@@ -471,7 +483,9 @@ async function renderHeute() {
   const other = (o.alerts || []).filter((a) => !todo.includes(a)).slice(0, 8);
   const hour = new Date().getHours();
   const lastRun = job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr" : "noch nicht gelaufen";
+  const others = MARKETS.map((x) => x[0]).filter((m) => m !== "us" && m !== "de" && marketKnown(mk[m]));
   const marketLine = ["us", "de"].filter((m) => mk[m]).map((m) => `<span class="chip ${mk[m].bull ? (mk[m].nervous ? "orange" : "green") : "red"}" title="${esc(mk[m].text || "")}">${ICON.layers}${m === "us" ? "USA" : "DAX"} ${mk[m].bull ? "über" : "unter"} 200-Tage-Linie${mk[m].nervous ? ", nervös" : ""}</span>`).join("")
+    + (others.length ? `<span class="chip" title="Übrige Märkte: ${esc(others.map((m) => `${marketName(m)} ${mk[m].bull ? "über" : "unter"}`).join(", "))}">${ICON.layers}Übrige Märkte: ${others.filter((m) => mk[m].bull).length} von ${others.length} über 200-Tage-Linie</span>` : "")
     + (amp.available ? `<span class="chip ${amp.risk_off ? "red" : "green"}">${ICON.signal}Konjunktur-Ampel ${amp.risk_off ? "Risiko aus" : "Risiko an"}</span>` : "");
   const p = o.profile, tax = o.tax || {};
   const kpi = (k, v) => `<div><span class="mut">${k}</span><b>${v}</b></div>`;
@@ -2116,14 +2130,29 @@ async function renderZinsen() {
     if ($("#lim")) $("#lim").outerHTML = limitsCard((S.scan.info || {}).limits);
   } catch (e) { ($("#lim") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
+// Sektoren je Markt: Übersicht mit den stärksten und schwächsten Sektoren aller Märkte, per Auswahl ein Markt im Detail
 function sectorsCard(sec) {
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Sektoren</h3><div class="card-sub">12-1-Momentum, gleichgewichtet je Land</div></div>${ICON.arrow}</div>
-      <div style="margin-top:10px">${sec.length ? sec.map((s) => {
-        const m = s.mom_12_1 ?? 0, w = Math.min(50, Math.abs(m) * 100);
-        return `<div class="bar-row"><span class="name">${esc(s.sector)}<small>${esc(String(s.market).toUpperCase())}${s.above_ma200 ? "" : " · unter MA200"}</small></span>
-          <div class="mini-bar"><i style="left:${m >= 0 ? 50 : 50 - w}%;width:${w}%;background:${m >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
-          <span class="num">${pct(m * 100, 0)}</span></div>`; }).join("") : '<div class="empty">Keine Sektordaten. Tipp: find-stocks daten info</div>'}</div>
+  const keys = MARKETS.map((x) => x[0]).filter((m) => sec.some((s) => s.market === m));
+  const pick = keys.includes(S.secMarket) ? S.secMarket : "alle";
+  const of = (m) => sec.filter((s) => s.market === m).sort((a, b) => (b.mom_12_1 ?? -9) - (a.mom_12_1 ?? -9));
+  const tag = (s) => `${esc(s.sector)} <small class="${(s.mom_12_1 ?? 0) >= 0 ? "pos" : "neg"}">${pct((s.mom_12_1 ?? 0) * 100, 0)}</small>`;
+  const overview = () => `<div class="scroll-x"><table class="bt sec-t"><thead><tr><th>Markt</th><th>stärkste</th><th>schwächste</th><th>über MA200</th></tr></thead><tbody>
+    ${keys.map((m) => { const r = of(m), n = Math.min(2, Math.floor(r.length / 2));
+      return `<tr><td><button data-sm="${m}">${esc(marketName(m))}</button></td><td>${r.slice(0, n || 1).map(tag).join("<br>")}</td><td>${n ? r.slice(-n).reverse().map(tag).join("<br>") : "–"}</td><td>${r.filter((s) => s.above_ma200).length} von ${r.length}</td></tr>`; }).join("")}</tbody></table></div>`;
+  const detail = () => of(pick).map((s) => {
+    const m = s.mom_12_1 ?? 0, w = Math.min(50, Math.abs(m) * 100);
+    return `<div class="bar-row"><span class="name">${esc(s.sector)}<small>${s.members} Aktien${s.above_ma200 === false ? " · unter MA200" : ""}</small></span>
+      <div class="mini-bar"><i style="left:${m >= 0 ? 50 : 50 - w}%;width:${w}%;background:${m >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
+      <span class="num">${pct(m * 100, 0)}</span></div>`; }).join("");
+  return `<article class="card" id="sec-card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Sektoren</h3><div class="card-sub">12-1-Momentum, gleichgewichtet je Markt${keys.length ? ` · ${keys.length} Märkte` : ""}</div></div>
+      ${keys.length ? `<select class="hm-sel" id="sec-m" aria-label="Markt">${[["alle", "Alle Märkte"], ...keys.map((m) => [m, marketName(m)])].map(([v, l]) => `<option value="${v}" ${pick === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}</div>
+      <div style="margin-top:10px">${!keys.length ? '<div class="empty">Keine Sektordaten. Tipp: find-stocks daten info</div>' : pick === "alle" ? overview() : detail()}</div>
     </article>`;
+}
+function bindSectors(sec) {
+  const show = (m) => { S.secMarket = m; $("#sec-card").outerHTML = sectorsCard(sec); bindSectors(sec); };
+  $("#sec-m")?.addEventListener("change", (e) => show(e.target.value));
+  $("#sec-card")?.querySelectorAll("button[data-sm]").forEach((b) => b.addEventListener("click", () => show(b.dataset.sm)));
 }
 function limitsCard(lim) {
   return `<article class="card"><div class="card-head"><div><h3 class="card-title">Limits</h3><div class="card-sub">passen sich Depotgröße und Marktlage an</div></div>${ICON.arrow}</div>
@@ -2197,7 +2226,9 @@ async function renderHeatmapPage() {
   try {
     S.scan = S.scan || await api(`/api/scan?${q()}`);
     if (!$("#mk")) return;
-    $("#mk").innerHTML = `<div class="grid">${sectorsCard((S.scan.info || {}).sectors || [])}</div>`;
+    const sec = (S.scan.info || {}).sectors || [];
+    $("#mk").innerHTML = `<div class="grid">${sectorsCard(sec)}</div>`;
+    bindSectors(sec);
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -2655,7 +2686,7 @@ async function renderProfil() {
   view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
-        <div class="row"><span class="k">Index-Ampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt " + Object.entries(o.markets).map(([m, st]) => `${m.toUpperCase()} ${st.bull ? "grün" : "rot"}`).join(", ") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Index-Ampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt rot: " + (Object.keys(o.markets).filter((m) => marketKnown(o.markets[m]) && !o.markets[m].bull).map((m) => esc(marketName(m))).join(", ") || "kein Markt") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Teilverkauf +3 R<br><small class="mut">Hälfte verkaufen, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht, der Rest läuft weiter. Nicht als Standard getestet: ein festes Ziel kostete je Trade (Runde 8)</small></span><span class="v"><button class="btn ghost" id="tp1-go" style="height:36px;padding:0 14px">${p.tp1_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Stop nachziehen ab +2 R<br><small class="mut">Ab +2 R Buchgewinn zieht der Stop mit Abstand k × ATR unter dem Hoch nach, nur nach oben, auch im Mittel-Horizont. Im Test (Runde 8b/8c) je Trade rund −2 % gegenüber Halten, dafür kleinerer größter Rückgang</small></span><span class="v"><button class="btn ghost" id="tr-go" style="height:36px;padding:0 14px">${p.trail_from_r ? "an" : "aus"}</button></span></div>
