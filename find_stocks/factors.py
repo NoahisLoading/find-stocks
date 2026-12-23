@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import hashlib
+
 import numpy as np
 import pandas as pd
 
@@ -47,7 +49,26 @@ def residual_momentum(stock_m: pd.Series, factors_m: pd.DataFrame, window: int =
         return out
     y = df["y"].to_numpy()
     X = np.column_stack([np.ones(len(df)), df.drop(columns="y").to_numpy()])
-    for t in range(min_months - 1, len(df)):
+    # Gleiche Monatsrenditen ergeben das gleiche Ergebnis: Kontexte der einzelnen Profile und Neubauten nach ein paar
+    # neuen Kursen rechnen sonst jedes Mal dieselben Regressionen (größter Teil der Bauzeit)
+    key = (hashlib.sha256(y.tobytes() + X.tobytes()).digest(), X.shape, window, min_months)
+    vals = _RESID_CACHE.get(key)
+    if vals is None:
+        vals = _residual_values(y, X, window, min_months)
+        if len(_RESID_CACHE) >= _RESID_MAX:
+            _RESID_CACHE.clear()
+        _RESID_CACHE[key] = vals
+    out.loc[df.index] = vals
+    return out
+
+
+_RESID_CACHE: dict = {}
+_RESID_MAX = 20000               # je Eintrag rund 60 Zahlen, zusammen höchstens rund 20 MB
+
+
+def _residual_values(y: np.ndarray, X: np.ndarray, window: int, min_months: int) -> np.ndarray:
+    vals = np.full(len(y), np.nan)
+    for t in range(min_months - 1, len(y)):
         lo = max(0, t - window + 1)
         yy, XX = y[lo:t + 1], X[lo:t + 1]
         beta, *_ = np.linalg.lstsq(XX, yy, rcond=None)
@@ -55,8 +76,8 @@ def residual_momentum(stock_m: pd.Series, factors_m: pd.DataFrame, window: int =
         last = e[-12:-1]
         sd = last.std(ddof=1)
         if len(last) >= 6 and sd > 0:
-            out.loc[df.index[t]] = last.sum() / sd
-    return out
+            vals[t] = last.sum() / sd
+    return vals
 
 
 def zscore(X: pd.DataFrame, groups: dict[str, str], markets: dict[str, str], min_size: int = 5,
