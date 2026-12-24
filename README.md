@@ -100,7 +100,7 @@ Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntf
 - Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit. „Neues Thema“ erzeugt ein anderes.
 - Optional eine App-Adresse (z. B. `http://192.168.178.20:8765`) eintragen, dann öffnet ein Tipp auf die Nachricht die App.
 - Alternativ per Umgebungsvariable `FIND_STOCKS_NTFY_TOPIC` (z. B. in `.env` und `docker-compose.yml`).
-- Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml.
+- Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml. Lief an einem Tag nichts und der Kurs hat den Stop berührt, meldet der nächste Tageslauf das nachträglich („Stop war am … erreicht“), solange derselbe Stop gilt und der Tag höchstens 20 Handelstage her ist.
 
 Zusätzlicher Schutz: Wer das Thema kennt, kann mitlesen. Mit einem reservierten Thema (ntfy.sh-Konto) oder eigenem ntfy-Server mit Anmeldung den Zugangsschlüssel in `~/.find_stocks/ntfy_token` (eine Zeile) oder `FIND_STOCKS_NTFY_TOKEN` hinterlegen. Die App sendet ihn mit und zeigt nur an, ob einer hinterlegt ist.
 
@@ -163,6 +163,8 @@ open ~/Applications/FindStocks.app
 Ohne Schlüssel läuft alles, nur ohne diese Extras.
 
 **Kandidaten-Prüfung mit Claude** (`find_stocks/candidate_review.py`, Lesehilfe, kein Kaufsignal): Python rechnet die drei Ebenen (Ertragsdynamik, Qualität/Bewertung, Trend), übernimmt den Stop aus dem Scanner und zählt Sektor, Land und Währung. Das Modell schreibt nur Thesis, Bear-Case und Invalidierung; jede Antwort wird gegen die Eingabe geprüft (gleiche Ticker, gleicher Stop, nur belegte Felder), bei Fehlern höchstens einmal nachgefragt. Aufruf: `python -m find_stocks.candidate_review run eingabe.json` (Schema: `find_stocks/config/candidate_review_input.schema.json`), Modell über `FIND_STOCKS_REVIEW_MODEL` (Standard `claude-opus-5-5`).
+
+**Prüfung in der App** (Aktien-Ideen › Prüfung, ohne Sprachmodell): zeigt je Long-Signal die drei Ebenen, die Datenlücken mit Grund, den Stand jeder Zahl und das Klumpenrisiko der Liste. Gewinnüberraschung, Schätzungsrevision und Free Cashflow lädt `find_stocks/ertragsdaten.py` von Yahoo (im Tageslauf oder über „Kennzahlen laden“, höchstens alle 20 Stunden). Veraltete, fehlende oder unplausible Werte bleiben „keine Daten“. Der Tageslauf schreibt alle geprüften Signale und täglich 24 Aktien des S&P 500 reihum unveränderlich ins Schattenprotokoll (`find_stocks/kandidatenpruefung.py`, Export auf der Seite; einmal im Monat herunterladen und sichern). Kriterien des Vorwärtstests: docs/experimente.md, Runde 33.
 
 ## Wie die Signale entstehen
 

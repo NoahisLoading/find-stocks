@@ -39,7 +39,7 @@ OUTPUT_SCHEMA_PATH = CONFIG_DIR / "watchlist_review_output.schema.json"
 
 # Toleranz beim Nachrechnen der Faktor-Anteile (das Modell rundet) und beim Abgleich von Kursen/Deltas.
 SHARE_TOL = 0.011
-_TICKER_RE = r"^[A-Z0-9][A-Z0-9.\-]{0,14}$"
+_TICKER_RE = r"^[A-Z0-9][A-Z0-9.&\-]{0,14}$"   # & für M&M.NS (Nifty 50)
 
 Ticker = Annotated[str, Field(pattern=_TICKER_RE, description="Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE")]
 Currency = Literal["EUR", "USD"]
@@ -91,7 +91,7 @@ class UniverseItem(BaseModel):
     sector: str | None = None
     industry: str | None = None
     price: float | None = Field(None, gt=0)
-    currency: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+    currency: str | None = Field(None, pattern=r"^([A-Z]{3}|GBp)$")
     delta_1m_pct: float | None = None
     delta_ytd_pct: float | None = None
     forward_pe: float | None = None
@@ -185,7 +185,7 @@ class PriceSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     price: float | None = Field(None, gt=0)
-    currency: str | None = Field(None, pattern=r"^[A-Z]{3}$", description="Währung des Instruments laut Universum")
+    currency: str | None = Field(None, pattern=r"^([A-Z]{3}|GBp)$", description="Währung des Instruments laut Universum")
     delta_1m_pct: float | None = None
     delta_ytd_pct: float | None = None
 

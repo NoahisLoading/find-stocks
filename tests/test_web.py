@@ -294,7 +294,7 @@ def test_extras_watchlist_risk_calendar(home):
     conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('AAA','A','us','USD')")
     import numpy as np, pandas as pd
     from find_stocks import data
-    idx = pd.bdate_range("2025-01-01", periods=300)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)   # feste Daten fielen 2027 aus dem Fenster
     px = pd.DataFrame({"Open": np.linspace(10, 20, 300), "High": np.linspace(10, 20, 300) * 1.01,
                        "Low": np.linspace(10, 20, 300) * .99, "Close": np.linspace(10, 20, 300), "Volume": 1e6}, index=idx)
     data.store_prices(conn, "AAA", px)
@@ -428,7 +428,7 @@ def test_depot_day_uses_local_headlines_and_indicates_estimated_dividends(conn, 
     assert row["dividend"] == {"pay_date": (today + timedelta(days=15)).isoformat(), "status": "angekündigt"}
 
 
-def test_snapshot_write(home):
+def test_snapshot_write(home, ohne_yahoo):
     from find_stocks.web import snapshot
     conn = db.connect()
     seed_universe(conn)
@@ -486,7 +486,7 @@ def test_long_term_fund_without_stop_labels(home):
     assert risk["positions"][0]["asset_class"] == "ETFs"
     assert risk["countries"] == [{"label": "Fonds (breit gestreut)", "pct": risk["positions"][0]["weight_pct"]}]
 
-def test_public_snapshot_has_no_depot(home):
+def test_public_snapshot_has_no_depot(home, ohne_yahoo):
     """Ansicht zum Teilen: keine Positionen, kein Cash, keine Größen, keine Depot-Gründe."""
     from find_stocks.web import snapshot
     conn = db.connect()
@@ -773,6 +773,68 @@ def test_tageslauf_wartet_nach_fehler(home, monkeypatch):
         conn.close()
     finally:
         server.STATE.set_job(error=None, running=False)
+
+
+def test_tageslauf_hinweis_kommt_noch_am_selben_abend(home, monkeypatch):
+    """Mit den echten Zeiten (22:20, 30/60/90 Min.) läge der vierte Versuch nach Mitternacht und fände nie statt.
+    Der Hinweis „mehrfach gescheitert“ muss deshalb nach dem dritten kommen."""
+    from datetime import datetime, timedelta
+    db.connect().close()
+    monkeypatch.setattr(server, "_AUTO_FAILS", {"day": None, "count": 0, "at": 0.0})
+    runs = []
+    t0 = datetime(2026, 12, 14, 22, 0)   # Montag
+    try:
+        for minute in range(0, 5 * 24 * 60, 5):
+            now = t0 + timedelta(minutes=minute)
+            server._scheduler_tick(now, lambda: (runs.append(f"{now:%d. %H:%M}"),
+                                                 server.STATE.set_job(error="Yahoo nicht erreichbar", running=False)))
+            if now == datetime(2026, 12, 15, 0, 0):
+                conn = server._conn()
+                rows = conn.execute("SELECT detail FROM alerts WHERE kind='fehler'").fetchall()
+                conn.close()
+                assert runs == ["14. 22:20", "14. 22:50", "14. 23:50"]
+                assert len(rows) == 1 and rows[0][0].startswith("3 Versuche ohne Erfolg")
+        assert len(runs) == 15   # je Werktag wieder drei, Samstag keiner
+    finally:
+        server.STATE.set_job(error=None, running=False)
+
+
+@pytest.mark.parametrize("geladen, erfolgreich", [(0.0, False), (0.3, False), (0.9, True)])
+def test_tageslauf_ohne_kurse_gilt_nicht_als_erledigt(home, monkeypatch, geladen, erfolgreich):
+    """yf.download wirft bei Drosselung nicht, data.update liefert dann nichts. Früher hieß der Lauf trotzdem
+    „fertig“, last_auto war gesetzt und der Abend ohne neue Kurse wurde nie wiederholt."""
+    import importlib
+    from datetime import date
+    conn = server._conn()
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    for key, value in (("universe_refreshed", date.today().isoformat()),
+                       ("fundamentals_refreshed", date.today().isoformat()),
+                       ("signal_history_markets", ",".join(sorted(server.markets_mod.signal_keys())))):
+        server._kv_set(conn, key, value)
+    nichts = lambda *a, **k: None   # noqa: E731  (alles, was ins Netz ginge oder hier nicht Thema ist)
+    profile = []
+    monkeypatch.setattr(server.data, "update", lambda c, tks, **k: {tk: 5 for tk in tks[:int(len(tks) * geladen)]})
+    monkeypatch.setattr(server, "_customers_day", lambda *a: profile.append(1))
+    monkeypatch.setattr(server.sectors, "update", nichts)
+    monkeypatch.setattr(server.macro_eu, "update", nichts)
+    monkeypatch.setattr(server, "warm_up", nichts)
+    for name in ("gewinnwachstum", "trendfolge", "faktorrotation", "hebeltrend", "analystendepot", "einordnung",
+                 "kandidatenpruefung"):
+        monkeypatch.setattr(importlib.import_module(f"find_stocks.{name}"), "tageslauf", nichts)
+    monkeypatch.setattr(importlib.import_module("find_stocks.buffett"), "refresh", nichts)
+    try:
+        server.daily_job()
+        job = dict(server.STATE.job)
+        assert profile == [1]            # Positionen werden wie bisher trotzdem geprüft
+        assert job["running"] is False and job["finished"]
+        if erfolgreich:
+            assert job["error"] is None and job["step"] == "fertig" and server._kv_get(conn, "last_auto")
+        else:
+            assert "Yahoo nicht erreichbar oder gedrosselt" in job["error"]
+            assert server._kv_get(conn, "last_auto") is None   # der Zeitplaner versucht es wieder
+    finally:
+        server.STATE.set_job(error=None, step="", running=False)
+        conn.close()
 
 
 def test_bull_flags_follow_index_and_sector_trend():

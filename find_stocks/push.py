@@ -25,6 +25,7 @@ import json
 import os
 import secrets
 import threading
+import time
 import traceback
 import urllib.request
 from collections import defaultdict
@@ -294,9 +295,14 @@ def send(conn, title: str, message: str, kind: str = "", priority: int | None = 
     if st["devices"]:   # Web-Push an Browser/Home-Bildschirm-App; nachts vorgemerkt bis zum Morgen
         try:
             from . import webpush
-            webpush.send(conn, title, message or title, st["app_url"] or "/", kind, not_before=delay)
-            web = True
-            _kv_set(conn, "push_last_sent", datetime.now().isoformat(timespec="seconds"))
+            # Kennung je Meldung, nicht je Art: Der Browser ersetzt Meldungen mit gleicher Kennung ohne Ton. Mit
+            # „stop_hit“ für alle hätte der Stop der zweiten Aktie den der ersten still überschrieben.
+            web = bool(webpush.send(conn, title, message or title, st["app_url"] or "/", f"{kind}:{title}"[:200],
+                                    not_before=delay, retry=not force)) or bool(delay)
+            if web:
+                _kv_set(conn, "push_last_sent", datetime.now().isoformat(timespec="seconds"))
+            else:
+                _kv_set(conn, "push_last_error", f"{datetime.now():%d.%m. %H:%M}: Web-Push: kein Gerät erreicht")
         except Exception as exc:  # noqa: BLE001
             _kv_set(conn, "push_last_error", f"{datetime.now():%d.%m. %H:%M}: Web-Push: {exc}")
             traceback.print_exc()
@@ -319,7 +325,55 @@ def send(conn, title: str, message: str, kind: str = "", priority: int | None = 
     except Exception as exc:  # noqa: BLE001  (Push ist Zusatz, darf nichts abbrechen)
         _kv_set(conn, "push_last_error", f"{datetime.now():%d.%m. %H:%M}: {exc}")
         traceback.print_exc()
+        if not force:   # Testnachricht nicht nachholen
+            _remember_failed(conn, payload)
         return False
+
+
+RETRY_KEY = "push_nachholen"
+RETRY_HOURS = 12     # danach ist die Meldung überholt; sie steht weiter in der App
+RETRY_MAX = 20
+
+
+def _remember_failed(conn, payload: dict) -> None:
+    """Nicht zugestellte Nachricht für den Stop-Wächter vormerken. Ohne das ginge ein Stop-Alarm bei einem einzigen
+    Netzfehler verloren: stop_event und add_alert haben ihn da schon als gemeldet verbucht."""
+    items = json.loads(_kv(conn, RETRY_KEY) or "[]")
+    # ohne Thema: Es ist ein Geheimnis und gehört nicht in den Datenexport; beim Nachholen gilt das aktuelle
+    items.append({"id": secrets.token_hex(6), "created": time.time(),
+                  "payload": {k: v for k, v in payload.items() if k != "topic"}})
+    _kv_set(conn, RETRY_KEY, json.dumps(items[-RETRY_MAX:], ensure_ascii=False))
+
+
+def retry_failed(conn, now: float | None = None) -> int:
+    """Vorgemerkte Nachrichten erneut schicken (Stop-Wächter, alle paar Minuten). Beim ersten Fehler ist Schluss bis
+    zum nächsten Durchlauf. Gibt die Zahl der zugestellten Nachrichten zurück."""
+    items = json.loads(_kv(conn, RETRY_KEY) or "[]")
+    if not items:
+        return 0
+    now = now or time.time()
+    st = settings(conn)
+    done, sent = set(), 0
+    for i in items:
+        if not (st["on"] and st["topic"]) or now - i["created"] > RETRY_HOURS * 3600:
+            done.add(i["id"])
+            continue
+        payload = {**i["payload"], "topic": st["topic"]}
+        if int(payload.get("delay") or 0) <= now + 60:   # Zustellzeit am Morgen schon vorbei: sofort
+            payload.pop("delay", None)
+        try:
+            _sender(st["server"], payload)
+        except Exception as exc:  # noqa: BLE001
+            _kv_set(conn, "push_last_error", f"{datetime.now():%d.%m. %H:%M}: {exc}")
+            break
+        done.add(i["id"])
+        sent += 1
+        _kv_set(conn, "push_last_sent", datetime.now().isoformat(timespec="seconds"))
+        _kv_set(conn, "push_last_error", "")
+    if done:   # neu lesen: Während des Sendens kann der Tageslauf etwas vorgemerkt haben
+        rest = [i for i in json.loads(_kv(conn, RETRY_KEY) or "[]") if i["id"] not in done]
+        _kv_set(conn, RETRY_KEY, json.dumps(rest, ensure_ascii=False))
+    return sent
 
 
 def notify(conn, kind: str, title: str, detail: str = "", profile: str | None = None, ticker: str | None = None) -> None:

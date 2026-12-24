@@ -4,7 +4,7 @@ self.addEventListener("push", (event) => {
   let d = {};
   try { d = event.data ? event.data.json() : {}; } catch { d = { body: event.data ? event.data.text() : "" }; }
   event.waitUntil(self.registration.showNotification(d.title || "find-stocks", {
-    body: d.body || "", tag: d.tag || undefined, icon: "icon-180.png", badge: "icon-180.png", data: { url: d.url || "/" },
+    body: d.body || "", tag: d.tag || undefined, renotify: Boolean(d.tag), icon: "icon-180.png", badge: "icon-180.png", data: { url: d.url || "/" },
   }));
 });
 

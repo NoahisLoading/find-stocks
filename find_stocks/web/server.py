@@ -311,6 +311,18 @@ def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=N
     return True
 
 
+def missed_stop_alert(conn, profile: str, p: dict, text: str) -> None:
+    """Ein erst nachträglich bemerkter Stop: wie der sofort bemerkte einmal aufs Handy, nach 3 Tagen einmal erinnern.
+    In der App steht er einmal je Ereignis als Hinweis und dauerhaft an der Position."""
+    title = f"{p['ticker']}: {text.split(' erreicht')[0]} erreicht"
+    ev = push.stop_event(conn, "verkauf", profile, p["id"], p["stop"])
+    known = conn.execute("SELECT 1 FROM alerts WHERE kind='verkauf' AND title=? AND profile=?", (title, profile)).fetchone()
+    if known and ev != "erinnern":
+        return
+    add_alert(conn, "verkauf", title, ("Erinnerung: Verkauf noch nicht eingetragen. " if ev == "erinnern" else "") + text,
+              "sell", profile, p["ticker"], quiet=ev == "still")
+
+
 # ------------------------------------------------------------------ Aufbereitung
 
 def _cand(c, ctx=None) -> dict:
@@ -430,6 +442,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
     vctx = scanner.last_context(conn, markets_mod.signal_keys()) or (scanner.last_context(conn, pmk) if pmk else None)
     for c in checks:
         p = c.position
+        has_price = c.price_eur == c.price_eur   # NaN: kein prüfbarer Kurs. Dann kein Wert und kein Gewinn, nie der Einstand
         main = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
         trail = next((a for a in c.actions if a.action == "stop_nachziehen"), None)
         sec = universe.ensure_security(conn, p["ticker"])
@@ -450,10 +463,12 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
                               or p["stop"] is None else config.horizon(p["horizon"])["label"]),
             "currency": p["currency"], "setup": p["setup"], "instrument": p.get("instrument") or "aktie",
             "action": main.action if main else ("stop" if trail else "halten"),
-            "reason": main.reason if main else (trail.reason if trail else "keine Regel ausgelöst"),
+            "reason": main.reason if main else (trail.reason if trail else f"Nicht geprüft: {c.issue}" if c.issue else "keine Regel ausgelöst"),
+            "data_issue": c.issue,
             "new_stop": trail.new_stop if trail else None, "warnings": warnings, "preview": c.preview,
             "fx": fx, "fx_entry": p.get("fx_entry"),
-            "value_eur": p["shares"] * (c.price_eur if c.price_eur == c.price_eur else p["entry_price"]),
+            "value_eur": rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"], c.price_eur)
+            if has_price else None,
             "role": c.role, "role_label": rules.ROLE_TEXT.get(c.role, c.role),
             "journal": tradejournal.buy_note(conn, p["id"]),
         }))
@@ -466,8 +481,7 @@ def tax_payload(conn, profile: str) -> dict:
     year = date.today().year
     items = []
     for p in portfolio.open_positions(conn, prof["name"]):
-        df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
-        px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
+        px = data.last_close(conn, p["ticker"]) or p["entry_price"]
         pv = portfolio.preview_sell(conn, p, px, data.fx_rate(conn, p["currency"]))
         sec = universe.ensure_security(conn, p["ticker"])
         items.append({"ticker": p["ticker"], "name": sec.get("name"), "instrument": p["instrument"],
@@ -527,8 +541,7 @@ def overview(conn, profile: str | None) -> dict:
     pos = portfolio.open_positions(conn, prof["name"])
     invested = 0.0
     for p in pos:
-        df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
-        px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
+        px = data.last_close(conn, p["ticker"]) or p["entry_price"]
         fx = data.fx_rate(conn, p["currency"])
         invested += rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"], px * fx)
     equity = prof["cash"] + invested
@@ -905,6 +918,9 @@ def _customer_day(conn, news: bool) -> None:
             for w in p["warnings"]:
                 if w.startswith(scanner.CLUSTER_PREFIX):   # nur in der App, kein täglicher Hinweis/Push
                     continue
+                if w.startswith(scanner.MISSED_STOP_PREFIX):
+                    missed_stop_alert(conn, name, p, w)
+                    continue
                 add_alert(conn, "warnung", f"{p['ticker']}: Hinweis", w, "warn", name, p["ticker"])
         STATE.set_job(step=f"Scan ({name})")
         before = {c["ticker"] for c in (STATE.scans.get(name) or {}).get("cands", [])}
@@ -998,6 +1014,16 @@ def open_tickers_all(conn) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def missing_prices(stored: dict, tickers: list[str]) -> str | None:
+    """Fehlertext, wenn der Tageslauf kaum Kurse bekam. yf.download wirft bei Drosselung nicht, sondern liefert
+    leere Tabellen; data.update meldet dann ein leeres Ergebnis. Auch an Feiertagen kommen für fast alle Werte Zeilen
+    zurück (Abruf ab letztem Kurs − 5 Tage), unter der Hälfte ist also immer eine Störung."""
+    if not tickers or len(stored) * 2 >= len(tickers):
+        return None
+    return (f"Kurse nur für {len(stored)} von {len(tickers)} Werten geladen (Yahoo nicht erreichbar oder gedrosselt). "
+            "Stops und Signale beruhen auf alten Kursen.")
+
+
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
     """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
     if not reserved and not STATE.start_job("daily", "Kurse laden"):
@@ -1024,11 +1050,14 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + markets_mod.fx_tickers()
                    + macro.all_tickers())
         tickers += open_tickers_all(conn)   # Server: offene Positionen aller Kunden (ohne Kunde zeigt RLS keine)
+        from .. import kandidatenpruefung
+        tickers += kandidatenpruefung.beobachtet(conn)   # Vorwärtstest: auch Aktien, die den Index verlassen haben
+        tickers = list(dict.fromkeys(tickers))
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
-        data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
+        no_prices = missing_prices(data.update(conn, tickers, log=lambda *_: None), tickers)
         # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
         extra = [x["ticker"] for x in universe.load(conn, screener=True) if x["ticker"] not in set(tickers)]
-        if extra:
+        if extra and not no_prices:   # gedrosselt: nicht noch mehr abfragen
             STATE.set_job(step=f"Kurse laden, Screener ({len(extra)} Werte)")
             data.update(conn, extra, years=2, log=lambda *_: None)
         last_info = _kv_get(conn, "fundamentals_refreshed")
@@ -1120,6 +1149,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             buffett.refresh(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Einordnung, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        STATE.set_job(step="Kandidaten-Prüfung protokollieren (nur Vorwärtstest)")
+        try:
+            # dict.values: auf dem Server die Scans aller Kunden (nur Marktdaten, STATE.scans zeigt sonst nur eigene)
+            kandidatenpruefung.tageslauf(conn, list(dict.values(STATE.scans)), seit=STATE.job.get("started"))
+        except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         STATE.set_job(step="Wochenbericht (Depots gegen Welt-ETF)")
         weekly = None
         try:
@@ -1143,6 +1178,9 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             snapshot.write_public(conn, scans)   # Ansicht zum Teilen, ohne Depot
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        if no_prices:   # last_auto bleibt alt: Der Lauf gilt als gescheitert und wird wiederholt (_scheduler_tick)
+            STATE.set_job(step="Fehler", error=no_prices)
+            return
         end = datetime.now()
         _kv_set(conn, "last_auto", end.isoformat(timespec="seconds"))
         with STATE.lock:
@@ -1179,7 +1217,7 @@ def scheduler(stop: threading.Event) -> None:
             traceback.print_exc()
 
 
-AUTO_RETRY_MINUTES = 30   # nach einem gescheiterten Tageslauf: 30, 60, 90 Min. warten, höchstens 4 Versuche je Tag
+AUTO_RETRY_MINUTES = 30   # nach einem gescheiterten Tageslauf: 30, 60, 90 Min. warten, höchstens 4 Versuche bis Mitternacht
 AUTO_MAX_TRIES = 4
 _AUTO_FAILS: dict = {"day": None, "count": 0, "at": 0.0}
 
@@ -1211,11 +1249,14 @@ def _scheduler_tick(now: datetime | None = None, run=None) -> None:
     run()
     if STATE.job.get("error"):
         _AUTO_FAILS.update(count=_AUTO_FAILS["count"] + 1, at=now.timestamp())
-        if _AUTO_FAILS["count"] >= AUTO_MAX_TRIES:
+        # Nach Mitternacht läuft nichts mehr (oben: vor der Startzeit). Ab 22:20 passen nur drei Versuche in den Tag
+        # (22:20, 22:50, 23:50), der Hinweis muss also schon nach dem letzten kommen, der heute noch möglich war.
+        retry = now + timedelta(minutes=AUTO_RETRY_MINUTES * _AUTO_FAILS["count"])
+        if _AUTO_FAILS["count"] >= AUTO_MAX_TRIES or retry.date() != now.date():
             c = _conn()
             try:
                 add_alert(c, "fehler", "Tageslauf heute mehrfach gescheitert",
-                          f"{AUTO_MAX_TRIES} Versuche ohne Erfolg ({STATE.job.get('error')}). Morgen geht es automatisch "
+                          f"{_AUTO_FAILS['count']} Versuche ohne Erfolg ({STATE.job.get('error')}). Morgen geht es automatisch "
                           "weiter, oder in der App „Jetzt aktualisieren“.", level="warn")
             finally:
                 c.close()
@@ -1380,6 +1421,7 @@ def stop_watch(stop: threading.Event) -> None:
                     try:
                         from .. import webpush
                         webpush.deliver_due(conn)   # nachts vorgemerkte Web-Push-Nachrichten am Morgen zustellen
+                        push.retry_failed(conn)     # an einem Netzfehler gescheiterte ntfy-Nachrichten nachholen
                     except Exception:  # noqa: BLE001
                         traceback.print_exc()
                     if push.settings(conn)["on"] and not STATE.job.get("running"):
@@ -1732,6 +1774,17 @@ class Handler(BaseHTTPRequestHandler):
                 with STATE.lock:
                     scan = STATE.scans.get(prof)
                 return self._json(clean(kurzvorsignal.payload(conn, prof, scan)))
+            if u.path == "/api/kandidaten-pruefung":   # drei Ebenen, Lücken und Klumpen der Long-Signale (Lesehilfe)
+                from . import pruefung
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                return self._json(pruefung.payload(conn, scan, laden_erlaubt=not multi_mode()))
+            if u.path == "/api/kandidaten-pruefung/protokoll":   # Schattenprotokoll zum Herunterladen
+                from .. import kandidatenpruefung
+                return self._json({"version": kandidatenpruefung.REGELVERSION,
+                                   "laeufe": kandidatenpruefung.laeufe(conn, q.get("seit")),
+                                   "querschnitt": kandidatenpruefung.querschnitt(conn, q.get("seit")),
+                                   "eintraege": kandidatenpruefung.protokoll(conn, q.get("seit"))})
             if u.path == "/api/ampel":
                 from . import ampel
                 return self._json(ampel.payload(conn, q["ticker"]))
@@ -2026,6 +2079,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not STATE.start_job("backtest", "Backtest vorbereiten"):
                     return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
                 threading.Thread(target=backtest_job, args=(profile,), daemon=True).start()
+                return self._json({"ok": True})
+            if u.path == "/api/run/pruefung":   # Ertragskennzahlen der Long-Signale von Yahoo laden
+                if multi_mode():   # Server: eine Yahoo-Adresse für alle, das lädt nur der Tageslauf des Workers
+                    return self._json({"error": "Die Kennzahlen lädt der Tageslauf auf dem Server."}, 403)
+                from . import pruefung
+                with STATE.lock:
+                    scan = STATE.scans.get(portfolio.get_profile(conn, b["profil"])["name"])
+                tickers = pruefung.tickers(scan)
+                if not tickers:
+                    return self._json({"error": "Keine Kaufsignale im letzten Scan."}, 400)
+                if not STATE.start_job("pruefung", f"Kennzahlen von Yahoo laden ({len(tickers)} Aktien)"):
+                    return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
+                threading.Thread(target=pruefung.lade_job, args=(tickers, _conn, STATE), daemon=True).start()
                 return self._json({"ok": True})
             if u.path == "/api/run/prices":
                 profile = portfolio.get_profile(conn, b["profil"])["name"]

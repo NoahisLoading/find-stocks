@@ -97,6 +97,30 @@ def _div_yield(info: dict) -> float | None:
     return None
 
 
+def _kurs_durch(info: dict, kennzahl: str, je_aktie: str) -> float | None:
+    """Erwartetes KGV oder KBV, bei möglicher Einheitenmischung nur, wenn es zu Kurs und Wert je Aktie passt.
+
+    yfinance setzt `info` aus zwei Abrufen zusammen. Fällt der zweite aus, bleibt die Kennzahl des ersten, und der teilt
+    Pence durch Pfund oder den Kurs durch den Gewinn in fremder Berichtswährung (Shell: KGV 638,8 statt 8,7, KBV 148
+    statt 1,5). Gewinn und Buchwert je Aktie stehen in beiden Fällen in der Handelswährung (London: Pfund)."""
+    wert = _num(info.get(kennzahl))
+    handel, bericht = info.get("currency"), info.get("financialCurrency")
+    px, nenner = _num(info.get("currentPrice")), _num(info.get(je_aktie))
+    if wert is None or not px or not nenner or (handel != "GBp" and bericht in (None, handel)):
+        return wert
+    soll = (px / 100 if handel == "GBp" else px) / nenner
+    return wert if abs(wert / soll - 1) <= 0.1 else None
+
+
+def _ev_to_ebitda(info: dict) -> float | None:
+    """EV/EBITDA. Yahoo teilt den Unternehmenswert in Handelswährung durch das EBITDA in Berichtswährung und rechnet
+    nicht um (Equinor: 19 statt rund 2). Bei zwei Währungen lieber kein Wert als ein falscher."""
+    handel, bericht = info.get("currency"), info.get("financialCurrency")
+    if handel and bericht and ("GBP" if handel == "GBp" else handel) != ("GBP" if bericht == "GBp" else bericht):
+        return None
+    return _num(info.get("enterpriseToEbitda"))
+
+
 def parse_info(info: dict) -> dict:
     return {
         "sector": normalize(info.get("sector") or info.get("industry")),
@@ -106,8 +130,8 @@ def parse_info(info: dict) -> dict:
         "gross_margin": _num(info.get("grossMargins")),
         "roa": _num(info.get("returnOnAssets")),
         "roe": _num(info.get("returnOnEquity")),
-        "price_to_book": _num(info.get("priceToBook")),
-        "forward_pe": _num(info.get("forwardPE")),
+        "price_to_book": _kurs_durch(info, "priceToBook", "bookValue"),
+        "forward_pe": _kurs_durch(info, "forwardPE", "forwardEps"),
         "short_ratio": _num(info.get("shortRatio")),          # Days-to-Cover (nur US)
         "short_pct_float": _num(info.get("shortPercentOfFloat")),
         "beta": _num(info.get("beta")),
@@ -121,7 +145,7 @@ def parse_info(info: dict) -> dict:
         "payout_ratio": _num(info.get("payoutRatio")),
         "debt_to_equity": _num(info.get("debtToEquity")),
         "free_cashflow": _num(info.get("freeCashflow")),
-        "ev_to_ebitda": _num(info.get("enterpriseToEbitda")),
+        "ev_to_ebitda": _ev_to_ebitda(info),
     }
 
 
@@ -151,7 +175,7 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
         "SELECT ticker FROM fundamentals WHERE updated>=? AND v>=2 AND (COALESCE(sector,'')<>'' OR COALESCE(country,'')<>'' "
         "OR market_cap IS NOT NULL OR updated>=?)", (cutoff, retry))}
     n = 0
-    fails = 0
+    fails = leer = 0
     for tk in tickers:
         if tk in fresh:
             if progress:
@@ -159,9 +183,16 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
             continue
         try:
             info = yf.Ticker(tk).info or {}
-            if _usable(info):
-                store(conn, tk, parse_info(info))
+            rec = parse_info(info)
+            if _usable(info) and not _teilantwort(conn, tk, rec):
+                store(conn, tk, rec)
                 n += 1
+                leer = 0
+            else:
+                leer += 1
+                if leer >= MAX_LEER_IN_FOLGE:
+                    log("[yellow]Fundamentaldaten abgebrochen: Yahoo liefert nur leere Antworten (Limit?)[/yellow]")
+                    break
             fails = 0
         except Exception as exc:  # noqa: BLE001
             fails += 1
@@ -175,9 +206,24 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
     return n
 
 
+# yfinance schluckt HTTP 401 und gibt leere Angaben zurück, ohne Fehler. Einzelne leere Antworten sind normal (von der
+# Börse genommen), so viele hintereinander nicht: weiterfragen verlängert nur die Sperre.
+MAX_LEER_IN_FOLGE = 15
+
+
 def _usable(info: dict) -> bool:
     """Echte Antwort statt Drossel-Rest ({'trailingPegRatio': None}): mindestens Name, Sektor, Land oder Marktwert."""
     return bool(info) and any(info.get(k) for k in ("longName", "shortName", "sector", "country", "marketCap"))
+
+
+def _teilantwort(conn: sqlite3.Connection, ticker: str, rec: dict) -> bool:
+    """Hat die Aktie bisher Sektor oder Land und die neue Antwort beides nicht? Dann fehlt der halbe Abruf (Drossel).
+    Gespeichert würde sie Qualität, Sektor und Land im Bestand löschen und bis zum nächsten Wochenlauf als frisch
+    gelten. Der alte Stand behält sein Datum und wird beim nächsten Lauf erneut versucht."""
+    if rec["sector"] or rec["country"]:
+        return False
+    alt = conn.execute("SELECT sector, country FROM fundamentals WHERE ticker=?", (ticker,)).fetchone()
+    return bool(alt and (alt["sector"] or alt["country"]))
 
 
 def load(conn: sqlite3.Connection) -> dict[str, dict]:

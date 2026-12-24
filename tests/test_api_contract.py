@@ -43,6 +43,8 @@ GET_CASES: list[tuple[str, str]] = [
     ("/api/einordnung", "ticker={t}"),
     ("/api/einstieg", "profil={p}&ticker={t}"),
     ("/api/kurz-vor-signal", "profil={p}"),
+    ("/api/kandidaten-pruefung", "profil={p}"),
+    ("/api/kandidaten-pruefung/protokoll", ""),
     ("/api/ampel", "ticker={t}"),
     ("/api/stock", "ticker={t}"),
     ("/api/financials", "ticker={t}"),

@@ -18,7 +18,7 @@ const RECHNER_SEITEN = ["immobilie", "kredit", "ziel", "budget", "vorsorge", "ab
 const TOP = {
   heute: { pages: [["heute", ""]] },
   depot: { title: "Depot", sub: "Alles, was dir gehört: ETF-Basis, Sparpläne und Einzelaktien", pages: [["depot", "Übersicht"], ["sparplaene", "Sparpläne"], ["aktivitaet", "Buchungen"], ["verteilung", "Verteilung"], ["steuer", "Steuer"], ["termine", "Termine"], ["vermoegen", "Gesamtvermögen"]] },
-  screener: { title: "Aktien-Ideen", sub: "Kaufsignale für Einzelaktien, der kleine Teil neben deiner ETF-Basis", pages: [["signale", "Signale"], ["watch", "Watchlist"], ["lernen", "Auswertung"]] },
+  screener: { title: "Aktien-Ideen", sub: "Kaufsignale für Einzelaktien, der kleine Teil neben deiner ETF-Basis", pages: [["signale", "Signale"], ["pruefung", "Prüfung"], ["watch", "Watchlist"], ["lernen", "Auswertung"]] },
   markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["zinsen", "Zinsen & Konjunktur"]] },
   planen: { title: "Planen", sub: "Aufteilung, Einzahlungen und Rechner, alles mit deinen Annahmen", pages: [["planen", "Aufteilung"], ["einzahlung", "Einzahlung"], ["check", "Kosten-Check"],
     ["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"], ["vorsorge", "Vorsorge"], ["absicherung", "Absicherung"]] },
@@ -99,7 +99,15 @@ const ICON = {
 
 // Server mit Login (Phase D): CSRF-Token aus dem Cookie bei jedem POST mitschicken; ohne Sitzung zur Anmeldung.
 const csrfToken = () => (document.cookie.match(/(?:^|; )fs_csrf=([^;]*)/) || [])[1] || "";
-async function api(path, opts = {}) {
+// Gleiche Anfrage, die noch läuft (Doppelklick auf „Verkauf eintragen“): auf deren Antwort warten statt zweimal buchen
+const PENDING_POSTS = new Map();
+function api(path, opts = {}) {
+  if (!opts.body) return apiFetch(path, opts);
+  const key = path + "\n" + JSON.stringify(opts.body);
+  if (!PENDING_POSTS.has(key)) PENDING_POSTS.set(key, apiFetch(path, opts).finally(() => PENDING_POSTS.delete(key)));
+  return PENDING_POSTS.get(key);
+}
+async function apiFetch(path, opts = {}) {
   const r = await fetch(path, opts.body ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify(opts.body) } : {});
   if (r.status === 401 && path.startsWith("/api/")) { location.href = "/anmelden.html"; throw new Error("Bitte anmelden"); }
   const j = await r.json().catch(() => ({ error: "Antwort unlesbar" }));
@@ -601,13 +609,16 @@ function drawHeutePositions(ps) {
       <div class="btn-row" style="justify-content:center;margin-top:12px"><button class="btn ghost" data-page="signale" type="button">Zu den Signalen</button></div></div>`;
     return;
   }
+  const offen = ps.filter((x) => x.data_issue).length;   // „nichts offen“ wäre sonst falsch beruhigend
+  if (offen && !$("#h-ungeprueft")) $("#h-alerts .card-sub")?.insertAdjacentHTML("afterend", `<div class="warn-line" id="h-ungeprueft">${offen} Position${offen === 1 ? "" : "en"} nicht geprüft: Kursdaten fehlen oder sind nicht verlässlich. Kurs und Stop beim Broker prüfen.</div>`);
   box.innerHTML = ps.map((x, i) => {
     const target = x.tp1 ?? x.tp2, long = x.side !== "short";
     const dist = x.stop != null && x.price ? (long ? x.price - x.stop : x.stop - x.price) / x.price * 100 : null;
     return `<div class="cp-row tap" data-hp="${i}">
       <div class="cp-name"><b>${esc(x.ticker)}</b> ${actionStatus(x)}<div class="mut">${esc(String(x.name ?? "").slice(0, 34))} · ${num(x.shares, x.shares % 1 ? 3 : 0)} Stk · seit ${shortDate(x.entry_date)}</div></div>
       <div class="cp-spark" data-chart="${esc(x.ticker)}" ${x.stop != null ? `data-stop="${x.stop}"` : ""} ${target ? `data-target="${target}"` : ""}><svg class="spark"></svg></div>
-      <div class="cp-res"><b class="${(x.pnl_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(x.pnl_pct)}</b><span class="mut">${x.value_eur != null ? eur(x.value_eur) : num(x.price) + " " + esc(cur(x.currency))}</span></div>
+      <div class="cp-res"><b class="${x.pnl_pct == null ? "" : x.pnl_pct >= 0 ? "up" : "dn"}">${pct(x.pnl_pct)}</b><span class="mut">${x.value_eur != null ? eur(x.value_eur) : "kein Kurs"}</span></div>
+      ${x.data_issue ? `<div class="warn-line cp-range">${esc(x.data_issue)}</div>` : ""}
       ${x.stop != null ? `<div class="cp-range">${rangeBar(x.stop, x.price, target, x.side, ["Stop " + num(x.stop) + (dist != null ? ` · ${num(dist, 1)} % entfernt` : ""), target ? "Ziel " + num(target) : exitName(x.horizon)])}</div>` : ""}
     </div>`;
   }).join("");
@@ -623,7 +634,7 @@ function drawHeuteSignals(sc) {
   const why = {};
   off.forEach((c) => { const k = c.rule_note || "Regel greift heute nicht"; why[k] = (why[k] || 0) + 1; });
   const sub = $("#h-sig .card-sub");
-  if (sub && sc?.time) sub.textContent = "Scan vom " + new Date(sc.time).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr";
+  if (sub && sc?.time) sub.textContent = "Scan vom " + new Date(sc.time).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr" + (sc.stand?.alt ? " · Kurse veraltet" : "");
   box.innerHTML = (ok.length ? ok.slice(0, 6).map((c) => {
     const st = c.stats, target = c.tp1 ?? c.tp2, long = c.side === "long";
     return `<div class="cp-sig tap" data-hs="${all.indexOf(c)}">
@@ -637,14 +648,17 @@ function drawHeuteSignals(sc) {
   box.querySelectorAll("[data-hs]").forEach((el) => el.addEventListener("click", () => openSignal(all[+el.dataset.hs])));
 }
 
+// Kursdatum nur nennen, wenn der Kurs alt ist; „Heute“ bleibt dann leer
+const kursAlt = (w) => (w.price_stale ? `<small class="cp-sub" style="color:var(--orange)">vom ${tagDe(w.price_date)}</small>` : "");
+
 function drawHeuteWatch(ws) {
   const box = $("#h-watch-rows");
   if (!box) return;
   if (!ws.length) { box.innerHTML = '<div class="empty" style="padding:10px 0">Noch nichts auf der Watchlist.</div>'; return; }
   box.innerHTML = `<div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th>Seit Aufn.</th></tr></thead><tbody>
     ${ws.slice(0, 10).map((w, i) => `<tr class="tap" data-hw="${i}"><td>${esc(w.ticker)}${w.signal ? ` ${status("Signal", "green")}` : ""}${w.triggered ? ` ${status("Alarm", "orange")}` : ""}<small class="mut cp-sub">${esc(String(w.name ?? "").slice(0, 30))}</small></td>
-      <td>${w.price == null ? "–" : num(w.price) + " " + esc(cur(w.currency))}</td>
-      <td class="${(w.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
+      <td>${w.price == null ? "–" : num(w.price) + " " + esc(cur(w.currency))}${kursAlt(w)}</td>
+      <td class="${w.change_pct == null ? "" : w.change_pct >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
       <td class="${(w.since_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.since_pct)}</td></tr>`).join("")}</tbody></table></div>
     ${ws.length > 10 ? `<p class="foot-note" style="margin:8px 0 0">${ws.length - 10} weitere unter Watchlist.</p>` : ""}`;
   box.querySelectorAll("[data-hw]").forEach((el) => el.addEventListener("click", () => openWatch(ws[+el.dataset.hw])));
@@ -688,6 +702,11 @@ function pollJob() {
         toast(j.error ? "Backtest abgebrochen" : j.warning || j.step || "Backtest fertig");
         await refreshOverview();
         if (S.tab === "lernen") renderLernen();   // neue Trefferquoten und Depot-Simulation zeigen
+        return;
+      }
+      if (j.mode === "pruefung") {   // nur Kennzahlen: Scan, Depot und Screener bleiben gültig
+        toast(j.error || j.warning || j.step);
+        if (S.tab === "pruefung") renderPruefung();
         return;
       }
       S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null;
@@ -747,6 +766,14 @@ const SIGNAL_SORT = [
   ["name", "Name", (c) => (c.name || c.ticker).toLowerCase(), 1],
 ];
 
+// Stand der Signale ganz oben: Kursdatum und Scanzeit, veraltet als Warnung (Urteil kommt vom Server)
+function signalStand(scan) {
+  const s = scan.stand || {};
+  const text = `${s.bis ? `Schlusskurse vom ${s.von === s.bis ? "" : `${tagDe(s.von)} bis `}${tagDe(s.bis)}` : "Kein Kursdatum"} · Scan vom ${scan.time ? zeitDe(scan.time) : "–"}`;
+  return s.alt ? `<div class="warn-line">Veraltet: ${text}. Kurse und Stops können überholt sein. Neue Kurse lädt der Tageslauf (Einstellungen).</div>`
+    : `<p class="page-sub" style="margin-bottom:8px">${text}</p>`;
+}
+
 function drawSignals() {
   const scan = S.hz ? S.hscan : S.scan;
   const list = $("#list"); if (!list || !scan) return;
@@ -769,7 +796,7 @@ function drawSignals() {
   const dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0,
     db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
-  list.innerHTML = (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
+  list.innerHTML = signalStand(scan) + (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
     (evHidden ? `<p class="page-sub">${evHidden} Signal${evHidden === 1 ? "" : "e"} mit Status „nicht belegt“ ausgeblendet.</p>` : "") +
     (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
@@ -777,7 +804,7 @@ function drawSignals() {
     (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Depot-Backtest sagte der Score unter den Signalen eines Tages nichts voraus. Ein Vorteil der Regel zeigte sich im Test nur im Schnitt über viele Signale.</p>` : "") +
     (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
-      : `<div class="empty"><b>Heute keine Signale.</b><br>${cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : evHidden ? "Alle heutigen Signale hatten den Status „nicht belegt“ (Filter „Alle“ zeigt sie)." : "Keine Aktie erfüllt heute die Regeln."}</div>`) +
+      : `<div class="empty"><b>Heute keine Signale.</b><br>${cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : evHidden ? "Alle heutigen Signale hatten den Status „nicht belegt“ (Filter „Alle“ zeigt sie)." : scan.info?.scanned ? "Keine Aktie erfüllt heute die Regeln." : "Es wurde keine Aktie geprüft, weil keine brauchbaren Kurse gespeichert sind. Das ist kein Urteil über den Markt."}</div>`) +
     (S.filter === "short" && !cs.length ? shortEmptyNote(scan) : "") +
     (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · Regel nicht erfüllt</h3>
       <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
@@ -806,6 +833,100 @@ async function drawNearSignals() {
     <article class="card"><div class="rows">${items.map((x, i) => `<div class="row tap" data-near="${i}"><span class="k"><b>${esc(x.ticker)}</b> ${esc((x.name || "").slice(0, 26))}<br><span style="font-size:12px;color:var(--text-2)">Fehlt: ${esc(x.label)}</span></span>
       <span class="v" style="text-align:right;white-space:normal">${esc(x.gap_text)}</span></div>`).join("")}</div></article>`;
   box.querySelectorAll("[data-near]").forEach((el) => el.addEventListener("click", () => { const x = items[+el.dataset.near]; openStock(x.ticker, x.name); }));
+}
+
+/* ---------- Prüfung: drei Ebenen, Datenlücken und Klumpen der Long-Signale (Lesehilfe, kein Kaufsignal) ---------- */
+// Status bewusst ohne Grün/Rot (das heißt in der App Gewinn/Verlust): voller, halber, leerer, gestrichelter Kreis
+const EBENE_ZEICHEN = { "erfüllt": "voll", "teilweise": "halb", "nicht erfüllt": "leer", "keine Daten": "ohne" };
+const PRUEF_FILTER = [["alle", "Alle"], ["voll", "Ertragsdaten vollständig"], ["luecke", "Ertragsdaten mit Lücken"], ["fehler", "Abruf gescheitert"]];
+const tagDe = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
+const zeitDe = (iso) => `${new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}, ${hhmm(iso)} Uhr`;   // Ortszeit, auch für UTC-Stempel
+const grossGeld = (v, c) => {
+  const a = Math.abs(v), [t, e] = a >= 1e12 ? [1e12, "Bio."] : a >= 1e9 ? [1e9, "Mrd."] : [1e6, "Mio."];
+  return `${num(v / t, 1)} ${e} ${cur(c)}`;
+};
+
+async function renderPruefung() {
+  view.innerHTML = `${head("pruefung")}<div id="prf">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
+  try {
+    if (!S.scan) {
+      $("#prf").innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan wird geladen …</div>`;
+      S.scan = await api(`/api/scan?${q()}`);
+    }
+    let d = await api(`/api/kandidaten-pruefung?${q()}`);
+    if (d.pending) {   // Server neu gestartet: Er hat den Scan nicht mehr, „keine Kaufsignale“ wäre falsch
+      S.scan = await api(`/api/scan?${q()}`);
+      d = await api(`/api/kandidaten-pruefung?${q()}`);
+    }
+    if ($("#prf")) drawPruefung(d);   // Tab inzwischen gewechselt?
+  } catch (e) { ($("#prf") || {}).innerHTML = `<div class="empty">Prüfung nicht geladen: ${esc(e.message)}</div>`; }
+}
+
+function drawPruefung(d) {
+  const f = S.pruefFilter || "alle";
+  const items = d.items.filter((x) => f === "alle" || (f === "voll" && x.ertrag_vollstaendig) || (f === "luecke" && !x.ertrag_vollstaendig)
+    || (f === "fehler" && x.lade_status.status === "fehler"));
+  const voll = d.items.filter((x) => x.ertrag_vollstaendig).length;
+  $("#prf").innerHTML = `
+    <div class="toolbar sig-tools"><label class="mini-sel">Datenlage <select id="prf-f" class="pill-btn">${PRUEF_FILTER.map(([k, l]) => `<option value="${k}" ${f === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      ${d.laden_erlaubt ? `<button class="pill-btn" id="prf-load">Kennzahlen laden</button>` : ""}</div>
+    <article class="card"><h3 class="card-title">So liest du das</h3>
+      <p class="reason" style="padding:0"><b>${esc(d.hinweis)}</b> ${esc(d.trend_hinweis)} ${esc(d.qualitaet_hinweis)}</p>
+      <div class="ebenen-legende">${Object.entries(EBENE_ZEICHEN).map(([t, z]) => `<span class="ebene"><i class="eb ${z}"></i>${t}</span>`).join("")}</div>
+      <p class="foot-note" style="margin:12px 0 0">Stand: Scan ${d.scan_time ? zeitDe(d.scan_time) : "–"} · Ertragsdaten vollständig bei ${voll} von ${d.items.length} Aktien (Quelle: Yahoo)</p></article>
+    ${d.items.length ? klumpenCard(d) : ""}
+    ${items.length ? `<div class="cards">${items.map(pruefCard).join("")}</div>` : `<div class="empty">${d.items.length ? "Keine Aktie passt zu diesem Filter." : d.pending ? "Der Scan läuft noch. Gleich noch einmal öffnen." : "Heute keine Kaufsignale zum Prüfen."}</div>`}
+    ${d.ausgelassen.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Nicht geprüft (${d.ausgelassen.length})</h3><article class="card"><div class="rows">${d.ausgelassen.map((x) => `<div class="row"><span class="k"><b>${esc(x.ticker)}</b> ${esc(String(x.name).slice(0, 26))}</span><span class="v" style="white-space:normal">${esc(x.grund)}</span></div>`).join("")}</div></article>` : ""}
+    ${d.shorts ? `<p class="foot-note">${d.shorts} Short-Signal${d.shorts === 1 ? "" : "e"} nicht geprüft: Die Ebenen gelten nur für Long.</p>` : ""}
+    <article class="card" style="margin-top:14px"><h3 class="card-title">Schattenprotokoll</h3>
+      <p class="reason" style="padding:0">Der Tageslauf speichert jeden Tag alle geprüften Signale mit Rohwerten, Ebenen, Stop und Lücken. Dazu kommen täglich ${d.querschnitt_je_tag} Aktien des S&P 500 reihum, unabhängig vom Scan. Einträge werden nie geändert. Erst daraus lässt sich später sagen, ob die Ebenen etwas taugen.</p>
+      <div class="rows"><div class="row"><span class="k">Bisher</span><span class="v">${d.protokoll.n} Einträge an ${d.protokoll.tage} Tag${d.protokoll.tage === 1 ? "" : "en"}${d.protokoll.von ? `, seit ${tagDe(d.protokoll.von)}` : ""}</span></div></div>
+      <div class="btn-row"><button class="btn ghost" id="prf-export" ${d.protokoll.n ? "" : "disabled"}>Protokoll als JSON speichern</button></div></article>`;
+  $("#prf-f").addEventListener("change", (e) => { S.pruefFilter = e.target.value; drawPruefung(d); });
+  $("#prf-load")?.addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    try { await api("/api/run/pruefung", { body: { profil: S.profile } }); toast("Kennzahlen werden geladen"); pollJob(); syncCheck(); }
+    catch (err) { toast(err.message); if ($("#prf-load")) $("#prf-load").disabled = false; }
+  });
+  $("#prf-export").addEventListener("click", async () => {
+    try {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(await api("/api/kandidaten-pruefung/protokoll"), null, 1)], { type: "application/json" }));
+      a.download = `kandidaten-protokoll-${d.as_of_date}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (err) { toast(err.message); }
+  });
+  $("#prf").querySelectorAll("[data-pt]").forEach((el) => el.addEventListener("click", () => openStock(el.dataset.pt, el.dataset.pn)));
+}
+
+function klumpenCard(d) {
+  const n = new Set(d.items.map((x) => x.ticker)).size;
+  const zeile = (k, titel) => `<div class="row"><span class="k">${titel}</span><span class="v" style="white-space:normal">${Object.entries(d.concentration[k])
+    .map(([w, a]) => `${w === "?" ? "unbekannt" : esc(k === "currency" ? (CUR_NAME[w] || w) : w)} ${a}`).join(" · ")}</span></div>`;
+  return `<article class="card" style="margin-top:14px"><h3 class="card-title">Klumpenrisiko in dieser Liste</h3>
+    <p class="${d.concentration_warning.startsWith("Klumpen") ? "warn-line" : "reason"}" style="padding:0">${esc(d.concentration_warning)}</p>
+    <div class="rows">${zeile("sector", "Sektor")}${zeile("country", "Land")}${zeile("currency", "Währung")}</div>
+    <p class="foot-note" style="margin:12px 0 0">Gezählt über ${n} Aktien, ohne dein Depot. Dessen Aufteilung steht unter Depot › Verteilung.</p></article>`;
+}
+
+function pruefCard(x) {
+  const e = x.eingabe, ue = x.ertrag.eps_surprise_pct, rv = x.ertrag.eps_revision_90d_pct, cf = x.ertrag.free_cashflow;
+  // Wert nur ohne Zusatz zeigen, wenn er gilt; veraltete Werte stehen da, aber als veraltet; sonst der Grund
+  const wert = (k, text) => (k.status === "ok" ? text(k) : k.status === "veraltet" && k.wert != null ? `<span class="mut">${text(k)}</span><br><span class="mut">veraltet: ${esc(k.grund)}</span>` : `<span class="mut">keine Daten: ${esc(k.grund)}</span>`);
+  const zeile = (l, v) => `<div class="row"><span class="k">${l}</span><span class="v" style="white-space:normal">${v}</span></div>`;
+  const ls = x.lade_status;
+  return `<article class="card"><div class="card-head tap" data-pt="${esc(x.ticker)}" data-pn="${esc(x.name)}"><div><h3 class="card-title">${esc(x.ticker)}</h3><div class="card-sub">${esc(String(x.name).slice(0, 34))}</div></div>${ICON.arrow}</div>
+    <div class="ebenen">${[["earnings", "Ertrag"], ["quality_valuation", "Qualität und Bewertung"], ["trend", "Trend"]].map(([k, l]) => `<div class="ebene"><i class="eb ${EBENE_ZEICHEN[x.checks[k].status]}"></i><span>${l}<b>${esc(x.checks[k].status)}</b></span></div>`).join("")}</div>
+    <div class="rows">
+      ${zeile("Gewinnüberraschung", wert(ue, (k) => `${pct(k.wert)} · gemeldet ${tagDe(k.gemeldet_am)}`))}
+      ${zeile("Gewinnschätzung, 90 Tage", wert(rv, (k) => `${pct(k.wert)}${k.roh.hoch_30 != null && k.roh.runter_30 != null ? ` · 30 Tage: ${k.roh.hoch_30} hoch, ${k.roh.runter_30} runter` : ""}`))}
+      ${zeile("Free Cashflow, 12 Monate", wert(cf, (k) => `${grossGeld(k.wert, k.waehrung)} · bis ${tagDe(k.stichtag)}`))}
+      ${zeile("Kurs · Stop", `${num(e.price)} · ${num(e.stop_price)} ${cur(e.currency)}`)}
+    </div>
+    ${x.data_gaps.length ? `<details class="luecken"><summary>Keine Daten bei ${x.data_gaps.length} Feld${x.data_gaps.length === 1 ? "" : "ern"}: ${x.data_gaps.map((g) => esc(g.name)).join(", ")}</summary>
+      <div class="rows">${x.data_gaps.map((g) => zeile(esc(g.name), esc(g.grund))).join("")}</div></details>` : ""}
+    <p class="foot-note" style="margin:12px 0 0">Stand: Kurs ${tagDe(e.data_as_of)} · Kennzahlen ${x.ertrag.abgerufen ? zeitDe(x.ertrag.abgerufen) : "nicht geladen"}${ls.status === "fehler" ? ` · <span style="color:var(--orange)">${esc(ls.text)}</span>` : ""}
+      <br>${esc([e.sector || "Sektor unbekannt", e.country || "Land unbekannt", CUR_NAME[e.currency] || e.currency].join(" · "))}</p></article>`;
 }
 
 /* Bullenfilter (wie im Stock-Screener v2): Kaufsignale nur, wenn Land und/oder Sektor im Aufwärtstrend sind.
@@ -879,6 +1000,8 @@ function sigRR(c, short = false) {
 }
 
 // Vorbehalt für Backtest-Zahlen mit heutigen Indexlisten (Überlebens-Verzerrung, Runde 3/14/23)
+// „Robust“ heißt verlässlich im Plus, nicht besser als der Index. Grün nur, wenn auch das Alpha positiv ist
+const robustFarbe = (r) => (r.alpha_pct > 0 ? "green" : "orange");
 const SURV = "mit heutigen Indexlisten gerechnet, das macht das Ergebnis zu gut";
 
 // Belastbarkeit der Regel im Markt der Aktie (Runde 9, docs/experimente.md)
@@ -903,11 +1026,10 @@ function signalCard(c, i) {
   const target = c.tp1 ?? c.tp2;
   const st = c.stats;
   const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
-  const btCol = st ? (c.robust ? "green" : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
+  const btCol = st ? (c.robust ? robustFarbe(st) : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
   const sev = SETUP_EV[c.evidence] || { col: "grey", tip: "" };
   const ev = sev.col;
   const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
-  const idx = S.scan.cands.indexOf(c);
   return `<article class="card tap ${c.rule_ok !== false ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
     <div class="card-head"><div><h3 class="card-title">${esc(c.ticker)}</h3><div class="card-sub">${esc(String(c.name ?? "").slice(0, 28))}</div></div>${ICON.arrow}</div>
     <div class="sig-body">
@@ -924,7 +1046,7 @@ function signalCard(c, i) {
     </div>
     <div class="sig-foot">
       <div><div class="k">${esc(c.sector || "Sektor ?")} · ${esc(c.country)}</div><div class="v">${esc(c.horizon_label)}</div></div>
-      <div style="text-align:right"><div class="k">Stop ${num(c.stop)}${target ? ` · Ziel ${num(target)}` : ""} ${cur(c.currency)}${sigRR(c, true) ? ` · ${sigRR(c, true)}` : ""}</div>
+      <div style="text-align:right"><div class="k">Kurs ${num(c.price)} · Stop ${num(c.stop)}${target ? ` · Ziel ${num(target)}` : ""} ${cur(c.currency)}${sigRR(c, true) ? ` · ${sigRR(c, true)}` : ""}</div>
         <div class="v">${c.rule_ok !== false ? esc(c.risk_class || "") : `<span style="color:var(--orange)">${esc(c.rule_note)}</span>`}</div></div>
     </div>
   </article>`;
@@ -989,7 +1111,7 @@ function openSignal(c) {
       <div class="sub-title">Regel des Signals ${ICON.arrow}</div>
       <div class="rows">
         <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
-        <div class="row"><span class="k">Schlusskurs</span><span class="v">${px2(c.price, c.currency, c.fx)}</span></div>
+        <div class="row"><span class="k">Schlusskurs${c.bar_date ? ` vom ${tagDe(c.bar_date)}` : ""}</span><span class="v">${px2(c.price, c.currency, c.fx)}</span></div>
         ${c.entry_limit ? (Math.abs(c.entry_limit - c.entry_max) < 1e-6
           ? `<div class="row"><span class="k">Einstieg: Limit<br><small class="mut">Kauf zur Eröffnung bis Schluss ${long ? "+" : "−"} 0,5 ATR, darüber kein Kauf (wie im Backtest)</small></span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>`
           : `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
@@ -1772,8 +1894,8 @@ function drawWatchRows() {
     : `<th>${l}</th>`).join("") + "<th></th>";
   box.innerHTML = `<article class="card"><div class="tscroll"><table class="t watch-t"><thead><tr>${head}</tr></thead><tbody>
       ${ws.map((w) => `<tr class="tap" data-w="${all.indexOf(w)}"><td>${esc(String(w.name ?? "").slice(0, 26))} <span class="mut">${esc(w.ticker)}</span></td>
-        <td data-live-price="${esc(w.ticker)}">${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}</td>
-        <td class="${(w.change_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
+        <td data-live-price="${esc(w.ticker)}">${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}${kursAlt(w)}</td>
+        <td class="${w.change_pct == null ? "" : w.change_pct >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
         <td class="${(w.since_pct ?? 0) >= 0 ? "up" : "dn"}" data-live-since="${esc(w.ticker)}" ${w.added_price ? `data-p0="${w.added_price}"` : ""}
           title="${w.added_price ? `Aufnahme ${shortDate(w.added)} zu ${num(w.added_price)} ${cur(w.currency)}` : ""}">${pct(w.since_pct)}</td>
         <td>${w.comp_rank == null ? "–" : num(w.comp_rank * 100, 0) + " %"}</td>
@@ -1954,6 +2076,7 @@ function actionStatus(p) {
   if (p.action === "verkaufen") return status(RULE_STATE.verkaufen, "red");
   if (p.action === "teilverkauf") return status(RULE_STATE.teilverkauf, "orange");
   if (p.action === "stop") return status(RULE_STATE.stop, "orange");
+  if (p.data_issue) return status("Nicht geprüft", "orange");   // ohne aktuellen Kurs sagt „keine Regel“ nichts
   return status(RULE_STATE.halten, "green");
 }
 
@@ -1962,14 +2085,14 @@ function depotSummary(ps) {
   const o = S.overview; if (!o || !o.profile) return "";
   const p = o.profile;
   const rows = (ps || []).map((x) => {
-    const val = x.value_eur ?? 0, cost = x.shares * x.entry * (x.fx_entry || 1), fx = x.fx || x.fx_entry || 1;
+    const cost = x.shares * x.entry * (x.fx_entry || 1), val = x.value_eur ?? cost, fx = x.fx || x.fx_entry || 1;
     const sign = x.side === "long" ? 1 : -1;
     // Ohne Stop (langfristig gehalten) gibt es keinen Stop-Verlust, der mitgezählt wird
-    return { val, cost, noStop: x.stop == null, stopLoss: x.stop == null ? 0 : Math.max(0, sign * (x.price - x.stop)) * x.shares * fx };
+    return { val, cost, noPrice: x.value_eur == null, noStop: x.stop == null, stopLoss: x.stop == null || x.price == null ? 0 : Math.max(0, sign * (x.price - x.stop)) * x.shares * fx };
   });
   const invested = ps ? rows.reduce((a, r) => a + r.val, 0) : o.invested;
   const open = rows.reduce((a, r) => a + r.val - r.cost, 0), stopLoss = rows.reduce((a, r) => a + r.stopLoss, 0);
-  const noStop = rows.filter((r) => r.noStop).length;
+  const noStop = rows.filter((r) => r.noStop).length, noPrice = rows.filter((r) => r.noPrice).length;
   const total = o.equity, since = total - p.capital;
   const cashPct = total ? p.cash / total * 100 : 100;
   return `<article class="card" style="margin-bottom:16px">
@@ -1986,7 +2109,7 @@ function depotSummary(ps) {
       ${o.depot ? `<div class="row"><span class="k">ETF-Basis (breite ETFs, ohne Stop)</span><span class="v">${eur(o.depot.core_eur)} <span class="mut">(${num(total ? o.depot.core_eur / total * 100 : 0, 0)} %)</span></span></div>
       <div class="row"><span class="k">Trading-Kapital<br><small class="mut">Cash + Einzelwerte, daraus rechnen Positionsgröße und Limits</small></span><span class="v">${eur(o.depot.trading_equity)}</span></div>
       ${o.depot.dust_eur > 0 ? `<div class="row"><span class="k">Restposten<br><small class="mut">Verkauf kostet mehr als 10 %, liegen lassen</small></span><span class="v">${eur(o.depot.dust_eur)}</span></div>` : ""}` : ""}
-      ${ps && ps.length ? `<div class="row"><span class="k">Offener Gewinn/Verlust</span><span class="v" style="color:var(${open < 0 ? "--red" : "--green"})">${open >= 0 ? "+" : "−"}${eur(Math.abs(open))}</span></div>
+      ${ps && ps.length ? `<div class="row"><span class="k">Offener Gewinn/Verlust${noPrice ? `<br><small class="mut">${noPrice} Position${noPrice === 1 ? "" : "en"} ohne Kurs, mit dem Einstand gerechnet</small>` : ""}</span><span class="v" style="color:var(${open < 0 ? "--red" : "--green"})">${open >= 0 ? "+" : "−"}${eur(Math.abs(open))}</span></div>
       <div class="row"><span class="k">Wenn alle Stops greifen${noStop ? `<br><small class="mut">${noStop} Position${noStop === 1 ? "" : "en"} ohne Stop nicht gezählt</small>` : ""}</span><span class="v" style="${stopLoss > 0 ? "color:var(--red)" : ""}">${stopLoss > 0 ? "−" : ""}${eur(stopLoss)} <span class="mut">(${num(total ? stopLoss / total * 100 : 0, 1)} %)</span></span></div>` : ""}
     </div>
     ${o.depot?.core_hint ? `<div class="warn-line" style="color:var(--text-2)">${esc(o.depot.core_hint)}</div>` : ""}
@@ -2208,17 +2331,18 @@ function backtestCard(bt) {
   S.btRows = bt;
   return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3 (t mit Monats-Clustern), DSR > 0,95, Jahre und letzte 30 % positiv · ${SURV}</div></div>${ICON.arrow}</div>
       <div id="bt-box">${backtestRunHtml(bt)}</div>
-      <p class="foot-note" style="margin:8px 0 0">Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle.</p>
+      <p class="foot-note" style="margin:8px 0 0">Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle. „Robust“ heißt nur: nach Kosten verlässlich im Plus. In einem steigenden Markt gelingt das auch Zufallskäufen. Ob die Regel mehr bringt als der Index, zeigt die Spalte Alpha (orange = nicht mehr als der Index).</p>
       ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
           <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td><td>${pct(r.alpha_pct)}</td>
-          <td>${r.robust ? status("robust", "green") : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td></tr>`).join("")}
+          <td>${r.robust ? status("robust", robustFarbe(r)) : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td></tr>`).join("")}
       </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Oben auf „Backtest neu rechnen“ tippen.</div>'}
     </article>`;
 }
 function forwardCard(jr, vg) {
   return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Vorwärtstest</h3><div class="card-sub">echte Signale seit dem Start, nach Kosten, gleiche Regeln wie der Backtest · unter ~30 Signalen je Zeile vor allem Zufall</div></div>${ICON.arrow}</div>
-      ${jr ? `<p class="reason" style="padding:0">${jr.saved} Signale gespeichert, ${jr.evaluated} ausgewertet, ${jr.unfilled} nicht ausgeführt (Kurslücke), ${jr.overlaps} überlappend (zählen nicht)</p>` : ""}
+      ${jr ? `<p class="reason" style="padding:0">${jr.saved} Signale gespeichert, ${jr.evaluated} ausgewertet, ${jr.unfilled} nicht ausgeführt (Kurslücke), ${jr.overlaps} überlappend (zählen nicht)</p>
+      <p class="reason" style="padding:0">Achtung: Zuerst enden die Trades, die am Stop scheitern, die Gewinner laufen noch und fehlen hier. Trefferquote und Ø netto sind deshalb in den ersten Monaten zu schlecht und nicht mit dem Backtest daneben vergleichbar.</p>` : ""}
       ${jr && jr.running && jr.running.n ? `<p class="reason" style="padding:0">Laufend: ${jr.running.n} Signale, im Schnitt ${num(jr.running.avg_days, 0)} Handelstage alt, Ø ${pct(jr.running.avg_pct)} seit Einstieg${jr.running.avg_bench_pct == null ? "" : ` gegen ${pct(jr.running.avg_bench_pct)} beim Index; ${num(jr.running.beat_rate, 0)} % liegen vor dem Index`} (vor Kosten, Zwischenstand, über wenige Wochen vor allem Zufall).</p>` : ""}
       ${jr && jr.rows.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Signale</th><th>Treffer</th><th>Ø netto</th><th>Ø brutto</th><th>Backtest Ø netto</th></tr></thead><tbody>
         ${jr.rows.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.n}</td>
@@ -3789,7 +3913,7 @@ async function openStock(ticker, name = null) {
   if (c) return openSignal(c);
   const p = (S.positions || []).find((x) => x.ticker === ticker);
   if (p) return openPosition(p);
-  openSheet(`<div class="sheet-head"><div><h2 id="os-name">${esc(name ? shortName(name) : ticker)}</h2><p>${name ? esc(ticker) + " · " : ""}Kein aktuelles Signal</p></div><button class="close" data-close>${ICON.close}</button></div>
+  openSheet(`<div class="sheet-head"><div><h2 id="os-name">${esc(name ? shortName(name) : ticker)}</h2><p>${name ? esc(ticker) + " · " : ""}${S.scan ? "Kein aktuelles Signal" : "Signale noch nicht geladen"}</p></div><button class="close" data-close>${ICON.close}</button></div>
     <div class="sub copy-row"><span>${esc(ticker)}</span><span><button class="pill-btn" data-watch="${esc(ticker)}">☆ Zur Watchlist</button></span></div>
     <div class="sub">${tvBlock(ticker, {})}</div>
     ${stockBlock(ticker)}
@@ -4358,7 +4482,7 @@ const PAGES = {
   heute: renderHeute,
   sparplaene: renderKernPage, planen: renderKernPage, einzahlung: renderKernPage, check: renderKernPage,
   depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot, vermoegen: renderDepot,
-  signale: () => renderSignale(), watch: renderWatch, lernen: renderLernen,
+  signale: () => renderSignale(), pruefung: renderPruefung, watch: renderWatch, lernen: renderLernen,
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
   immobilie: renderRechner, kredit: renderRechner, ziel: renderRechner, budget: renderRechner, vorsorge: renderRechner, absicherung: renderRechner,
   suche: renderSuche, filter: renderFilter, profil: renderProfil,
@@ -4498,7 +4622,7 @@ document.addEventListener("keydown", (e) => {
 // Oben in der Leiste: läuft gerade ein Neuladen (Tageslauf, stündlicher Kursabruf, Backtest), mit Schritt und Spinner;
 // danach "abgeschlossen um …" (grün, verschwindet nach 20 s) oder der Fehler (rot, bleibt bis zum Antippen).
 // Fragt /api/job selbst ab, also auch bei Läufen, die der Server von allein startet.
-const SYNC_NAME = { daily: "Tageslauf", prices: "Kursabruf", backtest: "Backtest" };
+const SYNC_NAME = { daily: "Tageslauf", prices: "Kursabruf", backtest: "Backtest", pruefung: "Kennzahlen" };
 const sync = { seen: null, timer: null, hide: null };
 const hhmm = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 
