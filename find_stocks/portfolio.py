@@ -254,6 +254,32 @@ def purchase_value(shares: float, price: float, fx: float) -> float:
     return value
 
 
+def parse_amount(value, label: str) -> float:
+    """Zahl aus einem Eingabefeld („1.234,5“, „0,5“ oder 0.5), sonst eine deutsche Meldung statt eines Python-Fehlers."""
+    text = str("" if value is None else value).strip()
+    if "," in text:
+        text = text.replace(".", "").replace(",", ".")
+    try:
+        number = float(text)
+    except ValueError:
+        number = math.nan
+    if not math.isfinite(number):
+        raise ProfileError(f"{label}: bitte eine Zahl eintragen")
+    return number
+
+
+def check_stop(side: str, price: float, stop: float | None) -> None:
+    """Der Stop beim Kauf begrenzt den Verlust: Long unter dem Kaufkurs, Short darüber."""
+    if stop is None:
+        return
+    if not math.isfinite(stop) or stop <= 0:
+        raise ProfileError("Stop muss eine Zahl größer als 0 sein")
+    if side == "short" and stop <= price:
+        raise ProfileError("Der Stop muss bei Short über dem Kaufkurs liegen")
+    if side != "short" and stop >= price:
+        raise ProfileError("Der Stop muss unter dem Kaufkurs liegen")
+
+
 def _security_name(conn: sqlite3.Connection, ticker: str) -> str | None:
     if "securities" not in sql.tables(conn):
         return None

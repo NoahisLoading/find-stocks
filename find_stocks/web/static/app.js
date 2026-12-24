@@ -331,6 +331,7 @@ async function renderTV(wrap, days = 255) {
   let pocLine = null;
   const ov = document.createElement("div"); ov.className = "vp-layer"; box.appendChild(ov);
   wrap._vpDraw = () => {
+    if (wrap._chart !== chart) return;   // Fenster schon zu oder neuer Zeitraum: Chart ist entfernt
     if (pocLine) { candles.removePriceLine(pocLine); pocLine = null; }
     if (!vp || S.vpOff || !box.isConnected) { ov.innerHTML = ""; return; }
     if (!pocLine) pocLine = candles.createPriceLine({ price: vp.pocPrice, color: "rgba(201,167,255,.75)", lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: "meistgehandelt" });
@@ -1261,6 +1262,12 @@ const parseDe = (s) => {
   if (/^\d{1,3}(\.\d{3}){2,}$/.test(t)) return parseFloat(t.replace(/\./g, ""));
   return parseFloat(t);
 };
+// Euro-Beträge (Kapital, Sparrate, Steuer, Rechner): „5.000“ heißt fünftausend. Nicht für Kurse und Stückzahlen,
+// dort bleibt ein einzelner Punkt das Dezimalzeichen (parseDe).
+const parseEur = (s) => {
+  const t = String(s ?? "").replace(/[\s€]/g, "");
+  return parseDe(/^[-+]?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, "") : t);
+};
 // Vorbelegung im deutschen Format, passend zur übrigen Anzeige.
 const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixed(d).replace(".", ","));
 
@@ -1336,19 +1343,19 @@ async function loadVermoegen() {
   $("#vm-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const f = ev.target.elements;
-    neu("/api/vermoegen/posten", { name: f.name.value, art: f.art.value, betrag: parseDe(f.betrag.value), datum: f.datum.value }, "Posten angelegt");
+    neu("/api/vermoegen/posten", { name: f.name.value, art: f.art.value, betrag: parseEur(f.betrag.value), datum: f.datum.value }, "Posten angelegt");
   });
-  box.addEventListener("click", (ev) => {
+  box.onclick = (ev) => {   // ersetzt den alten Handler: sonst löscht nach jedem Neuladen schon der erste Klick
     const row = ev.target.closest("[data-pid]");
     if (!row) return;
     const id = +row.dataset.pid;
-    if (ev.target.closest(".vm-save")) neu("/api/vermoegen/stand", { id, betrag: parseDe(row.querySelector(".vm-in").value) }, "Stand gespeichert");
+    if (ev.target.closest(".vm-save")) neu("/api/vermoegen/stand", { id, betrag: parseEur(row.querySelector(".vm-in").value) }, "Stand gespeichert");
     else if (ev.target.closest(".vm-del")) {
       const b = ev.target.closest(".vm-del");
       if (b.dataset.sure) neu("/api/vermoegen/loeschen", { id }, "Posten gelöscht");
       else { b.dataset.sure = "1"; b.textContent = "Wirklich löschen?"; }
     }
-  });
+  };
 }
 
 // Rendite: TTWROR (wie gut liefen die Anlagen) und IZF (was hat das eingezahlte Geld verdient), gegen den Welt-ETF
@@ -1411,11 +1418,12 @@ function bindCashFlow(box) {
     ev.preventDefault();
     const btn = form.querySelector("button"); btn.disabled = true;
     try {
-      const amount = parseDe(form.elements.amount.value);
+      const amount = parseEur(form.elements.amount.value);
       const res = await api("/api/cashflow", { body: { profil: S.profile, amount, date: form.elements.date.value } });
       toast(`${res.amount >= 0 ? "Einzahlung" : "Auszahlung"} ${eur(Math.abs(res.amount))} gebucht`);
-      box.data = null; S.overview = null;
-      loadRendite();
+      box.data = null;
+      await refreshOverview();   // Cash und Startkapital neu; ohne Übersicht zeigte Heute „Willkommen“ wie ohne Profil
+      if (S.tab === "depot") renderDepot();
     } catch (e) { toast(e.message); btn.disabled = false; }
   });
 }
@@ -1800,7 +1808,7 @@ function bindTaxSettings(t) {
   $$("#tx-joint button").forEach((b) => b.addEventListener("click", () => save({ joint: b.dataset.v === "1" }, "Veranlagung gespeichert")));
   const go = $("#tx-fsa-go");
   if (go) go.addEventListener("click", () => {
-    const al = {}; $$(".tx-fsa").forEach((i) => { al[i.dataset.n] = parseDe(i.value); });
+    const al = {}; $$(".tx-fsa").forEach((i) => { al[i.dataset.n] = parseEur(i.value); });
     save({ allowances: al }, "Freistellungsaufträge gespeichert");
   });
 }
@@ -1819,8 +1827,8 @@ function openTaxEdit(t) {
     <div class="btn-row"><button class="btn" id="tx-go">Speichern</button></div></div>`);
   $("#tx-go").addEventListener("click", async () => {
     try {
-      await api("/api/tax/state", { body: { profil: S.profile, allowance: parseDe($("#tx-al").value), allowance_used: parseDe($("#tx-used").value),
-        stock_loss_pot: parseDe($("#tx-sp").value), general_loss_pot: parseDe($("#tx-gp").value) } });
+      await api("/api/tax/state", { body: { profil: S.profile, allowance: parseEur($("#tx-al").value), allowance_used: parseEur($("#tx-used").value),
+        stock_loss_pot: parseEur($("#tx-sp").value), general_loss_pot: parseEur($("#tx-gp").value) } });
       closeSheet(); toast("Steuerstand gespeichert"); S.positions = null; await refreshOverview(); renderDepot();
     } catch (e) { toast(e.message); }
   });
@@ -1964,8 +1972,10 @@ function openWatch(w) {
       <div class="field"><label>Alarm unter</label><input id="wb" inputmode="decimal" value="${w.below ?? ""}"></div></div>
       <div class="btn-row"><button class="btn" id="wsave">Speichern</button></div></div>`);
   $("#wsave").addEventListener("click", async () => {
-    await api("/api/watch/add", { body: { profil: S.profile, ticker: w.ticker, above: $("#wa").value, below: $("#wb").value } });
-    closeSheet(); toast("Alarm gespeichert"); renderWatch();
+    try {
+      await api("/api/watch/add", { body: { profil: S.profile, ticker: w.ticker, above: $("#wa").value, below: $("#wb").value } });
+      closeSheet(); toast("Alarm gespeichert"); renderWatch();
+    } catch (e) { toast(e.message); }
   });
 }
 
@@ -2641,7 +2651,7 @@ async function bindProfileForm() {
     const [broker, tariff] = sel.value.split("|");
     if (!$("#p-risk").value) return toast("Bitte Risiko je Trade selbst wählen");
     try {
-      const p = await api("/api/profile", { body: { name: $("#p-name").value.trim(), capital: parseDe($("#p-cap").value), broker, tariff, risk: $("#p-risk").value } });
+      const p = await api("/api/profile", { body: { name: $("#p-name").value.trim(), capital: parseEur($("#p-cap").value), broker, tariff, risk: $("#p-risk").value } });
       S.profile = p.name; save(); toast("Profil angelegt"); await refreshOverview(); go("heute");
     } catch (e) { toast(e.message); }
   });
@@ -2676,7 +2686,7 @@ async function bindProfileSettings(p) {
     sel.innerHTML = tars.map((t) => { const v = `${t.broker}|${t.tariff}`; return `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(t.name)}</option>`; }).join("");
   }).catch(() => {});
   go.addEventListener("click", async () => {
-    const cap = parseDe($("#ps-cap").value);
+    const cap = parseEur($("#ps-cap").value);
     if (!Number.isFinite(cap) || cap <= 0) return toast("Startkapital: bitte eine Zahl größer als 0");
     const [broker, tariff] = sel.value.split("|");
     const body = { profil: p.name, capital: cap, broker, tariff, risk: $("#ps-risk").value, max_risk_class: $("#ps-max").value,
@@ -3148,7 +3158,7 @@ function hydrateSzenario(box) {
   let timer = null, seq = 0;
   const run = async () => {
     const mon = +(box.querySelector(".sz-mon .on")?.dataset.m || 3);
-    const betrag = val(".sz-amt"), stueck = val(".sz-sh"), stop = val(".sz-stop");
+    const eu = parseEur(box.querySelector(".sz-amt").value), betrag = eu > 0 ? String(eu) : "", stueck = val(".sz-sh"), stop = val(".sz-stop");
     try { localStorage.setItem("fs.szen", JSON.stringify({ monate: mon, betrag, stueck, stop })); } catch (e) { /* privat */ }
     if (!betrag && !stueck) { out.innerHTML = ""; return; }
     const my = ++seq;
@@ -3392,7 +3402,7 @@ async function loadPlans() {
     const b = $("#sp-go"); b.disabled = true;
     try {
       const tk = etf.value || $("#sp-tk").value.trim().toUpperCase();
-      await api("/api/plan/add", { body: { profil: S.profile, ticker: tk, amount: parseDe($("#sp-amt").value), rhythm: rh.value,
+      await api("/api/plan/add", { body: { profil: S.profile, ticker: tk, amount: parseEur($("#sp-amt").value), rhythm: rh.value,
         start: $("#sp-start").value, day: rh.value === "monatlich" || rh.value === "vierteljaehrlich" ? +$("#sp-day").value : null } });
       toast("Sparplan gespeichert"); loadPlans();
     } catch (e) { toast(e.message); b.disabled = false; }
@@ -3544,13 +3554,14 @@ async function renderRechner() {
     <div id="r-out"></div>`;
   $("#r-jump").addEventListener("click", () => $("#r-out").scrollIntoView({ behavior: "smooth", block: "start" }));
   let timer = null, seq = 0;
+  const euro = new Set(cfg.felder.filter(([, label]) => label.includes("€")).map(([k]) => k));
   const lies = () => {
     const vals = {}, query = [];
     $$("#r-form [data-k]").forEach((el) => {
       const k = el.dataset.k, raw = el.value.trim();
       vals[k] = raw;
       if (raw === "") return;
-      const n = k === "land" ? raw : parseDe(raw);
+      const n = k === "land" ? raw : euro.has(k) ? parseEur(raw) : parseDe(raw);
       if (k !== "land" && Number.isNaN(n)) return;
       query.push(`${k}=${encodeURIComponent(n)}`);
     });
@@ -3761,7 +3772,7 @@ function bindDepositPlanner(profile) {
     const targets = Object.fromEntries([...form.querySelectorAll("[data-ticker]")]
       .map((field) => [field.dataset.ticker, field.value.trim()]));
     try {
-      const plan = await api("/api/kernplan/einzahlung", { body: { profil: profile, amount: form.elements.amount.value, targets } });
+      const plan = await api("/api/kernplan/einzahlung", { body: { profil: profile, amount: parseEur(form.elements.amount.value), targets } });
       if (request !== version) return;
       result.innerHTML = `<p><b>${eur(plan.invested)}</b> für Wertpapiere · ${eur(plan.fees)} Gebühren · <b>${eur(plan.remaining)}</b> übrig</p>
         <ul>${plan.rows.map((row) => `<li><b>${esc(row.ticker)}</b> · ${row.buy_shares ? `${num(row.buy_shares, 0)} Stück für ${eur(row.cost)} inkl. Gebühr` : "Kein Kauf"}
@@ -3848,9 +3859,9 @@ async function loadKern() {
   bindDepositPlanner(profile);
   $("#k-go").addEventListener("click", async () => {
     const b = $("#k-go"); b.disabled = true;
-    const opt = (id) => { const v = $(id).value.trim(); return v === "" ? "" : parseDe(v); };
+    const opt = (id, parse = parseDe) => { const v = $(id).value.trim(); return v === "" ? "" : parse(v); };
     try {
-      await api("/api/kernplan/save", { body: { profil: S.profile, monthly_total: opt("#k-tot"), screener_monthly: parseDe($("#k-scr").value || "0"),
+      await api("/api/kernplan/save", { body: { profil: S.profile, monthly_total: opt("#k-tot", parseEur), screener_monthly: parseEur($("#k-scr").value || "0"),
         max_pct: +$("#k-max").value || 1, mu_core: opt("#k-mc"), mu_screener: opt("#k-ms") } });
       toast("Plan gespeichert"); loadKern();
     } catch (e) { toast(e.message); b.disabled = false; }
