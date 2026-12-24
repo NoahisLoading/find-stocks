@@ -4,8 +4,10 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -143,7 +145,11 @@ _CTX_CACHE: dict = {}            # Schlüssel -> (Zeit, Context); wenige Einträ
 _CTX_LOCK = threading.Lock()
 _CTX_BUILDING: dict = {}         # Schlüssel -> Event, solange ein Thread den Kontext baut
 _CTX_TTL = 1800                  # Sicherheitsnetz, falls sich Daten ändern, ohne dass der Stempel es merkt
-_CTX_MAX = 4                     # z. B. Risiko-Ansicht und je Profil die Positionsprüfung (eigene Extra-Werte)
+# Ein Kontext je Profil (eigene Märkte und Extra-Werte) plus der volle für Scan und Risiko. Mit nur 4 Plätzen warfen
+# sich 16 Profile gegenseitig hinaus, auch den vollen (Neubau rund 30 s, 23.12.2026). Die Kursreihen teilen sich alle
+# (_LOAD_CACHE), ein kleiner Kontext belegt darüber hinaus rund 50 MB.
+_CTX_MAX = 24
+_CTX_USED: dict = {}             # Schlüssel -> letzter Zugriff; verdrängt wird, was am längsten nicht gebraucht wurde
 _LOAD_CACHE: dict = {}           # Ticker -> (Stempel, Kurse und Indikatoren); geteilt von allen Kontexten
 _LOAD_SEEN: dict = {}            # Datenbank -> (Kursstand data.prices_version, Tag), bis zu dem _LOAD_CACHE abgeglichen ist
 
@@ -152,6 +158,7 @@ def invalidate_context() -> None:
     """Zwischengespeicherten Kontext verwerfen (nach dem Tageslauf)."""
     with _CTX_LOCK:
         _CTX_CACHE.clear()
+        _CTX_USED.clear()
         _LOAD_CACHE.clear()
         _LOAD_SEEN.clear()
 
@@ -190,7 +197,9 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
     key = (tuple(sorted(markets)), _data_stamp(conn, secs))
     with _CTX_LOCK:
         hit = _CTX_CACHE.get(key)
-        if hit and time.time() - hit[0] < _CTX_TTL:
+        # Abgelaufen bei gleichem Kursstand: sofort mit dem alten antworten, das Sicherheitsnetz baut im Hintergrund
+        if hit and (time.time() - hit[0] < _CTX_TTL or key in _CTX_BUILDING or _refresh_later(conn, markets, secs, key)):
+            _CTX_USED[key] = time.time()
             return hit[1]
         # Nur ein Thread baut je Kursstand; die anderen warten auf dessen Ergebnis. Ohne das bauten auf dem
         # Server viele gleichzeitige Anfragen denselben Kontext parallel (je Sekunden CPU, Lasttest Phase I).
@@ -213,6 +222,34 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
         building.set()
 
 
+def _refresh_later(conn, markets, secs, key) -> bool:
+    """Abgelaufenen Kontext mit unverändertem Kursstand im Hintergrund neu bauen (Aufruf unter _CTX_LOCK).
+    Früher wartete alle 30 Minuten eine Anfrage auf den ganzen Neubau. Nur für die SQLite-Datei (True = läuft);
+    auf dem Server (Postgres) hängt die Verbindung am Kunden, dort baut wie bisher die Anfrage selbst."""
+    path = conn.execute("PRAGMA database_list").fetchone()[2] if isinstance(conn, sqlite3.Connection) else None
+    if not path:
+        return False
+    done = _CTX_BUILDING[key] = threading.Event()
+
+    def run():
+        c = None
+        try:
+            from . import db
+            c = db.connect(Path(path))
+            _build_and_store(c, markets, secs, key)
+        except Exception:  # noqa: BLE001  (alter Kontext bleibt gültig, nächster Aufruf versucht es erneut)
+            traceback.print_exc()
+        finally:
+            if c is not None:
+                c.close()
+            with _CTX_LOCK:
+                _CTX_BUILDING.pop(key, None)
+            done.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
 def _build_and_store(conn, markets, secs, key) -> Context:
     with _CTX_LOCK:
         # Kontexte und Kursreihen auf älterem Kursstand loslassen, bevor der neue gebaut wird: Mit 15 Märkten
@@ -221,14 +258,18 @@ def _build_and_store(conn, markets, secs, key) -> Context:
         cur = (key[1][0], key[1][1], key[1][4])
         for k in [k for k in _CTX_CACHE if (k[1][0], k[1][1], k[1][4]) != cur]:
             _CTX_CACHE.pop(k, None)
+            _CTX_USED.pop(k, None)
         _sync_load_cache(conn, key[1])
     import gc
     gc.collect()
     ctx = _build_context(conn, markets, secs, key[1])
     with _CTX_LOCK:
         _CTX_CACHE[key] = (time.time(), ctx)
+        _CTX_USED[key] = time.time()
         while len(_CTX_CACHE) > _CTX_MAX:
-            _CTX_CACHE.pop(min(_CTX_CACHE, key=lambda k: _CTX_CACHE[k][0]))
+            old = min(_CTX_CACHE, key=lambda k: _CTX_USED.get(k, 0))
+            _CTX_CACHE.pop(old)
+            _CTX_USED.pop(old, None)
     return ctx
 
 

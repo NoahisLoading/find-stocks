@@ -63,11 +63,48 @@ def _country_fallback(ticker: str, market: str) -> str:
 
 _CACHE: dict = {"t": 0.0, "key": None, "val": None}
 _LOCK = threading.Lock()
+_CALC = {"returns": threading.Lock(), "risk": threading.Lock(), "sql": threading.Lock()}   # nur einer rechnet, die anderen warten
+
+
+def invalidate() -> None:
+    """Nach vielen neuen Schlusskursen: Renditen und Risikoklassen sofort neu rechnen statt nach 15 Minuten."""
+    with _LOCK:
+        _CACHE["key"] = _RCACHE["key"] = None
+
+
+_SQL_CACHE: dict = {}        # Name -> (Schlüssel, Ergebnis)
+
+
+def _per_price_version(conn: sqlite3.Connection, name: str, days: int, query: str) -> pd.Series:
+    """Kennzahl je Aktie seit `days` Tagen (liest hunderttausende Zeilen), zwischengespeichert bis neue Kurse kommen."""
+    start = (date.today() - timedelta(days=days)).isoformat()
+    key = (data._prices_stamp(conn), start)
+    with _CALC["sql"]:
+        hit = _SQL_CACHE.get(name)
+        if hit is None or hit[0] != key:
+            val = pd.read_sql_query(query, conn, params=[start]).set_index("ticker").iloc[:, 0]
+            hit = _SQL_CACHE[name] = (key, val)
+        return hit[1]
+
+
+def _turnover(conn: sqlite3.Connection) -> pd.Series:
+    return _per_price_version(conn, "turnover", 30,
+                              "SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker")
+
+
+def _highs(conn: sqlite3.Connection) -> pd.Series:
+    return _per_price_version(conn, "highs", 380,
+                              "SELECT ticker, MAX(high) AS hi FROM prices WHERE date>=? GROUP BY ticker")
 
 
 def _returns(conn: sqlite3.Connection) -> pd.DataFrame:
     """Renditen je Aktie und Zeitraum in Prozent. 15 Minuten zwischengespeichert."""
-    last = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+    with _CALC["returns"]:
+        return _returns_calc(conn)
+
+
+def _returns_calc(conn: sqlite3.Connection) -> pd.DataFrame:
+    last = data._prices_stamp(conn)[0], data.last_price_date(conn)
     with _LOCK:
         if _CACHE["key"] == last and time.time() - _CACHE["t"] < 900:
             return _CACHE["val"]
@@ -114,7 +151,12 @@ def _risk(conn: sqlite3.Connection) -> pd.DataFrame:
     """Risikoklasse je Aktie wie im Scanner (risk.risk_class): Tagesschwankung ATR14 in % des Kurses,
     95-%-Kurslücke über ein Jahr und Börsenumsatz (20 Tage, Landeswährung). Ohne Zahlen-Termin, der hängt
     am Haltehorizont und zählt erst im Signal. 15 Minuten zwischengespeichert."""
-    last = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+    with _CALC["risk"]:
+        return _risk_calc(conn)
+
+
+def _risk_calc(conn: sqlite3.Connection) -> pd.DataFrame:
+    last = data._prices_stamp(conn)[0], data.last_price_date(conn)
     with _LOCK:
         if _RCACHE["key"] == last and time.time() - _RCACHE["t"] < 900:
             return _RCACHE["val"]
@@ -271,9 +313,7 @@ SCREEN_COLS = ("market_cap", "trailing_pe", "forward_pe", "revenue_growth", "ear
 def _one_class(conn: sqlite3.Connection, m: pd.DataFrame, keep: set | None = None) -> pd.DataFrame:
     """Mehrere Aktiengattungen einer Firma (GOOG/GOOGL, FOX/FOXA, NWS/NWSA) nur einmal: die mit dem höchsten
     Börsenumsatz der letzten 30 Tage (liquideste), Marktwert als Ersatz. Gattungen in `keep` bleiben immer."""
-    start = (date.today() - timedelta(days=30)).isoformat()
-    turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker",
-                             conn, params=[start]).set_index("ticker")["t"]
+    turn = _turnover(conn)
     m = m.assign(_b=m["name"].fillna("").map(_base_name), _t=turn.reindex(m.index).fillna(0).values,
                  _c=pd.to_numeric(m["market_cap"], errors="coerce").fillna(0)).sort_values(["_t", "_c"], ascending=False)
     keep = keep or set()
@@ -282,15 +322,11 @@ def _one_class(conn: sqlite3.Connection, m: pd.DataFrame, keep: set | None = Non
 
 def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | None) -> dict:
     """Alle Aktien des Universums mit Kennzahlen; gefiltert und sortiert wird in der App."""
-    from .. import data as _data
-
     sectors.ensure_table(conn)
     m = _meta(conn, None)
     r = _returns(conn)
     m = m.join(r, how="inner")
-    start = (date.today() - timedelta(days=380)).isoformat()
-    hi = pd.read_sql_query("SELECT ticker, MAX(high) AS hi FROM prices WHERE date>=? GROUP BY ticker", conn,
-                           params=[start]).set_index("ticker")["hi"]
+    hi = _highs(conn).to_dict()
     own, watch = set(), set()
     if profile:
         try:
@@ -305,7 +341,7 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
     fxmap = _fx_map(conn, set(m["currency"].dropna()))
     usd = fxmap.get("USD")
     rows = []
-    for tk, x in m.iterrows():
+    for tk, x in m.to_dict("index").items():
         f = lambda k: None if k not in x or pd.isna(x[k]) else float(x[k])  # noqa: E731
         fx = fxmap.get(x["currency"])
         price = f("price")
@@ -322,7 +358,7 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
             "sector": x["sector"], "industry": x["industry"], "country": x["country"],
             "price": price, "price_eur": price * fx if price and fx else None,
             "cap_eur": f("market_cap") * _cap_fx(x["currency"], fx) if f("market_cap") and fx else None,
-            "near_high": (price / float(hi[tk]) * 100) if price and tk in hi.index and hi[tk] else None,
+            "near_high": (price / float(hi[tk]) * 100) if price and hi.get(tk) else None,
             **{k: f(k) for k in SCREEN_COLS},
             "r1d": f("1T"), "r1w": f("1W"), "r1m": f("1M"), "r3m": f("3M"), "ytd": f("YTD"), "r1y": f("1J"), "mom": f("12-1"),
             "indices": x.get("indices") if "indices" in x else None,
@@ -341,9 +377,7 @@ def search_payload(conn: sqlite3.Connection, profile: str | None, scan: dict | N
     from . import stock as _stock
 
     d = screener_payload(conn, profile, scan)
-    start = (date.today() - timedelta(days=30)).isoformat()
-    turn = pd.read_sql_query("SELECT ticker, AVG(close*volume) AS t FROM prices WHERE date>=? GROUP BY ticker",
-                             conn, params=[start]).set_index("ticker")["t"]
+    turn = _turnover(conn)
     fxmap = _fx_map(conn, {r["currency"] for r in d["rows"] if r.get("currency")})
     keys = ("ticker", "name", "market", "currency", "sector", "industry", "country", "price", "price_eur", "cap_eur",
             "r1d", "r1w", "r1m", "ytd", "r1y", "indices", "signal", "own", "watch", "atr_pct", "risk", "risk_idx")
