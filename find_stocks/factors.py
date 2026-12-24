@@ -49,6 +49,11 @@ def residual_momentum(stock_m: pd.Series, factors_m: pd.DataFrame, window: int =
         return out
     y = df["y"].to_numpy()
     X = np.column_stack([np.ones(len(df)), df.drop(columns="y").to_numpy()])
+    out.loc[df.index] = _residual_cached(y, X, window, min_months)
+    return out
+
+
+def _residual_cached(y: np.ndarray, X: np.ndarray, window: int = 36, min_months: int = 24) -> np.ndarray:
     # Gleiche Monatsrenditen ergeben das gleiche Ergebnis: Kontexte der einzelnen Profile und Neubauten nach ein paar
     # neuen Kursen rechnen sonst jedes Mal dieselben Regressionen (größter Teil der Bauzeit)
     key = (hashlib.sha256(y.tobytes() + X.tobytes()).digest(), X.shape, window, min_months)
@@ -58,8 +63,7 @@ def residual_momentum(stock_m: pd.Series, factors_m: pd.DataFrame, window: int =
         if len(_RESID_CACHE) >= _RESID_MAX:
             _RESID_CACHE.clear()
         _RESID_CACHE[key] = vals
-    out.loc[df.index] = vals
-    return out
+    return vals
 
 
 _RESID_CACHE: dict = {}
@@ -267,7 +271,7 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
         sector_table = sector_table.set_index(["market", "sector"])
 
     # Residual-Momentum (monatlich, vorwärts gefüllt auf Handelstage)
-    raw_mom = pd.DataFrame({tk: f[["mom_12_1", "mom_6_1"]].mean(axis=1, skipna=False) for tk, f in feats.items()})
+    raw_mom = pd.DataFrame({tk: (f["mom_12_1"] + f["mom_6_1"]) / 2 for tk, f in feats.items()})
     raw_mom = raw_mom.reindex(closes.index).ffill(limit=FILL_DAYS)
     resid = pd.DataFrame(index=closes.index, columns=tickers, dtype=float)
     if with_residual:
@@ -281,15 +285,25 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
                 members = [tk for tk in tickers if markets.get(tk) == mkt]
                 mkt_m[mkt] = monthly[members].mean(axis=1)
         sec_m = {key: idx.resample("ME").last().pct_change() for key, idx in sidx.items()}
-        for tk in tickers:
+        # Wie residual_momentum je Aktie, aber auf Matrizen: Faktoren je Markt/Sektor einmal ausrichten und das
+        # Ergebnis in einem Schritt auf Handelstage füllen (pandas je Aktie kostete den größten Teil der Bauzeit)
+        min_months = 24
+        Y = monthly[tickers].to_numpy(dtype=float)
+        R = np.full(Y.shape, np.nan)
+        fac_x: dict[tuple, np.ndarray] = {}
+        for j, tk in enumerate(tickers):
             mkt = markets.get(tk, "us")
-            fac = {"mkt": mkt_m[mkt]}
             key = (mkt, sectors.get(tk))
-            if key in sec_m:
-                fac["sec"] = sec_m[key]
-            rm = residual_momentum(monthly[tk], pd.DataFrame(fac))
-            if rm.notna().any():
-                resid[tk] = rm.reindex(closes.index.union(rm.index)).ffill().reindex(closes.index)
+            if key not in fac_x:
+                cols = [mkt_m[mkt]] + ([sec_m[key]] if key in sec_m else [])
+                fac_x[key] = np.column_stack([np.ones(len(monthly))] + [c.reindex(monthly.index).to_numpy(dtype=float)
+                                                                       for c in cols])
+            X = fac_x[key]
+            ok = ~np.isnan(Y[:, j]) & ~np.isnan(X).any(axis=1)
+            if ok.sum() >= min_months:
+                R[ok, j] = _residual_cached(Y[ok, j], X[ok], min_months=min_months)
+        rm = pd.DataFrame(R, index=monthly.index, columns=tickers)
+        resid = rm.reindex(closes.index.union(rm.index)).ffill().reindex(closes.index)
 
     def frame(col: str) -> pd.DataFrame:
         # Feiertag an einer Börse: letzten Wert je Ticker begrenzt weiterführen, sonst fehlen dem Composite an
@@ -303,9 +317,10 @@ def build(feats: dict[str, pd.DataFrame], markets: dict[str, str], sectors: dict
     z["high52"] = zscore(only_members(frame("near_high")), sectors, markets)
     z["lowvol"] = zscore(only_members(-frame("vol_ann")), sectors, markets)
     if sector_mom_daily:
-        sm = pd.DataFrame({tk: sector_mom_daily.get((markets.get(tk, "us"), sectors.get(tk)),
-                                                     pd.Series(np.nan, index=closes.index)).reindex(closes.index)
-                           for tk in tickers})
+        leer = np.full(len(closes.index), np.nan)
+        daily = {k: v.reindex(closes.index).to_numpy(dtype=float) for k, v in sector_mom_daily.items()}
+        sm = pd.DataFrame({tk: daily.get((markets.get(tk, "us"), sectors.get(tk)), leer) for tk in tickers},
+                          index=closes.index)
         z["sector"] = zscore(only_members(sm), {}, markets)
     if fundamentals:
         def static(fn) -> pd.DataFrame:
