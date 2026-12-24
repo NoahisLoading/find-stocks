@@ -28,3 +28,23 @@ def test_nachgezogener_stop_gilt_erst_ab_der_naechsten_kerze(conn):
     assert 97 < neu < 103.5                                     # über dem Tief, klar unter dem Schluss
     (dann,) = scanner.check(conn, "P")                          # App-Ansicht danach, gleiche Kurse
     assert "verkaufen" not in [a.action for a in dann.actions], dann.actions
+
+
+def test_papier_profil_zeigt_am_wochenende_kein_verkaufen(conn):
+    """Dasselbe im Papier-Profil. Seine Buchungen prüft autopilot.check_stops Kerze für Kerze, sie bleiben, wie sie sind."""
+    from find_stocks import autopilot
+    _markt(conn)
+    autopilot.enable(conn, "P")
+    assert autopilot.check_exits(conn, "P") == []               # Tageslauf: erst prüfen ...
+    scanner.check(conn, "P", apply_stops=True)                  # ... dann nachziehen
+    (pos,) = portfolio.open_positions(conn, "P")
+    assert 97 < pos["stop"] < 103.5
+    (dann,) = scanner.check(conn, "P")                          # App-Ansicht am Wochenende, gleiche Kurse
+    assert "verkaufen" not in [a.action for a in dann.actions], dann.actions
+    assert autopilot.check_exits(conn, "P") == []               # zweiter Lauf ohne neue Kerze: weiter keine Buchung
+    letzter = data.load_prices(conn, "AAA.DE").index[-1]
+    tag = (letzter + pd.offsets.BDay()).strftime("%Y-%m-%d")
+    conn.execute("INSERT INTO prices VALUES ('AAA.DE',?,?,?,?,?,?)", (tag, 103.0, 103.5, pos["stop"] - 0.5, 103.0, 1e6))
+    conn.commit()
+    (v,) = autopilot.check_exits(conn, "P")                     # nächste Kerze: normaler Stop
+    assert v["action"] == "verkauf" and abs(v["price"] - pos["stop"]) < 1e-9
