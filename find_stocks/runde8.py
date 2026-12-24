@@ -97,6 +97,24 @@ def variants_c(prep: research.Prepared) -> list[Variant]:
     ]
 
 
+def variants_d() -> list[Variant]:
+    """Runde 8d: Trailing-Stop und Trailing-Take-Profit zusammen. Basis ist der Live-Stop (Faktor je Aktie), 1 R also
+    der echte Abstand zum Anfangs-Stop. `trailing` nutzt in simulate denselben Faktor k wie der Anfangs-Stop."""
+    live = {"k_fn": kalib_k}
+    sl = lambda ab: {"trailing": True, "trail_from_r": ab}  # noqa: E731
+    tp = {"tp_trail_r": 3.0, "tp_trail_k": 2.0}
+    return [
+        Variant("basis", "-", "wie live: Notfall-Stop mit Faktor je Aktie, kein Nachziehen", hz_override=live),
+        Variant("D1_sl2_tp3", "D", "Trailing-Stop ab +2 R (je Aktie), Trailing-TP ab +3 R (2 × ATR22)",
+                hz_override={**live, **sl(2.0), **tp}),
+        Variant("D2_sl0_tp3", "D", "Trailing-Stop ab Kauf (je Aktie), Trailing-TP ab +3 R (2 × ATR22)",
+                hz_override={**live, **sl(0.0), **tp}),
+        Variant("D3_sl2", "D", "nur Trailing-Stop ab +2 R (je Aktie)", hz_override={**live, **sl(2.0)}),
+        Variant("D4_tp3", "D", "nur Trailing-TP ab +3 R (2 × ATR22)", hz_override={**live, **tp}),
+        Variant("D5_sl0", "D", "nur Trailing-Stop ab Kauf (je Aktie)", hz_override={**live, **sl(0.0)}),
+    ]
+
+
 # Runde 8b, Teil B: (Name, Setup, Horizont, Änderungen am Horizont)
 VARIANTS_B_KURZ_SWING = [
     ("K1_kurz_trail_statt_ziel", "breakout", "kurz", {"tp2_r": None, "tp_trail_r": 2.0, "tp_trail_k": 1.5}),
@@ -281,8 +299,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--laeufe", type=int, default=200)
     ap.add_argument("--max-aktien", type=int)
     ap.add_argument("--zeitpunktgenau", action="store_true", help="S&P 500 mit Mitgliedszeiten (nur --teil c)")
-    ap.add_argument("--teil", choices=["a", "b-mittel", "b-kurz-swing", "c"], default="a",
-                    help="a = Runde 8, b-mittel / b-kurz-swing = Runde 8b, c = Runde 8c")
+    ap.add_argument("--teil", choices=["a", "b-mittel", "b-kurz-swing", "c", "d"], default="a",
+                    help="a = Runde 8, b-mittel / b-kurz-swing = Runde 8b, c = Runde 8c, d = Runde 8d")
     a = ap.parse_args(argv)
     conn = db.connect(Path(a.db) if a.db else None)
     fm = fees.model(a.broker, a.tarif)
@@ -294,7 +312,7 @@ def main(argv: list[str] | None = None) -> None:
                 _print(v)
             return
         out = run_all(conn, a.markt, fm, a.positionsgroesse, a.testjahre_ab, a.teilung, a.plaetze, a.kapital,
-                      a.laeufe, a.max_aktien, variant_list={"b-mittel": variants_b_mittel(), "c": variants_c}.get(a.teil),
+                      a.laeufe, a.max_aktien, variant_list={"b-mittel": variants_b_mittel(), "c": variants_c, "d": variants_d()}.get(a.teil),
                       point_in_time=a.zeitpunktgenau)
         _print(out)
 

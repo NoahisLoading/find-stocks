@@ -928,6 +928,42 @@ K0 (Notfall-Stop je Aktie, so wie der Live-Scan ihn schon setzt) ist je Trade in
 +0,7 %, t 2,8 bis 3,2), besteht zeitpunktgenau im Depot aber nicht (12,1 gegen Basis 13,3 %, 57 % der Läufe, 2019–2026
 unter dem ETF). Die App behält den kalibrierten Stop (live seit jeher so); Lücke: Alle Backtests rechnen den Stop fest
 mit 4 × ATR22 und bilden den Live-Stop damit nicht genau ab. Versuchszähler jetzt 15.
+
+# Runde 8d: Trailing-Stop und Trailing-Take-Profit zusammen (festgelegt 24. 12. 2026, vor dem Lauf)
+
+**Anlass:** Noah möchte beides in der App haben, in ATR. Das ist sein Entscheid und hängt nicht am Ergebnis. Der Lauf
+liefert nur die Zahlen, die neben den Schaltern stehen. Standard für alle Profile bleibt „aus“, das Papier-Profil und
+die laufenden Vorwärtstests bleiben unberührt.
+
+**Neu gegenüber Runde 8 bis 8c:** beide Regeln gleichzeitig, und die Basis ist die Regel, wie sie live läuft
+(Notfall-Stop mit Faktor je Aktie, calibrate_k nur mit Daten bis zum Signaltag). 1 R ist damit der echte Abstand zum
+Anfangs-Stop, nicht fest 4 × ATR22.
+
+**Regel:** Der Trailing-Stop zieht ab seinem Start mit dem Faktor der Aktie unter dem höchsten Hoch der letzten 22
+Handelstage nach. Der Trailing-Take-Profit übernimmt ab seinem Start mit engerem Abstand. Es gibt immer nur einen Stop,
+den höheren von beiden, und er sinkt nie. Er gilt ab dem Folgetag.
+
+**Varianten** (Versuchszähler +5, mit Runde 8 bis 8c zusammen 20; Halteband und Zeitstop laufen überall weiter):
+
+| Variante | Trailing-Stop | Trailing-Take-Profit |
+|---|---|---|
+| basis | aus (Notfall-Stop je Aktie, wie live) | aus |
+| D1_sl2_tp3 (Voreinstellung in der App) | ab +2 R, Faktor je Aktie | ab +3 R, 2 × ATR22 |
+| D2_sl0_tp3 | ab Kauf, Faktor je Aktie | ab +3 R, 2 × ATR22 |
+| D3_sl2 | ab +2 R, Faktor je Aktie | aus |
+| D4_tp3 | aus | ab +3 R, 2 × ATR22 |
+| D5_sl0 | ab Kauf, Faktor je Aktie | aus |
+
+Die Voreinstellung D1 steht vor dem Lauf fest (T4 und A1 waren je Trade die am wenigsten schlechten Fassungen) und wird
+nicht nach dem Ergebnis ausgetauscht.
+
+**Rahmen und Erfolgskriterium:** wie Runde 8c (US + Deutschland, momentum_trend long Mittel, 3 Plätze, 1.600 €,
+Position 530 €, TR Bestpreis, Spread, Abgeltungsteuer, 200 Läufe, Test ab 2012, Hälften 2012–2018 und 2019–2026).
+Kurse am 24. 12. 2026 neu von Yahoo geladen (heutige Indexlisten), daher nicht zahlengleich mit Runde 8c.
+
+```
+python -m find_stocks.runde8 --teil d --testjahre-ab 2012
+```
 Logs: .find_stocks_demo/runde8c/ (lauf-heute.log, lauf-pit.log), DB slim.db.gz (nur us/de-Kurse).
 
 # Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
