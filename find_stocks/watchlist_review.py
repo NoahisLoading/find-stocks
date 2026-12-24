@@ -39,7 +39,7 @@ OUTPUT_SCHEMA_PATH = CONFIG_DIR / "watchlist_review_output.schema.json"
 
 # Toleranz beim Nachrechnen der Faktor-Anteile (das Modell rundet) und beim Abgleich von Kursen/Deltas.
 SHARE_TOL = 0.011
-_TICKER_RE = r"^[A-Z0-9][A-Z0-9.\-]{0,14}$"
+_TICKER_RE = r"^[A-Z0-9][A-Z0-9.&\-]{0,14}$"   # & für M&M.NS (Nifty 50)
 
 Ticker = Annotated[str, Field(pattern=_TICKER_RE, description="Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE")]
 Currency = Literal["EUR", "USD"]

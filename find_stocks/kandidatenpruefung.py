@@ -8,14 +8,20 @@ Composite, Alarme oder das Papier-Profil.
 **Schattenprotokoll** (`pruef_protokoll`): Der Tageslauf hält jeden Tag alle Long-Signale fest, nicht nur gefällige
 (sonst wäre die Stichprobe schon ausgewählt). Je Tag, Aktie, Setup, Horizont und Regelversion zählt der erste Eintrag,
 er wird nie geändert. Im Vorwärtstest darf ein Kauf frühestens zur ersten Eröffnung nach `erfasst_am` gelten.
+`pruef_laeufe` hält jeden Lauf fest, auch ohne Eintrag: Nur so ist „kein Signal“ später von „kein Lauf“ und „Yahoo
+gedrosselt“ zu unterscheiden.
 Hypothesen, Kriterien und Termine stehen in docs/experimente.md („Runde 33“), vor dem ersten gezählten Tag festgelegt.
+Neben den geprüften Werten hält jede Zeile Rohwerte fest, die es später nicht mehr gibt (`zusatz`): Yahoos Schätzungen
+für alle vier Perioden, Bilanz-Eckwerte und Marktwert, die Fundamentaldaten und Ränge des Scans, die Schwellen. Keine
+Regel liest sie.
 """
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Iterable
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from pydantic import ValidationError
@@ -25,6 +31,7 @@ from . import ertragsdaten, scanner, sectors, sql
 
 REGELVERSION = f"KP-1/{ertragsdaten.VERSION}"   # Schwellen aus candidate_review.Thresholds + Regeln des Loaders
 MAX_KGV_TAGE = 14        # Fundamentaldaten lädt der Tageslauf wöchentlich
+BEOBACHTUNG_TAGE = 110   # 63 Handelstage nach dem Einstieg plus Feiertage (Kalendertage)
 
 HINWEIS = ("Lesehilfe, keine Kaufempfehlung und keine Qualitätsrangliste: Die Ebenen haben keinen Vorwärtstest bestanden. "
            "Die Reihenfolge ist alphabetisch.")
@@ -47,6 +54,10 @@ CREATE TABLE IF NOT EXISTS pruef_protokoll (
     erfasst_am TEXT NOT NULL, bar_date TEXT, currency TEXT, price REAL, stop REAL,
     ertrag TEXT, qualitaet TEXT, trend TEXT, data_gaps TEXT NOT NULL, daten TEXT NOT NULL,
     PRIMARY KEY (as_of_date, ticker, setup, horizon, version)
+);
+CREATE TABLE IF NOT EXISTS pruef_laeufe (
+    erfasst_am TEXT NOT NULL, version TEXT NOT NULL, as_of_date TEXT NOT NULL, daten TEXT NOT NULL,
+    PRIMARY KEY (erfasst_am, version)
 );
 """
 
@@ -80,6 +91,8 @@ def _kandidat(c: SimpleNamespace, e: ertragsdaten.Ertragsdaten, kgv_zeile: dict 
               as_of: date) -> tuple[cr.CandidateData, dict[str, str]]:
     """Scanner-Signal + geladene Werte -> geprüfte Eingabe und Grund je leerem Feld."""
     from .web.market import COUNTRY   # Yahoo „United States“ und Rückfall „USA“ wären sonst zwei Länder im Klumpen
+    if e.handelswaehrung and c.currency and e.handelswaehrung != c.currency:
+        raise ValueError(f"Kurswährung unklar: im Scan {c.currency}, laut Yahoo {e.handelswaehrung}")
     extra = e.felder()
     gruende = e.luecken()
     kgv, grund = _kgv(kgv_zeile, e, as_of)
@@ -102,14 +115,20 @@ def _gesperrt(c: dict) -> bool:
     return (c.get("sizing_note") or "") in ("Übernahme-Muster", "Datenproblem", scanner.MARKET_LIGHT_NOTE)
 
 
+def _long(cands: Iterable[dict]) -> dict[tuple, dict]:
+    """Geprüfte Long-Signale, je Aktie, Setup und Horizont das erste."""
+    out: dict[tuple, dict] = {}
+    for c in cands:
+        if c.get("side") == "long" and not _gesperrt(c):
+            out.setdefault((c["ticker"], c["setup"], c["horizon"]), c)
+    return out
+
+
 def pruefe(conn: sqlite3.Connection, cands: Iterable[dict], as_of: date) -> dict:
     """Alle Long-Signale prüfen, nur aus gespeicherten Daten. Ein kaputter Kandidat steht unter `ausgelassen`."""
-    long, ausgelassen, shorts = {}, [], 0
-    for c in cands:
-        if c.get("side") != "long":
-            shorts += 1
-        elif not _gesperrt(c):
-            long.setdefault((c["ticker"], c["setup"], c["horizon"]), c)
+    cands = list(cands)
+    long, ausgelassen = _long(cands), []
+    shorts = sum(c.get("side") != "long" for c in cands)
     tickers = sorted({k[0] for k in long})
     ertrag = ertragsdaten.stand(conn, tickers, as_of)
     sectors.ensure_table(conn)
@@ -156,13 +175,37 @@ def _lade_status(e: ertragsdaten.Ertragsdaten) -> dict:
 
 # ------------------------------------------------------------------ Schattenprotokoll
 
-def protokolliere(conn: sqlite3.Connection, pruefung: dict, jetzt: datetime | None = None) -> int:
-    """Prüfung unveränderlich festhalten. Liefert die Zahl neuer Einträge (Wiederholungen am selben Tag zählen nicht)."""
+# Scan-Werte ohne Depotbezug. Ränge und Faktoren hängen an Fundamentaldaten, die der Wochenlauf überschreibt. Stückzahl,
+# Betrag, Größen-Hinweis, Warnungen und Gründe fehlen absichtlich: Sie verraten das Depot.
+SCAN_FELDER = ("market", "price_eur", "fx", "score", "comp_rank", "mom_rank", "factors", "evidence", "market_evidence",
+               "atr_pct", "k", "tp1", "tp2", "entry_limit", "entry_max", "land_trend", "sektor_trend")
+
+
+def zusatz(conn: sqlite3.Connection, cands: Iterable[dict], as_of: date) -> dict[tuple, dict]:
+    """Rohwerte je Signal, die nur heute bekannt sind: (Ticker, Setup, Horizont) -> scan, fundamental, yahoo."""
+    long = _long(cands)
+    tickers = {k[0] for k in long}
+    yahoo = ertragsdaten.archiv(conn, sorted(tickers), as_of)
+    sectors.ensure_table(conn)
+    fund = {}
+    for tk in tickers:
+        r = conn.execute("SELECT * FROM fundamentals WHERE ticker=?", (tk,)).fetchone()
+        fund[tk] = {f: v for f, v in dict(r).items() if v is not None and f != "ticker"
+                    and not (isinstance(v, float) and not math.isfinite(v))} if r else {}
+    return {(tk, setup or "", hz or ""): {"scan": {f: c[f] for f in SCAN_FELDER if c.get(f) is not None},
+                                          "fundamental": fund[tk], "yahoo": yahoo[tk]}
+            for (tk, setup, hz), c in long.items()}
+
+
+def protokolliere(conn: sqlite3.Connection, pruefung: dict, jetzt: datetime | None = None,
+                  rohwerte: dict[tuple, dict] | None = None) -> int:
+    """Prüfung unveränderlich festhalten, mit den Rohwerten aus `zusatz`. Liefert die Zahl neuer Einträge
+    (Wiederholungen am selben Tag zählen nicht)."""
     ensure_schema(conn)
     jetzt = (jetzt or datetime.now(timezone.utc)).astimezone(timezone.utc)
     if jetzt.astimezone().date().isoformat() != pruefung["as_of_date"]:
         raise ValueError("Protokolliert wird nur der heutige Tag, nie rückwirkend.")
-    neu = 0
+    neu, schwellen = 0, cr.Thresholds().model_dump()
     for x in pruefung["items"]:
         d, ch = x["eingabe"], x["checks"]
         cur = sql.insert_ignore(conn, "pruef_protokoll", (
@@ -170,8 +213,10 @@ def protokolliere(conn: sqlite3.Connection, pruefung: dict, jetzt: datetime | No
             jetzt.isoformat(timespec="seconds"), d["data_as_of"], d["currency"], d["price"], d["stop_price"],
             ch["earnings"]["status"], ch["quality_valuation"]["status"], ch["trend"]["status"],
             json.dumps([g["feld"] for g in x["data_gaps"]]),
-            json.dumps({"eingabe": d, "ertrag": x["ertrag"], "checks": ch,
-                        "gruende": {g["feld"]: g["grund"] for g in x["data_gaps"]}}, ensure_ascii=False, sort_keys=True)))
+            json.dumps({"eingabe": d, "ertrag": x["ertrag"], "checks": ch, "schwellen": schwellen,
+                        "gruende": {g["feld"]: g["grund"] for g in x["data_gaps"]},
+                        **(rohwerte or {}).get((x["ticker"], x["setup"] or "", x["horizon"] or ""), {})},
+                       ensure_ascii=False, sort_keys=True)))
         neu += max(cur.rowcount, 0)
     conn.commit()
     return neu
@@ -188,6 +233,36 @@ def protokoll(conn: sqlite3.Connection, seit: str | None = None) -> list[dict]:
     return out
 
 
+def beobachtet(conn: sqlite3.Connection, heute: date | None = None) -> list[str]:
+    """Aktien, deren Kurse der Vorwärtstest noch braucht. Der Tageslauf lädt sie weiter, auch wenn sie inzwischen aus dem
+    Index gefallen oder übernommen sind: Yahoo löscht die Reihen verschwundener Aktien, dann fehlt genau deren Ausgang."""
+    ensure_schema(conn)
+    ab = ((heute or date.today()) - timedelta(days=BEOBACHTUNG_TAGE)).isoformat()
+    return [r[0] for r in conn.execute("SELECT DISTINCT ticker FROM pruef_protokoll WHERE as_of_date>=? ORDER BY ticker",
+                                       (ab,))]
+
+
+def laeufe(conn: sqlite3.Connection, seit: str | None = None) -> list[dict]:
+    """Läufe des Schattenprotokolls für den Export, älteste zuerst."""
+    ensure_schema(conn)
+    return [{**dict(r), "daten": json.loads(r["daten"])} for r in conn.execute(
+        "SELECT * FROM pruef_laeufe WHERE as_of_date>=? ORDER BY erfasst_am", (seit or "",))]
+
+
+def _merke_lauf(conn: sqlite3.Connection, pruefung: dict, scans: list[dict], ergebnis: dict, gesperrt: int) -> None:
+    """Einen Lauf festhalten: was der Scan gesehen und verworfen hat (ohne `dropped_size`, das hängt am Depot), was
+    ausgelassen wurde und wie der Abruf bei Yahoo ausging."""
+    info = [s.get("info") or {} for s in scans]
+    daten = {**ergebnis, "signale": len(pruefung["items"]), "shorts": pruefung["shorts"], "gesperrt": gesperrt,
+             "ausgelassen": [{"ticker": x["ticker"], "grund": x["grund"]} for x in pruefung["ausgelassen"]],
+             "scans": [{"time": s.get("time"), "scanned": i.get("scanned"), "data_warning": i.get("data_warning"),
+                        "dropped": {k: v for k, v in (i.get("dropped") or {}).items() if k != "dropped_size"}}
+                       for s, i in zip(scans, info)]}
+    sql.insert_ignore(conn, "pruef_laeufe", (datetime.now(timezone.utc).isoformat(timespec="milliseconds"), pruefung["version"],
+                                             pruefung["as_of_date"], json.dumps(daten, ensure_ascii=False, sort_keys=True)))
+    conn.commit()
+
+
 def protokoll_stand(conn: sqlite3.Connection) -> dict:
     ensure_schema(conn)
     r = conn.execute("SELECT COUNT(*) AS n, COUNT(DISTINCT as_of_date) AS tage, MIN(as_of_date) AS von, "
@@ -196,10 +271,21 @@ def protokoll_stand(conn: sqlite3.Connection) -> dict:
 
 
 def tageslauf(conn: sqlite3.Connection, scans: Iterable[dict], heute: date | None = None,
-              quelle: ertragsdaten.Quelle = ertragsdaten.yahoo, **lade_kw) -> dict:
-    """Schritt im Tageslauf: Kennzahlen der heutigen Long-Signale laden, prüfen, protokollieren."""
-    heute = heute or date.today()
-    cands = [c for s in scans if str(s.get("time", ""))[:10] == heute.isoformat() for c in s.get("cands", [])]
+              quelle: ertragsdaten.Quelle = ertragsdaten.yahoo, seit: str | None = None, **lade_kw) -> dict:
+    """Schritt im Tageslauf: Kennzahlen der Long-Signale laden, prüfen, protokollieren.
+
+    `seit`: Beginn des Tageslaufs (Ortszeit, ISO). Es zählen die Scans dieses Laufs, auch wenn inzwischen Mitternacht
+    vorbei ist; ältere (z. B. eines Kunden, dessen Scan heute scheiterte) nicht. Ohne `seit` zählen die Scans von heute.
+    Stichtag ist der Tag, an dem die Kennzahlen fertig geladen sind. So liegt nie ein Wert nach dem Stichtag."""
+    ab = seit or (heute or date.today()).isoformat()
+    scans = [s for s in scans if str(s.get("time") or "") >= ab]
+    cands = [c for s in scans for c in s.get("cands", [])]
     tickers = sorted({c["ticker"] for c in cands if c.get("side") == "long"})
     geladen = ertragsdaten.lade(conn, tickers, quelle=quelle, **lade_kw)
-    return {**geladen, "protokolliert": protokolliere(conn, pruefe(conn, cands, heute))}
+    stichtag = heute or date.today()   # erst jetzt: Mitternacht kann während des Ladens vergangen sein
+    pruefung = pruefe(conn, cands, stichtag)
+    neu = protokolliere(conn, pruefung, rohwerte=zusatz(conn, cands, stichtag))
+    ergebnis = {**geladen, "protokolliert": neu}
+    gesperrt = len({c["ticker"] for c in cands if c.get("side") == "long" and _gesperrt(c)})
+    _merke_lauf(conn, pruefung, scans, ergebnis, gesperrt)
+    return ergebnis

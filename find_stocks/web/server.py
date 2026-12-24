@@ -1013,6 +1013,8 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + markets_mod.fx_tickers()
                    + macro.all_tickers())
         tickers += open_tickers_all(conn)   # Server: offene Positionen aller Kunden (ohne Kunde zeigt RLS keine)
+        from .. import kandidatenpruefung
+        tickers += kandidatenpruefung.beobachtet(conn)   # Vorwärtstest: auch Aktien, die den Index verlassen haben
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
         data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
         # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
@@ -1110,9 +1112,8 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             traceback.print_exc()
         STATE.set_job(step="Kandidaten-Prüfung protokollieren (nur Vorwärtstest)")
         try:
-            from .. import kandidatenpruefung
             # dict.values: auf dem Server die Scans aller Kunden (nur Marktdaten, STATE.scans zeigt sonst nur eigene)
-            kandidatenpruefung.tageslauf(conn, list(dict.values(STATE.scans)))
+            kandidatenpruefung.tageslauf(conn, list(dict.values(STATE.scans)), seit=STATE.job.get("started"))
         except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
             traceback.print_exc()
         STATE.set_job(step="Wochenbericht (Depots gegen Welt-ETF)")
@@ -1714,6 +1715,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/kandidaten-pruefung/protokoll":   # Schattenprotokoll zum Herunterladen
                 from .. import kandidatenpruefung
                 return self._json({"version": kandidatenpruefung.REGELVERSION,
+                                   "laeufe": kandidatenpruefung.laeufe(conn, q.get("seit")),
                                    "eintraege": kandidatenpruefung.protokoll(conn, q.get("seit"))})
             if u.path == "/api/ampel":
                 from . import ampel

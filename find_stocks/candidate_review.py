@@ -46,7 +46,7 @@ MAX_BEAR = 400
 MAX_INVALIDATION = 300
 STOP_TOL = 1e-6   # relative Toleranz beim Abgleich des Stops (JSON-Rundung)
 
-_TICKER_RE = r"^[A-Z0-9][A-Z0-9.\-]{0,14}$"
+_TICKER_RE = r"^[A-Z0-9][A-Z0-9.&\-]{0,14}$"   # & für M&M.NS (Nifty 50)
 Ticker = Annotated[str, Field(pattern=_TICKER_RE, description="Börsenkürzel wie im Scanner, z. B. SAP.DE oder NVDA")]
 # ISO-Kürzel oder GBp: London notiert in Pence, so steht es auch im Scanner (markets.SUFFIX_CURRENCY)
 Currency = Annotated[str, Field(pattern=r"^([A-Z]{3}|GBp)$")]

@@ -1,8 +1,9 @@
 """Yahoo-Loader für die drei Kennzahlen, die der Kandidaten-Prüfung (candidate_review) fehlen.
 
 1. Gewinnüberraschung des letzten gemeldeten Quartals in % (mit Berichtdatum)
-2. Schätzungsrevision: Änderung der Gewinnschätzung fürs laufende Geschäftsjahr in 90 Tagen in %
-   (30 Tage und Zahl der Anhebungen/Senkungen kommen als Rohwerte mit)
+2. Schätzungsrevision: Änderung der Gewinnschätzung in 90 Tagen in %, für das am Stichtag noch laufende Geschäftsjahr
+   (30 Tage und Zahl der Anhebungen/Senkungen kommen als Rohwerte mit). Yahoos „0y“ bleibt bis zum Jahresbericht auf
+   dem schon beendeten Jahr stehen; nach dessen letztem Tag zählt deshalb „+1y“.
 3. Free Cashflow der letzten 12 Monate mit Berichtswährung und Stichtag
 
 Grundsätze:
@@ -23,11 +24,13 @@ Schwellen für „veraltet“ (Kalendertage, fest, Änderung = neue VERSION):
 - `MAX_CASHFLOW_TAGE`: Halbjahresmelder: Stichtag 30. 6. bleibt bis zum Bericht Ende Februar der neueste (rund 240).
 - `MAX_CASHFLOW_RUECKSTAND_TAGE`: Hat die Firma schon ein Quartal gemeldet, das mehr als eines weiter ist als der
   Cashflow, hinkt Yahoo hinterher.
+- `SPLIT_SPERRE_TAGE`: Nach einem Split bereinigt Yahoo Ist, Schätzung und 90-Tage-Stand nicht sicher gleichzeitig.
 - `MAX_ABRUF_TAGE`: Rohdaten, die seit Tagen nicht erneuert werden konnten, gelten nicht mehr (überbrückt ein Wochenende).
 """
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import time
 from collections.abc import Callable, Iterable
@@ -42,10 +45,10 @@ from . import data, sql
 VERSION = "E1"
 
 MAX_BERICHT_TAGE = 120
-MAX_SCHAETZUNG_TAGE = 120       # Ende des „laufenden“ Geschäftsjahrs höchstens so lange vorbei
 MAX_CASHFLOW_TAGE = 250
 MAX_CASHFLOW_RUECKSTAND_TAGE = 100
 MAX_ABRUF_TAGE = 4
+SPLIT_SPERRE_TAGE = 100
 MIN_EPS_BASIS = 0.05            # Yahoo rundet den Gewinn je Aktie auf 2 Stellen: darunter ist der Prozentwert Rauschen
 MAX_EPS_FAKTOR = 20.0           # Ist/Schätzung: darüber eher Split oder falsche Einheit als Überraschung
 MAX_REVISION_FAKTOR = 3.0
@@ -78,15 +81,16 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
 class AbrufFehler(RuntimeError):
     """Abruf gescheitert. `gedrosselt`: betrifft jeden Ticker, weitere Versuche schaden nur."""
 
-    def __init__(self, text: str, gedrosselt: bool = False):
+    def __init__(self, text: str, gedrosselt: bool = False, nur_ticker: bool = False):
         super().__init__(text)
         self.gedrosselt = gedrosselt
+        self.nur_ticker = nur_ticker      # sagt nichts über die nächsten Ticker (z. B. unbekanntes Kürzel)
 
 
 Quelle = Callable[[str, str], dict]   # (ticker, teil) -> Roh-JSON von Yahoo
 
 _BASIS = "https://query2.finance.yahoo.com"
-_MODULE = "earnings,earningsTrend,financialData,price"
+_MODULE = "earnings,earningsTrend,financialData,price,defaultKeyStatistics"
 _DROSSEL_CODES = (401, 403, 429, 999)   # 401 „Invalid Crumb“ ist die Folge eines gedrosselten Crumb-Abrufs
 
 
@@ -115,7 +119,7 @@ def _einordnen(exc: Exception) -> AbrufFehler:
     if code in _DROSSEL_CODES or "RateLimit" in name:
         return AbrufFehler("Yahoo drosselt oder verweigert den Zugriff" + (f" (HTTP {code})" if code else ""), True)
     if code == 404:
-        return AbrufFehler("Yahoo kennt das Kürzel nicht (HTTP 404)")
+        return AbrufFehler("Yahoo kennt das Kürzel nicht (HTTP 404)", nur_ticker=True)
     if code:
         return AbrufFehler(f"Yahoo antwortet mit HTTP {code}")
     if "timeout" in name.lower() or "timed out" in str(exc).lower():
@@ -208,7 +212,7 @@ class Quartal(_Satz):
 
 
 class Schaetzung(_Satz):
-    """Gewinnschätzung fürs laufende Geschäftsjahr (Yahoo „0y“)."""
+    """Gewinnschätzung für ein Geschäftsjahr (Yahoo „0y“ oder „+1y“)."""
     periode_bis: date | None = None
     heute: float | None = None
     vor_30: float | None = None
@@ -222,8 +226,11 @@ class Schaetzungen(_Satz):
     handelswaehrung: str | None = None
     berichtswaehrung: str | None = None
     quartal: Quartal | None = None          # letztes Quartal mit gemeldetem Gewinn
-    jahr: Schaetzung | None = None
+    jahr: Schaetzung | None = None          # „0y“
+    folgejahr: Schaetzung | None = None     # „+1y“
+    split_am: date | None = None            # letzter Aktiensplit
     formatfehler: dict[str, str] = {}       # Feld -> Text, wenn Yahoo dafür etwas Unerwartetes liefert
+    archiv: dict[str, Any] = {}             # Rohwerte ohne Regel fürs Schattenprotokoll (lies_archiv)
 
 
 class Cashflow(_Satz):
@@ -252,6 +259,65 @@ def _pruefe_symbol(got: str | None, ticker: str) -> None:
         raise AbrufFehler(f"Antwort gehört zu {got or 'keinem Kürzel'}, nicht zu {ticker}")
 
 
+# Werte, die Yahoo nur mit heutigem Stand liefert und die sich später nicht nachholen lassen. Sie kommen in denselben
+# Antworten mit und gehen ohne Bewertung ins Schattenprotokoll, unter Yahoos eigenen Namen. Keine Regel liest sie.
+_ARCHIV_JAHRE = ("0q", "+1q", "0y", "+1y")
+_ARCHIV_SCHAETZUNG = {
+    "epsTrend": ("current", "7daysAgo", "30daysAgo", "60daysAgo", "90daysAgo", "epsTrendCurrency"),
+    "epsRevisions": ("upLast7days", "upLast30days", "downLast7Days", "downLast30days"),
+    "earningsEstimate": ("low", "high", "numberOfAnalysts", "yearAgoEps"),
+    "revenueEstimate": ("avg", "numberOfAnalysts", "yearAgoRevenue", "revenueCurrency"),
+}
+_ARCHIV_MODUL = {
+    "price": ("currency", "exchange", "marketCap", "regularMarketPrice", "regularMarketTime"),
+    "financialData": ("financialCurrency", "targetLowPrice", "targetMeanPrice", "targetMedianPrice", "targetHighPrice",
+                      "recommendationMean", "numberOfAnalystOpinions", "totalCash", "totalDebt", "ebitda", "totalRevenue",
+                      "operatingCashflow", "freeCashflow", "grossMargins", "operatingMargins", "returnOnAssets",
+                      "returnOnEquity"),
+    "defaultKeyStatistics": ("mostRecentQuarter", "enterpriseValue", "sharesOutstanding", "impliedSharesOutstanding",
+                             "bookValue", "trailingEps", "forwardEps", "lastSplitFactor", "lastSplitDate"),
+}
+
+
+def _auswahl(quelle: Any, felder: Iterable[str]) -> dict:
+    """Nur einfache Werte (Zahl, kurzer Text), Fehlendes und Unerwartetes fällt weg."""
+    out = {}
+    for f in felder:
+        v = _raw(quelle.get(f)) if isinstance(quelle, dict) else None
+        if isinstance(v, str) and v:
+            out[f] = v[:40]
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            out[f] = v
+    return out
+
+
+def lies_archiv(res: dict) -> dict[str, Any]:
+    """Rohwerte fürs Schattenprotokoll. Wirft nie: Ein kaputtes Feld fehlt, die drei Kennzahlen bleiben unberührt."""
+    def liste(modul: str, *pfad: str) -> list:
+        v: Any = res.get(modul)
+        for p in pfad:
+            v = v.get(p) if isinstance(v, dict) else None
+        return v if isinstance(v, list) else []
+
+    out: dict[str, Any] = {m: w for m, felder in _ARCHIV_MODUL.items() if (w := _auswahl(res.get(m), felder))}
+    zeilen = {}
+    for z in liste("earningsTrend", "trend"):
+        if isinstance(z, dict) and z.get("period") in _ARCHIV_JAHRE:
+            teile = {t: w for t, felder in _ARCHIV_SCHAETZUNG.items() if (w := _auswahl(z.get(t), felder))}
+            if teile:
+                zeilen[z["period"]] = {**_auswahl(z, ("endDate",)), **teile}
+    quartale = [w for q in liste("earnings", "earningsChart", "quarterly")
+                if (w := _auswahl(q, ("periodEndDate", "reportedDate", "actual", "estimate")))]
+    termine = [t for t in liste("earnings", "earningsChart", "earningsDate") if isinstance(t, int)]
+    if zeilen:
+        out["earningsTrend"] = zeilen
+    if quartale:
+        out["quarterly"] = quartale
+    if termine:   # nächster Termin laut Yahoo, auch außerhalb des Scan-Horizonts
+        out["earningsDate"] = termine[:2]
+    return out
+
+
 def lies_schaetzungen(roh: dict, ticker: str) -> Schaetzungen:
     """Roh-JSON von quoteSummary -> geprüfte Rohdaten. Ein kaputtes Feld betrifft nur seine Kennzahl."""
     try:
@@ -262,7 +328,14 @@ def lies_schaetzungen(roh: dict, ticker: str) -> Schaetzungen:
     except ValidationError as exc:
         raise AbrufFehler(_formatfehler(exc)) from exc
     _pruefe_symbol(preis.symbol, ticker)
-    out = Schaetzungen(handelswaehrung=preis.currency)
+    out = Schaetzungen(handelswaehrung=preis.currency, archiv=lies_archiv(res))
+    for modul, feld in (("earnings", "eps_surprise_pct"), ("earningsTrend", "eps_revision_90d_pct")):
+        if not isinstance(res.get(modul), dict):   # leere Listen heißen „hat nichts“, ein fehlender Teil heißt Teilausfall
+            out.formatfehler[feld] = f"Antwort von Yahoo ohne den Teil „{modul}“"
+    split = _raw((res.get("defaultKeyStatistics") or {}).get("lastSplitDate")) \
+        if isinstance(res.get("defaultKeyStatistics"), dict) else None
+    if isinstance(split, int) and split > 0:
+        out.split_am = boersentag(split, ticker)
     try:
         out.berichtswaehrung = _YFinancial.model_validate(res.get("financialData") or {}).financialCurrency
     except ValidationError as exc:
@@ -279,12 +352,17 @@ def lies_schaetzungen(roh: dict, ticker: str) -> Schaetzungen:
         out.formatfehler["eps_surprise_pct"] = _formatfehler(exc)
     try:
         zeilen = _YTrend.model_validate(res.get("earningsTrend") or {}).trend
-        z = next((x for x in zeilen if x.period == "0y"), None)
-        if z:
-            out.jahr = Schaetzung(
+        for z in zeilen:
+            if z.period not in ("0y", "+1y"):
+                continue
+            satz = Schaetzung(
                 periode_bis=z.endDate, heute=z.epsTrend.current, vor_30=z.epsTrend.vor_30, vor_90=z.epsTrend.vor_90,
                 waehrung=z.epsTrend.epsTrendCurrency, hoch_30=z.epsRevisions.upLast30days,
                 runter_30=z.epsRevisions.downLast30days)
+            if z.period == "0y":
+                out.jahr = satz
+            else:
+                out.folgejahr = satz
     except ValidationError as exc:
         out.formatfehler["eps_revision_90d_pct"] = _formatfehler(exc)
     return out
@@ -369,7 +447,7 @@ def lade(conn: sqlite3.Connection, tickers: Iterable[str], quelle: Quelle = yaho
             fehler = _einordnen(exc)
             _merke_fehler(conn, tk, teil, jetzt, str(fehler))
             ergebnis["fehler"] += 1
-            in_folge += 1
+            in_folge += not fehler.nur_ticker
             if fehler.gedrosselt or in_folge >= MAX_FEHLER_IN_FOLGE:
                 ergebnis["abbruch"] = str(fehler)
         else:
@@ -474,9 +552,21 @@ def _ueberraschung(q: Quartal | None, as_of: date) -> Kennzahl:
     return Kennzahl(status="ok", wert=wert, **basis)
 
 
+def _laufendes_jahr(s: Schaetzungen, as_of: date) -> Schaetzung | None:
+    """Das Geschäftsjahr, das am Stichtag noch läuft. Zum Stichtag beendete Jahre zählen nicht mehr."""
+    return next((j for j in (s.jahr, s.folgejahr) if j is not None and (j.periode_bis is None or j.periode_bis >= as_of)), None)
+
+
+def _split_sperre(k: Kennzahl, split_am: date | None, as_of: date) -> Kennzahl:
+    if k.wert is None or split_am is None or not 0 <= (as_of - split_am).days <= SPLIT_SPERRE_TAGE:
+        return k
+    return k.model_copy(update={"status": "unplausibel", "wert": None, "grund": f"Aktiensplit am {_de(split_am)}, Yahoo "
+                                "bereinigt die Schätzungen nicht sicher gleichzeitig"})
+
+
 def _revision(j: Schaetzung | None, as_of: date) -> Kennzahl:
     if j is None:
-        return Kennzahl(status="fehlt", grund="Yahoo hat keine Schätzung fürs laufende Geschäftsjahr")
+        return Kennzahl(status="fehlt", grund="Yahoo hat keine Schätzung für ein am Stichtag laufendes Geschäftsjahr")
     r30 = (round((j.heute / j.vor_30 - 1) * 100, 2)
            if j.heute is not None and j.vor_30 is not None and j.vor_30 >= MIN_EPS_BASIS else None)
     netto = j.hoch_30 - j.runter_30 if j.hoch_30 is not None and j.runter_30 is not None else None
@@ -494,11 +584,7 @@ def _revision(j: Schaetzung | None, as_of: date) -> Kennzahl:
     if faktor > MAX_REVISION_FAKTOR or 0 < faktor < 1 / MAX_REVISION_FAKTOR:
         return Kennzahl(status="unplausibel", grund="Schätzung hat sich um ein Vielfaches geändert (Split oder andere "
                         "Einheit?)", **basis)
-    wert = round((faktor - 1) * 100, 2)
-    vorbei = (as_of - j.periode_bis).days
-    if vorbei > MAX_SCHAETZUNG_TAGE:
-        return Kennzahl(status="veraltet", wert=wert, grund=f"Geschäftsjahr endete am {_de(j.periode_bis)}", **basis)
-    return Kennzahl(status="ok", wert=wert, **basis)
+    return Kennzahl(status="ok", wert=round((faktor - 1) * 100, 2), **basis)
 
 
 def _cashflow(c: Cashflow, quartal: Quartal | None, as_of: date) -> Kennzahl:
@@ -551,11 +637,11 @@ def werte_aus(ticker: str, schaetzungen: dict | None, cashflow: dict | None, as_
     c, c_zeit, c_sperre = _teil(cashflow, "cashflow", as_of)
     kz: dict[str, Kennzahl] = {}
     for feld, rechne in (("eps_surprise_pct", lambda: _ueberraschung(s.quartal, as_of)),
-                         ("eps_revision_90d_pct", lambda: _revision(s.jahr, as_of))):
+                         ("eps_revision_90d_pct", lambda: _revision(_laufendes_jahr(s, as_of), as_of))):
         if s is not None and feld in s.formatfehler:
             kz[feld] = Kennzahl(status="fehler", grund=s.formatfehler[feld])
             continue
-        k = rechne() if s is not None else None
+        k = _split_sperre(rechne(), s.split_am, as_of) if s is not None else None
         kz[feld] = _gesperrt(k, s_sperre) if s_sperre else k
     k = _cashflow(c, s.quartal if s is not None else None, as_of) if c is not None else None
     kz["free_cashflow"] = _gesperrt(k, c_sperre) if c_sperre else k
@@ -572,6 +658,19 @@ def stand(conn: sqlite3.Connection, tickers: Iterable[str], as_of: date) -> dict
     tickers = list(dict.fromkeys(tickers))
     z = _zeilen(conn, tickers)
     return {tk: werte_aus(tk, z.get((tk, "schaetzungen")), z.get((tk, "cashflow")), as_of) for tk in tickers}
+
+
+def archiv(conn: sqlite3.Connection, tickers: Iterable[str], as_of: date) -> dict[str, dict]:
+    """Rohwerte fürs Schattenprotokoll je Ticker mit Abrufzeit. Leer, wenn sie zum Stichtag nicht bekannt oder zu alt
+    waren (gleiche Sperre wie bei den Kennzahlen). Bewusst nicht Teil von `Ertragsdaten`: Die Seite zeigt sie nicht."""
+    tickers = list(dict.fromkeys(tickers))
+    z = _zeilen(conn, tickers)
+    out: dict[str, dict] = {}
+    for tk in tickers:
+        satz, abgerufen, sperre = _teil(z.get((tk, "schaetzungen")), "schaetzungen", as_of)
+        out[tk] = {"abgerufen": abgerufen.isoformat(), **satz.archiv} if satz is not None and satz.archiv \
+            and abgerufen is not None and sperre is None else {}
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:

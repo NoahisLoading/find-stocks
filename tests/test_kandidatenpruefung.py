@@ -145,6 +145,17 @@ def test_shorts_gesperrte_und_kaputte_kippen_die_liste_nicht(conn):
     assert "keine Kaufempfehlung und keine Qualitätsrangliste" in r["hinweis"]
 
 
+def test_widerspruch_der_kurswaehrung_wird_ausgelassen(conn):
+    """Der Scan leitet die Währung aus der Endung ab. Notiert die Aktie laut Yahoo anders, stimmen Kurs und Stop nicht."""
+    lade(conn, "AAA.SI", antworten=frisch("AAA.SI", "USD", "USD"))
+    r = kp.pruefe(conn, [signal("AAA.SI", currency="SGD")], HEUTE)
+    assert r["items"] == [] and r["ausgelassen"][0]["grund"] == "Kurswährung unklar: im Scan SGD, laut Yahoo USD"
+
+
+def test_kuerzel_mit_und_zeichen(conn):
+    assert eins(conn, signal("M&M.NS", currency="INR"))["ticker"] == "M&M.NS"
+
+
 def test_klumpen_zaehlen_land_und_aktie_nur_einmal(conn):
     r = kp.pruefe(conn, [signal("AAA"), signal("AAA", setup="breakout"), signal("BBB", country="USA"),
                          signal("CCC.DE", country="Germany", currency="EUR", sector="Industrie")], HEUTE)
@@ -177,6 +188,37 @@ def test_tageslauf_protokolliert_alles_mit_rohwerten(conn):
     assert datetime.fromisoformat(a["erfasst_am"]).tzinfo is not None
 
 
+def test_protokoll_haelt_fest_was_es_morgen_nicht_mehr_gibt(conn):
+    """Schätzung fürs nächste Jahr, Marktwert, Bilanz-Eckwerte, Ränge des Scans, Fundamentaldaten und Schwellen."""
+    antworten = frisch("AAA", financialData={"financialCurrency": "USD", "totalDebt": 5e9, "totalCash": 2e9, "ebitda": 1e9},
+                       defaultKeyStatistics={"mostRecentQuarter": 1790726400, "lastSplitFactor": "2:1"})
+    res = antworten[("AAA", "schaetzungen")]["quoteSummary"]["result"][0]
+    res["price"]["marketCap"] = 9.5e10
+    res["earningsTrend"]["trend"].append({"period": "+1y", "endDate": "2027-12-31", "epsTrend": {
+        "current": {"raw": 5.5, "fmt": "5.50"}, "90daysAgo": {"raw": 5.0, "fmt": "5.00"}, "epsTrendCurrency": "USD"}})
+    fundamental(conn, "AAA", kgv=21.0)
+    c = signal(market="us", score=71.5, comp_rank=0.97, factors={"quality": 0.8}, fx=0.86, market_evidence="schwach",
+               shares=7, position_eur=533.0, risk_eur=9.0, warnings=["Klumpen mit Depotwert"], reasons=["bereits im Depot"])
+    kp.tageslauf(conn, [scan(c)], heute=HEUTE, quelle=Quelle(antworten), pause=0)
+    d = kp.protokoll(conn)[0]["daten"]
+    assert d["yahoo"]["earningsTrend"]["+1y"]["epsTrend"] == {"current": 5.5, "90daysAgo": 5.0, "epsTrendCurrency": "USD"}
+    assert d["yahoo"]["price"]["marketCap"] == 9.5e10 and d["yahoo"]["defaultKeyStatistics"]["lastSplitFactor"] == "2:1"
+    assert d["yahoo"]["financialData"] == {"financialCurrency": "USD", "totalDebt": 5e9, "totalCash": 2e9, "ebitda": 1e9}
+    assert datetime.fromisoformat(d["yahoo"]["abgerufen"]).tzinfo is not None
+    assert d["scan"] == {"market": "us", "score": 71.5, "comp_rank": 0.97, "mom_rank": 0.93, "factors": {"quality": 0.8},
+                         "fx": 0.86, "market_evidence": "schwach"}   # nichts über Stückzahl, Betrag oder Depot
+    assert d["fundamental"] == {"updated": tag(3), "forward_pe": 21.0}
+    assert d["schwellen"] == cr.Thresholds().model_dump()
+
+
+def test_rohwerte_nur_wenn_zum_stichtag_bekannt_und_frisch(conn):
+    lade(conn, "AAA", antworten=frisch("AAA"))
+    k = ("AAA", "momentum_trend", "mittel")
+    assert kp.zusatz(conn, [signal()], HEUTE)[k]["yahoo"]["quarterly"]
+    assert kp.zusatz(conn, [signal()], HEUTE - timedelta(days=1))[k]["yahoo"] == {}
+    assert kp.zusatz(conn, [signal()], HEUTE + timedelta(days=ed.MAX_ABRUF_TAGE + 1))[k]["yahoo"] == {}
+
+
 def test_protokoll_wird_nie_geaendert(conn):
     kp.tageslauf(conn, [scan(signal())], heute=HEUTE, quelle=Quelle({("AAA", "schaetzungen"): HttpFehler(429)}), pause=0)
     vorher = kp.protokoll(conn)
@@ -197,10 +239,76 @@ def test_protokoll_ohne_persoenliche_felder(conn):
     assert kp.protokoll_stand(conn)["n"] == 1 and "533" not in text and "Depot" not in text and "shares" not in text
 
 
+def test_kurse_ausgeschiedener_aktien_werden_weiter_geladen(home, monkeypatch):
+    """Aktie steht im Protokoll und fällt danach aus dem Index: Der Tageslauf muss ihre Kurse bis zum Ausstieg laden."""
+    from find_stocks import data, db, universe
+    conn = db.connect()
+    conn.execute("INSERT INTO securities (ticker, name, market, currency, sector, indices) "
+                 "VALUES ('WEG', 'Weg AG', 'us', 'USD', '', 'ausgeschieden')")
+    kp.tageslauf(conn, [scan(signal("WEG"))], heute=HEUTE, quelle=Quelle(), pause=0)
+    assert "WEG" not in {x["ticker"] for x in universe.load(conn, screener=True)}
+    assert kp.beobachtet(conn, HEUTE + timedelta(days=kp.BEOBACHTUNG_TAGE)) == ["WEG"]
+    assert kp.beobachtet(conn, HEUTE + timedelta(days=kp.BEOBACHTUNG_TAGE + 1)) == []
+    conn.close()
+    geladen = []
+
+    def update(_conn, tickers, **_kw):
+        geladen.extend(tickers)
+        raise RuntimeError("genug gesehen")   # der Rest des Tageslaufs gehört nicht hierher
+    monkeypatch.setattr(universe, "refresh", lambda *a, **k: 0)
+    monkeypatch.setattr(data, "backfill_many", lambda *a, **k: 0)
+    monkeypatch.setattr(data, "update", update)
+    monkeypatch.setattr(server, "STATE", server.State())
+    server.daily_job()
+    assert server.STATE.job["error"] == "genug gesehen" and "WEG" in geladen
+
+
+def test_lauf_ueber_mitternacht_geht_nicht_verloren(conn):
+    """Scan um 23:50, Prüfung nach Mitternacht: Die Signale zählen zum neuen Tag. Der alte Scan eines anderen Kunden nicht."""
+    start = f"{tag(1)}T23:20:00"
+    scans = [{"time": f"{tag(1)}T23:50:00", "cands": [signal("AAA")]}, {"time": f"{tag(1)}T09:00:00", "cands": [signal("ALT")]}]
+    r = kp.tageslauf(conn, scans, seit=start, quelle=Quelle(frisch("AAA")), pause=0)
+    assert r["protokolliert"] == 1
+    (z,) = kp.protokoll(conn)
+    assert (z["ticker"], z["as_of_date"], z["ertrag"]) == ("AAA", HEUTE.isoformat(), "erfüllt")
+
+
+def test_mitternacht_waehrend_des_ladens(conn, monkeypatch):
+    """Der Stichtag wird erst nach dem Laden bestimmt, sonst verweigert das Protokoll den ganzen Tag als rückwirkend."""
+    class Uhr(kp.date):
+        heute = HEUTE - timedelta(days=1)
+
+        @classmethod
+        def today(cls):
+            return cls.heute
+
+    def quelle(ticker, teil):
+        Uhr.heute = HEUTE
+        return Quelle(frisch(ticker))(ticker, teil)
+    monkeypatch.setattr(kp, "date", Uhr)
+    assert kp.tageslauf(conn, [scan(signal("AAA"), zeit=tag(1))], quelle=quelle, pause=0)["protokolliert"] == 1
+    assert kp.protokoll(conn)[0]["as_of_date"] == HEUTE.isoformat()
+
+
+def test_jeder_lauf_hinterlaesst_eine_spur(conn):
+    """Ausgelassene, Gesperrte und Drosselung stehen im Lauf, auch wenn kein einziger Eintrag entsteht."""
+    s = {**scan(signal("BAD", stop=120.0), signal("GAP", sizing_note="Datenproblem"), signal("SHO", side="short")),
+         "info": {"scanned": 1800, "data_warning": None, "dropped": {"dropped_backtest": 12, "dropped_size": 3}}}
+    kp.tageslauf(conn, [s], heute=HEUTE, quelle=Quelle({("GAP", "schaetzungen"): HttpFehler(429)}), pause=0)
+    (z,) = kp.laeufe(conn)
+    d = z["daten"]
+    assert (z["as_of_date"], z["version"]) == (HEUTE.isoformat(), kp.REGELVERSION) and kp.protokoll(conn) == []
+    assert (d["signale"], d["protokolliert"], d["shorts"], d["gesperrt"]) == (0, 0, 1, 1)
+    assert [x["ticker"] for x in d["ausgelassen"]] == ["BAD"] and "drosselt" in d["abbruch"]
+    assert d["scans"] == [{"time": s["time"], "scanned": 1800, "data_warning": None, "dropped": {"dropped_backtest": 12}}]
+    assert kp.laeufe(conn, tag(-1)) == []
+
+
 def test_tabellen_sind_marktweit_und_werden_zentral_angelegt(conn):
     mandanten.ensure_all_schemas(conn)
-    assert {"ertragsdaten", "pruef_protokoll"} <= set(sql.tables(conn))
-    assert not {"ertragsdaten", "pruef_protokoll"} & set(mandanten.user_tables(conn))
+    tabellen = {"ertragsdaten", "pruef_protokoll", "pruef_laeufe"}
+    assert tabellen <= set(sql.tables(conn))
+    assert not tabellen & set(mandanten.user_tables(conn))
 
 
 # --- Seite und Job ----------------------------------------------------------------------------------------

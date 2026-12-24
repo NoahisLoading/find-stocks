@@ -162,8 +162,45 @@ def test_halbjahresmelder_ohne_quartal_gilt_weiter(conn):
     assert e.free_cashflow.status == "ok"
 
 
-def test_alte_schaetzung_fuers_vorletzte_jahr(conn):
-    assert eins(conn, qs(trend={"ende": "2026-06-30"})).eps_revision_90d_pct.status == "veraltet"
+def test_revision_folgt_dem_geschaeftsjahr_das_am_stichtag_laeuft(conn):
+    """Yahoos „0y“ bleibt bis zum Jahresbericht auf dem beendeten Jahr. Im Januar zählt deshalb „+1y“."""
+    lade(conn, antworten=qs(folgejahr=("2027-12-31", 5.5, 5.0)))
+    rev = lambda tag: ed.stand(conn, ["AAA"], tag)["AAA"].eps_revision_90d_pct  # noqa: E731
+    assert (rev(HEUTE).stichtag, rev(HEUTE).wert) == (date(2026, 12, 31), 10.0)
+    lade(conn, antworten=qs(folgejahr=("2027-12-31", 5.5, 5.5)), jetzt=JETZT + timedelta(days=7))
+    letzter, danach = rev(date(2026, 12, 31)), rev(date(2027, 1, 1))
+    assert (letzter.stichtag, letzter.wert) == (date(2026, 12, 31), 10.0)
+    assert (danach.stichtag, danach.wert) == (date(2027, 12, 31), 0.0)
+
+
+def test_nur_beendetes_geschaeftsjahr_ist_keine_aktuelle_schaetzung(conn):
+    k = eins(conn, qs(trend={"ende": "2026-06-30"})).eps_revision_90d_pct
+    assert k.status == "fehlt" and k.wert is None and "laufendes Geschäftsjahr" in k.grund
+
+
+@pytest.mark.parametrize("tage,gesperrt", [(0, True), (ed.SPLIT_SPERRE_TAGE, True), (ed.SPLIT_SPERRE_TAGE + 1, False), (-3, False)])
+def test_nach_einem_split_gelten_schaetzungen_nicht(conn, tage, gesperrt):
+    """Halb bereinigte Schätzungen sähen aus wie eine Revision von −49 %."""
+    e = eins(conn, qs(defaultKeyStatistics={"lastSplitDate": epoche((HEUTE - timedelta(days=tage)).isoformat())}))
+    for k in (e.eps_surprise_pct, e.eps_revision_90d_pct):
+        assert (k.status, k.gueltig is None) == (("unplausibel", True) if gesperrt else ("ok", False))
+    assert e.free_cashflow.status == "ok"
+
+
+@pytest.mark.parametrize("modul,feld,anderes", [("earnings", "eps_surprise_pct", "eps_revision_90d_pct"),
+                                                ("earningsTrend", "eps_revision_90d_pct", "eps_surprise_pct")])
+def test_fehlender_teil_der_antwort_ist_ein_fehler_und_nicht_hat_nichts(conn, modul, feld, anderes):
+    e = eins(conn, qs(**{modul: None}))
+    assert getattr(e, feld).status == "fehler" and modul in getattr(e, feld).grund
+    assert getattr(e, anderes).status == "ok"
+
+
+def test_unbekannte_kuerzel_stoppen_die_reihe_nicht(conn):
+    tks = ["AAA", "BBB", "CCC"]
+    q, r = lade(conn, tks, {(t, teil): HttpFehler(404) for t in ("AAA", "BBB") for teil in ed.TEILE})
+    assert r["abbruch"] is None and (r["geladen"], r["fehler"]) == (2, 4) and len(q.rufe) == 6
+    st = ed.stand(conn, tks, HEUTE)
+    assert "404" in st["BBB"].letzter_fehler and st["CCC"].luecken() == {}
 
 
 def test_lange_nicht_erneuerte_rohdaten_gelten_nicht_mehr(conn):
@@ -284,3 +321,19 @@ def test_auswertung_haengt_nur_an_zeilen_und_stichtag(conn):
     lade(conn)
     a, b = (ed.stand(conn, ["AAA"], HEUTE)["AAA"].model_dump_json() for _ in range(2))
     assert a == b
+
+
+# --- Rohwerte fürs Schattenprotokoll -----------------------------------------------------------------------
+
+def test_archiv_wirft_nie_und_beruehrt_die_kennzahlen_nicht(conn):
+    roh = quote_summary("AAA", defaultKeyStatistics=["kaputt"])
+    res = roh["quoteSummary"]["result"][0]
+    res["price"].update(marketCap=float("nan"), exchange={"a": 1})
+    res["earningsTrend"]["trend"] += [{"period": "+1y", "endDate": None, "epsTrend": {"current": {}}, "revenueEstimate": 7}]
+    res["financialData"]["ebitda"] = {"raw": True}
+    lade(conn, ["AAA"], {("AAA", "schaetzungen"): roh})
+    a = ed.archiv(conn, ["AAA", "BBB"], HEUTE)
+    assert a["BBB"] == {} and a["AAA"]["price"] == {"currency": "USD"}
+    assert "+1y" not in a["AAA"]["earningsTrend"] and "defaultKeyStatistics" not in a["AAA"]
+    assert "ebitda" not in a["AAA"]["financialData"] and len(a["AAA"]["quarterly"]) == 2
+    assert not ed.stand(conn, ["AAA"], HEUTE)["AAA"].luecken()

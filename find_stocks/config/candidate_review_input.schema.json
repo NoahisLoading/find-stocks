@@ -5,7 +5,7 @@
       "properties": {
         "ticker": {
           "description": "Börsenkürzel wie im Scanner, z. B. SAP.DE oder NVDA",
-          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "pattern": "^[A-Z0-9][A-Z0-9.&\\-]{0,14}$",
           "title": "Ticker",
           "type": "string"
         },
@@ -323,7 +323,7 @@
       "properties": {
         "ticker": {
           "description": "Börsenkürzel wie im Scanner, z. B. SAP.DE oder NVDA",
-          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "pattern": "^[A-Z0-9][A-Z0-9.&\\-]{0,14}$",
           "title": "Ticker",
           "type": "string"
         },

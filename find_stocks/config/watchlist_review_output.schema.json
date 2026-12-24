@@ -15,7 +15,7 @@
       "properties": {
         "ticker": {
           "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
-          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "pattern": "^[A-Z0-9][A-Z0-9.&\\-]{0,14}$",
           "title": "Ticker",
           "type": "string"
         },
@@ -156,13 +156,13 @@
       "properties": {
         "out": {
           "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
-          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "pattern": "^[A-Z0-9][A-Z0-9.&\\-]{0,14}$",
           "title": "Out",
           "type": "string"
         },
         "in": {
           "description": "Börsenkürzel in Großbuchstaben, z. B. GOOGL oder SAP.DE",
-          "pattern": "^[A-Z0-9][A-Z0-9.\\-]{0,14}$",
+          "pattern": "^[A-Z0-9][A-Z0-9.&\\-]{0,14}$",
           "title": "In",
           "type": "string"
         },
