@@ -930,6 +930,66 @@ unter dem ETF). Die App behält den kalibrierten Stop (live seit jeher so); Lüc
 mit 4 × ATR22 und bilden den Live-Stop damit nicht genau ab. Versuchszähler jetzt 15.
 Logs: .find_stocks_demo/runde8c/ (lauf-heute.log, lauf-pit.log), DB slim.db.gz (nur us/de-Kurse).
 
+# Runde 8d: Trailing-Stop und Trailing-Take-Profit zusammen (festgelegt 24. 12. 2026, vor dem Lauf)
+
+**Anlass:** Noah möchte beides in der App haben, in ATR. Das ist sein Entscheid und hängt nicht am Ergebnis. Der Lauf
+liefert nur die Zahlen, die neben den Schaltern stehen. Standard für alle Profile bleibt „aus“, das Papier-Profil und
+die laufenden Vorwärtstests bleiben unberührt.
+
+**Neu gegenüber Runde 8 bis 8c:** beide Regeln gleichzeitig, und die Basis ist die Regel, wie sie live läuft
+(Notfall-Stop mit Faktor je Aktie, calibrate_k nur mit Daten bis zum Signaltag). 1 R ist damit der echte Abstand zum
+Anfangs-Stop, nicht fest 4 × ATR22.
+
+**Regel:** Der Trailing-Stop zieht ab seinem Start mit dem Faktor der Aktie unter dem höchsten Hoch der letzten 22
+Handelstage nach. Der Trailing-Take-Profit übernimmt ab seinem Start mit engerem Abstand. Es gibt immer nur einen Stop,
+den höheren von beiden, und er sinkt nie. Er gilt ab dem Folgetag.
+
+**Varianten** (Versuchszähler +5, mit Runde 8 bis 8c zusammen 20; Halteband und Zeitstop laufen überall weiter):
+
+| Variante | Trailing-Stop | Trailing-Take-Profit |
+|---|---|---|
+| basis | aus (Notfall-Stop je Aktie, wie live) | aus |
+| D1_sl2_tp3 (Voreinstellung in der App) | ab +2 R, Faktor je Aktie | ab +3 R, 2 × ATR22 |
+| D2_sl0_tp3 | ab Kauf, Faktor je Aktie | ab +3 R, 2 × ATR22 |
+| D3_sl2 | ab +2 R, Faktor je Aktie | aus |
+| D4_tp3 | aus | ab +3 R, 2 × ATR22 |
+| D5_sl0 | ab Kauf, Faktor je Aktie | aus |
+
+Die Voreinstellung D1 steht vor dem Lauf fest (T4 und A1 waren je Trade die am wenigsten schlechten Fassungen) und wird
+nicht nach dem Ergebnis ausgetauscht.
+
+**Rahmen und Erfolgskriterium:** wie Runde 8c (US + Deutschland, momentum_trend long Mittel, 3 Plätze, 1.600 €,
+Position 530 €, TR Bestpreis, Spread, Abgeltungsteuer, 200 Läufe, Test ab 2012, Hälften 2012–2018 und 2019–2026).
+Kurse am 24. 12. 2026 neu von Yahoo geladen (heutige Indexlisten), daher nicht zahlengleich mit Runde 8c.
+
+```
+python -m find_stocks.runde8 --teil d --testjahre-ab 2012
+```
+
+**Lauf Runde 8d, 24. 12. 2026, 667 Aktien us + de, Kurse bis 24. 12. 2026, Test ab 2012.** Je Trade gepaart gegen die
+Basis (t in Klammern), Depot nach Kosten und Steuern % p. a., Median aus 200 Läufen (Anteil der Läufe über dem ETF):
+
+| Variante | Trades | Ø netto je Trade | Ø Tage | Diff. 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 12,5) | 2012–2018 (10,6) | 2019–2026 (14,2) | Rückgang |
+|---|---|---|---|---|---|---|---|---|---|---|
+| basis (wie live) | 3.736 | 6,75 % | 115 | – | – | – | 16,8 (87 %) | 15,8 | 21,0 | −28 % |
+| D1_sl2_tp3 | 4.871 | 4,31 % | 84 | −2,06 (−4,4) | −2,51 (−4,2) | −1,66 (−2,4) | 12,3 (45 %) | 10,5 | 13,7 | −26 % |
+| D2_sl0_tp3 | 7.270 | 2,16 % | 46 | −4,03 (−7,0) | −4,69 (−6,4) | −3,45 (−4,0) | 12,5 (50 %) | 13,3 | 11,9 | −30 % |
+| D3_sl2 | 4.614 | 4,71 % | 89 | −1,77 (−4,2) | −2,13 (−3,6) | −1,45 (−2,4) | 13,8 (65 %) | 14,6 | 13,3 | −26 % |
+| D4_tp3 | 4.435 | 5,00 % | 94 | −1,39 (−3,3) | −1,64 (−3,3) | −1,16 (−1,8) | 12,2 (46 %) | 11,9 | 9,9 | −26 % |
+| D5_sl0 | 6.947 | 2,33 % | 49 | −3,91 (−7,0) | −4,55 (−6,2) | −3,35 (−4,0) | 13,0 (57 %) | 12,4 | 15,6 | −30 % |
+
+**Urteil:** Keine Variante besteht. Jede ist je Trade in beiden Hälften schlechter als die Live-Regel ohne Nachziehen und
+im Depot im Median 3 bis 5 Punkte pro Jahr schlechter. Die Voreinstellung D1 liegt damit auf Höhe des Welt-ETF, der
+größte Rückgang im Depot sinkt kaum (−26 statt −28 %). Der frühere Vorteil beim Rückgang (Runde 8: −39 auf rund −30 %)
+kam gegen den festen Stop von 4 × ATR22; der Stop je Aktie, der live gilt, leistet das schon allein. Ab dem Kauf
+nachgezogen bleibt am teuersten je Trade. Das Trailing ist deshalb ein Schalter mit genannten Kosten, kein Standard.
+Versuchszähler jetzt 20.
+
+Grenzen: heutige Indexlisten (Überlebens-Verzerrung, alle Varianten gleich, die absoluten Renditen sind zu hoch). Die
+Listen von Nasdaq 100 und TecDAX waren beim Laden nicht erreichbar, Aktien nur aus diesen beiden fehlen. Verkäufe durch
+Halteband und Zeitstop rechnet simulate seit dem 13. 12. zur nächsten Eröffnung, auch deshalb nicht mit 8c vergleichbar.
+Dass Tagesprüfung, Chart-Linie und Backtest dieselbe Regel rechnen, prüft tests/test_trailing.py.
+
 # Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah möchte Kaufsignale für alle Aktien der App (rund 1.830 in Screener und Suche), nicht nur für die

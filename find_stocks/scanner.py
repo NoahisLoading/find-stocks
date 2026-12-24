@@ -14,7 +14,7 @@ import pandas as pd
 
 from . import backtest, config, data, factors, fees, kundenstand, limits, macro, news, portfolio, regeln, rules, sectors, tr_universe, universe
 from . import markets as markets_mod
-from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels, verpasster_stop
+from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels, trail_status, verpasster_stop
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
 from .signals import SETUPS, Signal, detect_row, takeover_pattern
@@ -985,6 +985,7 @@ class PositionCheck:
     preview: dict | None = None
     role: str = "trade"
     issue: str | None = None   # Grund, warum Kurs und Stop nicht verlässlich geprüft sind (kein Kurs, zu kurz, alt)
+    trailing: list[dict] = field(default_factory=list)   # Stand von Trailing-Stop und Trailing-Take-Profit
 
 
 def vol_scale(ctx: Context | None, ticker: str, horizon: str = "mittel") -> float | None:
@@ -1029,8 +1030,8 @@ def with_sell_target(pos: dict, target_r: float) -> dict:
 
 
 def with_exit_plan(pos: dict, prof: dict) -> dict:
-    """Ausstieg aus dem Profil (Testkunden, 21. 12. 2026): Teilverkauf bei +tp1_r R (Ziel 1, Hälfte) und Stop
-    nachziehen ab +trail_from_r R. Wie with_sell_target nur zur Prüfung gesetzt, nicht gespeichert.
+    """Ausstieg aus dem Profil: Teilverkauf bei +tp1_r R (Ziel 1, Hälfte), Trailing-Stop ab +trail_from_r R und
+    Trailing-Take-Profit ab +tp_trail_r R. Wie with_sell_target nur zur Prüfung gesetzt, nicht gespeichert.
     Positionen ohne Stop (ETF-Kern) bleiben unberührt."""
     if pos.get("stop") is None:
         return pos
@@ -1042,9 +1043,21 @@ def with_exit_plan(pos: dict, prof: dict) -> dict:
         if r > 0:
             sign = 1 if pos["side"] == "long" else -1
             out.update(tp1=round(entry + sign * tp1_r * r, 4), tp1_from_profile=True)
-    trail = float(prof.get("trail_from_r") or 0)
-    if trail > 0:
-        out["trail_from_r"] = trail
+    return {**out, **trail_plan(prof)}
+
+
+def trail_plan(prof: dict) -> dict:
+    """Eingeschaltetes Trailing des Profils für exits.trail_rules, leer = aus. Das Papier-Profil läuft nach der
+    Vorlage der App und bekommt keinen Trailing-Take-Profit, sonst änderte sich ein laufender Test."""
+    out = {}
+    if prof.get("trail_from_r") is not None:
+        out["trail_from_r"] = float(prof["trail_from_r"])
+        if prof.get("trail_k"):
+            out["trail_k"] = float(prof["trail_k"])
+    if prof.get("tp_trail_r") is not None and not prof.get("autopilot"):
+        out["tp_trail_r"] = float(prof["tp_trail_r"])
+        if prof.get("tp_trail_k"):
+            out["tp_trail_k"] = float(prof["tp_trail_k"])
     return out
 
 
@@ -1181,7 +1194,8 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         if sell:
             sh = pos["shares"] / 2 if sell.action == "teilverkauf" else None
             preview = portfolio.preview_sell(conn, pos, sell.price or price, fx, sh)
-        out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview, role.role, issue))
+        out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview, role.role, issue,
+                                 [] if role.role == "restposten" else trail_status(pos, df, f)))
     add_cluster_warnings(conn, out)
     return out
 

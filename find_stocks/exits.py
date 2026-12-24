@@ -104,6 +104,48 @@ def ratchet(old_stop: float, new_stop: float, side: str) -> float:
     return max(old_stop, new_stop) if side == "long" else min(old_stop, new_stop)
 
 
+TP_TRAIL_K = 2.0     # Abstand des Trailing-Take-Profit in ATR, wenn das Profil keinen eigenen nennt (Runde 8d)
+
+
+@dataclass(frozen=True)
+class TrailRule:
+    """Eine Nachzieh-Regel: ab `ab_r` R Buchgewinn liegt der Stop höchstens k × ATR unter dem Hoch (Short: über dem Tief)."""
+    art: str        # "stop" = Trailing-Stop, "ziel" = Trailing-Take-Profit
+    ab_r: float     # 0 = ab Kauf
+    k: float
+
+
+def trail_rules(hz: dict, k: float, plan: dict, vorlage: bool = True) -> list[TrailRule]:
+    """Nachzieh-Regeln einer Position. `plan`: Einstellungen des Profils (scanner.with_exit_plan) mit trail_from_r und
+    trail_k (Trailing-Stop) sowie tp_trail_r und tp_trail_k (Trailing-Take-Profit), None = aus. Der Trailing-Stop des
+    Profils ersetzt den der Horizont-Vorlage; `vorlage` = Regel „Stop nachziehen“ der Vorlage ist an."""
+    out = []
+    if plan.get("trail_from_r") is not None:
+        out.append(TrailRule("stop", float(plan["trail_from_r"]), float(plan.get("trail_k") or k)))
+    elif hz.get("trailing") and vorlage:
+        out.append(TrailRule("stop", float(hz.get("trail_from_r") or 0), float(k)))
+    if plan.get("tp_trail_r") is not None:
+        out.append(TrailRule("ziel", float(plan["tp_trail_r"]), float(plan.get("tp_trail_k") or TP_TRAIL_K)))
+    return out
+
+
+def trail_stop(stop: float, gain_r: float, highs: np.ndarray, lows: np.ndarray, atr: float,
+               regeln: list[TrailRule], side: str) -> tuple[float, TrailRule | None]:
+    """Neuer Stop nach allen Regeln, die schon gestartet sind, und die Regel, die ihn bestimmt (None = unverändert).
+    Es gibt nur einen Stop: Trade Republic und Scalable nehmen Stop und Ziel nicht verknüpft an (kein OCO)."""
+    best = None
+    if np.isfinite(atr):
+        for r in regeln:
+            if gain_r >= r.ab_r:
+                neu = ratchet(stop, trail_level(highs, lows, atr, r.k, side), side)
+                if neu != stop:
+                    stop, best = neu, r
+    return stop, best
+
+
+TRAIL_NAME = {"stop": "Trailing-Stop", "ziel": "Trailing-Take-Profit"}
+
+
 @dataclass
 class ExitCheck:
     action: str          # "halten", "verkaufen", "teilverkauf", "stop_nachziehen"
@@ -175,7 +217,9 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame, rules: dict
     gilt = not pos.get("stop_ab") or since.index[-1] > pd.Timestamp(pos["stop_ab"])
     if gilt and ((side == "long" and last["Low"] <= stop) or (side == "short" and last["High"] >= stop)):
         fill = min(stop, last["Open"]) if side == "long" else max(stop, last["Open"])
-        return [ExitCheck("verkaufen", f"Stop bei {stop:.2f} erreicht", price=float(fill))]
+        nach = pos.get("initial_stop") is not None and sign * (stop - float(pos["initial_stop"])) > 1e-9
+        return [ExitCheck("verkaufen", f"Stop bei {stop:.2f} erreicht" + (" (nachgezogen)" if nach else ""),
+                          price=float(fill))]
 
     # 2. Ziele (als Alarm; es gibt bei TR/Scalable kein OCO, daher nur der Stop als Order)
     tp1, tp2 = (pos.get("tp1"), pos.get("tp2")) if on("ziel") else (None, None)
@@ -198,20 +242,24 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame, rules: dict
     be = hz.get("breakeven_r")
     if be is not None and gain_r >= be and on("nachziehen"):
         new_stop = ratchet(new_stop, entry, side)
-    # Profil-Einstellung "Stop nachziehen ab +x R" (scanner.with_exit_plan) gilt auch in Horizonten ohne Trailing
-    prof_trail = pos.get("trail_from_r")
-    trailing = bool(hz.get("trailing")) or prof_trail is not None
-    trail_from = float(prof_trail if prof_trail is not None else (hz.get("trail_from_r") or 0))
-    if trailing and on("nachziehen") and np.isfinite(atr) and gain_r >= trail_from:
-        lb = int(hz.get("trail_lookback", 22))
-        window = since.iloc[-lb:]
-        new_stop = ratchet(new_stop, trail_level(window["High"].to_numpy(), window["Low"].to_numpy(), atr, k, side),
-                           side)
+    # Trailing-Stop und Trailing-Take-Profit aus dem Profil gelten auch in Horizonten ohne Trailing und unabhängig von
+    # der Regel „Stop nachziehen“ der Vorlage: Der Nutzer hat sie selbst eingeschaltet.
+    window = since.iloc[-int(hz.get("trail_lookback", 22)):]
+    new_stop, regel = trail_stop(new_stop, gain_r, window["High"].to_numpy(), window["Low"].to_numpy(), atr,
+                                 trail_rules(hz, k, pos, on("nachziehen")), side)
+    close = float(last["Close"])
+    eigen = eigenes_trailing(pos)
+    if eigen and sign * (close - new_stop) <= 0:
+        # Schluss schon hinter dem nachgezogenen Stop (Regel gerade eingeschaltet oder Kurssturz am selben Tag): Eine
+        # Stop-Order läge auf der falschen Seite des Kurses. Wie im Backtest: Verkauf zur nächsten Eröffnung.
+        out.append(ExitCheck("verkaufen", f"{TRAIL_NAME[regel.art] if regel else 'Nachgezogener Stop'} bei "
+                             f"{new_stop:.2f} {'unter' if side == 'long' else 'über'}schritten, Schluss {close:.2f}",
+                             price=close))
     if abs(new_stop - stop) > 1e-9:
-        out.append(ExitCheck("stop_nachziehen", f"Nachzieh-Regel: Stop {new_stop:.2f} statt {stop:.2f}",
+        name = f" ({TRAIL_NAME[regel.art]}, {regel.k:.1f} × ATR)" if regel and eigen else ""
+        out.append(ExitCheck("stop_nachziehen", f"Nachzieh-Regel: Stop {new_stop:.2f} statt {stop:.2f}{name}",
                              new_stop=round(float(new_stop), 4)))
 
-    close = float(last["Close"])
     held = len(since) - 1
     # 4. Trendbruch (optional)
     if hz.get("trend_exit") and on("trendbruch") and np.isfinite(f["ma50"]):
@@ -232,9 +280,35 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame, rules: dict
     return out
 
 
+def eigenes_trailing(plan: dict) -> bool:
+    """Hat das Profil Trailing-Stop oder Trailing-Take-Profit eingeschaltet?"""
+    return plan.get("trail_from_r") is not None or plan.get("tp_trail_r") is not None
+
+
+def trail_status(pos: dict, df: pd.DataFrame, feats: pd.DataFrame) -> list[dict]:
+    """Stand der eigenen Nachzieh-Regeln für die Anzeige: je Regel Startkurs, ob sie läuft, und Abstand in ATR und in
+    Handelswährung (für die Trailing-Stop-Order beim Broker). Leer, wenn das Profil nichts eingeschaltet hat."""
+    if not eigenes_trailing(pos) or pos.get("stop") is None:
+        return []
+    hz = config.horizon(pos["horizon"])
+    since = df[df.index >= pd.Timestamp(pos["entry_date"])]
+    entry, long = float(pos["entry_price"]), pos["side"] == "long"
+    r = abs(entry - float(pos.get("initial_stop") or pos["stop"]))
+    if since.empty or r <= 0:
+        return []
+    atr = float(feats[atr_col(pos["horizon"])].loc[since.index[-1]])
+    extrem = (max(float(pos.get("highest") or entry), float(since["High"].max())) if long
+              else min(float(pos.get("lowest") or entry), float(since["Low"].min())))
+    gain_r = (extrem - entry if long else entry - extrem) / r
+    regeln = trail_rules(hz, float(pos.get("k") or hz["k_default"]), pos, vorlage=False)
+    return [{"art": x.art, "name": TRAIL_NAME[x.art], "ab_r": x.ab_r, "k": x.k, "aktiv": gain_r >= x.ab_r,
+             "start": round(entry + (1 if long else -1) * x.ab_r * r, 4),
+             "abstand": round(x.k * atr, 4) if np.isfinite(atr) else None} for x in regeln]
+
+
 def trail_path(df: pd.DataFrame, feats: pd.DataFrame, horizon: str, k: float, side: str = "long",
                entry_date: str | None = None, entry: float | None = None, stop: float | None = None,
-               ) -> tuple[pd.Series, bool, float]:
+               plan: dict | None = None) -> tuple[pd.Series, bool, float]:
     """Trailing-Stop-Linie für den Chart. Gibt (Linie, gehört zur Strategie, k) zurück.
 
     Mit Einstieg (Position): Tag für Tag dieselbe Regel wie check_position (Break-even, Chandelier ab
@@ -242,11 +316,17 @@ def trail_path(df: pd.DataFrame, feats: pd.DataFrame, horizon: str, k: float, si
     Hoch der letzten trail_lookback Tage − k·ATR, also wo ein nachgezogener Stop jeweils läge.
     Horizonte ohne Trailing (Mittel, Ausstieg über Halteband) bekommen die Chandelier-Variante aus dem
     Backtest (k 3) als reine Info-Linie: zweiter Rückgabewert False.
+    `plan`: Trailing-Einstellungen des Profils wie in trail_rules; damit gehört die Linie in jedem Horizont dazu.
     """
     hz = config.horizon(horizon)
-    strategy = bool(hz.get("trailing"))
+    plan = plan or {}
+    strategy = bool(hz.get("trailing")) or eigenes_trailing(plan)
+    regeln = trail_rules(hz, k, plan)
     if not strategy:
         k = 3.0
+        regeln = [TrailRule("stop", 0.0, k)]
+    elif regeln:
+        k = regeln[0].k
     lb = int(hz.get("trail_lookback", 22))
     atr = feats[atr_col(horizon)]
     sign = 1 if side == "long" else -1
@@ -257,7 +337,6 @@ def trail_path(df: pd.DataFrame, feats: pd.DataFrame, horizon: str, k: float, si
     out = pd.Series(np.nan, index=df.index, name="trail")
     initial_r = abs(entry - stop) or 1e-9
     be = hz.get("breakeven_r") if strategy else None
-    from_r = float(hz.get("trail_from_r") or 0) if strategy else 0.0
     cur = float(stop)
     idx = np.flatnonzero(df.index >= pd.Timestamp(entry_date))
     for i in idx:
@@ -267,9 +346,7 @@ def trail_path(df: pd.DataFrame, feats: pd.DataFrame, horizon: str, k: float, si
         gain_r = sign * (extreme - entry) / initial_r
         if be is not None and gain_r >= be:
             cur = ratchet(cur, entry, side)
-        a = float(atr.iloc[i])
-        if np.isfinite(a) and gain_r >= from_r:
-            w = win.iloc[-lb:]
-            cur = ratchet(cur, trail_level(w["High"].to_numpy(), w["Low"].to_numpy(), a, k, side), side)
+        w = win.iloc[-lb:]
+        cur, _ = trail_stop(cur, gain_r, w["High"].to_numpy(), w["Low"].to_numpy(), float(atr.iloc[i]), regeln, side)
         out.iloc[i] = cur
     return out, strategy, k

@@ -822,6 +822,8 @@ def test_tageslauf_ohne_kurse_gilt_nicht_als_erledigt(home, monkeypatch, geladen
                  "kandidatenpruefung"):
         monkeypatch.setattr(importlib.import_module(f"find_stocks.{name}"), "tageslauf", nichts)
     monkeypatch.setattr(importlib.import_module("find_stocks.buffett"), "refresh", nichts)
+    # Ein Scan von „P“ aus einem früheren Test im selben Prozess brächte Aktien in den Snapshot, und der ginge ins Netz
+    monkeypatch.setattr(server.STATE, "scans", type(server.STATE.scans)())
     try:
         server.daily_job()
         job = dict(server.STATE.job)
