@@ -5,6 +5,10 @@ Arbeitsteilung, damit das Modell nichts erfinden kann, was zählt:
 - **Python rechnet und zählt:** die drei Ebenen (Ertragsdynamik, Qualität/Bewertung, Trend/relative Stärke) mit
   festen Schwellen (`layer_checks`), den Stop aus dem Scanner und das Klumpenrisiko nach Sektor, Land und Währung
   (`concentration`). Diese Werte kommen nie vom Modell.
+- **Python benennt die Lücken:** `data_gaps` im Ergebnis sind alle leeren Datenfelder der Eingabe, auch wenn das
+  Modell eine verschweigt. Werte mit Datum nach dem Stichtag lehnt die Eingabe ab (kein Blick in die Zukunft).
+- **Einheiten:** Kurs und Stop stehen in der Handelswährung (London: `GBp`, Pence), der Free Cashflow in der
+  Berichtswährung (`free_cashflow_currency`). Umgerechnet wird nichts. Geprüft werden nur Long-Kandidaten.
 - **Pydantic prüft die Antwort** gegen die Eingabe (`validate_output(daten, eingabe)`, wie beim Watchlist-Reviewer):
   dieselbe Tickermenge, Stop gleich dem Scanner-Stop, `fields_used` nur aus belegten Feldern, `data_gaps` nur
   Felder, die in der Eingabe wirklich fehlen, Textlängen begrenzt. Alle Fehler kommen gesammelt zurück, damit man
@@ -44,6 +48,9 @@ STOP_TOL = 1e-6   # relative Toleranz beim Abgleich des Stops (JSON-Rundung)
 
 _TICKER_RE = r"^[A-Z0-9][A-Z0-9.\-]{0,14}$"
 Ticker = Annotated[str, Field(pattern=_TICKER_RE, description="Börsenkürzel wie im Scanner, z. B. SAP.DE oder NVDA")]
+# ISO-Kürzel oder GBp: London notiert in Pence, so steht es auch im Scanner (markets.SUFFIX_CURRENCY)
+Currency = Annotated[str, Field(pattern=r"^([A-Z]{3}|GBp)$")]
+MIN_STOP_ANTEIL = 0.05   # Stop unter 5 % des Kurses: Pfund und Pence vermischt, kein echter Stop
 
 
 def prompt() -> str:
@@ -64,13 +71,13 @@ DATA_FIELDS = (
 
 
 class CandidateData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     ticker: Ticker
     name: str | None = None
     sector: str | None = None
     country: str | None = None
-    currency: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+    currency: Currency | None = Field(None, description="Handelswährung, GBp = britische Pence")
     setup: str | None = Field(None, description="Setup laut Scanner, z. B. momentum_trend")
     horizon: str | None = Field(None, description="Horizont laut Scanner, z. B. mittel")
     price: float | None = Field(None, gt=0, description="Schlusskurs in Handelswährung")
@@ -78,15 +85,29 @@ class CandidateData(BaseModel):
     dist_ma50_pct: float | None = Field(None, description="Abstand Kurs zur 50-Tage-Linie in %")
     dist_ma200_pct: float | None = Field(None, description="Abstand Kurs zur 200-Tage-Linie in %")
     mom_3m_pct: float | None = Field(None, description="Rendite der letzten 3 Monate in %")
-    rel_strength_rank: float | None = Field(None, ge=0, le=1, description="Rang im eigenen Markt, 1 = stärkste")
+    rel_strength_rank: float | None = Field(None, ge=0, le=1, description="Momentum-Rang im eigenen Markt, 1 = stärkste")
     eps_surprise_pct: float | None = Field(None, description="Gewinn je Aktie letztes Quartal gegen Schätzung in %")
     eps_revision_90d_pct: float | None = Field(None, description="Änderung der Gewinnschätzung in 90 Tagen in %")
-    free_cashflow: float | None = Field(None, description="Free Cashflow der letzten 12 Monate, Handelswährung")
+    eps_reported_at: date | None = Field(None, description="Tag, an dem das Quartal gemeldet wurde")
+    free_cashflow: float | None = Field(None, description="Free Cashflow der letzten 12 Monate in Berichtswährung")
+    free_cashflow_currency: Currency | None = Field(None, description="Berichtswährung, oft nicht die Handelswährung")
+    free_cashflow_as_of: date | None = Field(None, description="Ende der 12 Monate des Free Cashflow")
     net_debt_to_ebitda: float | None = None
     forward_pe: float | None = None
     ev_ebitda: float | None = None
     next_earnings: date | None = None
-    data_as_of: date | None = None
+    data_as_of: date | None = Field(None, description="Tag des Kursbalkens, auf dem Kurs, Stop und Trend beruhen")
+
+    @model_validator(mode="after")
+    def _stop_passt_zum_kurs(self) -> CandidateData:
+        if self.price is not None and self.stop_price is not None:
+            if self.stop_price >= self.price:
+                raise ValueError(f"{self.ticker}: Stop {self.stop_price} nicht unter dem Kurs {self.price} "
+                                 "(Short-Signal oder gerissener Stop, die Prüfung gilt nur für Long)")
+            if self.stop_price < MIN_STOP_ANTEIL * self.price:
+                raise ValueError(f"{self.ticker}: Stop {self.stop_price} und Kurs {self.price} stehen offenbar in "
+                                 "verschiedenen Einheiten")
+        return self
 
     def present(self) -> set[str]:
         return {f for f in DATA_FIELDS if getattr(self, f) is not None}
@@ -134,6 +155,14 @@ class ReviewInput(BaseModel):
         fremd = sorted({n.ticker for n in self.recent_news} - {c.ticker for c in self.candidates})
         if fremd:
             raise ValueError(f"News zu Tickern, die keine Kandidaten sind: {', '.join(fremd)}")
+        zukunft = [f"{c.ticker}.{f}" for c in self.candidates for f in ("data_as_of", "eps_reported_at", "free_cashflow_as_of")
+                   if (d := getattr(c, f)) is not None and d > self.as_of_date]
+        zukunft += [f"News zu {n.ticker} vom {n.published_at}" for n in self.recent_news if n.published_at > self.as_of_date]
+        if zukunft:
+            raise ValueError(f"Daten nach dem Stichtag {self.as_of_date}: {', '.join(zukunft)}")
+        alt = [c.ticker for c in self.candidates if c.next_earnings is not None and c.next_earnings < self.as_of_date]
+        if alt:
+            raise ValueError(f"next_earnings liegt vor dem Stichtag {self.as_of_date}: {', '.join(alt)}")
         return self
 
     @property
@@ -343,7 +372,7 @@ def combine(inp: ReviewInput, out: ModelOutput, model: str) -> ReviewResult:
         rows.append(CandidateReview(
             ticker=c.ticker, name=c.name, stop_price=c.stop_price, checks=layer_checks(c, inp.thresholds),
             thesis_summary=a.thesis_summary, bear_case=a.bear_case, invalidation_note=a.invalidation_note,
-            data_gaps=sorted(set(a.data_gaps)),
+            data_gaps=sorted(c.missing()),   # aus der Eingabe, nicht vom Modell: das darf eine Lücke übersehen
         ))
     return ReviewResult(as_of_date=inp.as_of_date, universe_note=inp.universe_note,
                         concentration=concentration(inp.candidates),
@@ -404,18 +433,29 @@ def review(inp: ReviewInput | dict, client=None, model: str | None = None, max_r
     raise ReviewError(f"Antwort nach {max_retries + 1} Versuchen weiter ungültig: {last}")
 
 
+def _endlich(v) -> float | None:
+    return float(v) if v is not None and math.isfinite(v) else None
+
+
 def from_candidate(c, extra: dict | None = None) -> CandidateData:
     """Scanner-`Candidate` in den Eingabe-Kontrakt übersetzen. Ertrags- und Bilanzfelder kommen über `extra`
-    (der Scanner hat sie nicht), z. B. {"eps_surprise_pct": 8.0, "free_cashflow": 2.5e8}."""
+    (der Scanner hat sie nicht geprüft), z. B. aus `ertragsdaten.Ertragsdaten.felder()`.
+
+    Bewusst nicht übernommen werden `tech["forward_pe"]` (hat kein Datum und kann bei Firmen mit anderer
+    Berichtswährung zwei Währungen mischen, siehe sectors._kurs_durch) und `comp_rank` als relative Stärke (enthält
+    schon Qualität und Bewertung, die Ebenen wären nicht mehr getrennt)."""
+    if getattr(c, "side", "long") != "long":
+        raise ValueError(f"{c.ticker}: Short-Signal, die Prüfung gilt nur für Long")
     tech = getattr(c, "tech", None) or {}
-    mom3 = tech.get("mom_3")
+    mom3 = _endlich(tech.get("mom_3"))
     vals = {
         "ticker": c.ticker, "name": c.name or None, "sector": c.sector or None, "country": c.country or None,
         "currency": c.currency or None, "setup": c.setup or None, "horizon": c.horizon or None,
-        "price": c.price or None, "stop_price": c.stop or None,
-        "dist_ma50_pct": tech.get("dist_ma50"), "dist_ma200_pct": tech.get("dist_ma200"),
+        "price": _endlich(c.price or None), "stop_price": _endlich(c.stop or None),
+        "dist_ma50_pct": _endlich(tech.get("dist_ma50")), "dist_ma200_pct": _endlich(tech.get("dist_ma200")),
         "mom_3m_pct": mom3 * 100 if mom3 is not None else None,
-        "rel_strength_rank": c.comp_rank, "forward_pe": tech.get("forward_pe"),
+        "rel_strength_rank": _endlich(getattr(c, "mom_rank", None)),
+        "next_earnings": getattr(c, "earnings", None) or None,
         "data_as_of": date.fromisoformat(c.bar_date) if getattr(c, "bar_date", "") else None,
     }
     vals.update(extra or {})

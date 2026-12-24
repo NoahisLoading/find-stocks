@@ -112,7 +112,7 @@
         "currency": {
           "anyOf": [
             {
-              "pattern": "^[A-Z]{3}$",
+              "pattern": "^([A-Z]{3}|GBp)$",
               "type": "string"
             },
             {

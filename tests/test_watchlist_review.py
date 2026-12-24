@@ -380,3 +380,9 @@ def _tausch(out, inp, neu):
         "data_gaps": [], "sources": [],
     })
     out["replacements"][0]["in"] = neu
+
+
+def test_londoner_pence_sind_eine_gueltige_waehrung():
+    assert wr.UniverseItem(ticker="SHEL.L", price=2700.0, currency="GBp").currency == "GBp"
+    with pytest.raises(ValidationError):
+        wr.UniverseItem(ticker="SHEL.L", price=2700.0, currency="gbp")

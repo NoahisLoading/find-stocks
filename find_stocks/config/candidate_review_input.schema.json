@@ -48,7 +48,7 @@
         "currency": {
           "anyOf": [
             {
-              "pattern": "^[A-Z]{3}$",
+              "pattern": "^([A-Z]{3}|GBp)$",
               "type": "string"
             },
             {
@@ -56,6 +56,7 @@
             }
           ],
           "default": null,
+          "description": "Handelswährung, GBp = britische Pence",
           "title": "Currency"
         },
         "setup": {
@@ -163,7 +164,7 @@
             }
           ],
           "default": null,
-          "description": "Rang im eigenen Markt, 1 = stärkste",
+          "description": "Momentum-Rang im eigenen Markt, 1 = stärkste",
           "title": "Rel Strength Rank"
         },
         "eps_surprise_pct": {
@@ -192,6 +193,20 @@
           "description": "Änderung der Gewinnschätzung in 90 Tagen in %",
           "title": "Eps Revision 90D Pct"
         },
+        "eps_reported_at": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tag, an dem das Quartal gemeldet wurde",
+          "title": "Eps Reported At"
+        },
         "free_cashflow": {
           "anyOf": [
             {
@@ -202,8 +217,36 @@
             }
           ],
           "default": null,
-          "description": "Free Cashflow der letzten 12 Monate, Handelswährung",
+          "description": "Free Cashflow der letzten 12 Monate in Berichtswährung",
           "title": "Free Cashflow"
+        },
+        "free_cashflow_currency": {
+          "anyOf": [
+            {
+              "pattern": "^([A-Z]{3}|GBp)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Berichtswährung, oft nicht die Handelswährung",
+          "title": "Free Cashflow Currency"
+        },
+        "free_cashflow_as_of": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Ende der 12 Monate des Free Cashflow",
+          "title": "Free Cashflow As Of"
         },
         "net_debt_to_ebitda": {
           "anyOf": [
@@ -265,6 +308,7 @@
             }
           ],
           "default": null,
+          "description": "Tag des Kursbalkens, auf dem Kurs, Stop und Trend beruhen",
           "title": "Data As Of"
         }
       },

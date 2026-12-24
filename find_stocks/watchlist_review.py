@@ -91,7 +91,7 @@ class UniverseItem(BaseModel):
     sector: str | None = None
     industry: str | None = None
     price: float | None = Field(None, gt=0)
-    currency: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+    currency: str | None = Field(None, pattern=r"^([A-Z]{3}|GBp)$")
     delta_1m_pct: float | None = None
     delta_ytd_pct: float | None = None
     forward_pe: float | None = None
@@ -185,7 +185,7 @@ class PriceSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     price: float | None = Field(None, gt=0)
-    currency: str | None = Field(None, pattern=r"^[A-Z]{3}$", description="Währung des Instruments laut Universum")
+    currency: str | None = Field(None, pattern=r"^([A-Z]{3}|GBp)$", description="Währung des Instruments laut Universum")
     delta_1m_pct: float | None = None
     delta_ytd_pct: float | None = None
 
