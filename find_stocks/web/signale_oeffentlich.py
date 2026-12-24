@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import date
 
 from .. import data, scanner
+from . import market
 
 # Gründe, die nicht vom Depot oder Vermögen abhängen
 RULE_NOTES = ("Übernahme-Muster", "Datenproblem", scanner.MARKET_LIGHT_NOTE, "bereits im Depot")
@@ -35,6 +36,7 @@ def public(c: dict, held_by_author: set[str] | None = None) -> dict:
     out = {k: v for k, v in c.items() if k not in PERSONAL}
     out["rule_ok"] = rule_ok(c)
     out["rule_note"] = rule_note(c)
+    out["country"] = market.COUNTRY.get(c.get("country"), c.get("country"))
     out["eigenbestand"] = c.get("ticker") in (held_by_author or set())   # Interessenkonflikt (offenlegung.py)
     return out
 

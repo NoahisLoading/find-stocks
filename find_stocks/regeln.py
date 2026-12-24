@@ -21,17 +21,19 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS user_rules (
 
 # Schlüssel, Titel, Erklärung mit Testergebnis. Reihenfolge = Reihenfolge in der App.
 RULES = [
-    ("ziel", "Kursziel", "Meldung, wenn der Kurs ein bei der Position eingetragenes Ziel erreicht (Ziel 1: Hälfte, "
-                         "Ziel 2: alles). Runde 8: ein festes Ziel kostete im Mittel-Horizont 1,8 % je Trade."),
-    ("nachziehen", "Stop nachziehen", "Break-even und Chandelier-Trailing je Horizont. Der Stop wird nur in "
-                                      "Gewinnrichtung nachgezogen. Im Mittel-Horizont getestet schlechter (Runde 8)."),
-    ("trendbruch", "Trendbruch", "Meldung, wenn der Schluss unter der 50-Tage-Linie und unter dem Einstieg liegt "
-                                 "(nur Horizonte, deren Vorlage das vorsieht). Nicht getestet."),
+    ("ziel", "Eigenes Kursziel", "Meldung, wenn der Kurs ein bei der Position eingetragenes Ziel erreicht: beim ersten "
+                                 "Ziel für die Hälfte, beim zweiten für alles. Im mittleren Horizont kostete ein "
+                                 "festes Ziel im Test 1,8 % je Trade (Runde 8)."),
+    ("nachziehen", "Stop nachziehen", "Der Stop folgt dem Kurs, aber nur in Gewinnrichtung: erst auf den Einstieg, "
+                                      "danach mit dem Abstand der Vorlage. Im mittleren Horizont getestet schlechter "
+                                      "(Runde 8)."),
+    ("trendbruch", "Trendbruch", "Meldung, wenn der Schlusskurs unter der 50-Tage-Linie und unter dem Einstieg liegt. "
+                                 "Gilt nur für Horizonte, deren Vorlage das vorsieht. Nicht getestet."),
     ("zeitstop", "Zeitstop", "Meldung nach der Höchstdauer des Horizonts oder wenn die Position nach einer Frist "
                              "keinen Fortschritt zeigt. Nicht einzeln getestet, läuft im Backtest als Teil "
                              "der Standardregel mit."),
-    ("halteband", "Halteband", "Meldung, wenn der Composite-Rang bei der Monatsprüfung unter die Grenze fällt "
-                               "(Mittel-Horizont, Runde E2: 60 %)."),
+    ("halteband", "Halteband", "Meldung, wenn die Aktie bei der Monatsprüfung in der Rangliste unter die Grenze fällt. "
+                               "Gilt im mittleren Horizont, getestet mit 60 % (Runde E2)."),
     ("depotlimits", "Depot-Limits beim Kauf", "Sperrt einen eingetragenen Kauf, der Positionszahl, Sektor-Grenze "
                                               "oder Gesamtrisiko bis zu den Stops überschreitet, und fragt bei stark "
                                               "gleichlaufenden Aktien nach. Die Grenzen wachsen mit dem Depot. "

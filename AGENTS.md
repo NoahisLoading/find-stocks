@@ -29,6 +29,7 @@ CI (`.github/workflows/tests.yml`) führt dieselben pytest-Tests aus, zusätzlic
 - Oberfläche, Texte, Kommentare, Commit-Messages und PR-Beschreibungen auf **Deutsch**.
 - **Keine Emojis** in Code, UI, Doku oder Commits.
 - Gestaltung: neutrales **Graphit** als Grundton; Grün und Rot ausschließlich für Gewinn und Verlust (siehe `find_stocks/web/static/app.css`).
+- Ansichten: Eine Sache heißt überall gleich (ETF-Basis, Einzelaktien, Index-Ampel, Konjunktur-Ampel, Buchungen, Regeltests). Name zuerst, Kürzel klein darunter. Warnungen sind orange, alles andere neutral. Pfeil nur dort, wo ein Tipp weiterführt. Jede Angabe hat genau eine Heimat, andere Seiten verlinken dorthin. Bausteine dafür stehen oben in `app.js` (`kopf`, `nameCell`, `fact`, `cols`, `schalter`).
 - Beträge in Euro, Gebühren (Trade Republic, Scalable) und Steuern immer mitrechnen. Backtests und Renditen **nach Kosten und Steuern** angeben, nie brutto als Ergebnis ausgeben.
 - Neue Signalregeln nur über den Vorwärtstest nach `docs/experimente.md`: Karte mit Regelversion, Kriterien und Auswertungstermin vorab einchecken, Versuchszähler führen, ein positives Zwischenergebnis allein schaltet nichts als Kaufsignal frei. Durchgefallene Versuche trotzdem dokumentieren.
 - Keine Anlage- oder Steuerberatung in der UI behaupten; Hinweise zu Risiko (Short nur über Knock-outs) beibehalten.

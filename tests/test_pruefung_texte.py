@@ -52,7 +52,7 @@ def test_markt_schwach_nennt_ueberlebens_verzerrung():
 def test_backtest_karten_nennen_ueberlebens_verzerrung():
     js = APP.read_text(encoding="utf-8")
     assert f'const SURV = "{SURV}"' in js
-    for name in ("gewinnwachstumCard", "trendfolgeCard", "backtestCard", "loadKern"):
+    for name in ("gewinnwachstumCard", "trendfolgeCard", "backtestCard", "drawKernPlan"):
         assert "SURV" in _fn(js, name), name
     assert re.search(r"Backtest \(\$\{SURV\}\): \$\{num\(st\.win_rate", js)
 
@@ -125,7 +125,7 @@ def test_kerncheck_zahlen_wie_doku():
 
 def test_renditeannahme_sparplan_nach_steuern_gekennzeichnet():
     js = APP.read_text(encoding="utf-8")
-    assert re.search(r"Annahme 6,5 % Rendite p\. a\. nach Steuern", js)
+    assert re.search(r"angenommenen 6,5 % im Jahr nach Steuern", js)
     assert "nach Steuern" in _read("find_stocks/web/kernplan.py").split("FALLBACK_CORE, FALLBACK_GAP =")[1].splitlines()[0]
 
 

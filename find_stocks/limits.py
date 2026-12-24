@@ -37,7 +37,7 @@ from . import fees as fees_mod
 from .risk import auto_risk_pct, min_position_eur, open_risk_pct
 
 LEVELS = ["bull_calm", "bull_nervous", "bear"]
-LEVEL_TEXT = {"bull_calm": "Bulle, ruhig", "bull_nervous": "Bulle, nervös", "bear": "Bär"}
+LEVEL_TEXT = {"bull_calm": "Aufwärtstrend, ruhig", "bull_nervous": "Aufwärtstrend, nervös", "bear": "Abwärtstrend"}
 
 
 def base_positions(capital: float) -> int:

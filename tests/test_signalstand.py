@@ -63,8 +63,8 @@ def test_watchlist_nennt_alten_kurs_und_laesst_heute_leer(home):
 
 def test_app_zeigt_stand_und_stuerzt_ohne_standard_scan_nicht_ab():
     assert "list.innerHTML = signalStand(scan)" in APP and "function signalStand" in APP
-    karte = APP.split("function signalCard")[1].split("\nfunction ")[0]
+    karte = APP.split("function signalRow")[1].split("\nfunction ")[0]
     assert "S.scan" not in karte   # bei gewähltem Horizont ist S.scan oft leer: „Scan fehlgeschlagen: Cannot read …“
-    assert "Kurs ${num(c.price)} · Stop" in karte
+    assert 'data-l="Kurs">${num(c.price)}' in karte and 'data-l="Stop">${num(c.stop)}' in karte
     assert 'S.scan ? "Kein aktuelles Signal" : "Signale noch nicht geladen"' in APP
     assert APP.count("${kursAlt(w)}") == 2

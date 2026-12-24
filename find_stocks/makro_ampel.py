@@ -73,10 +73,13 @@ def _judge(u: pd.Series, px: pd.Series) -> dict | None:
 
 
 def _text(v: dict) -> str:
-    return ("Risiko aus: Arbeitslosigkeit steigt und der S&P 500 liegt unter seiner 200-Tage-Linie"
-            if v["risk_off"] else
-            "Risiko an" + (" (Arbeitslosigkeit steigt, Kurs noch über der 200-Tage-Linie)" if v["unrate_rising"] else
-                           " (Kurs unter der 200-Tage-Linie, Arbeitsmarkt stabil)" if v["index_below"] else ""))
+    if v["risk_off"]:
+        return "Warnung: Arbeitslosigkeit steigt und der S&P 500 liegt unter seiner 200-Tage-Linie"
+    if v["unrate_rising"]:
+        return "Keine Warnung (Arbeitslosigkeit steigt, Kurs noch über der 200-Tage-Linie)"
+    if v["index_below"]:
+        return "Keine Warnung (Kurs unter der 200-Tage-Linie, Arbeitsmarkt stabil)"
+    return "Keine Warnung"
 
 
 def _saved(conn: sqlite3.Connection) -> dict | None:
