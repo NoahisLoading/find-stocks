@@ -2137,6 +2137,9 @@ def warm_up() -> None:
 
 
 def serve(host: str = "127.0.0.1", port: int = 8765, auto: bool = True, log=print) -> None:
+    # Python wechselt sonst nur alle 5 ms den Thread: Während die Marktauswertung rechnet, wartete die Übersicht bei
+    # jeder ihrer rund 100 Datenbankabfragen darauf (Lasttest: 14 s, so 8 s)
+    sys.setswitchinterval(0.0005)
     _conn().close()
     threading.Thread(target=warm_up, daemon=True).start()
     httpd = ThreadingHTTPServer((host, port), Handler)
