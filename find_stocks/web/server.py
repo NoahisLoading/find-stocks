@@ -1907,6 +1907,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/buy":
                 if b.get("stop") in (None, ""):
                     raise ValueError("Bitte einen Stop angeben (für Limits und Positionsgröße). ETFs für die ETF-Basis als Sparplan eintragen.")
+                for key, label in (("shares", "Stück"), ("price", "Kaufkurs"), ("stop", "Stop")):
+                    b[key] = portfolio.parse_amount(b.get(key), label)
+                portfolio.check_stop(b.get("side", "long"), b["price"], b["stop"])
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
@@ -1947,12 +1950,13 @@ class Handler(BaseHTTPRequestHandler):
                                     confirmed_warnings=chk["warn"])
                 return self._json(pos)
             if u.path == "/api/sell":
+                b["price"] = portfolio.parse_amount(b.get("price"), "Verkaufskurs")
                 sec = universe.ensure_security(conn, b["ticker"])
                 fx = data.fx_rate(conn, sec["currency"])
                 if b.get("price_currency") == "EUR" and sec["currency"] != "EUR":
                     b["price"] = float(b["price"]) / fx
                 sh = float(b["shares"]) if b.get("shares") not in (None, "") else None   # "2" aus Textfeld wie 2
-                res = portfolio.sell(conn, b["profil"], b["ticker"], float(b["price"]), fx, sh, reason=b.get("reason", "App"),
+                res = portfolio.sell(conn, b["profil"], b["ticker"], b["price"], fx, sh, reason=b.get("reason", "App"),
                                      journal=b.get("journal"), empfehlung=b.get("empfehlung"),
                                      position_id=int(b["id"]) if b.get("id") else None)
                 return self._json(res)
@@ -2031,7 +2035,7 @@ class Handler(BaseHTTPRequestHandler):
                         STATE.hscans.pop(key, None)
                 return self._json({"ok": True, "market_light": bool(p.get("market_light"))})
             if u.path == "/api/profile":
-                p = portfolio.create_profile(conn, b["name"], float(b["capital"]), b.get("broker", "tr"),
+                p = portfolio.create_profile(conn, b["name"], portfolio.parse_amount(b.get("capital"), "Startkapital"), b.get("broker", "tr"),
                                              b.get("tariff", "bestpreis"), risk=str(b.get("risk", "auto")),
                                              church_tax=tax.person_settings(conn)["church_tax"])
                 return self._json(p)
