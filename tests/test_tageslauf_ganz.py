@@ -67,6 +67,7 @@ def lauf(home, monkeypatch):
     heute = date.today().isoformat()
     server._kv_set(conn, "universe_refreshed", heute)
     server._kv_set(conn, "signal_history_markets", ",".join(sorted(markets_mod.signal_keys())))
+    server._kv_set(conn, "vergleichsreihen", ",".join(markets_mod.etf_tickers()))
     push.update(conn, {"topic": "nur-fuer-den-test"})
     portfolio.create_profile(conn, "P", 50_000, "tr", "bestpreis")
     regeln.save(conn, "P", {**regeln.EMPTY, "nachziehen": True})

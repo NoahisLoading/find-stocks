@@ -57,6 +57,8 @@ class TradeResult:
     exit_day: pd.Timestamp | None = None
     entry_px: float = float("nan")         # Eröffnungskurs am Kauftag in Handelswährung
     sig_horizon: str = ""                  # Standard-Horizont des Setups (für die Depot-Simulation)
+    bench_div_pct: float = float("nan")    # wie bench_pct, aber gegen den Index-ETF mit Dividenden (vergleichsindex.py)
+    exit_at_open: bool = False             # Verkauf zur Eröffnung des Verkaufstags (sonst im Tagesverlauf/Schluss)
 
 
 def simulate(df: pd.DataFrame, feats: pd.DataFrame, i_signal: int, side: str, horizon: str,
@@ -317,13 +319,13 @@ def run(data: dict[str, pd.DataFrame], markets: dict[str, str], benchmarks: dict
                     turn_eur = float(turn_arr[i]) if np.isfinite(turn_arr[i]) else None
                     c = cost_pct(fm, position_eur, turn_eur, mkt, sig.side, days, partial, rate)
                     x_i = min(len(idx) - 1, i + 1 + days)
-                    bench_ret = bench_return(bc, bo, idx[i + 1], idx[x_i], sig.side,
-                                             exit_at_open=reason not in INTRADAY_EXITS and i + 1 + days < len(idx) - 1)
+                    at_open = reason not in INTRADAY_EXITS and i + 1 + days < len(idx) - 1
+                    bench_ret = bench_return(bc, bo, idx[i + 1], idx[x_i], sig.side, exit_at_open=at_open)
                     sp = fees.spread_pct(turn_eur, mkt)
                     results.append(TradeResult(tk, sig.setup, sig.side, hz, d, days, gross * 100,
                                                gross * 100 - c, reason, c, bench_ret, float(sig.score), mkt, sp,
                                                idx[i + 1], idx[min(len(idx) - 1, i + 1 + days)],
-                                               float(df["Open"].iat[i + 1]), sig.horizon))
+                                               float(df["Open"].iat[i + 1]), sig.horizon, exit_at_open=at_open))
         if progress:
             progress(1)
     return results
@@ -407,6 +409,32 @@ def t_cluster(values, dates) -> tuple[float, int]:
     return float(m.mean() / (sd / math.sqrt(n))), n
 
 
+def t_newey_west(values, dates, haltetage: float) -> tuple[float, int]:
+    """t-Wert der Monatsmittel wie t_cluster, der Standardfehler aber nach Newey-West (1987, Bartlett-Gewichte).
+
+    t_cluster behandelt die Einstiegsmonate als unabhängig. Trades, die im Schnitt 100 Handelstage laufen, teilen mit
+    den Trades der nächsten Monate aber dieselbe Marktbewegung; ohne echten Effekt lag |t| dann in 14 bis 24 % statt in
+    5 % der Fälle über 2 (Prüfung 24. 12. 2026). Verzögerungen: mittlere Haltedauer in Monaten (haltetage / 21,
+    aufgerundet) + 1. Auch damit bleiben 10 bis 12 %, der Wert ist also weiter eher zu groß als zu klein
+    (docs/experimente.md, Runde 34). Monate ohne Einstieg tragen nichts bei, zählen aber als Abstand.
+
+    Gibt (t, Zahl der Monate) zurück; t = nan bei weniger als 3 Monaten oder ohne Streuung."""
+    m = month_means(values, dates)
+    n = len(m)
+    if n < 3 or not np.isfinite(haltetage):
+        return float("nan"), n
+    lags = math.ceil(max(float(haltetage), 0.0) / 21) + 1
+    u = (m - m.mean()).reindex(pd.period_range(m.index.min(), m.index.max(), freq="M")).fillna(0.0).to_numpy()
+    s = float(u @ u)
+    if s <= 1e-18:
+        return float("nan"), n
+    for k in range(1, min(lags, len(u) - 1) + 1):
+        s += 2 * (1 - k / (lags + 1)) * float(u[k:] @ u[:-k])
+    if s <= 1e-18:
+        return float("nan"), n
+    return float(m.mean() / (math.sqrt(s * n / (n - 1)) / n)), n
+
+
 def t_naive(values) -> float:
     """Bisheriger t-Wert je Trade (jeder Trade eine unabhängige Beobachtung); nur noch zum Vergleich."""
     x = pd.Series(np.asarray(values, dtype=float)).dropna()
@@ -452,7 +480,9 @@ def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
     - Deflated Sharpe Ratio mit ehrlichem N (alle getesteten Setup/Horizont-Kombinationen), gerechnet auf den
       Monatsmitteln mit effektivem n = Zahl der Einstiegsmonate (statt Zahl der Trades)
     - Mindestzahl Trades n ≥ 9·(sd/Ø)² (eigene Ableitung: t ≈ 3)
-    - Alpha = Ø (Rendite − Indexrendite im selben Zeitraum)
+    - Alpha = Ø (Rendite − Indexrendite im selben Zeitraum), vor Kosten, meist gegen einen Kursindex ohne Dividenden
+    - alpha_div_pct / t_alpha = dasselbe nach Kosten gegen den Index-ETF mit Dividenden (vergleichsindex.py), t nach
+      Newey-West; None, wenn die Vergleichsreihe fehlt. alpha_trades = Trades mit Vergleichsreihe
     - Netto bei doppelten Kosten (Kostensensitivität)
     - positive Kalenderjahre (Stabilität über die Zeit), letzte 30 % als Out-of-Sample-Kontrolle
     - Ø Gewinn / Ø Verlust für die Kelly-Obergrenze
@@ -483,6 +513,9 @@ def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
         mskew = float(m.skew()) if len(m) > 2 else 0.0
         mkurt = float(m.kurt()) + 3 if len(m) > 3 else 3.0
         n_min = 9 * (sd / mean) ** 2 if mean and np.isfinite(sd) else float("inf")
+        vgl = g[g["bench_div_pct"].notna()]
+        alpha = vgl["net_pct"] - vgl["bench_div_pct"]
+        t_a, _ = t_newey_west(alpha, vgl["entry_date"], float(vgl["days"].mean())) if len(vgl) else (float("nan"), 0)
         rows.append({
             "setup": setup, "side": side, "horizon": hz, "trades": len(g),
             "win_rate": round(float((net > 0).mean() * 100), 1),
@@ -493,6 +526,8 @@ def stats(results: list[TradeResult], oos_frac: float = 0.3) -> pd.DataFrame:
             "oos_trades": len(oos), "oos_avg_net_pct": round(float(oos.mean()), 2) if len(oos) else None,
             "first_date": str(g["entry_date"].min().date()), "last_date": str(g["entry_date"].max().date()),
             "alpha_pct": round(float((g["gross_pct"] - g["bench_pct"]).mean()), 2),
+            "alpha_div_pct": round(float(alpha.mean()), 2) if len(vgl) else None,
+            "t_alpha": round(t_a, 2) if np.isfinite(t_a) else None, "alpha_trades": len(vgl),
             "net_2x_pct": round(float((g["gross_pct"] - 2 * g["cost_pct"]).mean()), 2),
             "sharpe": round(sr, 3),
             "dsr": round(deflated_sharpe(msr, n_months, mskew, mkurt, msharpes), 3),
@@ -515,9 +550,24 @@ def robust(r: dict) -> bool:
             and (r.get("oos_avg_net_pct") is None or r["oos_avg_net_pct"] > 0))
 
 
+INDEX_MIN_ANTEIL = 0.9   # so viele Trades müssen eine Vergleichsreihe haben, sonst kein Urteil (Runde 34)
+
+
+def gegen_index(r: dict) -> str:
+    """Verdient das Setup mehr als der Index-ETF mit Dividenden? „ja“, „nicht belegt“ oder „keine Daten“.
+
+    Getrennt von robust(): „robust“ heißt nach Kosten verlässlich im Plus, und das gelingt in einem steigenden Markt
+    auch Zufallskäufen. Schwelle t ≥ 2 wie bei den Markt-Etiketten. Reine Anzeige, ändert weder Score noch Auswahl."""
+    a, t, n = r.get("alpha_div_pct"), r.get("t_alpha"), r.get("alpha_trades") or 0
+    if a is None or t is None or not n or n < INDEX_MIN_ANTEIL * (r.get("trades") or 0):
+        return "keine Daten"
+    return "ja" if a > 0 and t >= 2 else "nicht belegt"
+
+
 _STAT_COLS = ["setup", "side", "horizon", "broker", "trades", "win_rate", "avg_net_pct", "median_net_pct", "t_stat",
               "avg_days", "oos_trades", "oos_avg_net_pct", "first_date", "last_date", "computed", "avg_gross_pct",
-              "alpha_pct", "dsr", "n_min", "pos_years", "avg_win_pct", "avg_loss_pct", "net_2x_pct", "sharpe"]
+              "alpha_pct", "dsr", "n_min", "pos_years", "avg_win_pct", "avg_loss_pct", "net_2x_pct", "sharpe",
+              "alpha_div_pct", "t_alpha", "alpha_trades"]
 
 
 def save_stats(conn: sqlite3.Connection, table: pd.DataFrame, broker_key: str) -> None:

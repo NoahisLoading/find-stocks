@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config, data, fees, markets, research, runde4, runde7
+from . import backtest, config, data, fees, markets, research, runde4, runde7, vergleichsindex
 from .backtest import TradeResult
 from .indicators import features
 from .research import Variant
@@ -108,15 +108,25 @@ def trend_trades(dfs: dict[str, pd.DataFrame], mk: dict[str, str], bench: dict[s
 
 # ---------------------------------------------------------------- Einstufung
 
-def label(name: str, pt: pd.DataFrame, dep: pd.DataFrame, full: str, halves: list[str]) -> dict:
-    """Vorab festgelegte Skala (docs/experimente.md, Runde 9). t_alpha kommt aus runde7.per_trade und ist seit dem
-    13. 12. 2026 der t-Wert mit Monats-Clustern (backtest.t_cluster); die Schwelle t ≥ 2 bleibt."""
+ALPHA_KURSINDEX = ("alpha_pct", "t_alpha")       # bis 24. 12. 2026: Index meist ohne Dividenden, t mit Monats-Clustern
+ALPHA_DIVIDENDEN = ("alpha_div_pct", "t_alpha_nw")   # seit Runde 34: Index-ETF mit Dividenden, t nach Newey-West
+
+
+def label(name: str, pt: pd.DataFrame, dep: pd.DataFrame, full: str, halves: list[str],
+          alpha: tuple[str, str] = ALPHA_KURSINDEX) -> dict:
+    """Vorab festgelegte Skala (docs/experimente.md, Runde 9), Schwelle t ≥ 2. `alpha` wählt Vergleichsindex und t-Wert
+    aus runde7.per_trade: Die Etiketten der App nutzen ALPHA_DIVIDENDEN (Runde 34), ältere Runden zum Nachrechnen den
+    Kursindex. Ohne Vergleichsreihe (weniger als 90 % der Trades) ist das Alpha nicht belegt."""
+    a_col, t_col = alpha
     t = pt[pt["markt"] == name].set_index("zeitraum")
     d = dep[dep["markt"] == name].set_index("zeitraum")
     num = lambda v: float(v) if v is not None and pd.notna(v) else float("-inf")  # noqa: E731
     has = full in t.index and all(h in t.index for h in halves)
     ok_n = has and t.loc[full, "trades"] >= MIN_TRADES
-    ok_alpha = has and all(num(t.loc[h, "alpha_pct"]) > 0 for h in halves) and num(t.loc[full, "t_alpha"]) >= 2
+    ok_alpha = (has and a_col in t.columns and all(num(t.loc[h, a_col]) > 0 for h in halves)
+                and num(t.loc[full, t_col]) >= 2)
+    if alpha == ALPHA_DIVIDENDEN and has:
+        ok_alpha = ok_alpha and t.loc[full, "mit_vergleich"] >= backtest.INDEX_MIN_ANTEIL * t.loc[full, "trades"]
     dhas = full in d.index and all(h in d.index for h in halves) and "median" in d.columns
     ok_dep = dhas and (num(d.loc[full, "median"]) > num(d.loc[full, "etf"])
                        and all(num(d.loc[h, "median"]) > num(d.loc[h, "etf"]) for h in halves)
@@ -200,6 +210,12 @@ def run_all(conn, fm: fees.FeeModel, keys: list[str] | None = None, position_eur
         for v, kk in VARIANTS.items():
             if v in rules:
                 results[v][k] = trend_trades(dfs, mk, bench, fm, position_eur, kk, prep.feats)
+                for t in results[v][k]:
+                    t.exit_at_open = t.reason == "trailing"   # Nachzieh-Stop: Verkauf zur nächsten Eröffnung
+        vgl, info = vergleichsindex.reihe(conn, k)
+        log(f"  Vergleich mit Dividenden: {info['ticker']} ab {info['ab']}, {info['verworfen']} Tage verworfen")
+        for r in rules:
+            vergleichsindex.ergaenzen(results[r][k], {k: vgl})
         log("  Trades: " + ", ".join(f"{r} {len(results[r][k])}" for r in rules))
     pt_rows, dep_frames, verdicts = [], [], []
     dfs_proxy = {tk: pd.DataFrame({"Close": s}) for tk, s in closes_all.items()}
@@ -218,7 +234,9 @@ def run_all(conn, fm: fees.FeeModel, keys: list[str] | None = None, position_eur
     dep = pd.concat(dep_frames, ignore_index=True)
     for r in rules:
         for name in list(results[r]) + ["alle"]:
-            verdicts.append({"regel": r, **label(name, pt[pt["regel"] == r], dep[dep["regel"] == r], full, halves)})
+            sel = pt[pt["regel"] == r], dep[dep["regel"] == r], full, halves
+            verdicts.append({"regel": r, **label(name, *sel, alpha=ALPHA_DIVIDENDEN),
+                             "stufe_kursindex": label(name, *sel)["stufe"]})
     return {"trades": pt, "depot": dep, "urteil": pd.DataFrame(verdicts), "results": results}
 
 

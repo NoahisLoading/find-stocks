@@ -812,8 +812,9 @@ def test_tageslauf_ohne_kurse_gilt_nicht_als_erledigt(home, monkeypatch, geladen
                        ("signal_history_markets", ",".join(sorted(server.markets_mod.signal_keys())))):
         server._kv_set(conn, key, value)
     nichts = lambda *a, **k: None   # noqa: E731  (alles, was ins Netz ginge oder hier nicht Thema ist)
-    profile = []
+    profile, historie = [], []
     monkeypatch.setattr(server.data, "update", lambda c, tks, **k: {tk: 5 for tk in tks[:int(len(tks) * geladen)]})
+    monkeypatch.setattr(server.data, "backfill_many", lambda c, tks, years, **k: historie.append((tks, years)))
     monkeypatch.setattr(server, "_customers_day", lambda *a: profile.append(1))
     monkeypatch.setattr(server.sectors, "update", nichts)
     monkeypatch.setattr(server.macro_eu, "update", nichts)
@@ -831,9 +832,12 @@ def test_tageslauf_ohne_kurse_gilt_nicht_als_erledigt(home, monkeypatch, geladen
         assert job["running"] is False and job["finished"]
         if erfolgreich:
             assert job["error"] is None and job["step"] == "fertig" and server._kv_get(conn, "last_auto")
+            assert historie == [(server.markets_mod.etf_tickers(), 20)]        # Vergleichsreihen, lang genug
+            assert server._kv_get(conn, "vergleichsreihen") is None            # nichts angekommen: nächster Lauf wieder
         else:
             assert "Yahoo nicht erreichbar oder gedrosselt" in job["error"]
             assert server._kv_get(conn, "last_auto") is None   # der Zeitplaner versucht es wieder
+            assert historie == []                              # gedrosselt: nicht noch mehr abfragen
     finally:
         server.STATE.set_job(error=None, step="", running=False)
         conn.close()
