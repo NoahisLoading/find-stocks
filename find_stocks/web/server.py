@@ -456,7 +456,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
             "entry": p["entry_price"], "entry_date": p["entry_date"], "price": c.price, "price_eur": c.price_eur,
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
             "tp2": p["tp2"], "tp2_from_profile": bool(p.get("tp2_from_profile")),
-            "tp1_from_profile": bool(p.get("tp1_from_profile")), "trail_from_r": p.get("trail_from_r"), "horizon": p["horizon"], "k": p.get("k"),
+            "tp1_from_profile": bool(p.get("tp1_from_profile")), "trailing": c.trailing, "horizon": p["horizon"], "k": p.get("k"),
             "avg_win_pct": (stats_map.get((p["setup"], p["horizon"])) or {}).get("avg_win_pct"),
             "vol_scale": scanner.vol_scale(vctx, p["ticker"], p["horizon"]),
             "horizon_label": (rules.ROLE_TEXT.get(c.role) if c.role in ("kern", "restposten", "ohne_stop")
@@ -559,7 +559,7 @@ def overview(conn, profile: str | None) -> dict:
     rates = _shared(conn, "rates", lambda: macro_eu.state(conn))
     ampel = _shared(conn, "ampel", lambda: makro_ampel.state(conn))
     return clean({
-        "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name,
+        "profiles": [p["name"] for p in profiles], "profile": prof, "tariff": fm.name, "broker_trailing": fm.trailing_stop,
         "equity": equity, "invested": invested,
         "pnl_pct": (equity / prof["capital"] - 1) * 100 if prof["capital"] else None,
         "positions": len(pos), "tax": tax.summary(conn, prof, year),
@@ -582,7 +582,8 @@ def chart(conn, ticker: str, days: int = 180, full: bool = False, trail: dict | 
     """Kurse für Sparkline (nur close) oder den großen Chart (full: OHLCV, MA50/200, RSI, MACD).
 
     trail (optional, nur full): {"hz", "k", "side", "entry_date", "entry", "stop"} -> Trailing-Stop-Linie
-    nach exits.trail_path (mit Einstieg: nachgezogener Stop der Position, ohne: Chandelier für ein Signal).
+    nach exits.trail_path (mit Einstieg: nachgezogener Stop der Position, ohne: Chandelier für ein Signal),
+    mit den Trailing-Einstellungen des Profils.
     profile (optional, nur full): eigene Käufe, Verkäufe und Dividenden dieses Werts im gezeigten Zeitraum als
     Markierungen; das Datum rückt auf den nächsten Handelstag im Chart."""
     if not full:
@@ -607,12 +608,15 @@ def chart(conn, ticker: str, days: int = 180, full: bool = False, trail: dict | 
         try:
             k = float(trail.get("k") or config.horizon(trail["hz"])["k_default"])
             num_ = lambda key: float(trail[key]) if trail.get(key) not in (None, "") else None  # noqa: E731
+            plan = scanner.trail_plan(portfolio.get_profile(conn, profile)) if profile else {}
             line, strategy, k_used = exits.trail_path(df, f, trail["hz"], k, trail.get("side") or "long",
-                                                      trail.get("entry_date"), num_("entry"), num_("stop"))
+                                                      trail.get("entry_date"), num_("entry"), num_("stop"), plan)
             hz = config.horizon(trail["hz"])
+            regeln_ = exits.trail_rules(hz, k, plan)
             extra = {"trail": line.iloc[-days:], "trail_strategy": strategy, "trail_k": k_used,
                      "trail_lookback": int(hz.get("trail_lookback", 22)),
-                     "trail_from_r": float(hz.get("trail_from_r") or 0) if strategy else 0.0}
+                     "trail_from_r": regeln_[0].ab_r if regeln_ else 0.0,
+                     "trail_rules": [{"name": exits.TRAIL_NAME[x.art], "ab_r": x.ab_r, "k": x.k} for x in regeln_]}
         except (KeyError, ValueError):
             extra = {}
     df, f = df.iloc[-days:], f.iloc[-days:]
@@ -1989,19 +1993,27 @@ class Handler(BaseHTTPRequestHandler):
                 portfolio.get_profile(conn, b["profil"])
                 return self._json({"ok": True, "rules": regeln.save(conn, b["profil"], b.get("rules") or {})})
             if u.path == "/api/verkaufsziel":   # festes Verkaufsziel +3 R je Profil an/aus (Runde 8: kostet Rendite)
-                p = portfolio.update_profile(conn, b["profil"], sell_target_r=3.0 if b.get("on") else 0.0)
+                # Festes Ziel und Trailing-Take-Profit schließen sich aus: Das feste Ziel käme immer zuerst.
+                p = portfolio.update_profile(conn, b["profil"], sell_target_r=3.0 if b.get("on") else 0.0,
+                                             tp_trail_r=0 if b.get("on") else None)
                 return self._json({"ok": True, "sell_target_r": p.get("sell_target_r") or 0})
             if u.path == "/api/autopilot":   # Verwaltung an/aus (an = getestete Grundeinstellungen)
                 p = autopilot.enable(conn, b["profil"], bool(b.get("on")))
                 with STATE.lock:
                     STATE.scans.pop(b["profil"], None)
                 return self._json({"ok": True, "autopilot": bool(p.get("autopilot"))})
-            if u.path == "/api/ausstieg":   # Teilverkauf +x R und Stop nachziehen ab +x R je Profil (0 = aus)
-                name = portfolio.get_profile(conn, b["profil"])["name"]
-                p = portfolio.update_profile(conn, name, tp1_r=b.get("tp1_r"), trail_from_r=b.get("trail_from_r"))
+            if u.path == "/api/ausstieg":   # Teilverkauf, Trailing-Stop und Trailing-Take-Profit je Profil (0 = aus)
+                prof = portfolio.get_profile(conn, b["profil"])
+                felder = ("tp1_r", "trail_from_r", "trail_k", "tp_trail_r", "tp_trail_k")
+                vals = {k: b.get(k) for k in felder}
+                an = lambda k: vals[k] not in (None, "", 0, "0", "aus", False)  # noqa: E731
+                if autopilot.enabled(prof) and (an("trail_from_r") or an("tp_trail_r")):
+                    raise ValueError("Das Papier-Profil handelt nach der Vorlage der App, Trailing geht dort nicht")
+                p = portfolio.update_profile(conn, prof["name"], **vals,
+                                             sell_target_r=0 if an("tp_trail_r") else None)
                 with STATE.lock:
-                    STATE.scans.pop(name, None)
-                return self._json({"ok": True, "tp1_r": p.get("tp1_r"), "trail_from_r": p.get("trail_from_r")})
+                    STATE.scans.pop(prof["name"], None)
+                return self._json({"ok": True, **{k: p.get(k) for k in felder}, "sell_target_r": p.get("sell_target_r") or 0})
             if u.path == "/api/marktampel":
                 p = portfolio.update_profile(conn, b["profil"], market_light=1 if b.get("on") else 0)
                 with STATE.lock:   # Signale neu bewerten, sobald der nächste Scan läuft (alle Horizonte)

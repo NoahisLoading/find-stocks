@@ -79,9 +79,11 @@ def enabled(prof: dict) -> bool:
 
 def enable(conn: sqlite3.Connection, name: str, on: bool = True) -> dict:
     """Verwaltung an/aus. Beim Einschalten gelten die getesteten Grundeinstellungen: keine Shorts
-    (Runde 11: Verlust je Trade), Marktampel aus und kein festes Verkaufsziel (Runde 4 und 8: schlechter)."""
+    (Runde 11: Verlust je Trade), Marktampel aus, kein festes Verkaufsziel und kein Trailing (Runde 4 und 8:
+    schlechter)."""
     if on:
-        return portfolio.update_profile(conn, name, autopilot=1, allow_short=0, market_light=0, sell_target_r=0)
+        return portfolio.update_profile(conn, name, autopilot=1, allow_short=0, market_light=0, sell_target_r=0,
+                                        trail_from_r=0, tp_trail_r=0)
     return portfolio.update_profile(conn, name, autopilot=0)
 
 

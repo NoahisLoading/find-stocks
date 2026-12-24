@@ -52,7 +52,9 @@ const GLOSSAR = [
   ["Stop", "Kurs, bei dem eine Position verkauft wird, um den Verlust zu begrenzen. Beim Broker als Stop-Loss setzen."],
   ["R und R:R", "R ist der Abstand vom Einstieg zum Anfangs-Stop, also das Risiko je Aktie. R:R 1 : 2 heißt: möglicher Gewinn ist doppelt so groß wie das Risiko."],
   ["Halteband", "Ausstieg bei mittelfristigen Signalen: verkauft wird, wenn die Aktie in der Rangliste zu weit nach hinten fällt, nicht über einen nachgezogenen Stop."],
-  ["Trailing-Stop", "Stop, der dem Kurs nach oben folgt (hier im Abstand eines Vielfachen der ATR, der typischen Tagesschwankung)."],
+  ["ATR", "Typische Tagesschwankung der Aktie (Durchschnitt der letzten 14 oder 22 Handelstage). Stops und Trailing rechnen in Vielfachen davon, damit ruhige und wilde Aktien passende Abstände bekommen."],
+  ["Trailing-Stop", "Stop, der dem Kurs nach oben folgt (hier im Abstand eines Vielfachen der ATR) und nie sinkt."],
+  ["Trailing-Take-Profit", "Statt eines festen Kursziels: Ab einem Gewinnziel folgt der Stop enger. Der Gewinn läuft weiter, bis der Kurs um den Abstand vom Hoch zurückfällt."],
   ["Knock-out", "Hebelpapier, mit dem die App Short-Signale umsetzt. Wird bei Erreichen der Schwelle wertlos."],
 ];
 function showGlossar() {
@@ -286,6 +288,7 @@ async function renderTV(wrap, days = 255) {
   // Trailing-Stop mit aktuellem Wert an der Preisachse
   const note = wrap.querySelector(".tv-note:not(.vp-note)");
   if (d.trail && d.trail.some((v) => v != null)) {
+    const own = trailPlan(), rules = d.trail_rules || [];
     const info = !d.trail_strategy, col = info ? "rgba(255,255,255,.45)" : "#e48b45";
     line(d.trail, col, 0, { lineWidth: 1.5, lineStyle: info ? 1 : 0, lineType: LW.LineType.WithSteps,
       lastValueVisible: true, title: info ? "Trailing (Info)" : "Trailing" });
@@ -293,6 +296,7 @@ async function renderTV(wrap, days = 255) {
     const k = nf(1).format(d.trail_k), cu = ds.cur ? " " + ds.cur : "";
     note.innerHTML = info
       ? `<i style="background:${col}"></i>Trailing-Stop ${k} × ATR nur zur Info: aktuell <b>${nf(2).format(now)}${cu}</b>. Deine Strategie (Mittel) nutzt ihn nicht: fester Stop beim Broker, Ausstieg über das Halteband. Im Backtest war der feste Stop hier besser.`
+      : own ? `<i style="background:${col}"></i>${ds.entrydate ? "Dein nachgezogener Stop seit dem Einstieg" : "Wo dein nachgezogener Stop liegen würde"}: aktuell <b>${nf(2).format(now)}${cu}</b>. Regeln aus deinen Einstellungen: ${rules.map((r) => `${r.name} ${trailAb(r.ab_r)} mit ${nf(1).format(r.k)} × ATR`).join(", ")}. Der Stop sinkt nie.`
       : `<i style="background:${col}"></i>Trailing-Stop ${ds.entrydate ? "seit Einstieg" : `(${sgn > 0 ? "Hoch" : "Tief"} der letzten ${d.trail_lookback} Tage ${sgn > 0 ? "−" : "+"} ${k} × ATR)`}: aktuell <b>${nf(2).format(now)}${cu}</b>. ${ds.entrydate
         ? "Das ist der Stop nach den Regeln der Strategie. Beim Broker als festen Stop nachtragen, wenn deine Nachzieh-Regel einen neuen Stop ergibt."
         : `Nach dem Kauf gilt zuerst der feste Stop${ds.stop ? ` (${nf(2).format(+ds.stop)}${cu})` : ""}; die App zieht ihn dann ${d.trail_from_r > 0 ? `ab +${nf(0).format(d.trail_from_r)} R Gewinn ` : ""}zu dieser Linie nach, nie zurück.`}`;
@@ -981,7 +985,23 @@ function shortEmptyNote(scan) {
 }
 
 // Mittel steigt über das Halteband aus (Rang fällt), nicht über einen Trailing-Stop. Kurz/Swing ziehen den Stop nach.
-const exitName = (hz) => (hz === "mittel" ? "Halteband" : "Trailing");
+const exitName = (hz) => (trailPlan() ? "Trailing" : hz === "mittel" ? "Halteband" : "Trailing");
+// Trailing-Stop und Trailing-Take-Profit aus den Einstellungen des Profils (scanner.trail_plan), null = beides aus
+function trailPlan(p = S.overview?.profile) {
+  const sl = p?.trail_from_r, tp = p?.autopilot ? null : p?.tp_trail_r;
+  return sl == null && tp == null ? null : { sl, slK: p.trail_k, tp, tpK: p.tp_trail_k || 2 };
+}
+const trailAb = (r) => (r > 0 ? `ab +${num(r, r % 1 ? 1 : 0)} R` : "ab Kauf");
+// Zeilen zu den laufenden Regeln einer Position: Startkurs oder Abstand in der Währung des Brokers
+const trailRows = (p) => (p.trailing || []).map((t) => `<div class="row"><span class="k">${esc(t.name)}<br><small class="mut">${trailAb(t.ab_r)}, Abstand ${num(t.k, 1)} × ATR</small></span><span class="v">${t.aktiv
+  ? `aktiv${t.abstand != null ? `<br><small class="mut">Abstand ${num(t.abstand * (p.fx || 1))} €</small>` : ""}` : `startet bei ${px2(t.start, p.currency, p.fx)}`}</span></div>`).join("");
+// Welche Regel den Stop gerade führt: die gestartete mit dem engsten Abstand
+const trailNow = (p) => (p.trailing || []).filter((t) => t.aktiv && t.abstand != null).sort((a, b) => a.abstand - b.abstand)[0];
+function brokerTrailNote(p) {
+  const t = trailNow(p);
+  return `Beim Broker den Stop-Loss auf den ${p.new_stop != null ? "neuen Stop" : "Wert oben"} setzen. Die App rechnet nach Börsenschluss nach und meldet jeden neuen Stop.`
+    + (t && S.overview?.broker_trailing ? ` Trade Republic hat auch eine Trailing-Stop-Order (nur Bestpreis): Der passende Abstand wäre ${num(t.abstand * (p.fx || 1))} €. Sie misst ab dem Höchstkurs nach dem Eintragen, die App ab dem Hoch der letzten Wochen, deshalb kann der Stop des Brokers zuerst tiefer liegen.` : "");
+}
 const brokerStopNote = (hz) => (hz === "mittel"
   ? "Beim Broker nur einen festen Stop-Loss setzen, keinen Trailing-Stop. Verkauft wird, wenn die App „Halteband verlassen“ meldet."
   : "Beim Broker einen festen Stop-Loss setzen. Die App meldet, wenn deine Nachzieh-Regel einen neuen Stop ergibt (keinen Prozent-Trailing-Stop des Brokers, der folgt einer anderen Regel).");
@@ -995,7 +1015,7 @@ function sigRR(c, short = false) {
   // ohne festes Ziel (Trailing/Halteband): erwartetes Verhältnis aus dem Backtest, Ø Gewinn zu Ø Verlust
   const e = st.avg_win_pct != null && st.avg_loss_pct ? Math.abs(st.avg_win_pct / st.avg_loss_pct) : null;
   if (short) return e ? `R:R ${rrText(e)} erw.` : "";
-  const how = c.horizon === "mittel" ? "Ausstieg über das Halteband" : "Ausstieg über nachgezogenen Stop";
+  const how = trailPlan() ? "Ausstieg über dein Trailing" + (c.horizon === "mittel" ? " oder das Halteband" : "") : c.horizon === "mittel" ? "Ausstieg über das Halteband" : "Ausstieg über nachgezogenen Stop";
   return e ? `Kein festes Ziel (${how}). Erwartetes Chance-Risiko laut Backtest <b>${rrText(e)}</b> (Ø Gewinn ${pct(st.avg_win_pct)} zu Ø Verlust ${pct(-Math.abs(st.avg_loss_pct))})` : `Kein festes Ziel (${how})`;
 }
 
@@ -1088,6 +1108,13 @@ function bindSizeCalc(c, k, after) {
 
 const FACTOR = { momentum: "Residual-Momentum", high52: "52-Wochen-Hoch", lowvol: "Niedrige Vola", quality: "Qualität", value: "Value", sector: "Sektor-Trend" };
 
+// Startkurse des eigenen Trailings für ein Signal, gerechnet ab Limit (oder Kurs) und Anfangs-Stop
+function trailSignalRows(c) {
+  const t = trailPlan(), entry = c.entry_limit ?? c.price, r = entry - c.stop;
+  if (!t || !r) return "";
+  const row = (name, ab, k) => (ab == null ? "" : `<div class="row"><span class="k">${name}<br><small class="mut">${trailAb(ab)}, Abstand ${num(k, 1)} × ATR</small></span><span class="v">${ab > 0 ? "startet bei " + px2(entry + ab * r, c.currency, c.fx) : "ab Kauf"}</span></div>`);
+  return row("Trailing-Stop", t.sl, t.slK || c.k) + row("Trailing-Take-Profit", t.tp, t.tpK);
+}
 function openSignal(c) {
   const usd = c.currency !== "EUR" && c.fx, k = usd ? c.fx : 1;
   const long = c.side === "long", target = c.tp1 ?? c.tp2, st = c.stats;
@@ -1117,6 +1144,7 @@ function openSignal(c) {
           : `<div class="row"><span class="k">Einstieg: Limit</span><span class="v">${px2(c.entry_limit, c.currency, c.fx)}</span></div>
         <div class="row"><span class="k">${long ? "Grenze der Regel (oben)" : "Grenze der Regel (unten)"}</span><span class="v">${px2(c.entry_max, c.currency, c.fx)}</span></div>`) : ""}
         <div class="row"><span class="k">Stop (${num(c.k, 1)} × ATR)</span><span class="v">${px2(c.stop, c.currency, c.fx)}</span></div>
+        ${trailSignalRows(c)}
         ${c.currency !== "EUR" ? `<div class="row"><span class="k">Wechselkurs</span><span class="v">${fxLine(c.currency, c.fx)} <span class="mut">(Schlusskurs, beim Broker leicht anders)</span></span></div>` : ""}
         <div class="row"><span class="k">Risikoklasse der Aktie</span><span class="v">${esc(c.risk_class)}</span></div>
         ${c.ko_barrier ? `<div class="row"><span class="k">Knock-out-Barriere mind.</span><span class="v">${num(c.ko_barrier)}</span></div>` : ""}
@@ -2163,7 +2191,7 @@ function positionCard(p, i, pos = i) {
       <div data-chart="${esc(p.ticker)}" ${p.stop != null ? `data-stop="${p.stop}"` : ""} ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
       <div class="sig-side">${actionStatus(p)}<div class="big" style="font-size:30px" data-live-pnl>${pct(p.pnl_pct)}</div></div>
     </div>
-    <div class="sig-foot"><div><div class="k">Stop</div><div class="v">${num(p.stop)} ${cur(p.currency)}</div></div>
+    <div class="sig-foot"><div><div class="k">${esc((p.stop !== p.initial_stop && trailNow(p)?.name) || "Stop")}</div><div class="v">${num(p.stop)} ${cur(p.currency)}</div></div>
       <div style="text-align:right"><div class="k">${esc(p.horizon_label)}</div><div class="v">${num(p.shares, 3)} Stk · seit ${esc(p.entry_date)}</div></div></div>
     ${p.value_eur != null ? `<div class="sig-foot"><div><div class="k">Wert jetzt</div><div class="v" data-live-value>${eur(p.value_eur)}</div></div>
       <div style="text-align:right"><div class="k">Gewinn/Verlust</div><div class="v" data-live-gain style="color:var(${p.pnl_pct < 0 ? "--red" : "--green"})">${(() => { const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1); return `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`; })()}</div></div></div>` : ""}
@@ -2192,8 +2220,10 @@ function openPosition(p) {
     ${compareBlock(p.ticker)}
     <div class="sub"><div class="sub-title">Beim Broker</div><div class="rows">
       ${p.currency !== "EUR" ? `<div class="row"><span class="k">Kurs</span><span class="v">${px2(p.price, p.currency, p.fx)}</span></div>` : ""}
-      <div class="row"><span class="k">Stop-Loss (fest)</span><span class="v">${px2(p.stop, p.currency, p.fx)}</span></div></div>
-      <p class="reason" style="padding:0">${esc(brokerStopNote(p.horizon))}</p></div>
+      <div class="row"><span class="k">${p.trailing?.length ? "Stop-Loss jetzt" : "Stop-Loss (fest)"}</span><span class="v">${px2(p.stop, p.currency, p.fx)}</span></div>
+      ${p.trailing?.length && p.new_stop != null ? `<div class="row"><span class="k">Neuer Stop nach deiner Regel</span><span class="v"><b>${px2(p.new_stop, p.currency, p.fx)}</b></span></div>` : ""}
+      ${trailRows(p)}</div>
+      <p class="reason" style="padding:0">${esc(p.trailing?.length ? brokerTrailNote(p) : brokerStopNote(p.horizon))}</p></div>
     <div class="sub"><div class="sub-title">Deine Regeln ${actionStatus(p)}</div>
       <p class="reason" style="padding:0">${esc(p.reason)}</p>
       ${p.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
@@ -2809,6 +2839,36 @@ function bindAccount(acc) {
     api("/auth/passkey/delete", { body: { id: b.dataset.delPasskey } }).then(again).catch((e) => toast(e.message))));
 }
 
+/* Trailing-Stop und Trailing-Take-Profit in ATR (Runde 8d) */
+const TRAIL_AB = [["0", "aus"], ["kauf", "ab Kauf"], ["1", "ab +1 R"], ["2", "ab +2 R"], ["3", "ab +3 R"], ["4", "ab +4 R"]];
+const TRAIL_K = ["1.5", "2", "2.5", "3", "4", "5"];
+function trailingCard(p) {
+  const opts = (list, now) => (list.some(([v]) => v === now) ? list : [...list, [now, num(+now, 1)]])
+    .map(([v, l]) => `<option value="${esc(v)}" ${v === now ? "selected" : ""}>${esc(l)}</option>`).join("");
+  const ab = (r) => (r == null ? "0" : r === 0 ? "kauf" : String(r));
+  const ks = TRAIL_K.map((k) => [k, `${num(+k, +k % 1 ? 1 : 0)} × ATR`]);
+  const f = (id, label, list, now) => `<div class="field"><label for="${id}">${label}</label><select id="${id}">${opts(list, now)}</select></div>`;
+  return `<article class="card" id="trailing"><div class="card-head"><div><h3 class="card-title">Trailing-Stop und Take-Profit</h3><div class="card-sub">Abstand in ATR, der typischen Tagesschwankung der Aktie</div></div></div>
+    <p class="reason" style="padding:0">Der Stop folgt dem Hoch der letzten Wochen und sinkt nie. Ab dem Start des Take-Profit folgt er enger, der Gewinn läuft dabei weiter. 1 R ist der Abstand vom Einstieg zum ersten Stop. Abstand „je Aktie“ nimmt den Faktor, mit dem auch der erste Stop gesetzt wurde.</p>
+    <div class="form">
+      ${f("tr-ab", "Trailing-Stop", TRAIL_AB, ab(p.trail_from_r))}
+      ${f("tr-k", "Abstand", [["auto", "je Aktie"], ...ks], p.trail_k ? String(p.trail_k) : "auto")}
+      ${f("tt-ab", "Trailing-Take-Profit", TRAIL_AB.filter(([v]) => v !== "kauf"), ab(p.tp_trail_r))}
+      ${f("tt-k", "Abstand", ks, String(p.tp_trail_k || 2))}
+    </div>
+    <p class="foot-note" style="margin:10px 0 0">Im Test 2012–2026 nach Kosten und Steuern (Runde 8d) brachte die Vorlage im Depot 12,3 % pro Jahr, ohne Trailing waren es 16,8 %. Der größte Rückgang war fast gleich (−26 statt −28 %). Je Trade kostete die Vorlage 2,1 Punkte, ein Trailing-Stop ab Kauf rund 4 Punkte. Hat eine Position ein festes Ziel, gilt das zuerst.</p>
+    <div class="btn-row"><button class="btn" id="tr-go">Trailing speichern</button><button class="btn ghost" id="tr-vorlage">Vorlage eintragen</button></div></article>`;
+}
+function bindTrailing(ausstieg) {
+  if (!$("#tr-go")) return;
+  $("#tr-vorlage").addEventListener("click", () => {
+    $("#tr-ab").value = "2"; $("#tr-k").value = "auto"; $("#tt-ab").value = "3"; $("#tt-k").value = "2";
+    toast("Eingetragen, noch nicht gespeichert");
+  });
+  $("#tr-go").addEventListener("click", () => ausstieg({ trail_from_r: $("#tr-ab").value, trail_k: $("#tr-k").value,
+    tp_trail_r: $("#tt-ab").value, tp_trail_k: $("#tt-k").value }, "Trailing gespeichert")());
+}
+
 async function renderProfil() {
   const o = S.overview, p = o?.profile;
   const ps = await api("/api/push").catch(() => null);
@@ -2819,11 +2879,11 @@ async function renderProfil() {
     ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
       <div class="rows">
         <div class="row"><span class="k">Index-Ampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt rot: " + (Object.keys(o.markets).filter((m) => marketKnown(o.markets[m]) && !o.markets[m].bull).map((m) => esc(marketName(m))).join(", ") || "kein Markt") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
+        <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Schaltet den Trailing-Take-Profit aus. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Teilverkauf +3 R<br><small class="mut">Hälfte verkaufen, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht, der Rest läuft weiter. Nicht als Standard getestet: ein festes Ziel kostete je Trade (Runde 8)</small></span><span class="v"><button class="btn ghost" id="tp1-go" style="height:36px;padding:0 14px">${p.tp1_r ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Stop nachziehen ab +2 R<br><small class="mut">Ab +2 R Buchgewinn zieht der Stop mit Abstand k × ATR unter dem Hoch nach, nur nach oben, auch im Mittel-Horizont. Im Test (Runde 8b/8c) je Trade rund −2 % gegenüber Halten, dafür kleinerer größter Rückgang</small></span><span class="v"><button class="btn ghost" id="tr-go" style="height:36px;padding:0 14px">${p.trail_from_r ? "an" : "aus"}</button></span></div>
         <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (ETF-Basis), Einzelaktien nur bis zur eigenen Grenze, Signale und Regeln wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
       </div>${profileSettingsForm(p)}</article>
+    ${p.autopilot ? "" : trailingCard(p)}
     ${p.autopilot ? autopilotCard(ap) : rulesCard(rg)}
     ${pushCard(ps)}
     ${tageslaufCard(o)}` : ""}
@@ -2847,14 +2907,15 @@ async function renderProfil() {
       S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
     } catch (e) { toast(e.message); }
   });
-  const ausstieg = (body) => async () => {
+  const ausstieg = (body, ok) => async () => {
     try {
       await api("/api/ausstieg", { body: { profil: S.profile, ...body } });
       S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
+      if (ok) toast(ok);
     } catch (e) { toast(e.message); }
   };
   $("#tp1-go")?.addEventListener("click", ausstieg({ tp1_r: p.tp1_r ? 0 : 3 }));
-  $("#tr-go")?.addEventListener("click", ausstieg({ trail_from_r: p.trail_from_r ? 0 : 2 }));
+  bindTrailing(ausstieg);
   $("#ap-go")?.addEventListener("click", async () => {
     try {
       await api("/api/autopilot", { body: { profil: S.profile, on: !p.autopilot } });

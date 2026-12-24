@@ -49,15 +49,21 @@ def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: 
     return get_profile(conn, name)
 
 
+# Ausstieg je Profil: Start in R (NULL = aus) und Abstand in ATR (NULL = automatisch), siehe db._ADDED_COLUMNS
+_R_FELDER = ("trail_from_r", "tp1_r", "tp_trail_r")
+_K_FELDER = ("trail_k", "tp_trail_k")
+AB_KAUF = "kauf"     # trail_from_r: Trailing-Stop vom ersten Tag an (gespeichert als 0)
+
+
 def update_profile(conn: sqlite3.Connection, name: str, **changes) -> dict:
     get_profile(conn, name)
     allowed = {"broker", "tariff", "risk", "allow_short", "horizon", "max_risk_class", "church_tax", "allowance",
-               "market_light", "sell_target_r", "autopilot", "trail_from_r", "tp1_r"}
+               "market_light", "sell_target_r", "autopilot", *_R_FELDER, *_K_FELDER}
     for key, value in changes.items():
         if value is None:
             continue
-        if key in ("trail_from_r", "tp1_r") and value in ("", 0, 0.0, "0", "aus", False):
-            conn.execute(f"UPDATE profiles SET {key}=NULL WHERE name=?", (name,))   # aus
+        if key in _R_FELDER + _K_FELDER and value in ("", 0, 0.0, "0", "aus", "auto", False):
+            conn.execute(f"UPDATE profiles SET {key}=NULL WHERE name=?", (name,))   # aus bzw. Abstand automatisch
             continue
         if key not in allowed:
             raise ProfileError(f"Feld {key} kann nicht geändert werden")
@@ -92,7 +98,17 @@ def check_field(key: str, value):
         raise ProfileError("Kirchensteuer: 0, 0.08 oder 0.09")
     if key in ("allow_short", "market_light", "autopilot"):
         return int(bool(value))
-    if key in ("trail_from_r", "tp1_r"):
+    if key == "trail_from_r" and value == AB_KAUF:
+        return 0.0
+    if key in _K_FELDER:
+        try:
+            k = float(str(value).replace(",", "."))
+        except ValueError:
+            raise ProfileError(f"{key}: keine Zahl (Vielfaches der ATR, z. B. 2)") from None
+        if not math.isfinite(k) or not 1 <= k <= 10:
+            raise ProfileError("Abstand muss zwischen 1 und 10 ATR liegen")
+        return k
+    if key in _R_FELDER:
         try:
             r = float(str(value).replace(",", "."))
         except ValueError:

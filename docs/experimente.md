@@ -928,6 +928,7 @@ K0 (Notfall-Stop je Aktie, so wie der Live-Scan ihn schon setzt) ist je Trade in
 +0,7 %, t 2,8 bis 3,2), besteht zeitpunktgenau im Depot aber nicht (12,1 gegen Basis 13,3 %, 57 % der Läufe, 2019–2026
 unter dem ETF). Die App behält den kalibrierten Stop (live seit jeher so); Lücke: Alle Backtests rechnen den Stop fest
 mit 4 × ATR22 und bilden den Live-Stop damit nicht genau ab. Versuchszähler jetzt 15.
+Logs: .find_stocks_demo/runde8c/ (lauf-heute.log, lauf-pit.log), DB slim.db.gz (nur us/de-Kurse).
 
 # Runde 8d: Trailing-Stop und Trailing-Take-Profit zusammen (festgelegt 24. 12. 2026, vor dem Lauf)
 
@@ -964,7 +965,30 @@ Kurse am 24. 12. 2026 neu von Yahoo geladen (heutige Indexlisten), daher nicht z
 ```
 python -m find_stocks.runde8 --teil d --testjahre-ab 2012
 ```
-Logs: .find_stocks_demo/runde8c/ (lauf-heute.log, lauf-pit.log), DB slim.db.gz (nur us/de-Kurse).
+
+**Lauf Runde 8d, 24. 12. 2026, 667 Aktien us + de, Kurse bis 24. 12. 2026, Test ab 2012.** Je Trade gepaart gegen die
+Basis (t in Klammern), Depot nach Kosten und Steuern % p. a., Median aus 200 Läufen (Anteil der Läufe über dem ETF):
+
+| Variante | Trades | Ø netto je Trade | Ø Tage | Diff. 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 12,5) | 2012–2018 (10,6) | 2019–2026 (14,2) | Rückgang |
+|---|---|---|---|---|---|---|---|---|---|---|
+| basis (wie live) | 3.736 | 6,75 % | 115 | – | – | – | 16,8 (87 %) | 15,8 | 21,0 | −28 % |
+| D1_sl2_tp3 | 4.871 | 4,31 % | 84 | −2,06 (−4,4) | −2,51 (−4,2) | −1,66 (−2,4) | 12,3 (45 %) | 10,5 | 13,7 | −26 % |
+| D2_sl0_tp3 | 7.270 | 2,16 % | 46 | −4,03 (−7,0) | −4,69 (−6,4) | −3,45 (−4,0) | 12,5 (50 %) | 13,3 | 11,9 | −30 % |
+| D3_sl2 | 4.614 | 4,71 % | 89 | −1,77 (−4,2) | −2,13 (−3,6) | −1,45 (−2,4) | 13,8 (65 %) | 14,6 | 13,3 | −26 % |
+| D4_tp3 | 4.435 | 5,00 % | 94 | −1,39 (−3,3) | −1,64 (−3,3) | −1,16 (−1,8) | 12,2 (46 %) | 11,9 | 9,9 | −26 % |
+| D5_sl0 | 6.947 | 2,33 % | 49 | −3,91 (−7,0) | −4,55 (−6,2) | −3,35 (−4,0) | 13,0 (57 %) | 12,4 | 15,6 | −30 % |
+
+**Urteil:** Keine Variante besteht. Jede ist je Trade in beiden Hälften schlechter als die Live-Regel ohne Nachziehen und
+im Depot im Median 3 bis 5 Punkte pro Jahr schlechter. Die Voreinstellung D1 liegt damit auf Höhe des Welt-ETF, der
+größte Rückgang im Depot sinkt kaum (−26 statt −28 %). Der frühere Vorteil beim Rückgang (Runde 8: −39 auf rund −30 %)
+kam gegen den festen Stop von 4 × ATR22; der Stop je Aktie, der live gilt, leistet das schon allein. Ab dem Kauf
+nachgezogen bleibt am teuersten je Trade. Das Trailing ist deshalb ein Schalter mit genannten Kosten, kein Standard.
+Versuchszähler jetzt 20.
+
+Grenzen: heutige Indexlisten (Überlebens-Verzerrung, alle Varianten gleich, die absoluten Renditen sind zu hoch). Die
+Listen von Nasdaq 100 und TecDAX waren beim Laden nicht erreichbar, Aktien nur aus diesen beiden fehlen. Verkäufe durch
+Halteband und Zeitstop rechnet simulate seit dem 13. 12. zur nächsten Eröffnung, auch deshalb nicht mit 8c vergleichbar.
+Dass Tagesprüfung, Chart-Linie und Backtest dieselbe Regel rechnen, prüft tests/test_trailing.py.
 
 # Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
