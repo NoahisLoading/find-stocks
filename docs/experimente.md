@@ -548,6 +548,9 @@ pro Woche neu geladen (Kontakt-Adresse nur lokal: `sec_user_agent` im Datenordne
 und zählen ab dem Tag nach ihrer Veröffentlichung. Jeder Trade landet in der Tabelle `gw_trades`; Signaltag,
 Kauftag und Kaufkurs bleiben nach dem ersten Eintrag eingefroren, beendete Trades werden nicht mehr verändert.
 Die Treffer des Tages stehen in `gw_hits`. **Kein Kaufsignal**: Scan, Composite und Alarme bleiben unverändert.
+Korrektur der Messung (24. 12. 2026): Das Depot bewertet Positionen nach einem Aktiensplit auf der Kursbasis des Kaufs
+(`depotsim.kurse_zum_kaufkurs`). Vorher zählten sie zwischen Kauf und Verkauf z. B. nur ein Zehntel. Regel und
+Kriterien unverändert.
 
 **Messung:** je Trade in Euro gegen den Welt-ETF im selben Zeitraum, gepaart F3 gegen Basis je Einstiegsmonat,
 und als Depot (1.600 €, 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer) gegen den Welt-ETF nach Steuern.
@@ -1157,6 +1160,24 @@ zweiten Auswertung Kaufsignal.
 python -m find_stocks.trendfolge lauf        # nachspielen und auswerten (läuft sonst im Tageslauf)
 python -m find_stocks.trendfolge             # nur Auswertung anzeigen
 ```
+
+**Korrektur der Messung (24. 12. 2026, Noahs Entscheid, vor der ersten Auswertung).** Regel, Kriterien und Termine
+oben gelten unverändert. Korrigiert ist nur die Rechnung:
+
+1. **Aktiensplit:** Yahoo rechnet nach einem Split die ganze Kursreihe um, der eingefrorene Kaufkurs blieb auf dem alten
+   Stand. Aus +341 % wurden im Test nach einem 10:1-Split −56 %. Weicht die gespeicherte Eröffnung des Kauftags jetzt
+   mehr als 2 % vom notierten Kaufkurs ab (Split, Sonderdividende), zählt die Rendite innerhalb der neuen Reihe.
+   Kleinere Korrekturen der Eröffnung ändern weiter nichts. Betroffene Aktien nennt jeder Lauf (`kursbasis_geaendert`).
+2. **Signal nach dem Split verschwunden** (z. B. Kurs jetzt unter dem Mindestkurs von 2): Der gekaufte Trade läuft nach
+   der Regel weiter. Vorher blieb er mit altem Ergebnis offen.
+3. **Offene Trades** zählen im Depot (Punkt 1 des Kriteriums) mit dem letzten Kurs. Vorher fehlten sie dort ganz. Bei rund
+   230 Handelstagen Laufzeit hätte das Depot zur ersten Auswertung vor allem die ausgestoppten Verlierer gesehen.
+4. **Laufzeit im Depot** auf den Tag genau statt auf 0,1 Jahre gerundet.
+
+Das Protokoll wird bei jedem Lauf neu durchgerechnet, frühere Zwischenstände korrigieren sich damit von selbst.
+Bekannt und bewusst **nicht** geändert: Kriterium (3) nimmt das t je Trade. Trades überlappen sich stark, deshalb
+erreicht t ≥ 2 auch der Zufall deutlich öfter als in 5 % der Fälle. Das Urteil „hält“ steht darum nie allein auf
+diesem Punkt.
 
 # Runde 11: Bullen-/Bärenfilter je Sektor und Land, Makrodaten als Risiko-Ampel (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
@@ -1978,6 +1999,9 @@ V, Q, I, R, E, M, L mit gleichem Gewicht, am Monatsende oberstes Zehntel kaufen,
 Monatsende verkaufen, jeweils zur Eröffnung am nächsten Handelstag; wer aus dem Index fällt, wird am nächsten
 Monatsende verkauft. SEC-Zahlen der Mittelwerte lädt der Tageslauf höchstens wöchentlich. Einstieg wird beim ersten
 Eintrag eingefroren (Tabelle `ad_trades`).
+Korrektur der Messung (24. 12. 2026): Das Depot bewertet Positionen nach einem Aktiensplit auf der Kursbasis des Kaufs
+(`depotsim.kurse_zum_kaufkurs`). Vorher konnte ein Split allein den Rückgang aus Punkt 4 erzeugen. Regel und Kriterien
+unverändert.
 
 **Prüfung (vorab):** erste Auswertung 7. 12. 2027, zweite 5. 12. 2028, jeweils ab 30 Trades (offene zum Tageskurs).
 Der Vorsprung **hält**, wenn alle vier Punkte erfüllt sind:
