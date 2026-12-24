@@ -318,11 +318,12 @@ def test_select_top_respects_slots_and_score():
 
 
 def test_depotplan_small_account_consistent(home):
-    """1.000 € bei TR: Mindestposition 200 €, Risiko auto 2 %, Positionszahl folgt aus dem Gesamtrisiko."""
+    """1.000 € bei TR: Mindestposition 200 €, Risiko auto 2 %, Positionszahl folgt aus dem Gesamtrisiko.
+    So rechnen Papier-Profil und Signal-Journal weiter, ohne die Regel für kleine Depots."""
     from find_stocks import fees
     from find_stocks.risk import auto_risk_pct, size_position
     fm = fees.model("tr", "bestpreis")
-    prof = {"capital": 1000, "risk": "auto", "broker": "tr", "tariff": "bestpreis"}
+    prof = {"capital": 1000, "risk": "auto", "broker": "tr", "tariff": "bestpreis", "autopilot": 1}
     calm = MarketState(True, False, False, 0.12, "")
     nerv = MarketState(True, True, False, 0.3, "")
     assert abs(auto_risk_pct(1000, fm) - 2.0) < 1e-9
@@ -348,6 +349,137 @@ def test_depotplan_small_account_consistent(home):
     limits.apply(cands, [], n, {}, {}, {}, 0.0)
     assert cands[0].sizing_ok and cands[1].sizing_ok
     assert not cands[2].sizing_ok and cands[2].sizing_note.startswith("Depot voll")
+
+
+def _small_ctx(eq, state, stop=14.0, sector_table=None, small_rule=True, **prof):
+    prof = {"capital": eq, "risk": "auto", "broker": "tr", "tariff": "bestpreis"} | prof
+    return limits.context(prof, eq, {"us": state, "de": state}, None, sector_table, typ_stop_pct=stop,
+                          small_rule=small_rule)
+
+
+CALM, NERV, BEAR = (MarketState(True, False, False, 0.12, ""), MarketState(True, True, False, 0.3, ""),
+                    MarketState(False, True, False, 0.3, ""))
+
+
+@pytest.mark.parametrize("eq,state,positionen,risiko_eur", [
+    (899, CALM, 3, 899 * 0.08), (900, CALM, 4, 120), (1000, CALM, 4, 120), (1099, CALM, 4, 120),
+    (1100, CALM, 5, 150), (2000, CALM, 5, 150), (4999, CALM, 5, 4999 * 0.06),
+    (900, NERV, 3, 90), (1100, NERV, 4, 112.5), (900, BEAR, 2, 72), (1100, BEAR, 3, 90)])
+def test_kleines_depot_mehr_positionen(home, eq, state, positionen, risiko_eur):
+    """Runde 35, Noahs Entscheid: ab 900 € 4, ab 1.100 € 5 Aktien, auch bei weitem Stop (14 %)."""
+    c = _small_ctx(eq, state)
+    assert c.max_positions == positionen
+    assert c.open_risk_cap_eur == pytest.approx(risiko_eur)
+    assert c.open_risk_cap_pct == pytest.approx(risiko_eur / eq * 100) and c.open_risk_cap_pct < 14
+
+
+def test_kleines_depot_marktlage_aus_usa_und_deutschland(home):
+    """Ein schwacher Markt am anderen Ende der Welt drückt das kleine Depot nicht mehr auf die Stufe „Bär“."""
+    prof = {"capital": 1100, "risk": "auto", "broker": "tr", "tariff": "bestpreis"}
+    welt = {"us": CALM, "de": CALM, "kr": BEAR}
+    c = limits.context(prof, 1100, welt, typ_stop_pct=14)
+    assert c.level == "bull_calm" and c.max_positions == 5 and c.market_share["kr"] == 0.4
+    assert limits.context(prof, 1100, welt | {"us": NERV}, typ_stop_pct=14).max_positions == 4
+    assert limits.context(prof, 1100, {"kr": BEAR}, typ_stop_pct=14).level == "bear"      # ohne USA und Deutschland
+    for alt in (limits.context(prof | {"autopilot": 1}, 1100, welt), limits.context(prof, 1100, welt, small_rule=False),
+                limits.context(prof, 10_000, welt)):
+        assert alt.level == "bear"
+
+
+def test_kleines_depot_mehr_risiko_nur_fuer_mehr_aktien(home):
+    """Wenige große Positionen bekommen das höhere Gesamtrisiko nicht, erst die vierte und fünfte Aktie."""
+    c = _small_ctx(1100, CALM)
+    alt = _small_ctx(1100, CALM, autopilot=1).open_risk_cap_eur
+    assert [c.risk_cap(n) for n in (1, 2, 3, 4, 5, 6)] == pytest.approx([alt, alt, 90, 120, 150, 150])
+    gross = _small_ctx(10_000, CALM)
+    assert gross.risk_cap(1) == gross.risk_cap(8) == gross.open_risk_cap_eur
+
+
+def test_kleines_depot_fuenf_aktien_im_scan(home):
+    """Fünf Aktien zu 28 € Risiko sind kaufbar, die sechste nicht. Bisher war nach zwei bis drei Schluss."""
+    from types import SimpleNamespace as NS
+
+    def scan(ctx, risk=28.0):
+        sektoren = ["Industrie", "Technik", "Finanzen", "Energie", "Gesundheit", "Konsum"]
+        cands = [NS(ticker=f"T{i}", sector=s, side="long", market="us" if i % 2 else "de", sizing_ok=True,
+                    sizing_note="", risk_eur=risk) for i, s in enumerate(sektoren)]
+        limits.apply(cands, [], ctx, {}, {}, {}, 0.0)
+        return cands
+    neu = scan(_small_ctx(1100, CALM))
+    assert [c.sizing_ok for c in neu] == [True] * 5 + [False] and neu[5].sizing_note.startswith("Depot voll: 5 von 5")
+    assert sum(c.sizing_ok for c in scan(_small_ctx(1100, CALM, autopilot=1))) == 3   # 84 € Limit
+    weit = scan(_small_ctx(1100, CALM), risk=50.0)
+    assert sum(c.sizing_ok for c in weit) == 1 and "bei 2 Positionen" in weit[1].sizing_note
+
+
+def test_kleines_depot_hoechstens_zwei_je_sektor(home):
+    """Der Anlass von Runde 35: nie wieder drei von fünf Aktien aus einem Sektor, auch wenn er stark ist."""
+    idx = pd.MultiIndex.from_tuples([("us", "Industrie"), ("us", "Versorger")])
+    tbl = pd.DataFrame({"rank": [0.9, 0.1], "above_ma200": [True, False]}, index=idx)
+    c = _small_ctx(1100, CALM, sector_table=tbl)
+    assert c.sector_limits == {"Industrie": 2, "Versorger": 1}
+    assert _small_ctx(1100, CALM, stop=10.0, sector_table=tbl, autopilot=1).sector_limits["Industrie"] == 3
+    assert _small_ctx(10_000, CALM, sector_table=tbl).sector_limits["Industrie"] == 3
+
+
+def test_kleines_depot_papierprofil_und_journal_unveraendert(home):
+    """Papier-Profil und Signal-Journal rechnen ohne die neue Regel, sonst ändern sich laufende Vorwärtstests."""
+    for eq in (977, 1100, 1600):
+        for st in (CALM, NERV, BEAR):
+            papier, journal = _small_ctx(eq, st, autopilot=1), _small_ctx(eq, st, small_rule=False)
+            assert papier == journal and papier.open_risk_cap_pct <= 8.0 and papier.max_positions <= 3
+
+
+def test_kauf_pruefung_im_kleinen_depot(conn, monkeypatch):
+    """Eingetragener Kauf: fünfte Aktie zu 200 € geht durch, die sechste und eine zu riskante werden gesperrt."""
+    from types import SimpleNamespace as NS
+    from find_stocks import regeln
+    from find_stocks.web import extras
+    monkeypatch.setattr(extras, "context", lambda c: NS(states={"us": CALM}, macro=None, rate_betas=None,
+                                                        panel=NS(sector_table=None)))
+    regeln.ensure(conn)
+    portfolio.create_profile(conn, "K", 1300, "tr", "bestpreis")
+    regeln.save(conn, "K", {"depotlimits": True})
+    for i, sektor in enumerate(["Industrials", "Technology", "Financials", "Energy", "Healthcare", "Utilities"]):
+        conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency, sector) VALUES (?,?,'us','EUR',?)",
+                     (f"T{i}", f"T{i}", sektor))
+    conn.commit()
+    for i in range(4):
+        assert extras.buy_check(conn, "K", f"T{i}", "long", 2, 100, 86, 1.0)["block"] == [], i
+        portfolio.buy(conn, "K", f"T{i}", 2, 100, stop=86, currency="EUR")
+    zu_viel = extras.buy_check(conn, "K", "T4", "long", 2, 100, 60, 1.0)["block"]
+    assert len(zu_viel) == 1 and "Gesamtrisiko" in zu_viel[0]
+    assert extras.buy_check(conn, "K", "T4", "long", 2, 100, 86, 1.0)["block"] == []
+    portfolio.buy(conn, "K", "T4", 2, 100, stop=86, currency="EUR")
+    voll = extras.buy_check(conn, "K", "T5", "long", 1, 100, 99, 1.0)["block"]
+    assert any("Depot voll: danach 6 Positionen, erlaubt sind 5" in x for x in voll)
+
+
+def test_kleines_depot_teurer_broker(home):
+    """Wo fünf Positionen mit höchstens 1 % Gebühr gar nicht hineinpassen, bleibt das Gesamtrisiko, wie es war."""
+    from types import SimpleNamespace as NS
+    assert limits.small_depot(1100, NS(min_position=lambda pct: 1000.0)) is None
+    assert limits.small_depot(1100, NS(min_position=lambda pct: 200.0)) == (5, 30.0)
+    assert limits.small_depot(5000, NS(min_position=lambda pct: 200.0)) is None
+
+
+def test_scan_journal_ohne_kleindepot_regel(conn, monkeypatch):
+    """Der Scan zeigt nach der neuen Regel kaufbare Aktien, das Journal bekommt die Größe nach der alten."""
+    from tests.test_integration import seed_universe
+    seed_universe(conn)
+    portfolio.create_profile(conn, "K", 1100, "tr", "bestpreis")
+    gesehen, rufe = [], []
+    monkeypatch.setattr(scanner, "journal", lambda _c, cands, _b=None: gesehen.extend(cands))
+
+    def apply(cands, held, ctx, *a):
+        rufe.append(ctx.open_risk_base_eur is None)
+        for c in cands:
+            c.sizing_ok, c.sizing_note = ctx.open_risk_base_eur is not None, "Test"
+    monkeypatch.setattr(limits, "apply", apply)
+    cands, info = scanner.scan(conn, "K", markets=["de"], show_all=True)
+    assert sorted(rufe) == [False, True] and info["limits"].max_positions >= 3
+    assert cands and all(c.sizing_ok for c in cands)
+    assert {c.ticker for c in gesehen} == {c.ticker for c in cands} and not any(c.sizing_ok for c in gesehen)
 
 
 def test_depotplan_large_account_unchanged(home):

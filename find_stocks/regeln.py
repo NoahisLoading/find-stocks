@@ -37,7 +37,8 @@ RULES = [
     ("depotlimits", "Depot-Limits beim Kauf", "Sperrt einen eingetragenen Kauf, der Positionszahl, Sektor-Grenze "
                                               "oder Gesamtrisiko bis zu den Stops überschreitet, und fragt bei stark "
                                               "gleichlaufenden Aktien nach. Die Grenzen wachsen mit dem Depot. "
-                                              "Nicht getestet."),
+                                              "Nicht getestet, außer der Zahl der Aktien: 5 statt 3 senkten "
+                                              "im Backtest den größten Rückgang (Runde 35)."),
 ]
 TEMPLATE = {"ziel": True, "nachziehen": True, "trendbruch": True, "zeitstop": True, "halteband": True,
             "depotlimits": True, "halteband_grenze": None}          # None = Grenze aus der Vorlage des Horizonts

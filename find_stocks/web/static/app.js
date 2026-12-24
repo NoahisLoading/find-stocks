@@ -2381,7 +2381,7 @@ function limitsCard(lim) {
       ${row("Höchstens gleichzeitig", lim.plan?.binding ? `begrenzt durch ${esc(lim.plan.binding)}` : "", `${lim.max_positions} Positionen`)}
       ${lim.plan?.equity ? row("Mindestens je Position", "damit Gebühren höchstens 1 % kosten", eur(lim.plan.min_position))
         + row("Risiko je Kauf", `bei typischem Stop ${num(lim.plan.typ_stop_pct, 0)} %`, `${num(lim.plan.eff_risk_pct, 1)} %`) : ""}
-      ${row("Risiko aller Positionen", "Verlust, wenn alle Stops greifen", `${num(lim.open_risk_cap_pct, 1)} % · ${eur(lim.open_risk_cap_eur)}`)}
+      ${row("Risiko aller Positionen", "Verlust, wenn alle Stops greifen", `<span style="white-space:nowrap">${num(lim.open_risk_cap_pct, 1)} % · ${eur(lim.open_risk_cap_eur)}</span>`)}
       ${row("Gleichlauf (Korrelation)", "höchstens zwischen zwei Aktien", num(lim.max_corr))}
     </div>
     ${mk.length || se.length ? `<details class="more-alerts"><summary>Grenzen je Markt und Branche</summary><div class="rows">

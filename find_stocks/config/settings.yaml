@@ -126,6 +126,9 @@ limits:
   positions_factor: {bull_calm: 1.0, bull_nervous: 0.75, bear: 0.6}  # max. offene Positionen
   open_risk_factor: {bull_calm: 1.0, bull_nervous: 0.75, bear: 0.6}
   max_corr: {calm: 0.80, nervous: 0.70}   # Korrelation (60 Tage) zu bestehender Position
+  # Kleines Depot (unter below_eur): ab so viel Euro so viele Positionen. Das Gesamtrisiko darf dafür bis zu
+  # Positionen × Mindestposition × wide_stop_pct steigen (TR: 120 oder 150 €). Runde 35, nicht fürs Papier-Profil.
+  small_depot: {positions: {900: 4, 1100: 5}, below_eur: 5000, wide_stop_pct: 15.0}
 # Sehr kleine Konten (unter 1.000 €): eine Position darf das ganze Kapital nutzen,
 # Gebühren dürfen bis 2 % der Position ausmachen (sonst wäre gar kein Trade möglich)
 small_account_below: 1000

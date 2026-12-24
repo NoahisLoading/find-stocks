@@ -17,6 +17,13 @@ Alle Limits hängen an der Depotgröße und passen zusammen (Depotplan):
                        Depot / Mindestposition (so viele passen überhaupt hinein),
                        Gesamtrisiko / Risiko einer Mindestposition mit typischem Stop (nur wenn die
                        Mindestposition mehr riskiert als der Risikowert je Trade, also bei kleinen Depots)
+- Kleines Depot    = ab 900 € 4, ab 1.100 € 5 Positionen (Runde 35, Noahs Entscheid vom 24. 12. 2026). Dafür darf das
+                     Gesamtrisiko bis zu Positionen × Mindestposition × weiter Stop (15 %) steigen, bei TR 120 oder
+                     150 €, also höchstens rund 13,6 % des Depots. Das höhere Risiko gibt es nur für mehr Aktien
+                     (LimitContext.risk_cap), und auch diese Grenze sinkt mit der Marktstufe. Als Marktstufe zählt
+                     hier die schwächere aus USA und Deutschland statt der schwächsten aller 15 Märkte. Je Sektor
+                     höchstens die Hälfte der Positionen, abgerundet (2 von 5). Gilt nicht fürs Papier-Profil
+                     (autopilot) und nicht fürs Signal-Journal, damit die laufenden Vorwärtstests gleich bleiben.
 - je Sektor        = 1 bis 3 Positionen, 2 ab 4 Positionen (+1 starker Sektor bei ruhigem Markt, −1 schwacher
                      Sektor, nervöser Markt oder zinsempfindlicher Sektor bei steigenden Zinsen;
                      min. 1, höchstens die Hälfte der Positionen)
@@ -34,6 +41,7 @@ import pandas as pd
 
 from . import config
 from . import fees as fees_mod
+from .markets import ORIGINAL
 from .risk import auto_risk_pct, min_position_eur, open_risk_pct
 
 LEVELS = ["bull_calm", "bull_nervous", "bear"]
@@ -51,6 +59,22 @@ def base_positions(capital: float) -> int:
     if capital < 25000:
         return config.settings().get("max_open_positions", 8)
     return 10
+
+
+def small_depot(equity: float, fm) -> tuple[int, float] | None:
+    """Kleines Depot: (Positionen im ruhigen Markt, Risiko je Position in Euro) oder None, wenn die Regel nicht greift.
+
+    Mehr Aktien statt höchstens 2 bis 3: In Runde 35 war der größte Rückgang mit 5 Plätzen kleiner als mit 3, bei
+    ähnlicher Rendite. Das Euro-Risiko ist fest, sein Anteil sinkt also von selbst, wenn das Depot wächst.
+    """
+    cfg = config.settings()["limits"].get("small_depot") or {}
+    goal = max((int(n) for ab, n in (cfg.get("positions") or {}).items() if equity >= float(ab)), default=0)
+    if not goal or equity >= float(cfg.get("below_eur", 5000)):
+        return None
+    p_ref = fm.min_position(config.settings()["max_fee_pct_of_position"])   # 1 % Gebühren, TR: 200 €
+    if goal * p_ref > equity:
+        return None     # teurer Broker: so viele Positionen passen nicht hinein
+    return goal, p_ref * float(cfg.get("wide_stop_pct", 15.0)) / 100
 
 
 def risk_bucket(risk_setting: str) -> str:
@@ -85,6 +109,15 @@ class LimitContext:
     notes: list[str] = field(default_factory=list)
     sector_base: int = 2
     plan: dict = field(default_factory=dict)
+    open_risk_base_eur: float | None = None   # kleines Depot: Grenze ohne die Regel für kleine Depots
+    slot_risk_eur: float = 0.0                # kleines Depot: so viel Risiko bringt jede Position mit
+
+    def risk_cap(self, n: int) -> float:
+        """Erlaubtes Gesamtrisiko in Euro bei n Positionen. Im kleinen Depot gibt es das höhere Risiko nur für mehr
+        Aktien, nicht für wenige große."""
+        if self.open_risk_base_eur is None:
+            return self.open_risk_cap_eur
+        return min(self.open_risk_cap_eur, max(self.open_risk_base_eur, n * self.slot_risk_eur))
 
     def summary(self) -> str:
         lv = ", ".join(f"{m.upper()} {LEVEL_TEXT[v]}" for m, v in self.market_levels.items())
@@ -116,12 +149,20 @@ def typical_stop_pct(pairs, default: float = 10.0) -> float:
 
 
 def context(prof: dict, equity: float, states: dict, macro_state=None, sector_table: pd.DataFrame | None = None,
-            rate_betas: dict[str, float] | None = None, fm=None, typ_stop_pct: float | None = None) -> LimitContext:
+            rate_betas: dict[str, float] | None = None, fm=None, typ_stop_pct: float | None = None,
+            small_rule: bool = True) -> LimitContext:
+    """small_rule=False rechnet ohne die Regel für kleine Depots (Papier-Profil immer, Signal-Journal)."""
     s = config.settings()
     lim = s["limits"]
     caution = bool(macro_state and macro_state.available and macro_state.caution)
     mlevels = {m: level_of(st, caution) for m, st in states.items()}
-    worst = max(mlevels.values(), key=LEVELS.index) if mlevels else "bull_calm"
+    fm = fm or _fee_model(prof)
+    eq = max(float(equity or 0.0), 0.0) or float(prof.get("capital") or 0.0)
+    small = small_depot(eq, fm) if small_rule and not prof.get("autopilot") else None
+    # Kleines Depot: USA und Deutschland zählen. Unter allen 15 Märkten steht fast immer einer unter seiner
+    # 200-Tage-Linie, dann gälte dauerhaft die Stufe „Bär“ und die vierte und fünfte Aktie gäbe es nie.
+    core = [mlevels[m] for m in ORIGINAL if m in mlevels] if small else []
+    worst = max(core or mlevels.values(), key=LEVELS.index) if mlevels else "bull_calm"
     nervous = worst != "bull_calm"
     notes = []
     if caution:
@@ -129,8 +170,6 @@ def context(prof: dict, equity: float, states: dict, macro_state=None, sector_ta
         notes.append("Diese Zins-/Kredit-Vorsicht ist nicht getestet; in Runde 11 schützten Zinskurve und "
                      "Kreditaufschlag allein nicht vor Rückgängen.")
     # Depotplan: alle Limits aus Depotgröße, Gebühren und Risiko ableiten, damit sie sich nicht widersprechen
-    fm = fm or _fee_model(prof)
-    eq = max(float(equity or 0.0), 0.0) or float(prof.get("capital") or 0.0)
     acct = float(prof.get("capital") or eq)
     p_min = min_position_eur(fm, acct)
     if prof.get("risk") == "auto":
@@ -143,7 +182,12 @@ def context(prof: dict, equity: float, states: dict, macro_state=None, sector_ta
     risk_cap_pct = open_risk_pct(prof.get("risk"), eq, fm, acct) * lim["open_risk_factor"][worst]
     cap_eur = eq * risk_cap_pct / 100
     d = float(typ_stop_pct) if typ_stop_pct and typ_stop_pct > 0 else 10.0
-    n_base = max(1, math.floor(base_positions(eq) * lim["positions_factor"][worst] + 0.5))
+    base_eur = None
+    if small:
+        small_eur = small[0] * small[1] * lim["open_risk_factor"][worst]
+        if small_eur > cap_eur + 1e-9:
+            base_eur, cap_eur, risk_cap_pct = cap_eur, small_eur, small_eur / eq * 100
+    n_base = max(1, math.floor((small[0] if small else base_positions(eq)) * lim["positions_factor"][worst] + 0.5))
     n_money = max(1, math.floor(eq / p_min + 1e-9)) if p_min > 0 else n_base
     min_pos_risk = p_min * d / 100
     min_binds = min_pos_risk > eq * r_trade / 100 + 1e-9
@@ -154,10 +198,16 @@ def context(prof: dict, equity: float, states: dict, macro_state=None, sector_ta
             "typ_stop_pct": round(d, 1), "min_pos_risk_eur": round(min_pos_risk, 2), "eff_risk_pct": round(eff_r, 2),
             "n_base": n_base, "n_money": n_money, "n_risk": n_risk if min_binds else None, "small": bool(min_binds),
             "binding": ("Gesamtrisiko" if min_binds and max_pos == n_risk and n_risk < min(n_base, n_money) else
-                        "Depot / Mindestposition" if max_pos == n_money and n_money < n_base else "Marktlage")}
+                        "Depot / Mindestposition" if max_pos == n_money and n_money < n_base else
+                        "Marktlage" if nervous else "Depotgröße")}
     plan["text"] = (f"Depot {_de(eq)} €: bis {max_pos} Positionen ab {_de(p_min)} €, Risiko je Trade ca. "
                     f"{_de(eff_r, 1)} %.")
-    if min_binds:
+    if base_eur is not None:
+        plan["tradeoff"] = (f"Kleines Depot: Für bessere Streuung sind bis zu {max_pos} Positionen ab {_de(p_min)} € "
+                            f"erlaubt. Greifen alle Stops, kostet das bis zu {_de(risk_cap_pct, 1)} % des Depots "
+                            f"({_de(cap_eur)} €), bei Kurslücken über den Stop hinaus auch mehr.")
+        notes.append(plan["tradeoff"])
+    elif min_binds:
         plan["tradeoff"] = (f"Kleines Depot: Eine Mindestposition von {_de(p_min)} € mit typischem Stop "
                             f"{_de(d, 0)} % riskiert {_de(min_pos_risk)} € ({_de(eff_r, 1)} % des Depots), mehr als die "
                             f"üblichen {_de(r_trade, 1)} %. Damit das Gesamtrisiko bei {_de(risk_cap_pct, 1)} % "
@@ -192,7 +242,8 @@ def context(prof: dict, equity: float, states: dict, macro_state=None, sector_ta
         # Bärenmarkt: alle Sektoren enger. Nur nervös: starke Sektoren behalten das Basislimit.
         if weak or worst == "bear" or (nervous and not strong) or sec in rate_sensitive:
             n -= lim["sector_weak_malus"]
-        sector_limits[sec] = max(1, min(n, math.ceil(max_pos / 2)))
+        half = max_pos // 2 if small else math.ceil(max_pos / 2)   # kleines Depot: nie 3 von 5 in einem Sektor
+        sector_limits[sec] = max(1, min(n, half))
     if max_pos <= 2:
         # Mit 1–2 Positionen erzwingt ein Länderlimit nur eine zufällige Auswahl, keine echte Streuung
         share = {m: 1.0 for m in mlevels}
@@ -200,7 +251,7 @@ def context(prof: dict, equity: float, states: dict, macro_state=None, sector_ta
         share = {m: lim["market_max_share"][lv] for m, lv in mlevels.items()}
     max_corr = lim["max_corr"]["nervous" if nervous else "calm"]
     return LimitContext(worst, mlevels, max_pos, cap_eur, risk_cap_pct, sector_limits, share,
-                        max_corr, notes, sector_base, plan)
+                        max_corr, notes, sector_base, plan, base_eur, small[1] if base_eur is not None else 0.0)
 
 
 def _corr(a: pd.Series | None, b: pd.Series | None) -> float | None:
@@ -256,8 +307,10 @@ def apply(cands: list, held: list[dict], ctx: LimitContext, returns: dict[str, p
             why = f"Sektorlimit {sec}: {sec_count.get(sec, 0)} von {ctx.sector_limits.get(sec)}"
         elif c.side == "long" and (mkt_long.get(c.market, 0) + 1) > max(1, math.floor(ctx.market_share.get(c.market, 1.0) * ctx.max_positions + 0.5)):
             why = f"Länderlimit {c.market.upper()} ({ctx.market_share.get(c.market, 1.0):.0%} der Positionen)"
-        elif risk + c.risk_eur > ctx.open_risk_cap_eur + 1e-6:
-            why = f"Gesamtrisiko wäre {risk + c.risk_eur:.0f} € > {ctx.open_risk_cap_eur:.0f} € ({ctx.open_risk_cap_pct:.1f} %)"
+        elif risk + c.risk_eur > (cap := ctx.risk_cap(len(accepted) + 1)) + 1e-6:
+            why = f"Gesamtrisiko wäre {risk + c.risk_eur:.0f} € > {cap:.0f} €"
+            why += (f" bei {len(accepted) + 1} Positionen" if cap < ctx.open_risk_cap_eur - 1e-6
+                    else f" ({ctx.open_risk_cap_pct:.1f} %)")
         else:
             for other in accepted:
                 rho = _corr(returns.get(c.ticker), returns.get(other))

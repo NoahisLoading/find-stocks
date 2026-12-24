@@ -10,7 +10,7 @@ from rich.panel import Panel
 from rich.progress import Progress
 from rich.table import Table
 
-from . import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, tradejournal, universe
+from . import DISCLAIMER, backtest, config, data, db, fees, limits, macro, portfolio, scanner, sectors, tax, tradejournal, universe
 from . import vergleichsindex
 from . import markets as mkts
 from .exits import calibrate_k, initial_levels, atr_col
@@ -94,8 +94,9 @@ def _show_profile(conn, p: dict) -> None:
     ]
     if p["capital"] < s.get("small_account_below", 1000):
         lines.append(f"[yellow]Kleines Konto: Kauf + Verkauf kosten {_eur(fm.round_trip(p['capital']))} "
-                     f"= {fm.round_trip(p['capital']) / p['capital'] * 100:.1f} % des Kapitals. Meist nur 1 Position "
-                     "gleichzeitig sinnvoll, Horizont swing/mittel bevorzugen.[/yellow]")
+                     f"= {fm.round_trip(p['capital']) / p['capital'] * 100:.1f} % des Kapitals. "
+                     + ("" if limits.small_depot(p["capital"], fm) else "Meist nur 1 Position gleichzeitig sinnvoll, ")
+                     + "Horizont swing/mittel bevorzugen.[/yellow]")
     console.print(Panel("\n".join(lines), title=f"Profil {p['name']}"))
 
 

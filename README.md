@@ -227,9 +227,9 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** besch
 - **¼-Kelly-Obergrenze** aus dem Backtest: `f = p − (1 − p)/b`, b = Ø Gewinn / Ø Verlust; Risiko je Trade höchstens f/4.
 - **Kostenregeln**: Gebühren > 1 % der Position → verwerfen oder auf Mindestgröße anheben (Risiko wird ausgewiesen); Warnung, wenn Kosten > 10 % des Risikos.
 - **Dynamische Klumpenlimits** (je nach Marktlage „Bulle ruhig“, „Bulle nervös“, „Bär“; Kreditstress, inverse Kurve oder VIX > 25 machen eine Stufe vorsichtiger):
-  - max. Positionen nach Kapital (unter 250 € 1, bis 1.000 € 3, bis 5.000 € 5, sonst 8–10) × 1,0 / 0,75 / 0,6
-  - Gesamtrisiko aller offenen Stops 4/6/8 % (je nach Risiko je Trade) × 1,0 / 0,75 / 0,6
-  - je Sektor 2, +1 bei starkem Sektor im ruhigen Markt, −1 bei schwachem Sektor, nervösem Markt oder zinsempfindlichem Sektor bei steigenden Zinsen
+  - max. Positionen nach Kapital (unter 250 € 1, bis 900 € 3, ab 900 € 4, ab 1.100 € 5, ab 5.000 € 8–10) × 1,0 / 0,75 / 0,6
+  - Gesamtrisiko aller offenen Stops 4/6/8 % (je nach Risiko je Trade) × 1,0 / 0,75 / 0,6. Zwischen 900 und 5.000 € darf es höher sein, damit 4 bis 5 Mindestpositionen passen: bei Trade Republic 120 € (4 Positionen) oder 150 € (5 Positionen), also höchstens rund 13,6 % des Depots. Als Marktlage zählt bei diesen Depots die schwächere aus USA und Deutschland, sonst die schwächste aller Märkte (Runde 35 in `docs/experimente.md`; gilt nicht fürs Papier-Profil)
+  - je Sektor 2, +1 bei starkem Sektor im ruhigen Markt, −1 bei schwachem Sektor, nervösem Markt oder zinsempfindlichem Sektor bei steigenden Zinsen; zwischen 900 und 5.000 € nie mehr als 2
   - je Land höchstens 75 % / 60 % / 40 % der Long-Positionen
   - 60-Tage-Korrelation zu bestehenden Positionen höchstens 0,80 (nervös 0,70)
 - `depot` zeigt die Aufteilung nach Sektor, Land und Währung.

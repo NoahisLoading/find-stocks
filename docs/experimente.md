@@ -2894,6 +2894,155 @@ Dauer-Put 9,9 % / −25 %, 200-Tage-Linie 8,8 % / −26 %, Vola-Ziel 11,7 % / �
 „Klumpen in einem Sektor“ für gekaufte Positionen nur nach Rückfrage bei Noah. Ergebnisse: Projektdateien
 find-stocks/runde29/.
 
+# Runde 35: Besser streuen bei ähnlicher Rendite (festgelegt 24. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noahs Hauptdepot kaufte am 2. 12. 2026 drei Aktien am selben Tag, alle aus der Industrie (CSX, IEX, NDSN),
+und fiel mit dem Markt. Noah fragt, wie sich das begrenzen lässt, ohne Rendite zu verlieren: eine Position je Branche,
+mehr Plätze, gestaffelt kaufen, an schwachen Tagen nicht kaufen.
+
+**Was es schon gibt:** Runde 29 prüfte „höchstens eine je Sektor“ nur mit 3 Plätzen (−0,9 Punkte Rendite, Rückgang
+3 Punkte kleiner, nicht bestanden). Runde 20 prüfte das Staffeln **innerhalb** einer Position. Offen sind mehr Plätze,
+Sektor-Grenze bei mehr Plätzen und das Staffeln **zwischen** den Positionen.
+
+**Warum die App drei Industriewerte zuließ (am Code geprüft, kein Test; am 24. 12. nach dem Lauf berichtigt):** Bis zum
+2. 12. mittags waren die Limits nur Warnungen, ein zweiter Klick buchte trotzdem. So kamen die drei Werte bei einem
+Sektorlimit von 1 ins Depot (Commit 2e8278d, seitdem sperrt die App solche Käufe). Zuerst stand hier, das Limit selbst
+habe drei erlaubt; das wäre nur für einen starken Sektor im ruhigen Markt möglich gewesen. Heute darf ein starker Sektor
+2 von 3 Plätzen füllen.
+
+**Basis:** Standardregel (momentum_trend long, Mittel-Horizont, Halteband, Notfall-Stop) unverändert, 3 Plätze ohne
+Sektor-Grenze, USA + Deutschland, zeitpunktgenau (S&P 500 mit Mitgliedszeiten). Dieselben Trades für alle Varianten, nur
+die Auswahl bei freiem Platz ist anders. Rechnung nach der Methodik vom 13. 12. 2026 (`depotsim` mit festem Zeitfenster,
+Ränge nur über die Mitglieder des Tages). TR Bestpreis, Spread, ganze Stücke, Abgeltungsteuer mit Freibetrag.
+
+**Teil A, Plätze und Sektor-Grenze** (3 × 3, die Basis ist eine davon, also 8 Prüfungen):
+
+| Sektor-Grenze | 3 Plätze | 5 Plätze | 10 Plätze |
+|---|---|---|---|
+| frei | Basis | P5_frei | P10_frei |
+| app: wie `limits.py` heute (1 bis 3 Plätze, sonst 2; +1 für starke Sektoren bei ruhigem Markt, −1 für schwache; höchstens die Hälfte der Plätze) | P3_app | P5_app | P10_app |
+| max1: höchstens eine Position je Sektor, ohne Zuschlag | P3_max1 | P5_max1 | P10_max1 |
+
+Startkapital **5.000 €** (Hauptrechnung, damit auch 10 Plätze über der Mindestposition von 200 € liegen), dazu
+1.600 € und 1.000 € (Noahs Hauptdepot) zur Information.
+
+**Teil B, Kaufzeitpunkt** (gerechnet auf P5_max1, 2 Prüfungen):
+
+| Variante | Regel |
+|---|---|
+| E1_staffel | höchstens ein neuer Kauf je 5 Handelstage |
+| E2_schwacher_tag | kein Kauf, wenn der Index des eigenen Markts am Signaltag 1 % oder mehr verloren hat; das Signal darf am nächsten Tag neu entstehen |
+
+Dazu die **Starttag-Probe**: ein neues Depot an jedem Monatsanfang 2012 bis 2025, Ergebnis nach 12 Monaten. Gemessen
+wird, wie schlecht ein unglücklicher Start ausgeht (10-%-Quantil über alle Starttage und Läufe).
+
+**Gegenprobe (anderes Universum, nicht für die Entscheidung über die Variante, aber für das Vertrauen):** Teil A mit
+Europa, Großbritannien, Schweiz/Norden, Kanada und Australien (heutige Listen). Dazu USA + Deutschland mit heutigen Listen.
+
+**Kriterium Teil A** (Median von 200 Läufen, nach Kosten und Steuern, 5.000 €, gegen die Basis; die Grenzen standen
+schon in der Ideen-Tabelle zu Runde 33):
+1. Rendite 2012–2026 höchstens 0,5 Punkte pro Jahr unter der Basis, in beiden Hälften (2012–2018, 2019–2026)
+   höchstens 2 Punkte darunter,
+2. größter Rückgang 2012–2026 mindestens 5 Punkte kleiner und in keiner Hälfte größer.
+
+**Kriterium Teil B** (gegen P5_max1): 10-%-Quantil der Starttag-Probe mindestens 2 Punkte besser **und** Rendite
+2012–2026 höchstens 0,5 Punkte pro Jahr schlechter.
+
+Berichtet wird außerdem das 10-%-Quantil der Läufe (wie schlecht Pech bei der Auswahl ausgeht) und der Abstand zum
+Welt-ETF. „Bestanden“ heißt nur: gleiche Rendite mit weniger Risiko **als die Basis**, nicht besser als der ETF.
+
+**Erwartung vorab:** Mehr Plätze verkleinern die Spanne zwischen Glück und Pech deutlich und den Rückgang etwas; die
+mittlere Rendite bleibt ungefähr gleich, weil der Score innerhalb der Signale nichts voraussagt. Die Sektor-Grenze hilft
+zusätzlich wenig. Staffeln und schwache Tage meiden verändern langfristig fast nichts.
+
+**Versuchszähler:** 10 Prüfungen. **Folge:** Was besteht, wird Noah als Änderung der Limits vorgeschlagen und kommt nur
+mit seiner Zustimmung in die App. Papier-Profil und laufende Vorwärtstests bleiben unberührt.
+
+```
+python -m find_stocks.runde35 --db KOPIE.db --zeitpunktgenau --aus runde35
+python -m find_stocks.runde35 --db KOPIE.db --aus runde35                       # heutige Listen, Information
+python -m find_stocks.runde35 --db KOPIE.db --markt eu uk ch_nord ca au --aus runde35   # Gegenprobe
+```
+
+**Lauf Runde 35, 24. 12. 2026.** Kurse aus der DB-Kopie runde8c/slim (bis 4. 12. 2026), für den zeitpunktgenauen Lauf
+ergänzt um 82 ausgeschiedene S&P-500-Firmen mit brauchbaren Kursen (von 346; Yahoo, Sektoren aus der Kopie runde21).
+758 Aktien, 4.523 Trades. Gegenprobe: 792 Aktien, 4.815 Trades, frisch von Yahoo. 200 Läufe, 5.000 €, nach Kosten und
+Steuern. **Von 10 Prüfungen besteht eine: P5_frei (5 statt 3 Plätze, ohne Sektor-Grenze).**
+
+Teil A, Median % pro Jahr / größter Rückgang 2012–2026 (Welt-ETF 12,1 % / −18):
+
+| Variante | USA + DE zeitpunktgenau (zählt) | 2012–2018 | 2019–2026 | Urteil | Gegenprobe andere Länder | heutige Listen USA + DE |
+|---|---|---|---|---|---|---|
+| P3_frei (Basis) | 12,1 / −25 | 13,1 / −14 | 12,7 / −26 | | 9,8 / −37 | 13,3 / −30 |
+| P3_app | 11,3 / −25 | 13,2 / −14 | 11,0 / −24 | nein | 10,1 / −36 | 14,2 / −30 |
+| P3_max1 | 11,8 / −23 | 12,3 / −14 | 12,2 / −23 | nein (Rückgang) | 10,6 / −35 | 14,4 / −28 |
+| **P5_frei** | **12,9 / −20** | **13,5 / −13** | **13,3 / −22** | **bestanden** | 10,7 / −32 | 13,7 / −23 |
+| P5_app | 11,1 / −22 | 12,7 / −12 | 9,9 / −26 | nein | 13,3 / −31 | 13,4 / −23 |
+| P5_max1 | 10,8 / −21 | 11,0 / −13 | 10,5 / −24 | nein | 12,7 / −32 | 12,8 / −21 |
+| P10_frei | 12,2 / −19 | 13,2 / −13 | 10,4 / −24 | nein (2. Hälfte −2,3 statt −2,0) | 11,7 / −29 | 13,5 / −18 |
+| P10_app | 9,7 / −18 | 9,9 / −12 | 9,9 / −19 | nein (Rendite) | 10,1 / −27 | 12,9 / −17 |
+| P10_max1 | 9,4 / −17 | 11,5 / −10 | 8,2 / −19 | nein (Rendite) | 9,6 / −25 | 13,7 / −16 |
+
+Pech bei der Auswahl (10-%-Quantil der Läufe, zeitpunktgenau): 3 Plätze 9,4 %, 5 Plätze 10,9 %, 10 Plätze 10,7 %.
+Mit 1.600 € Start P3_frei 12,9 / −26 und P5_frei 13,5 / −21, mit 1.000 € 12,8 / −26 und 12,7 / −21. 10 Plätze
+kaufen unter 2.000 € gar nichts, weil jede Position unter der Mindestgröße von 200 € läge.
+
+Teil B (gegen P5_max1, zeitpunktgenau):
+
+| Variante | % pro Jahr | Rückgang | nach 12 Monaten: Median | 10-%-Quantil | Starts mit Verlust | Urteil |
+|---|---|---|---|---|---|---|
+| P5_max1 | 10,8 | −21 | +9,7 % | −4,5 % | 20 % | |
+| E1_staffel | 9,4 | −21 | +10,5 % | −4,8 % | 20 % | nein |
+| E2_schwacher_tag | 11,8 | −24 | +9,8 % | −6,8 % | 24 % | nein |
+
+**Einordnung:**
+- **Mehr Plätze** ist der einzige Hebel, der in allen drei Datensätzen in dieselbe Richtung zeigt: Rückgang 5,7 / 4,9 /
+  7,3 Punkte kleiner, Rendite 0,8 / 0,9 / 0,4 Punkte höher (die beiden USA-Datensätze überschneiden sich). Die Rendite selbst ist nicht belegbar besser (Differenz je
+  Kalenderjahr t 0,6 und −0,1), „gleich“ ist die richtige Lesart. Die Gegenprobe verfehlt die 5 Punkte um 0,1.
+- **Sektor-Grenze:** kein verlässliches Ergebnis. Bei 5 Plätzen kostet max1 zeitpunktgenau 2,1 Punkte im Jahr, bringt in
+  den anderen Ländern 2,0 und kostet mit heutigen Listen 0,9; der Rückgang ändert sich um höchstens 2 Punkte in beide
+  Richtungen. In den USA verdrängt sie Technologie und Industrie (Ø +6,5 bis +6,8 % je Trade) zugunsten von Basiskonsum
+  und Immobilien (+0,9 bis +2,0 %). Das passt zu Runde 29. Die Grenze der App bleibt damit ein unbelegtes Sicherheitsnetz.
+- **Staffeln und schwache Tage meiden** verhindern schlechte Starts nicht und bestehen nicht.
+- **Gegen den Welt-ETF:** P5_frei liegt 0,8 Punkte darüber (67 % der Läufe), in den anderen Ländern 1,4 darunter. Von 264
+  ausgeschiedenen Firmen fehlen die Kurse, die echten Zahlen sind also eher schlechter. Der ETF bleibt mit −18 % ruhiger.
+
+**Nachgerechnet, nicht Teil des Kriteriums:** So wie die App kleine Depots führt (Positionen zu 20 %, Rest Bargeld ohne
+Zinsen), zeitpunktgenau / andere Länder: 3 Positionen 8,5 / −16 und 7,3 / −26, 4 Positionen 11,2 / −18 und 9,7 / −29,
+5 Positionen 12,9 / −20 und 10,7 / −32. Wer von 3 × 20 % auf 5 × 20 % geht, holt also Rendite, trägt aber auch etwas mehr
+Rückgang, weil mehr Geld investiert ist.
+
+**Grenzen:** ein einziger Kursverlauf, Rückgang mit Monatsschlüssen, `app` ohne Marktbreite, Zins-Vorsicht und
+Länderlimit, 28 Trades (Gegenprobe 216) ohne Sektor-Angabe laufen ungebremst.
+
+**Folge:** In der App ändert sich ohne Noahs Entscheid nichts. Vorgeschlagen wird: 5 Plätze statt 2 bis 3 für Depots ab
+etwa 1.100 €. Heute lässt `limits.py` dort bei einem Stop-Abstand von 14 % nur 2 bis 3 Positionen zu (Gesamtrisiko).
+
+**Entscheid, 24. 12. 2026:** Noah hat zugestimmt („Ja, bis zu 5 Aktien“). Eingebaut in `limits.py` (`small_depot`):
+
+| Depot | ruhiger Markt | nervös | Bärenmarkt | Verlust, wenn alle Stops greifen (ruhig, TR) |
+|---|---|---|---|---|
+| ab 900 € | 4 | 3 | 2 | höchstens 120 € (bei 900 € 13,3 %), vorher 8 % |
+| ab 1.100 € | 5 | 3 bis 4 | 3 | höchstens 150 € (bei 1.100 € 13,6 %, bei 2.000 € 7,5 %), vorher 6 bis 8 % |
+| ab 5.000 € | wie bisher | | | |
+
+- Der Betrag ist Positionen × Mindestposition (200 €) × 15 % Stop-Abstand. Das höhere Risiko gibt es nur für mehr
+  Aktien: Mit 3 Aktien sind es 90 €, erst mit der vierten 120 € und mit der fünften 150 €. Mehr als 3 % des Depots darf eine einzelne
+  angehobene Position weiterhin nicht riskieren (`risk.size_position`).
+- **Marktlage:** Bisher bestimmte der schwächste aller 15 Märkte die Stufe. Am 24. 12. standen sieben davon unter ihrer
+  200-Tage-Linie (etwa Korea und Japan), damit gälte dauerhaft „Bärenmarkt“ und auch mit der neuen Regel wären nur 2 bis 3
+  Aktien möglich. Für diese Depots zählt deshalb die schwächere Stufe aus USA und Deutschland, den beiden Märkten des
+  Tests. Am 24. 12. war das „nervös“ (USA), also 3 Aktien ab 900 € und bis zu 4 ab 1.100 €.
+- **Probe mit echten Kursen** (Stand 4. 12. 2026, USA + DE, Testprofile, ruhiger Markt angenommen): 950 und 1.000 € ergeben
+  4 kaufbare Aktien mit zusammen 100 und 112 € Risiko, 1.100 bis 1.600 € ergeben 5 mit 143 bis 145 €.
+- **Nicht getestet, nur vorsichtig gewählt:** Bei diesen Depots dürfen höchstens 2 Aktien im selben Sektor liegen, auch im
+  starken (vorher bis zu 3 von 5). Der Test sagt zur Sektor-Grenze nichts Verlässliches; die Grenze soll nur den Anlass
+  dieser Runde verhindern. Auch die Abstufung nach Marktlage und das Länderlimit (im ruhigen Markt höchstens 3 von 4
+  oder 4 von 5 Aktien aus einem Land, nur im Scan) sind ungetestet und unverändert.
+- **Unberührt:** Papier-Profil (`autopilot`) und Signal-Journal rechnen ohne die neue Regel. Sonst kämen mehr Signale mit
+  200 € statt der Standardgröße und damit höheren Kosten in den laufenden Vorwärtstest.
+- Der Echtgeld-Versuch läuft damit als Version 2 weiter (Vermerk dort).
+
 # Runde 24: Oliver Kells Regeln und „Bad stocks“-Warnzeichen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah schickte Infografiken (Oliver Kell „983 % in einem Jahr“, „How to spot bad stocks“) und sagte
@@ -3323,6 +3472,12 @@ heutigen Indexlisten, also eher zu gut) und der realistische Depot-Backtest (zei
   (momentum_trend, breakout, pullback) im Vorwärtstest. Weiter nur, wenn der Screener-Teil nach Kosten und Steuern
   vor dem Schatten-ETF liegt. Sonst geht der Topf in den ETF.
 - Ein positives Zwischenergebnis ändert nichts am Deckel; erst der Entscheid und danach Noah.
+
+**Version 2, festgelegt 24. 12. 2026 (Noahs Entscheid nach Runde 35):** Echte Depots von 900 bis unter 5.000 € dürfen mehr
+Aktien gleichzeitig halten (4 ab 900 €, 5 ab 1.100 €, höchstens 2 je Sektor). Version 2 beginnt mit dem ersten Kauf nach
+dem Einspielen dieser Änderung. Käufe davor zählen zu Version 1 und werden getrennt ausgewiesen. Deckel, Messung,
+Zwischenblick, Entscheid und alle Grenzwerte bleiben gleich und gelten weiter für den ganzen Versuch; Version 2 steht
+zusätzlich einzeln daneben. Der Vorwärtstest der Signale ist nicht betroffen.
 
 # Runde 33: Taugt die Kandidaten-Prüfung etwas? Schattenprotokoll statt Backtest oder ML (festgelegt 24. 12. 2026, vor dem ersten gezählten Tag)
 
