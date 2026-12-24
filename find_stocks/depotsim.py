@@ -136,6 +136,37 @@ def _fx_factor(fx, market: str, day, ticker: str = "") -> float:
     return 1.0 / float(v)
 
 
+KURSBASIS_TOLERANZ = 0.02   # wie data._adjustment_changed: ab hier hat Yahoo die ganze Kursreihe umgerechnet
+
+
+def neue_kursbasis(kaufkurs: float, heute: float) -> bool:
+    """Weicht die heute gespeicherte Eröffnung des Kauftags so weit vom notierten Kaufkurs ab, dass Yahoo die Reihe
+    umgerechnet haben muss (Split, Sonderdividende)? Kleinere Abweichungen sind Korrekturen einer einzelnen Eröffnung."""
+    return bool(np.isfinite(heute) and heute > 0 and kaufkurs > 0 and abs(heute / kaufkurs - 1) > KURSBASIS_TOLERANZ)
+
+
+def kurse_zum_kaufkurs(results: list[TradeResult], preise: dict[str, pd.DataFrame]) -> dict[str, pd.Series]:
+    """Schlusskurse für `simulate`, wenn die Kaufkurse eingefroren sind (Vorwärtstests).
+
+    Nach einem Split steht die gespeicherte Reihe auf der neuen, der notierte Kaufkurs auf der alten Basis. Ohne
+    Umrechnung wäre die Position im Depot zwischen Kauf und Verkauf z. B. nur ein Zehntel wert (falscher Rückgang,
+    falsche Größe der nächsten Käufe). Jeder Trade bekommt die Kurse seiner Haltezeit samt Vortag auf seiner Basis."""
+    out = {tk: df["Close"] for tk, df in preise.items()}
+    vorher: dict[str, pd.Timestamp] = {}
+    for r in sorted((r for r in results if r.entry_day is not None and r.exit_day is not None), key=lambda r: r.entry_day):
+        df, von, bis = preise.get(r.ticker), pd.Timestamp(r.entry_day), pd.Timestamp(r.exit_day)
+        if df is None or von not in df.index:
+            continue
+        heute = float(df.at[von, "Open"])
+        if neue_kursbasis(r.entry_px, heute):
+            s = out[r.ticker].copy()
+            zeit = (s.index <= bis) & (s.index > vorher.get(r.ticker, pd.Timestamp.min))
+            s[zeit] = df["Close"][zeit] * (r.entry_px / heute)
+            out[r.ticker] = s
+        vorher[r.ticker] = bis
+    return out
+
+
 def simulate(results: list[TradeResult], closes: dict[str, pd.Series], fx: pd.Series, fm: fees.FeeModel,
              cfg: DepotConfig, etf: pd.Series | None = None, rng: np.random.Generator | None = None) -> dict:
     """rng: statt nach Score zufällig unter den Signalen des Tages wählen (für die Streuung über viele Läufe)."""

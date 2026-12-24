@@ -71,39 +71,49 @@ def trend_trades(dfs: dict[str, pd.DataFrame], mk: dict[str, str], bench: dict[s
         idx = f.index
         close = f["close"].to_numpy(dtype=float)
         atr = f["atr22"].to_numpy(dtype=float)
-        opn = df["Open"].reindex(idx).to_numpy(dtype=float)
         turn = f["turnover20"].to_numpy(dtype=float) * markets.approx_eur(markets.currency_of(tk))
         sig = entry_flags(f) & (close >= min_px) & (turn >= min_turn) & np.isfinite(atr)
-        b = bench.get(mkt)
-        bclose = b["Close"] if b is not None and not b.empty else None
         n = len(idx)
         free_from = 260
         for i in np.flatnonzero(sig):
             if i < free_from or i + 1 >= n:
                 continue
-            e = i + 1
-            entry_px = opn[e]
-            if not (np.isfinite(entry_px) and entry_px > 0):
+            r = trade_ab(tk, df, f, i, mkt, bench.get(mkt), fm, position_eur, k)
+            if r is None:
                 continue
-            j = trailing_exit(close, atr, e, entry_px, k)
-            if j is not None and j + 1 < n and np.isfinite(opn[j + 1]):
-                x, exit_px, reason = j + 1, opn[j + 1], "trailing"
-            else:
-                x, exit_px, reason = n - 1, close[n - 1], "offen"
-            free_from = x + 1   # neuer Kauf erst nach dem Verkauf und mit neuem Hoch
-            gross = exit_px / entry_px - 1
-            sp = fees.spread_pct(turn[i], mkt)
-            cost = (fm.order_fee(position_eur) + fm.order_fee(position_eur * (1 + gross))) / position_eur * 100 + sp
-            bench_ret = 0.0
-            if bclose is not None:
-                b0, b1 = bclose.asof(idx[e]), bclose.asof(idx[x])
-                if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
-                    bench_ret = (b1 / b0 - 1) * 100
-            mom = f["mom_12_1"].iat[i]
-            out.append(TradeResult(tk, SETUP, "long", "mittel", idx[i], int(x - e), gross * 100, gross * 100 - cost,
-                                   reason, cost, bench_ret, float(mom * 100) if np.isfinite(mom) else float("nan"),
-                                   mkt, sp, idx[e], idx[x], float(entry_px), "mittel"))
+            free_from = i + 1 + r.days + 1   # neuer Kauf erst nach dem Verkauf und mit neuem Hoch
+            out.append(r)
     return out
+
+
+def trade_ab(tk: str, df: pd.DataFrame, f: pd.DataFrame, i: int, mkt: str, b: pd.DataFrame | None, fm: fees.FeeModel,
+             position_eur: float, k: float) -> TradeResult | None:
+    """Ein Trade mit Signal an Zeile i von f: Kauf zur nächsten Eröffnung, Verkauf nach dem Nachzieh-Stop."""
+    idx, n = f.index, len(f)
+    close = f["close"].to_numpy(dtype=float)
+    atr = f["atr22"].to_numpy(dtype=float)
+    opn = df["Open"].reindex(idx).to_numpy(dtype=float)
+    e = i + 1
+    entry_px = opn[e]
+    if not (np.isfinite(entry_px) and entry_px > 0):
+        return None
+    j = trailing_exit(close, atr, e, entry_px, k)
+    if j is not None and j + 1 < n and np.isfinite(opn[j + 1]):
+        x, exit_px, reason = j + 1, opn[j + 1], "trailing"
+    else:
+        x, exit_px, reason = n - 1, close[n - 1], "offen"
+    gross = exit_px / entry_px - 1
+    sp = fees.spread_pct(f["turnover20"].iat[i] * markets.approx_eur(markets.currency_of(tk)), mkt)
+    cost = (fm.order_fee(position_eur) + fm.order_fee(position_eur * (1 + gross))) / position_eur * 100 + sp
+    bench_ret = 0.0
+    if b is not None and not b.empty:
+        b0, b1 = b["Close"].asof(idx[e]), b["Close"].asof(idx[x])
+        if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
+            bench_ret = (b1 / b0 - 1) * 100
+    mom = f["mom_12_1"].iat[i]
+    return TradeResult(tk, SETUP, "long", "mittel", idx[i], int(x - e), gross * 100, gross * 100 - cost,
+                       reason, cost, bench_ret, float(mom * 100) if np.isfinite(mom) else float("nan"),
+                       mkt, sp, idx[e], idx[x], float(entry_px), "mittel")
 
 
 # ---------------------------------------------------------------- Einstufung

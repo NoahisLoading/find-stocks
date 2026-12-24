@@ -247,7 +247,7 @@ def _depot(conn: sqlite3.Connection, results: list[TradeResult], etf: pd.Series,
     from . import data, depotsim
     if not results:
         return None
-    closes = {tk: data.load_prices(conn, tk)["Close"] for tk in {r.ticker for r in results}}
+    closes = depotsim.kurse_zum_kaufkurs(results, {tk: data.load_prices(conn, tk) for tk in {r.ticker for r in results}})
     cfg = depotsim.DepotConfig(capital=DEPOT_KAPITAL, slots=DEPOT_PLAETZE)
     sim = depotsim.simulate(results, closes, fx, fees.model("tr", "bestpreis"), cfg, etf)
     if not sim.get("trades"):
