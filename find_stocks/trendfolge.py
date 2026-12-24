@@ -6,10 +6,12 @@ jeden Tag über alle Aktien des Signal-Scans mit (Vorab-Karte: docs/experimente.
 
 1. Die Regel (runde9.trend_trades, k = 10) wird auf den aktuellen Kursen nachgespielt. Jeder Trade mit Signal ab
    `START` steht in `tf_trades`; Signaltag, Kauftag und Kaufkurs bleiben nach dem ersten Eintrag eingefroren,
-   Ausstieg und Ergebnis werden fortgeschrieben, bis der Nachzieh-Stop greift.
+   Ausstieg und Ergebnis werden fortgeschrieben, bis der Nachzieh-Stop greift. Nach einem Split zählt die Rendite
+   innerhalb der umgerechneten Kursreihe.
 2. Die Treffer des Tages (neues 52-Wochen-Schlusshoch, würden morgen gekauft) landen in `tf_hits`.
 3. `auswertung` vergleicht mit dem Welt-ETF: je Trade in Euro (gleicher Zeitraum im ETF), je Markt, und als kleines
-   Depot nach Kosten und Steuern (depotsim, 1.600 €, 3 Plätze, Auswahl wie im Backtest zufällig, Median).
+   Depot nach Kosten und Steuern (depotsim, 1.600 €, 3 Plätze, Auswahl wie im Backtest zufällig, Median). Offene
+   Trades zählen in beiden Rechnungen mit dem letzten Kurs.
 
 Nichts davon ändert Scan oder Signale der App.
 """
@@ -23,7 +25,7 @@ from datetime import date, datetime
 import numpy as np
 import pandas as pd
 
-from . import config, data, fees, markets, runde9, universe
+from . import config, data, depotsim, fees, markets, runde9, universe
 from .backtest import TradeResult
 from .gewinnwachstum import (KURSE_VERALTET_TAGE, aktuell_mitglied, ehemalige_aus_protokoll, ist_mitglied,
                              kurse_ehemaliger_auffrischen, mitglieder_stand)
@@ -127,12 +129,13 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
     # Ausgeschiedene: keine neuen Käufe, laufende Trades folgen weiter dem Nachzieh-Stop.
     res = [r for r in runde9.trend_trades(dfs, mk, bench, fm, POSITION_EUR, K)
            if pd.Timestamp(r.entry_date) >= pd.Timestamp(start) and ist_mitglied(stand, r.ticker, r.entry_date)]
+    res += _ohne_signal(conn, res, dfs, mk, bench, fm)
     letzter = pd.Timestamp(stand["tag"])
     # Enden die Kurse eines Ausgeschiedenen (z. B. Übernahme), endet sein Trade mit dem letzten Kurs
     veraltet = {tk for tk, df in dfs.items() if not aktuell_mitglied(stand, tk)
                 and df.index[-1] < letzter - pd.Timedelta(days=KURSE_VERALTET_TAGE)}
     n_new = 0
-    open_now = set()
+    open_now, neue_basis = set(), set()
     for r in res:
         sig = str(pd.Timestamp(r.entry_date).date())
         status = "offen" if r.reason == "offen" and r.ticker not in veraltet else "beendet"
@@ -142,11 +145,16 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
                                               float(r.entry_px), r.market, stamp),
                                ("ticker", "signal_date", "entry_date", "entry_px", "market", "logged"))
         n_new += cur.rowcount
-        # Ergebnis vom eingefrorenen Kaufkurs aus fortschreiben (falls Yahoo die Eröffnung nachträglich ändert)
+        # Ergebnis vom eingefrorenen Kaufkurs aus fortschreiben (falls Yahoo die Eröffnung nachträglich ändert). Nach
+        # einem Split stehen heutige Kurse auf neuer Basis: Dann zählt das Verhältnis innerhalb der neuen Reihe.
         row = conn.execute("SELECT entry_px FROM tf_trades WHERE ticker=? AND signal_date=?", (r.ticker, sig)).fetchone()
         px0 = float(row[0]) if row and row[0] else float(r.entry_px)
-        exit_px = r.entry_px * (1 + r.gross_pct / 100)
-        gross = (exit_px / px0 - 1) * 100 if px0 > 0 else r.gross_pct
+        if depotsim.neue_kursbasis(px0, r.entry_px):
+            neue_basis.add(r.ticker)
+            gross = r.gross_pct
+        else:
+            exit_px = r.entry_px * (1 + r.gross_pct / 100)
+            gross = (exit_px / px0 - 1) * 100 if px0 > 0 else r.gross_pct
         conn.execute("UPDATE tf_trades SET status=?, exit_date=?, days=?, gross_pct=?, net_pct=?, cost_pct=?, "
                      "spread_pct=?, bench_pct=?, updated=? WHERE ticker=? AND signal_date=?",
                      (status, str(pd.Timestamp(r.exit_day).date()) if status == "beendet" else None, int(r.days),
@@ -173,11 +181,31 @@ def update(conn: sqlite3.Connection, start: str = START, log=print, now: datetim
     conn.executemany("INSERT INTO tf_hits VALUES (?,?,?)", [(day, tk, m) for tk, m in hits])
     conn.commit()
     info = {"lauf": stamp, "start": start, "kurse_bis": day, "neue_trades": n_new, "treffer": len(hits),
-            "aktien": len(dfs)}
+            "aktien": len(dfs), "kursbasis_geaendert": sorted(neue_basis)}
     _state_set(conn, "mitglieder", stand)
     _state_set(conn, "letzter_lauf", info)
     log(f"Trendfolge: {n_new} neue Trades, {len(hits)} Treffer am {day}")
     return info
+
+
+def _ohne_signal(conn: sqlite3.Connection, res: list[TradeResult], dfs: dict, mk: dict, bench: dict,
+                 fm: fees.FeeModel) -> list[TradeResult]:
+    """Offene Trades im Protokoll, deren Signal beim Nachspielen nicht mehr entsteht (z. B. nach einem Split unter dem
+    Mindestkurs, Kurskorrektur). Gekauft ist gekauft: ab dem notierten Signaltag nach derselben Regel fortschreiben."""
+    from .indicators import features
+    da = {(r.ticker, str(pd.Timestamp(r.entry_date).date())) for r in res}
+    out = []
+    for tk, sig in conn.execute("SELECT ticker, signal_date FROM tf_trades WHERE status='offen'").fetchall():
+        if (tk, sig) in da or tk not in dfs:
+            continue
+        f = features(dfs[tk])
+        if pd.Timestamp(sig) not in f.index[:-1]:
+            continue
+        r = runde9.trade_ab(tk, dfs[tk], f, f.index.get_loc(pd.Timestamp(sig)), mk[tk], bench.get(mk[tk]), fm,
+                            POSITION_EUR, K)
+        if r is not None:
+            out.append(r)
+    return out
 
 
 # ------------------------------------------------------------------ Auswertung
@@ -189,11 +217,13 @@ def _rows(conn: sqlite3.Connection) -> list[dict]:
     return [dict(zip(names, r)) for r in cur.fetchall()]
 
 
-def _to_result(r: dict) -> TradeResult:
+def _to_result(r: dict, heute: pd.Timestamp) -> TradeResult:
+    """`heute`: letzter Kurstag. Offene Trades zählen im Depot mit ihrem Stand von heute, sonst fehlten zur Auswertung
+    vor allem die Gewinner (Trades laufen im Schnitt rund 230 Handelstage, Verlierer enden früher)."""
     return TradeResult(r["ticker"], runde9.SETUP, "long", "mittel", pd.Timestamp(r["signal_date"]), int(r["days"] or 0),
                        float(r["gross_pct"] or 0), float(r["net_pct"] or 0), r["status"], float(r["cost_pct"] or 0),
                        float(r["bench_pct"] or 0), 0.0, r["market"] or "us", float(r["spread_pct"] or 0),
-                       pd.Timestamp(r["entry_date"]), pd.Timestamp(r["exit_date"]) if r["exit_date"] else None,
+                       pd.Timestamp(r["entry_date"]), pd.Timestamp(r["exit_date"]) if r["exit_date"] else heute,
                        float(r["entry_px"]), "mittel")
 
 
@@ -240,10 +270,9 @@ def _per_trade(rows: list[dict], etf: pd.Series, fxb: dict, today: pd.Timestamp)
 
 
 def _depot(conn: sqlite3.Connection, results: list[TradeResult], etf: pd.Series) -> dict | None:
-    from . import depotsim
     if not results:
         return None
-    closes = {tk: data.load_prices(conn, tk)["Close"] for tk in {r.ticker for r in results}}
+    closes = depotsim.kurse_zum_kaufkurs(results, {tk: data.load_prices(conn, tk) for tk in {r.ticker for r in results}})
     fxb = data.fx_book(conn)
     cfg = depotsim.DepotConfig(capital=DEPOT_KAPITAL, slots=DEPOT_PLAETZE)
     fm = fees.model("tr", "bestpreis")
@@ -253,7 +282,7 @@ def _depot(conn: sqlite3.Connection, results: list[TradeResult], etf: pd.Series)
     sp = depotsim.spread_runs(results, closes, fxb, fm, cfg, etf, DEPOT_LAEUFE)
     k = cfg.capital
     med = (sp or {}).get("cagr_median")
-    years = max(real.get("years") or 0, 1e-9)
+    years = max((pd.Timestamp(real["end"]) - pd.Timestamp(real["start"])).days / 365.25, 1e-9)   # real["years"] ist gerundet
     return {"start": real["start"], "ende": real["end"],
             "rendite_pct": _num(((1 + med / 100) ** years - 1) * 100) if med is not None else None,
             "etf_rendite_pct": _num((real["etf_final_after_tax"] / k - 1) * 100) if real.get("etf_final_after_tax") else None}
@@ -303,7 +332,7 @@ def auswertung(conn: sqlite3.Connection, today: date | None = None) -> dict:
     summ, trades, per_m = _per_trade(rows, etf, data.fx_book(conn), ref)
     rep: dict = {"version": VERSION, "start": stand.get("start") or START, "pruefung": CHECK, "pruefung_2": CHECK_2, "regel": REGEL,
                  "etf": vergleich.label(segs), "stand": stand or None, "je_trade": summ, "je_markt": per_m,
-                 "depot": _depot(conn, [_to_result(r) for r in rows], etf), "trades": trades[-40:],
+                 "depot": _depot(conn, [_to_result(r, ref) for r in rows], etf), "trades": trades[-40:],
                  "treffer": treffer(conn)}
     rep["offen"] = [t for t in trades if t["status"] == "offen"]
     rep["urteil"] = urteil(rep, today)

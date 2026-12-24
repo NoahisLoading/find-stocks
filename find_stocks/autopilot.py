@@ -8,7 +8,9 @@ Ablauf je Tageslauf (Profil mit autopilot=1):
    Kauf zur nächsten Eröffnung, aber nicht hinterherkaufen (Eröffnung über dem Höchstkurs des Signals =
    nicht ausgeführt). Verkauf zur nächsten Eröffnung.
 2. Positionen prüfen (scanner.check, wie im Depot): Stop gerissen = sofort zum Stop-Kurs verkauft (beim Broker
-   läge eine Stop-Order). Andere Verkaufsgründe (Halteband, Zeitstop) = Auftrag für die nächste Eröffnung.
+   läge eine Stop-Order). Ein nachgezogener Stop gilt erst ab der nächsten Kerze (bis 24. 12. 2026 verkaufte ein
+   zweiter Lauf ohne neue Kerze rückwirkend; gebuchte Verkäufe bleiben stehen). Andere Verkaufsgründe (Halteband,
+   Zeitstop) = Auftrag für die nächste Eröffnung.
 3. Nach dem Scan: Kaufaufträge für die Signale, die die App als passend markiert (sizing_ok), nur Long, ohne
    News-Veto und ohne Warnhinweis (z. B. „Markt nicht belegt“). Größe und Stop genau wie in der App. Vorher lädt
    vet_candidates für genau diese Kandidaten News (Veto) und den Termin der Quartalszahlen (halbe Größe, Sperre).
@@ -267,18 +269,16 @@ def check_exits(conn: sqlite3.Connection, name: str, log=print) -> list[dict]:
         "SELECT position_id FROM autopilot_orders WHERE profile=? AND status='offen' AND action='verkauf'", (name,))}
     for c in scanner.check(conn, name, apply_stops=False):
         p = c.position
-        sell = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
+        # Den Stop prüft nur check_stops, Kerze für Kerze. Hier käme er ein zweites Mal gegen die letzte Kerze, auch wenn
+        # er erst nach ihr nachgezogen wurde (Lauf ohne neue Kerze: Wochenende, Feiertag, von Hand).
+        sell = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")
+                     and not a.reason.lower().startswith("stop")), None)
         if not sell or p["id"] in pending or p.get("stop") is None:
             continue
         df = data.load_prices(conn, p["ticker"], p["entry_date"])
         if df.empty:
             continue
         day = df.index[-1].strftime("%Y-%m-%d")
-        fx = data.fx_rate(conn, p["currency"])
-        if sell.reason.lower().startswith("stop"):
-            _stop_out(conn, name, p, float(sell.price), fx, day, sell.reason)
-            out.append({"ticker": p["ticker"], "action": "verkauf", "price": float(sell.price), "reason": sell.reason})
-            continue
         shares = p["shares"] / 2 if sell.action == "teilverkauf" else p["shares"]
         conn.execute("INSERT INTO autopilot_orders (profile, ticker, action, created, bar_date, shares, position_id, "
                      "reason) VALUES (?,?,?,?,?,?,?,?)",
