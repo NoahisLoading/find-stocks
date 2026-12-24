@@ -426,6 +426,7 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
     vctx = scanner.last_context(conn, markets_mod.signal_keys()) or (scanner.last_context(conn, pmk) if pmk else None)
     for c in checks:
         p = c.position
+        has_price = c.price_eur == c.price_eur   # NaN: kein prüfbarer Kurs. Dann kein Wert und kein Gewinn, nie der Einstand
         main = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
         trail = next((a for a in c.actions if a.action == "stop_nachziehen"), None)
         sec = universe.ensure_security(conn, p["ticker"])
@@ -446,10 +447,12 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
                               or p["stop"] is None else config.horizon(p["horizon"])["label"]),
             "currency": p["currency"], "setup": p["setup"], "instrument": p.get("instrument") or "aktie",
             "action": main.action if main else ("stop" if trail else "halten"),
-            "reason": main.reason if main else (trail.reason if trail else "keine Regel ausgelöst"),
+            "reason": main.reason if main else (trail.reason if trail else f"Nicht geprüft: {c.issue}" if c.issue else "keine Regel ausgelöst"),
+            "data_issue": c.issue,
             "new_stop": trail.new_stop if trail else None, "warnings": warnings, "preview": c.preview,
             "fx": fx, "fx_entry": p.get("fx_entry"),
-            "value_eur": p["shares"] * (c.price_eur if c.price_eur == c.price_eur else p["entry_price"]),
+            "value_eur": rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"], c.price_eur)
+            if has_price else None,
             "role": c.role, "role_label": rules.ROLE_TEXT.get(c.role, c.role),
             "journal": tradejournal.buy_note(conn, p["id"]),
         }))
@@ -462,8 +465,7 @@ def tax_payload(conn, profile: str) -> dict:
     year = date.today().year
     items = []
     for p in portfolio.open_positions(conn, prof["name"]):
-        df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
-        px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
+        px = data.last_close(conn, p["ticker"]) or p["entry_price"]
         pv = portfolio.preview_sell(conn, p, px, data.fx_rate(conn, p["currency"]))
         sec = universe.ensure_security(conn, p["ticker"])
         items.append({"ticker": p["ticker"], "name": sec.get("name"), "instrument": p["instrument"],
@@ -516,8 +518,7 @@ def overview(conn, profile: str | None) -> dict:
     pos = portfolio.open_positions(conn, prof["name"])
     invested = 0.0
     for p in pos:
-        df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
-        px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
+        px = data.last_close(conn, p["ticker"]) or p["entry_price"]
         fx = data.fx_rate(conn, p["currency"])
         invested += rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"], px * fx)
     equity = prof["cash"] + invested

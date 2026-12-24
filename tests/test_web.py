@@ -294,7 +294,7 @@ def test_extras_watchlist_risk_calendar(home):
     conn.execute("INSERT OR IGNORE INTO securities (ticker, name, market, currency) VALUES ('AAA','A','us','USD')")
     import numpy as np, pandas as pd
     from find_stocks import data
-    idx = pd.bdate_range("2025-01-01", periods=300)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=300)   # feste Daten fielen 2027 aus dem Fenster
     px = pd.DataFrame({"Open": np.linspace(10, 20, 300), "High": np.linspace(10, 20, 300) * 1.01,
                        "Low": np.linspace(10, 20, 300) * .99, "Close": np.linspace(10, 20, 300), "Volume": 1e6}, index=idx)
     data.store_prices(conn, "AAA", px)
@@ -428,7 +428,7 @@ def test_depot_day_uses_local_headlines_and_indicates_estimated_dividends(conn, 
     assert row["dividend"] == {"pay_date": (today + timedelta(days=15)).isoformat(), "status": "angekündigt"}
 
 
-def test_snapshot_write(home):
+def test_snapshot_write(home, ohne_yahoo):
     from find_stocks.web import snapshot
     conn = db.connect()
     seed_universe(conn)
@@ -486,7 +486,7 @@ def test_long_term_fund_without_stop_labels(home):
     assert risk["positions"][0]["asset_class"] == "ETFs"
     assert risk["countries"] == [{"label": "Fonds (breit gestreut)", "pct": risk["positions"][0]["weight_pct"]}]
 
-def test_public_snapshot_has_no_depot(home):
+def test_public_snapshot_has_no_depot(home, ohne_yahoo):
     """Ansicht zum Teilen: keine Positionen, kein Cash, keine Größen, keine Depot-Gründe."""
     from find_stocks.web import snapshot
     conn = db.connect()

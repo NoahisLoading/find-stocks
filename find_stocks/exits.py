@@ -171,8 +171,9 @@ def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame, rules: dict
     sign = 1 if side == "long" else -1
     out: list[ExitCheck] = []
 
-    # 1. Stop gerissen?
-    if (side == "long" and last["Low"] <= stop) or (side == "short" and last["High"] >= stop):
+    # 1. Stop gerissen? `stop_ab`: Kerze, nach der die App den Stop nachgezogen hat. Ihr Tief lag schon davor.
+    gilt = not pos.get("stop_ab") or since.index[-1] > pd.Timestamp(pos["stop_ab"])
+    if gilt and ((side == "long" and last["Low"] <= stop) or (side == "short" and last["High"] >= stop)):
         fill = min(stop, last["Open"]) if side == "long" else max(stop, last["Open"])
         return [ExitCheck("verkaufen", f"Stop bei {stop:.2f} erreicht", price=float(fill))]
 

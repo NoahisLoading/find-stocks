@@ -517,7 +517,7 @@ def cmd_check(args, conn) -> None:
             if c.preview:
                 rec += f"\nnetto nach Gebühren/Steuer: {_eur(c.preview['net'])}"
         else:
-            rec = "[green]keine Regel ausgelöst[/green]"
+            rec = f"[yellow]nicht geprüft: {c.issue}[/yellow]" if c.issue else "[green]keine Regel ausgelöst[/green]"
         for a in c.actions:
             if a.action == "stop_nachziehen":
                 rec += f"\n[yellow]{a.reason}[/yellow] (beim Broker anpassen)"

@@ -44,6 +44,8 @@ HINWEIS = ("Lesehilfe, keine Kaufempfehlung und keine Qualitätsrangliste: Die E
            "Die Reihenfolge ist alphabetisch.")
 TREND_HINWEIS = ("Die Trend-Ebene ist bei diesen Signalen fast immer erfüllt, weil der Scanner schon nach Momentum "
                  "auswählt. Sie ist kein zusätzlicher Beleg.")
+QUALITAET_HINWEIS = ("Qualität und Bewertung kann heute höchstens „teilweise“ erreichen: Für Nettoschulden/EBITDA und "
+                     "EV/EBITDA fehlt eine geprüfte Quelle.")
 
 EBENEN = (("earnings", "Ertragsdynamik"), ("quality_valuation", "Qualität und Bewertung"), ("trend", "Trend"))
 FELDNAMEN = {
@@ -172,7 +174,8 @@ def pruefe(conn: sqlite3.Connection, cands: Iterable[dict], as_of: date) -> dict
     return {"as_of_date": as_of.isoformat(), "version": REGELVERSION, "items": items, "ausgelassen": ausgelassen,
             "shorts": shorts, "concentration": cr.concentration(eindeutig),
             "concentration_warning": cr.concentration_warning(eindeutig) if eindeutig else "",
-            "hinweis": HINWEIS, "trend_hinweis": TREND_HINWEIS, "ebenen": [list(x) for x in EBENEN]}
+            "hinweis": HINWEIS, "trend_hinweis": TREND_HINWEIS,
+            "qualitaet_hinweis": QUALITAET_HINWEIS, "querschnitt_je_tag": QUERSCHNITT_JE_TAG, "ebenen": [list(x) for x in EBENEN]}
 
 
 def _lade_status(e: ertragsdaten.Ertragsdaten) -> dict:

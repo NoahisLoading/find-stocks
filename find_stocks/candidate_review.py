@@ -117,7 +117,7 @@ class CandidateData(BaseModel):
 
 
 class NewsItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     ticker: Ticker
     headline: str = Field(min_length=1)
@@ -128,7 +128,7 @@ class NewsItem(BaseModel):
 
 class Thresholds(BaseModel):
     """Schwellen der drei Ebenen. Werden in Python angewandt, nicht vom Modell."""
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     min_eps_surprise_pct: float = 0.0
     min_revision_pct: float = 1.0
@@ -139,7 +139,7 @@ class Thresholds(BaseModel):
 
 
 class ReviewInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     as_of_date: date
     universe_note: str = Field(min_length=1, description="Woher die Kandidaten kommen und wie gefiltert wurde")
@@ -178,7 +178,7 @@ Status = Literal["erfüllt", "teilweise", "nicht erfüllt", "keine Daten"]
 
 
 class LayerCheck(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     status: Status
     fields_used: list[str]
@@ -250,7 +250,7 @@ def concentration_warning(cands: list[CandidateData]) -> str:
 # ---------------------------------------------------------------------------------------------------------
 
 class Assessment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     ticker: str
     thesis_summary: str = Field(description=f"Investment-Case, höchstens 3 Sätze und {MAX_THESIS} Zeichen")
@@ -263,7 +263,7 @@ class Assessment(BaseModel):
 
 class ModelOutput(BaseModel):
     """Antwort des Modells. Längen und Abgleich mit der Eingabe prüft `validate_output` (Kontext nötig)."""
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     as_of_date: date
     candidates: list[Assessment]

@@ -180,6 +180,13 @@ def _cap_fx(currency: str, fx: float) -> float:
     return fx * 100.0 if currency == "GBp" else fx
 
 
+def _cap_eur(conn: sqlite3.Connection, m: pd.DataFrame) -> pd.Series:
+    """Marktwert in Euro, damit sich Märkte vergleichen lassen. Ohne Devisenkurs der grobe Wert aus markets.APPROX_EUR."""
+    fx = {**markets_mod.APPROX_EUR, **_fx_map(conn, set(m["currency"].dropna()))}
+    je = pd.Series([_cap_fx(c, fx[c]) if c in fx else float("nan") for c in m["currency"]], index=m.index, dtype=float)
+    return pd.to_numeric(m["market_cap"], errors="coerce") * je
+
+
 def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str = "1T", group: str = "sektor",
                     market: str = "alle", size: str = "cap") -> dict:
     period = period if period in PERIODS else "1T"
@@ -194,7 +201,7 @@ def heatmap_payload(conn: sqlite3.Connection, profile: str | None, period: str =
         except Exception:  # noqa: BLE001
             pass
     m = _one_class(conn, m)
-    cap = m["market_cap"].astype(float)
+    cap = _cap_eur(conn, m)
     med = cap.median() if cap.notna().any() else 1.0
     m["w"] = 1.0 if size == "gleich" else cap.fillna(med * 0.3).clip(lower=1)
     rows = []
@@ -243,7 +250,7 @@ def peers_payload(conn: sqlite3.Connection, ticker: str, n: int = 8) -> dict:
     basis, same = "Branche", m[(m["industry"] == me["industry"]) & (me["industry"] != "Unbekannt")]
     if len(same) < 3:
         basis, same = "Sektor", m[m["sector"] == me["sector"]]
-    same = same.assign(_cap=pd.to_numeric(same["market_cap"], errors="coerce").fillna(0)).sort_values("_cap", ascending=False)
+    same = same.assign(_cap=_cap_eur(conn, same).fillna(0)).sort_values("_cap", ascending=False)
     pick = [t for t in same.index if t != ticker][: n - 1]
     rows = []
     for tk in [ticker] + pick:

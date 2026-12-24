@@ -10,7 +10,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, regeln, rules, sectors, tr_universe, universe
+from . import backtest, config, data, factors, fees, kundenstand, limits, macro, news, portfolio, regeln, rules, sectors, tr_universe, universe
 from . import markets as markets_mod
 from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels, verpasster_stop
 from .indicators import features
@@ -488,8 +488,7 @@ def _values(conn: sqlite3.Connection, positions: list[dict]) -> dict[int, float]
     """Aktueller Wert jeder Position in EUR (Short: Einsatz + Gewinn)."""
     out = {}
     for p in positions:
-        df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
-        px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
+        px = data.last_close(conn, p["ticker"]) or p["entry_price"]
         fx = data.fx_rate(conn, p["currency"])
         if p["side"] == "long":
             out[p["id"]] = p["shares"] * px * fx
@@ -944,6 +943,7 @@ class PositionCheck:
     warnings: list[str]
     preview: dict | None = None
     role: str = "trade"
+    issue: str | None = None   # Grund, warum Kurs und Stop nicht verlässlich geprüft sind (kein Kurs, zu kurz, alt)
 
 
 def vol_scale(ctx: Context | None, ticker: str, horizon: str = "mittel") -> float | None:
@@ -1048,18 +1048,28 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
     for pos in positions:
         pos = with_exit_plan(with_sell_target(pos, target_r), prof)
         sec = universe.ensure_security(conn, pos["ticker"])
-        got = ctx.loaded.get(pos["ticker"])
-        if not got:
-            out.append(PositionCheck(pos, float("nan"), float("nan"), 0.0, [], ["keine Kursdaten – 'daten update' ausführen"]))
-            continue
-        _sec, df, f = got
+        got, kurz = ctx.loaded.get(pos["ticker"]), None
+        if got:
+            _sec, df, f = got
+        else:   # Börsenneuling oder abgerissene Reihe: Der Stop wird trotzdem geprüft, er braucht keine Vorgeschichte
+            df = data.load_prices(conn, pos["ticker"], (date.today() - timedelta(days=HISTORY_DAYS)).isoformat())
+            if df.empty:
+                issue = "keine Kursdaten gespeichert"
+                out.append(PositionCheck(pos, float("nan"), float("nan"), float("nan"), [],
+                                         [f"Stop nicht geprüft: {issue}. Kurs beim Broker prüfen."], issue=issue))
+                continue
+            f, kurz = features(df), len(df)
         price = float(df["Close"].iloc[-1])
         fx = data.fx_rate(conn, sec["currency"])
         sign = 1 if pos["side"] == "long" else -1
         issue = ctx.data_issue(sec["market"], df)
         pnl_pct = sign * (price * fx / (pos["entry_price"] * pos["fx_entry"]) - 1) * 100
-        actions = check_position(pos, df, f, own)
+        pos["stop_ab"] = kundenstand.get(conn, f"stop_ab:{pos['id']}")
+        actions = check_position(pos, df, f, {} if kurz else own)
         warnings: list[str] = []
+        if kurz and pos.get("stop") is not None:
+            warnings.append(f"Nur der Stop ist geprüft: {kurz} Kurstage gespeichert, die übrigen Regeln brauchen "
+                            f"{config.settings()['min_history_days']}")
         role = rules.classify(pos, sec.get("name"), pos["shares"] * price * fx if pos["side"] == "long" else None, fm)
         if (role.role != "restposten" and not actions[0].reason.startswith("Stop bei")
                 and (w := missed_stop_warning(conn, pos, df))):
@@ -1120,6 +1130,8 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
             since = df[df.index >= pd.Timestamp(pos["entry_date"])]
             for a in actions:
                 if a.action == "stop_nachziehen":
+                    if not prof.get("autopilot"):   # das Papier-Profil prüft seine Kerzen in autopilot.check_stops
+                        kundenstand.put(conn, f"stop_ab:{pos['id']}", df.index[-1].date().isoformat())
                     portfolio.update_stop(conn, pos["id"], a.new_stop,
                                           highest=float(since["High"].max()) if not since.empty else None,
                                           lowest=float(since["Low"].min()) if not since.empty else None)
@@ -1128,7 +1140,7 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         if sell:
             sh = pos["shares"] / 2 if sell.action == "teilverkauf" else None
             preview = portfolio.preview_sell(conn, pos, sell.price or price, fx, sh)
-        out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview, role.role))
+        out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview, role.role, issue))
     add_cluster_warnings(conn, out)
     return out
 

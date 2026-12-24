@@ -126,6 +126,7 @@ h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing
 
 /* Kandidaten-Karte: Kurslinie links, Status rechts (wie die Bus-Karten) */
 .sig-body { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; margin-top: 14px; }
+@media (max-width: 520px) { .sig-body { grid-template-columns: minmax(96px, 1fr) minmax(0, auto); } }   /* sonst hat die Kurslinie die Breite 0 */
 .spark { width: 100%; height: 74px; display: block; }
 .sig-side { display: grid; gap: 10px; justify-items: end; }
 .sig-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-top: 12px;

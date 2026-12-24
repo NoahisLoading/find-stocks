@@ -1,3 +1,5 @@
+from datetime import date
+
 import numpy as np
 import pandas as pd
 
@@ -65,8 +67,15 @@ def test_daily_laesst_banken_aus_und_wartet_auf_meldung():
     assert d["n_kern"]["AAA"].loc["2017-02-16"] == 5
 
 
-def test_refresh_und_payload(tmp_path):
+def test_refresh_und_payload(tmp_path, monkeypatch):
     from find_stocks import db
+
+    class Fest(date):      # Zahlen gelten 15 Monate: ohne festen Tag wäre der Test ab April 2027 rot
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 1)
+
+    monkeypatch.setattr(buffett, "date", Fest)
     conn = db.connect(tmp_path / "t.db")
     years = [2024, 2025]
     flows = {"rev": lambda y: 1000, "gp": lambda y: 600, "ni": lambda y: 250 + y - 2024, "sga": lambda y: 100,
@@ -80,8 +89,6 @@ def test_refresh_und_payload(tmp_path):
     conn.commit()
     assert buffett.refresh(conn, log=lambda *_: None) == 2
     p = buffett.payload(conn, "AAA")
-    if p["status"] == "keine_daten":      # Stichtag älter als 15 Monate je nach heutigem Datum
-        return
     assert p["status"] == "ok" and p["messbar"] >= 9
     assert {z["key"] for z in p["zeilen"]} == set(buffett.KEYS)
     assert buffett.payload(conn, "BNK")["status"] == "nicht_geprueft"

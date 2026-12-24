@@ -39,6 +39,13 @@ def load_prices(conn: sqlite3.Connection, ticker: str, start: str | None = None,
     return clean_prices(df) if clean else df
 
 
+def last_close(conn: sqlite3.Connection, ticker: str) -> float | None:
+    """Letzter bekannter Schlusskurs, auch wenn er alt ist. Für Depotwerte: Der Einstand an seiner Stelle ließe einen
+    Verlust still verschwinden. Dass ein Kurs alt ist, meldet die Positionsprüfung (quality_issue)."""
+    rows = conn.execute("SELECT close FROM prices WHERE ticker=? AND close > 0 ORDER BY date DESC LIMIT 5", (ticker,))
+    return next((float(r[0]) for r in rows if np.isfinite(r[0])), None)
+
+
 _LAST_DATE: dict = {}
 
 

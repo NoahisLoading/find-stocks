@@ -9,7 +9,9 @@ Die Positionsgröße rechnet der Nutzer selbst im Rechner des Signal-Blatts.
 """
 from __future__ import annotations
 
-from .. import scanner
+from datetime import date
+
+from .. import data, scanner
 
 # Gründe, die nicht vom Depot oder Vermögen abhängen
 RULE_NOTES = ("Übernahme-Muster", "Datenproblem", scanner.MARKET_LIGHT_NOTE, "bereits im Depot")
@@ -37,6 +39,15 @@ def public(c: dict, held_by_author: set[str] | None = None) -> dict:
     return out
 
 
+def datenstand(scan: dict, heute: date | None = None) -> dict:
+    """Von wann die Kurse der Signale sind. Bei jedem Abruf neu beurteilt: Ein Scan im Speicher altert, ohne dass
+    seine eigene Datenwarnung (vom Zeitpunkt des Scans) es merkt, etwa wenn der Tageslauf ausfällt."""
+    tage = sorted({c["bar_date"][:10] for c in scan.get("cands", []) if c.get("bar_date")})
+    ab = tage[0] if tage else str(scan.get("time") or "")[:10]
+    return {"von": tage[0] if tage else None, "bis": tage[-1] if tage else None,
+            "alt": bool(ab) and data.quote_is_stale(date.fromisoformat(ab), heute or date.today())}
+
+
 def public_scan(scan: dict | None, conn=None) -> dict | None:
     if not scan:
         return scan
@@ -46,7 +57,7 @@ def public_scan(scan: dict | None, conn=None) -> dict | None:
     info.pop("limits", None)   # Zusammenfassung der Depot-Limits des Profils
     ranked = sorted((public(c, held) for c in scan.get("cands", [])), key=lambda c: (c["rule_ok"], c.get("score") or 0),
                     reverse=True)
-    out = {**scan, "cands": ranked, "info": info}
+    out = {**scan, "cands": ranked, "info": info, "stand": datenstand(scan)}
     if conn is not None:
         out["offenlegung"] = offenlegung.payload(conn, scan.get("time"))
     return out

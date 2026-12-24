@@ -1,11 +1,71 @@
 import os
+import socket
 import uuid
+from urllib.parse import urlsplit
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from find_stocks import config, db
+
+# --- Kein Test darf ins Netz. Kursquellen drosseln, und ein grüner Test darf nicht vom Netz abhängen. ---------------
+# Viele Abrufe fangen Fehler ab, deshalb zählt schon der Versuch als Fehler des Tests (Fixture kein_netz).
+_NETZ_VERSUCHE: list[str] = []
+_PROXY_PORTS = {urlsplit(v).port for k, v in os.environ.items()
+                if k.lower() in ("http_proxy", "https_proxy", "all_proxy") and v}
+
+
+def _netz_verboten(ziel: str):
+    _NETZ_VERSUCHE.append(ziel)
+    raise OSError(f"Test ohne Netz: Verbindung zu {ziel} gesperrt")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _netzsperre():
+    mp = pytest.MonkeyPatch()
+    lokal = ("127.0.0.1", "localhost", "::1", "0.0.0.0", "", None)
+    connect, getaddrinfo = socket.socket.connect, socket.getaddrinfo
+
+    def pruef_connect(self, addr):
+        if isinstance(addr, tuple) and (addr[0] not in lokal or addr[1] in _PROXY_PORTS):
+            _netz_verboten(f"{addr[0]}:{addr[1]}")
+        return connect(self, addr)
+
+    def pruef_dns(host, *args, **kwargs):
+        if (host.decode() if isinstance(host, bytes) else host) not in lokal:
+            _netz_verboten(str(host))
+        return getaddrinfo(host, *args, **kwargs)
+
+    mp.setattr(socket.socket, "connect", pruef_connect)
+    mp.setattr(socket, "getaddrinfo", pruef_dns)
+    # yfinance lädt über curl_cffi (C-Bibliothek) an Pythons socket vorbei, daher dort sperren
+    import curl_cffi
+    mp.setattr(curl_cffi.Curl, "perform", lambda self, *a, **k: _netz_verboten("curl_cffi (yfinance)"))
+    yield
+    mp.undo()
+
+
+@pytest.fixture(autouse=True)
+def kein_netz():
+    """Schlägt fehl, wenn der Test eine Verbindung nach draußen versucht hat, auch wenn der Code den Fehler schluckt."""
+    _NETZ_VERSUCHE.clear()
+    yield _NETZ_VERSUCHE
+    versuche = sorted(set(_NETZ_VERSUCHE))
+    _NETZ_VERSUCHE.clear()
+    assert not versuche, f"Test wollte ins Netz: {versuche}. Abruf mocken (z. B. Fixture ohne_yahoo)."
+
+
+@pytest.fixture
+def ohne_yahoo(monkeypatch):
+    """Yahoo nicht erreichbar: jeder yfinance-Abruf scheitert sofort, wie bei einem Ausfall."""
+    import yfinance as yf
+
+    def aus(*_a, **_k):
+        raise OSError("Yahoo nicht erreichbar (Test)")
+
+    for name in ("download", "Ticker", "Search"):
+        monkeypatch.setattr(yf, name, aus)
 
 
 def make_prices(n=600, drift=0.0, vol=0.015, start=100.0, seed=0, volume=2_000_000, end=None):
