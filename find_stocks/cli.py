@@ -86,7 +86,7 @@ def _show_profile(conn, p: dict) -> None:
         f"Trailing-Stop beim Broker: {'ja' if fm.trailing_stop else 'nein, Tool meldet Nachziehen'})",
         f"Risiko pro Trade: {'auto (nach Risikoklasse)' if p['risk'] == 'auto' else p['risk'] + ' %'}   "
         f"max. Risikoklasse: {p['max_risk_class']}   Short: {'ja (über Knock-outs)' if p['allow_short'] else 'nein'}"
-        f"   Marktampel: {'an' if p.get('market_light') else 'aus'}",
+        f"   Index-Ampel: {'an' if p.get('market_light') else 'aus'}",
         f"Horizont: {p['horizon']}   Freibetrag hier: {_eur(p['allowance'])}   "
         f"Kirchensteuer: {p['church_tax'] * 100:.0f} %",
         f"Sinnvolle Mindest-Position (Gebühren ≤ {s['max_fee_pct_of_position']} %): "
@@ -749,7 +749,7 @@ def _backtest_import(conn, prof, path: str) -> dict:
     rows = backtest.stats_from_export(doc, key)
     if not rows:
         raise ValueError(f"Im Datenstand stehen keine Trefferquoten für {key}. Dort zuerst den Backtest rechnen "
-                         "(App: Aktien-Ideen › Auswertung oder find-stocks backtest).")
+                         "(App: Aktien-Ideen › Regeltests oder find-stocks backtest).")
     n = backtest.import_stats(conn, rows, key)
     robust = sum(1 for r in rows if backtest.robust(r))
     computed = max(str(r.get("computed") or "") for r in rows)[:10] or "?"
@@ -820,7 +820,7 @@ def _depot_backtest(conn, args, prof, fm, dfs, res, table, save: bool = True) ->
                   (f"{prof['broker']}:{prof['tariff']}", variant, datetime.now().isoformat(timespec="seconds"),
                    json.dumps(out, default=_json_default)))
         conn.commit()
-        console.print(f"[dim]Depot-Simulation gespeichert (Variante {variant}), die App zeigt sie unter Screener › Lernen.[/dim]")
+        console.print(f"[dim]Depot-Simulation gespeichert (Variante {variant}), die App zeigt sie unter Aktien-Ideen › Regeltests.[/dim]")
 
 
 def _json_default(o):

@@ -17,13 +17,13 @@ try {
 const RECHNER_SEITEN = ["immobilie", "kredit", "ziel", "budget", "vorsorge", "absicherung"];
 const TOP = {
   heute: { pages: [["heute", ""]] },
-  depot: { title: "Depot", sub: "Alles, was dir gehört: ETF-Basis, Sparpläne und Einzelaktien", pages: [["depot", "Übersicht"], ["sparplaene", "Sparpläne"], ["aktivitaet", "Buchungen"], ["verteilung", "Verteilung"], ["steuer", "Steuer"], ["termine", "Termine"], ["vermoegen", "Gesamtvermögen"]] },
-  screener: { title: "Aktien-Ideen", sub: "Kaufsignale für Einzelaktien, der kleine Teil neben deiner ETF-Basis", pages: [["signale", "Signale"], ["pruefung", "Prüfung"], ["watch", "Watchlist"], ["lernen", "Auswertung"]] },
-  markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["zinsen", "Zinsen & Konjunktur"]] },
+  depot: { title: "Depot", sub: "Was du besitzt und wo es steht", pages: [["depot", "Übersicht"], ["rendite", "Rendite"], ["verteilung", "Verteilung"], ["sparplaene", "Sparpläne"], ["aktivitaet", "Buchungen"], ["termine", "Termine"], ["steuer", "Steuer"], ["vermoegen", "Gesamtvermögen"]] },
+  screener: { title: "Aktien-Ideen", sub: "Kaufsignale für Einzelaktien, der kleine Teil neben deiner ETF-Basis", pages: [["signale", "Signale"], ["pruefung", "Prüfung"], ["watch", "Watchlist"], ["lernen", "Regeltests"]] },
+  markt: { title: "Markt", sub: "Wie es draußen aussieht, unabhängig von deinem Depot", pages: [["zinsen", "Marktlage"], ["heatmap", "Heatmap"], ["news", "News"]] },
   planen: { title: "Planen", sub: "Aufteilung, Einzahlungen und Rechner, alles mit deinen Annahmen", pages: [["planen", "Aufteilung"], ["einzahlung", "Einzahlung"], ["check", "Kosten-Check"],
     ["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"], ["vorsorge", "Vorsorge"], ["absicherung", "Absicherung"]] },
 };
-const OLD_PAGES = { start: "heute", markt: "heatmap", kaufmiete: "immobilie", vermietung: "immobilie", kern: "planen" };   // gespeicherte Seiten aus der Zeit vor dem Umbau
+const OLD_PAGES = { start: "heute", markt: "zinsen", kaufmiete: "immobilie", vermietung: "immobilie", kern: "planen" };   // gespeicherte Seiten aus der Zeit vor dem Umbau
 if (S.tab === "vermietung") rechnerSpeichern("immobilie", { modus: "vermietung" });   // Seite hieß früher so, jetzt Modus von Immobilie
 S.tab = OLD_PAGES[S.tab] || S.tab;
 for (const k of Object.keys(S.last)) S.last[k] = (k === "rechner" && OLD_PAGES[S.last[k]]) || S.last[k];
@@ -41,14 +41,17 @@ function head(page) {
     <div class="toolbar subnav-bar"><div class="segmented subnav">${main}</div></div>${sub}`;
 }
 // Kurze Erklärungen für Begriffe, die in der App öfter vorkommen
-const GLOSSAR_AREAS = ["depot", "screener", "planen"];
+const GLOSSAR_AREAS = ["depot", "screener", "markt", "planen"];
 const GLOSSAR = [
   ["ETF-Basis", "Der große, ruhige Teil deines Geldes: Welt-ETF über Sparpläne und ETF-Käufe. Er läuft einfach weiter."],
   ["Einzelaktien", "Der kleine Teil für die Kaufsignale der App: Cash des Profils plus Aktien und Knock-outs. Er darf eine selbst gesetzte Grenze nicht überschreiten."],
   ["Grenze", "Höchstanteil der Einzelaktien am Ganzen. Liegen sie darüber, geht neues Geld in die ETF-Basis und im Dezember wird umgeschichtet."],
   ["200-Tage-Linie (MA200)", "Durchschnittskurs der letzten 200 Handelstage. Liegt der Index darüber, gilt der Trend als intakt."],
-  ["Index-Ampel", "Eine Einstellung im Profil: keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt."],
-  ["Konjunktur-Ampel", "Monatlicher Hinweis aus Arbeitslosigkeit und S&P-500-Trend. „Risiko aus“ erst, wenn beides schlecht ist. Nur Information für die ETF-Basis."],
+  ["Aufwärtstrend, nervös", "Der Index liegt über (Aufwärtstrend) oder unter (Abwärtstrend) seiner 200-Tage-Linie. Nervös heißt: Er schwankt gerade stärker als üblich."],
+  ["Index-Ampel", "Ein Schalter unter Einstellungen › Kauf- und Verkaufsregeln: keine neuen Käufe, solange der Index des Landes unter seiner 200-Tage-Linie liegt."],
+  ["Konjunktur-Ampel", "Monatlicher Hinweis aus Arbeitslosigkeit und S&P-500-Trend. Eine Warnung kommt erst, wenn beides schlecht ist. Nur Information für die ETF-Basis."],
+  ["Beleg im Markt", "Ob die Regel der Signale im Rückblick mehr brachte als ein Index-ETF desselben Markts mit Dividenden. „Nicht belegt“ heißt: Es ist kein verlässlicher Vorteil messbar."],
+  ["Risikoklasse", "Wie stark eine Aktie schwankt, von niedrig bis sehr hoch: typische Tagesschwankung, Kurslücken und Handelsumsatz."],
   ["Stop", "Kurs, bei dem eine Position verkauft wird, um den Verlust zu begrenzen. Beim Broker als Stop-Loss setzen."],
   ["R und R:R", "R ist der Abstand vom Einstieg zum Anfangs-Stop, also das Risiko je Aktie. R:R 1 : 2 heißt: möglicher Gewinn ist doppelt so groß wie das Risiko."],
   ["Halteband", "Ausstieg bei mittelfristigen Signalen: verkauft wird, wenn die Aktie in der Rangliste zu weit nach hinten fällt, nicht über einen nachgezogenen Stop."],
@@ -63,9 +66,9 @@ function showGlossar() {
 }
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nf = (d) => new Intl.NumberFormat("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
-const num = (v, d = 2) => (v == null || Number.isNaN(v) ? "–" : nf(d).format(v));
-const eur = (v) => (v == null ? "–" : nf(2).format(v) + " €");
-const pct = (v, d = 1) => (v == null ? "–" : (v > 0 ? "+" : "") + nf(d).format(v) + " %");
+const num = (v, d = 2) => (v == null || Number.isNaN(v) ? "–" : nf(d).format(v).replace("-", "−"));
+const eur = (v) => (v == null ? "–" : nf(2).format(v).replace("-", "−") + " €");
+const pct = (v, d = 1) => { if (v == null) return "–"; const r = +(+v).toFixed(d); return (r > 0 ? "+" : r < 0 ? "−" : "") + nf(d).format(Math.abs(r)) + " %"; };
 // Kurz-Zeichen je Handelswährung (wie markets.SYMBOL); unbekannte Währung: Kürzel selbst
 const CUR = { EUR: "€", USD: "$", GBp: "p", GBP: "£", JPY: "¥", HKD: "HK$", SGD: "S$", AUD: "A$", CAD: "C$", CHF: "CHF",
   SEK: "skr", DKK: "dkr", NOK: "nkr", INR: "₹", KRW: "₩", TWD: "NT$", CNY: "CN¥" };
@@ -81,6 +84,7 @@ const MARKETS = [["us", "USA"], ["de", "Deutschland/Euro-Großwerte"], ["us_mid"
 const fxLine = (ccy, fx) => (ccy === "GBp" ? `1 € = ${num(1 / fx / 100, 4)} £` : `1 € = ${num(1 / fx, ccy === "KRW" || ccy === "JPY" || ccy === "INR" ? 2 : 4)} ${cur(ccy)}`);
 // US-Werte: Kurs in Dollar plus Euro-Wert wie beim Broker (Dollar ÷ Euro-Dollar-Kurs vom selben Tag)
 const px2 = (v, ccy, fx) => (v == null ? "–" : ccy && ccy !== "EUR" && fx ? `${num(v)} ${cur(ccy)} <span class="mut">≈ ${num(v * fx)} €</span>` : `${num(v)} ${cur(ccy)}`);
+const dmy = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");   // 2026-12-24 → 24.12.2026
 const when = (iso) => {
   if (!iso) return "";
   const d = new Date(iso), now = new Date();
@@ -136,6 +140,22 @@ function bigNumber(v, unit = "%", d = 1) {
 
 function status(text, color) { return `<span class="status ${color}">${esc(text)}</span>`; }
 
+// Kopf einer Karte: Titel, eine Zeile darunter, rechts ein Verweis. Pfeile stehen nur dort, wo es wirklich weitergeht.
+const kopf = (title, sub = "", go = "", label = "") => `<div class="card-head"><div><h3 class="card-title">${title}</h3>${sub ? `<div class="card-sub">${sub}</div>` : ""}</div>${
+  go ? `<button class="go" data-go="${go}" type="button">${label}${CHEV}</button>` : ""}</div>`;
+// Name zuerst, Kürzel und Zusatz klein darunter
+const nameCell = (name, sub = "") => `<span class="nm">${name}</span>${sub ? `<small class="ns">${sub}</small>` : ""}`;
+const nameOf = (x) => shortName(x.name || x.ticker);
+const tk = (x) => (nameOf(x) === x.ticker ? "" : esc(x.ticker));   // ohne Namen steht das Kürzel schon als Name da
+const fact = (k, v, cls = "") => `<div><span class="k">${k}</span><span class="v ${cls}">${v}</span></div>`;
+const vz = (v) => (v == null ? "" : v >= 0 ? "up" : "dn");   // Farbe nur für Gewinn, Verlust und Kursrichtung
+// Kopf einer eingeklappten Karte (details.fold); der Pfeil dreht sich beim Öffnen
+const foldHead = (title, sub = "") => `<span><span class="card-title">${title}</span>${sub ? `<span class="card-sub" style="display:block">${sub}</span>` : ""}</span>${CHEV}`;
+// Zwei Spalten, jede stapelt ihre Karten für sich; am Handy untereinander
+const cols = (left, right, wide = false) => `<div class="cols${wide ? " wide" : ""}"><div class="col">${left}</div><div class="col">${right}</div></div>`;
+const ART = { etf: "ETF", fonds: "Fonds", etc: "ETC", etp: "ETP", aktie: "Aktie", knockout: "Knock-out" };
+const artOf = (p) => ART[p.instrument] || (p.role === "hebel" ? "Hebelprodukt" : "Aktie");
+
 // Chance-Risiko-Verhältnis (R:R): Abstand zum Ziel geteilt durch Abstand zum Stop, ab dem Einstiegs- bzw. aktuellen Kurs
 function rr(entry, stop, target) {
   if (entry == null || stop == null || target == null) return null;
@@ -169,7 +189,7 @@ function sparkSVG(closes, stop, target) {
   const line = (v, col, dash) => v == null ? "" : `<line x1="0" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${col}" stroke-width="1" stroke-dasharray="${dash}" opacity=".8"/>`;
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
     <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
-    <path d="${area}" fill="url(#${id})"/>${line(stop, "#e5544f", "3 4")}${line(target, "#86d3a6", "2 5")}
+    <path d="${area}" fill="url(#${id})"/>${line(stop, "rgba(233,160,95,.9)", "3 4")}${line(target, "rgba(255,255,255,.6)", "2 5")}
     <path d="${d}" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.4" vector-effect="non-scaling-stroke"/>
     <circle cx="${W}" cy="${y(closes[closes.length - 1]).toFixed(1)}" r="3" fill="#fff"/></svg>`;
 }
@@ -382,7 +402,7 @@ function techRows(t, cur_) {
   const pc = (v) => (v == null ? null : pct(v));
   const big = (v) => v == null ? null : v >= 1e9 ? nf(1).format(v / 1e9) + " Mrd." : nf(0).format(v / 1e6) + " Mio.";
   const ratio = (v) => (v == null ? null : nf(1).format(v * 100) + " %");
-  return `<div class="sub"><div class="sub-title">Technik ${ICON.arrow}</div><div class="rows">
+  return `<div class="sub"><div class="sub-title">Technik</div><div class="rows">
     ${row("RSI 14", rsiTxt(t.rsi14))}${row("MACD (12/26/9)", macdTxt)}
     ${row("Abstand MA50", pc(t.dist_ma50))}${row("Abstand MA200", pc(t.dist_ma200))}
     ${row("Unter 52-Wochen-Hoch", t.below_high_pct == null ? null : nf(1).format(t.below_high_pct) + " %")}
@@ -391,83 +411,77 @@ function techRows(t, cur_) {
     ${row("ATR (Tagesschwankung)", t.atr_pct == null ? null : nf(1).format(t.atr_pct) + " %")}
   </div>
   <p class="reason" style="padding:0">RSI und MACD zählen nicht im Ranking. Einzige Regel aus dem Backtest: Ausbrüche mit RSI über 80 werden nicht gekauft.</p></div>
-  ${["gross_margin","roe","price_to_book","forward_pe","market_cap"].some((k) => t[k] != null) ? `<div class="sub"><div class="sub-title">Fundamental ${ICON.arrow}</div><div class="rows">
+  ${["gross_margin","roe","price_to_book","forward_pe","market_cap"].some((k) => t[k] != null) ? `<div class="sub"><div class="sub-title">Fundamental</div><div class="rows">
     ${row("Bruttomarge", ratio(t.gross_margin))}${row("Eigenkapitalrendite", ratio(t.roe))}${row("Gesamtkapitalrendite", ratio(t.roa))}
     ${row("KGV erwartet", t.forward_pe == null ? null : nf(1).format(t.forward_pe))}${row("Kurs/Buchwert", t.price_to_book == null ? null : nf(1).format(t.price_to_book))}
     ${row("Leerverkauft (Float)", ratio(t.short_pct_float))}${row("Beta", t.beta == null ? null : nf(2).format(t.beta))}
     ${row("Börsenwert", big(t.market_cap) ? big(t.market_cap) + " " + cur_ : null)}</div></div>` : ""}`;
 }
 
-function marketStatus(st) {
-  if (!st) return status("unbekannt", "grey");
-  if (!st.bull) return status("Bär", "red");
-  if (st.nervous || st.rebound) return status("Bulle, nervös", "orange");
-  return status("Bulle, ruhig", "green");
-}
+// Trend eines Index in Worten; Farbe nur für die Richtung
+const trendText = (st) => `${st.bull ? "Aufwärtstrend" : "Abwärtstrend"}${st.nervous || st.rebound ? ", nervös" : ""}`;
+const jahresSchwankung = (st) => `${num(st.vol20 * 100, 0)} %`;
+const TREND_PFEIL = { true: '<svg class="trend up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg>',
+  false: '<svg class="trend dn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 9v9H9"/></svg>' };
 
-/* ---------- Start ---------- */
+/* ---------- Marktlage: Trend, Konjunktur, Zinsen ---------- */
 
-function marketCards(o) {
-  const mk = o.markets || {};
-  return `${["us", "de"].filter((m) => mk[m]).map((m) => `
-  <article class="card">
-    <div class="card-head"><div><h3 class="card-title">Marktlage ${m === "us" ? "USA" : "Deutschland"}</h3><div class="card-sub">${m === "us" ? "S&P 500 (SPY)" : "DAX"}</div></div>${marketStatus(mk[m])}</div>
-    <div class="chips">
-      <span class="chip ${mk[m].bull ? "green" : "red"}">${ICON.layers}${mk[m].bull ? "über" : "unter"} MA200</span>
-      <span class="chip ${mk[m].nervous ? "orange" : "green"}">${ICON.signal}Vola ${num((mk[m].vol20 || 0) * 100, 0)} %</span>
-      ${mk[m].rebound ? `<span class="chip orange">${ICON.shield}Crash-Gefahr Momentum</span>` : ""}
-    </div>
-  </article>`).join("")}${otherMarketsCard(mk)}`;
-}
-// Alle übrigen Märkte des Signal-Scans: je eine Zeile, gleiche Regel wie bei USA und Deutschland (Index gegen MA200)
 const marketName = (m) => (MARKETS.find((x) => x[0] === m) || [m, String(m).toUpperCase()])[1];
 const marketKnown = (st) => !!st && st.vol20 != null;
-function otherMarketsCard(mk) {
-  const keys = MARKETS.map((x) => x[0]).filter((m) => mk[m] && m !== "us" && m !== "de");
-  if (!keys.length) return "";
-  const known = keys.filter((m) => marketKnown(mk[m]));
-  return `<article class="card">
-    <div class="card-head"><div><h3 class="card-title">Marktlage übrige Märkte</h3><div class="card-sub">${known.filter((m) => mk[m].bull).length} von ${known.length} Vergleichsindizes über der 200-Tage-Linie</div></div></div>
-    <div class="rows">${keys.map((m) => `<div class="row"><span class="k">${esc(marketName(m))}${marketKnown(mk[m]) ? ` <small class="mut">Vola ${num(mk[m].vol20 * 100, 0)} %</small>` : ""}</span><span class="v">${marketKnown(mk[m]) ? marketStatus(mk[m]) : status("keine Daten", "grey")}</span></div>`).join("")}</div>
+const marketsUp = (mk) => { const known = MARKETS.map((x) => x[0]).filter((m) => marketKnown(mk[m])); return { n: known.length, up: known.filter((m) => mk[m].bull).length }; };
+const INDEX_NAME = { us: "S&P 500", de: "DAX" };
+// Alle Märkte des Signal-Scans in einer Tabelle, gleiche Regel überall: Index gegen seine 200-Tage-Linie
+function trendCard(o) {
+  const mk = o.markets || {}, keys = MARKETS.map((x) => x[0]).filter((m) => mk[m]), k = marketsUp(mk);
+  if (!keys.length) return `<article class="card">${kopf("Trend der Märkte", "Noch keine Daten. Sie kommen mit dem nächsten Tageslauf.")}</article>`;
+  const rang = (m) => (m === "us" ? 0 : m === "de" ? 1 : !marketKnown(mk[m]) ? 4 : mk[m].bull ? 2 : 3);
+  keys.sort((a, b) => rang(a) - rang(b));   // Reihenfolge innerhalb einer Gruppe wie in MARKETS
+  return `<article class="card">${kopf("Trend der Märkte", `${k.up} von ${k.n} Indizes stehen über ihrer 200-Tage-Linie`)}
+    <table class="t lead trend-t"><thead><tr><th>Markt</th><th class="l">Trend</th><th class="opt">Schwankung</th></tr></thead><tbody>
+    ${keys.map((m) => `<tr><td>${nameCell(esc(marketName(m)), esc(INDEX_NAME[m] || ""))}</td>${marketKnown(mk[m])
+      ? `<td class="l txt"><span class="trend-w">${TREND_PFEIL[!!mk[m].bull]}${mk[m].bull ? "Aufwärtstrend" : "Abwärtstrend"}</span>${mk[m].nervous || mk[m].rebound ? ", nervös" : ""}${mk[m].rebound ? '<small class="ns warn">Erholung nach Absturz, Momentum anfällig</small>' : ""}<small class="ns nur-schmal">Schwankung ${jahresSchwankung(mk[m])}</small></td><td class="opt">${jahresSchwankung(mk[m])}</td>`
+      : '<td class="l mut">keine Daten</td><td class="opt">–</td>'}</tr>`).join("")}</tbody></table>
+    <p class="foot-note">Aufwärtstrend heißt, der Index schließt über dem Schnitt der letzten 200 Handelstage. Nervös heißt, er schwankt stärker als üblich. Schwankung: aufs Jahr gerechnet, aus den letzten 20 Handelstagen.</p>
   </article>`;
 }
 function ratesCard(o) {
-  const rt = o.rates || {}, mac = o.macro || {};
-  return `<article class="card">
-    <div class="card-head"><div><h3 class="card-title">Zinsen, Kredit, Inflation</h3><div class="card-sub">Euroraum und USA · Quellen: EZB, FRED, Yahoo</div></div>${mac.caution || rt.eu_stress ? status("Vorsicht", "orange") : mac.available || rt.available ? status("ruhig", "green") : status("keine Daten", "grey")}</div>
-    <div class="scroll-x"><table class="t rates-t"><thead><tr><th></th><th>Euroraum</th><th>USA</th></tr></thead><tbody>
-      <tr><td>Leitzins</td><td>${rt.ecb != null ? num(rt.ecb) + " %" : "–"}${rt.ecb_change_6m ? ` <small class="mut">${rt.ecb_change_6m > 0 ? "+" : ""}${num(rt.ecb_change_6m)} in 6 M</small>` : ""}</td><td>${rt.fed != null ? num(rt.fed) + " %" : "–"}</td></tr>
-      <tr><td>Anleihe 10 Jahre</td><td>${rt.eu10 != null ? num(rt.eu10) + " %" : rt.bund10 != null ? num(rt.bund10) + " % <small class=mut>(Bund, Monat)</small>" : "–"}</td><td>${mac.us10y != null ? num(mac.us10y) + " %" : "–"}${mac.rates_rising ? ' <small class="neg">steigend</small>' : ""}</td></tr>
-      <tr><td>Zinskurve 10J − 3M</td><td class="${rt.eu_curve < 0 ? "neg" : ""}">${rt.eu_curve != null ? (rt.eu_curve > 0 ? "+" : "") + num(rt.eu_curve) + " PP" : "–"}</td><td class="${mac.curve_inverted ? "neg" : ""}">${mac.curve != null ? (mac.curve > 0 ? "+" : "") + num(mac.curve) + " PP" : "–"}</td></tr>
-      <tr><td>Hochzins-Spread</td><td class="${rt.eu_stress ? "neg" : ""}">${rt.hy_eu != null ? num(rt.hy_eu) + " PP" : "–"}${rt.hy_eu_change_3m != null ? ` <small class="mut">${rt.hy_eu_change_3m > 0 ? "+" : ""}${num(rt.hy_eu_change_3m)} in 3 M</small>` : ""}</td><td class="${mac.credit_stress ? "neg" : ""}">${rt.hy_us != null ? num(rt.hy_us) + " PP" : mac.credit_stress ? "Stress" : "–"}${rt.hy_us_change_3m != null ? ` <small class="mut">${rt.hy_us_change_3m > 0 ? "+" : ""}${num(rt.hy_us_change_3m)} in 3 M</small>` : ""}</td></tr>
-      <tr><td>Inflation (Vorjahr)</td><td>${rt.infl_eu != null ? num(rt.infl_eu, 1) + " %" : "–"}</td><td>${rt.infl_us != null ? num(rt.infl_us, 1) + " %" : "–"}</td></tr>
-      <tr><td>Angst-Index VIX</td><td>–</td><td class="${mac.vix_high ? "neg" : ""}">${num(mac.vix, 1)}</td></tr>
-    </tbody></table></div>
-    <p class="foot-note" style="margin:8px 0 0">Nur Information: „Vorsicht“ macht die Positionslimits eine Stufe enger. Das ist nicht getestet; als Ampel allein schützten Zinskurve und Kreditaufschlag im Test (Runde 11) nicht. Getestet ist nur die Konjunktur-Ampel.</p>
-    ${rt.available ? "" : '<p class="foot-note" style="margin:8px 0 0">Euro-Zinsen kommen mit dem nächsten Tageslauf (FRED und EZB).</p>'}
+  const rt = o.rates || {}, mac = o.macro || {}, warn = (x) => (x ? ' class="warn"' : "");
+  const wert = (v, einheit, d = 2, plus = false) => (v == null ? "–" : `${plus && v > 0 ? "+" : ""}${num(v, d)}${einheit}`);
+  const seit = (v, t) => (v ? `<small class="ns">${v > 0 ? "+" : ""}${num(v)} in ${t} Monaten</small>` : "");
+  const stand = mac.caution || rt.eu_stress ? status("Vorsicht", "orange") : mac.available || rt.available ? status("ruhig", "grey") : status("keine Daten", "grey");
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Zinsen, Kredit, Inflation</h3><div class="card-sub">Euroraum und USA. Quellen: EZB, FRED, Yahoo</div></div>${stand}</div>
+    <table class="t lead"><thead><tr><th>Kennzahl</th><th>Euroraum</th><th>USA</th></tr></thead><tbody>
+      <tr><td>Leitzins</td><td>${wert(rt.ecb, " %")}${seit(rt.ecb_change_6m, 6)}</td><td>${wert(rt.fed, " %")}</td></tr>
+      <tr><td>Anleihe 10 Jahre</td><td>${rt.eu10 != null ? wert(rt.eu10, " %") : rt.bund10 != null ? `${wert(rt.bund10, " %")}<small class="ns">Bund, Monatswert</small>` : "–"}</td><td>${wert(mac.us10y, " %")}${mac.rates_rising ? '<small class="ns warn">steigend</small>' : ""}</td></tr>
+      <tr><td>Zinskurve, 10 Jahre minus 3 Monate</td><td${warn(rt.eu_curve < 0)}>${wert(rt.eu_curve, " PP", 2, true)}</td><td${warn(mac.curve_inverted)}>${wert(mac.curve, " PP", 2, true)}</td></tr>
+      <tr><td>Kreditaufschlag für schwache Firmen</td><td${warn(rt.eu_stress)}>${wert(rt.hy_eu, " PP")}${seit(rt.hy_eu_change_3m, 3)}</td><td${warn(mac.credit_stress)}>${rt.hy_us == null && mac.credit_stress ? "angespannt" : wert(rt.hy_us, " PP")}${seit(rt.hy_us_change_3m, 3)}</td></tr>
+      <tr><td>Inflation zum Vorjahr</td><td>${wert(rt.infl_eu, " %", 1)}</td><td>${wert(rt.infl_us, " %", 1)}</td></tr>
+      <tr><td>Angst-Index VIX</td><td>–</td><td${warn(mac.vix_high)}>${wert(mac.vix, "", 1)}</td></tr>
+    </tbody></table>
+    <p class="foot-note">Nur zur Einordnung. „Vorsicht“ macht die Positionslimits eine Stufe enger. Das ist nicht getestet; allein schützten Zinskurve und Kreditaufschlag im Test (Runde 11) nicht. PP sind Prozentpunkte.${rt.available ? "" : " Euro-Zinsen kommen mit dem nächsten Tageslauf."}</p>
   </article>`;
 }
-// Konjunktur-Ampel (im Code makro_ampel): Hinweis für die ETF-Basis, steht unter Markt › Zinsen & Konjunktur
-const dmy = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
+// Konjunktur-Ampel (im Code makro_ampel): Hinweis für die ETF-Basis, steht unter Markt › Marktlage
 function makroCard(o) {
-  const amp = o.makro_ampel || {};
-  if (!amp.available) return "";
-  return `<article class="card">
-    <div class="card-head"><div><h3 class="card-title">Konjunktur-Ampel</h3><div class="card-sub">Arbeitslosigkeit + Trend · für die ETF-Basis · nur Hinweis</div></div>${amp.risk_off ? status("Risiko aus", "red") : status("Risiko an", "green")}</div>
-    <div class="chips">
-      <span class="chip ${amp.unrate_rising ? "orange" : "green"}">${ICON.layers}Arbeitslosigkeit ${num(amp.unrate, 1)} % ${amp.unrate_rising ? "steigt" : "stabil"} <small class="mut">(Ø 12 M ${num(amp.unrate_mean12, 1)} %)</small></span>
-      <span class="chip ${amp.index_below ? "orange" : "green"}">${ICON.signal}S&amp;P 500 ${amp.index_below ? "unter" : "über"} 200-Tage-Linie</span>
-    </div>
-    <p class="card-sub" style="margin-top:10px;line-height:1.5">${esc(amp.text)}. Risiko aus erst, wenn beides zutrifft. ${esc(amp.evidence)}</p>
-    ${amp.decided_on ? `<p class="foot-note" style="margin:6px 0 0">Monatsentscheid vom ${dmy(amp.decided_on)} (Schluss des letzten Handelstags im Monat), gilt bis zur nächsten Prüfung am ${dmy(amp.next_check)}.${amp.today ? ` Tageswert ${dmy(amp.today.date)} nur zur Info: ${esc(amp.today.text)}.` : ""}</p>` : ""}
-    ${amp.info ? `<p class="foot-note" style="margin:6px 0 0">Nur zur Info, allein im Test ohne Schutz: Sahm-Regel ${amp.info.sahm != null ? num(amp.info.sahm, 2) : "–"} (Warnung ab 0,5) · Baa-Aufschlag ${amp.info.baa != null ? num(amp.info.baa) + " PP" : "–"} · Zinskurve 10J − 3M ${amp.info.curve != null ? num(amp.info.curve) + " PP" : "–"}</p>` : ""}
+  const amp = o.makro_ampel || {}, sub = "Warnt vor längeren Schwächephasen des S&amp;P 500. Hinweis für die ETF-Basis";
+  if (!amp.available) return `<article class="card">${kopf("Konjunktur-Ampel", sub)}<div class="hero"><span class="side">Noch keine Daten</span></div>
+    <p class="reason">Die Werte kommen mit dem nächsten Tageslauf${o.auto_time ? ` um ${esc(o.auto_time)} Uhr` : ""}.</p></article>`;
+  const zeile = (k, v, schlecht, z = "") => `<div class="row"><span class="k">${k}${z ? `<br><small class="mut">${z}</small>` : ""}</span><span class="v${schlecht ? " warn" : ""}">${v}</span></div>`;
+  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Konjunktur-Ampel</h3><div class="card-sub">${sub}</div></div>${amp.risk_off ? status("Warnung", "orange") : status("keine Warnung", "grey")}</div>
+    <div class="rows">
+      ${zeile("Arbeitslosigkeit USA", `${num(amp.unrate, 1)} %, ${amp.unrate_rising ? "steigt" : "stabil"}`, amp.unrate_rising, `Schnitt der letzten 12 Monate ${num(amp.unrate_mean12, 1)} %`)}
+      ${zeile("S&amp;P 500", `${amp.index_below ? "unter" : "über"} der 200-Tage-Linie`, amp.index_below)}</div>
+    <p class="reason">${esc(amp.text)}. Eine Warnung kommt erst, wenn beides zutrifft.</p>
+    ${amp.decided_on ? `<p class="reason">Entschieden wird einmal im Monat, zuletzt am ${dmy(amp.decided_on)}, wieder am ${dmy(amp.next_check)}.${amp.today ? ` Tageswert vom ${dmy(amp.today.date)}, nur zur Info: ${esc(amp.today.text)}.` : ""}</p>` : ""}
+    <details class="more-alerts"><summary>Was der Test dazu sagt</summary><p class="reason">${esc(amp.evidence)}</p>
+      ${amp.info ? `<p class="reason">Nur zur Info, allein im Test ohne Schutz: Sahm-Regel ${amp.info.sahm != null ? num(amp.info.sahm, 2) : "–"} (Warnung ab 0,5), Baa-Aufschlag ${amp.info.baa != null ? num(amp.info.baa) + " PP" : "–"}, Zinskurve ${amp.info.curve != null ? num(amp.info.curve) + " PP" : "–"}.</p>` : ""}</details>
   </article>`;
 }
 function tageslaufCard(o) {
   const job = o.job || {};
   return `<article class="card">
     <div class="card-head"><div><h3 class="card-title">Tageslauf</h3><div class="card-sub" id="job-sub">${job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE") + (o.last_auto_seconds ? ` · Dauer ${Math.max(1, Math.round(o.last_auto_seconds / 60))} Min.` : "") : "noch nicht gelaufen"}</div></div>${job.running ? '<span class="spin"></span>' : ""}</div>
-    <p class="card-sub" style="margin-top:12px;line-height:1.5">Der Tageslauf lädt alle Märkte, prüft Positionen und sucht neue Signale. ${job.error ? '<span class="neg">' + esc(job.error) + "</span>" : ""}</p>
+    <p class="card-sub" style="margin-top:12px;line-height:1.5">Der Tageslauf lädt alle Märkte, prüft deine Positionen und sucht neue Signale.${o.auto_time ? ` Er startet werktags um ${esc(o.auto_time)} Uhr von selbst, solange die App läuft.` : ""} ${job.error ? '<span class="warn">' + esc(job.error) + "</span>" : ""}</p>
     ${job.warning ? `<p class="foot-note">${esc(job.warning)}</p>` : ""}
     <div class="btn-row">
       <button class="btn ghost" id="quick-prices" ${job.running ? "disabled" : ""}>${ICON.refresh} Depotkurse aktualisieren</button>
@@ -483,75 +497,55 @@ function bindTageslauf() {
   $("#quick-prices")?.addEventListener("click", refreshDepotPrices);
 }
 
-/* ---------- Heute: Cockpit mit Depot, Hinweisen, Positionen, Signalen, Watchlist und Terminen ---------- */
+/* ---------- Heute: Gesamtwert, was zu tun ist, Verlauf, Positionen, Signale, Termine, Watchlist ---------- */
 async function renderHeute() {
   const o = S.overview;
   if (!o || !o.profile) {
     view.innerHTML = `<h1 class="page">Willkommen</h1><p class="page-sub">Lege zuerst ein Profil mit Startkapital an.</p>${profileForm()}`;
     bindProfileForm(); return;
   }
-  const job = o.job || {}, mk = o.markets || {}, amp = o.makro_ampel || {};
-  const isTodo = (a) => a.level === "sell" || a.kind === "stop" || a.kind === "verkauf";
-  const todo = (o.alerts || []).filter((a) => isTodo(a) && !a.seen).slice(0, 6);
-  const other = (o.alerts || []).filter((a) => !todo.includes(a)).slice(0, 8);
+  const job = o.job || {}, p = o.profile, up = marketsUp(o.markets || {});
   const hour = new Date().getHours();
-  const lastRun = job.running ? esc(job.step) : o.last_auto ? "zuletzt " + new Date(o.last_auto).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr" : "noch nicht gelaufen";
-  const others = MARKETS.map((x) => x[0]).filter((m) => m !== "us" && m !== "de" && marketKnown(mk[m]));
-  const marketLine = ["us", "de"].filter((m) => mk[m]).map((m) => `<span class="chip ${mk[m].bull ? (mk[m].nervous ? "orange" : "green") : "red"}" title="${esc(mk[m].text || "")}">${ICON.layers}${m === "us" ? "USA" : "DAX"} ${mk[m].bull ? "über" : "unter"} 200-Tage-Linie${mk[m].nervous ? ", nervös" : ""}</span>`).join("")
-    + (others.length ? `<span class="chip" title="Übrige Märkte: ${esc(others.map((m) => `${marketName(m)} ${mk[m].bull ? "über" : "unter"}`).join(", "))}">${ICON.layers}Übrige Märkte: ${others.filter((m) => mk[m].bull).length} von ${others.length} über 200-Tage-Linie</span>` : "")
-    + (amp.available ? `<span class="chip ${amp.risk_off ? "red" : "green"}">${ICON.signal}Konjunktur-Ampel ${amp.risk_off ? "Risiko aus" : "Risiko an"}</span>` : "");
-  const p = o.profile, tax = o.tax || {};
-  const kpi = (k, v) => `<div><span class="mut">${k}</span><b>${v}</b></div>`;
-  const cardHead = (title, sub, go, label) => `<div class="card-head"><div><h3 class="card-title">${title}</h3><div class="card-sub">${sub}</div></div>
-    ${go ? `<button class="pill-btn cp-more" data-go="${go}" type="button">${label}${ICON.arrow}</button>` : ""}</div>`;
+  const lauf = job.running ? esc(job.step) : o.last_auto ? "Tageslauf zuletzt " + new Date(o.last_auto).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr"
+    : o.auto_time ? `Tageslauf werktags ${esc(o.auto_time)} Uhr` : "Tageslauf noch nicht gelaufen";
   view.innerHTML = `
   <h1 class="page">Guten ${hour < 11 ? "Morgen" : hour < 18 ? "Tag" : "Abend"}</h1>
-  <p class="page-sub">${o.last_price_date ? `Kurse bis ${esc(o.last_price_date)}` : "Noch keine Kurse geladen"} · Tageslauf <span id="job-sub">${lastRun}</span></p>
+  <p class="page-sub">${o.last_price_date ? `Kurse vom ${dmy(o.last_price_date)}` : "Noch keine Kurse geladen"} · <span id="job-sub">${lauf}</span>${up.n ? ` · <button class="link-btn" data-go="zinsen" type="button">${up.up} von ${up.n} Märkten im Aufwärtstrend</button>` : ""}</p>
   <div class="quick">
-    <button class="pill-btn" id="quick-prices" ${job.running ? "disabled" : ""}>${ICON.refresh} Kurse aktualisieren</button>
-    <button class="pill-btn" data-go="sparplaene">Sparpläne</button>
+    <button class="pill-btn" id="quick-prices" ${job.running ? "disabled" : ""}>Kurse aktualisieren</button>
     <button class="pill-btn" id="h-import">Abrechnung einlesen</button>
-    <button class="pill-btn" data-go="watch" title="Kursalarme setzt du in der Watchlist">Kursalarm</button>
+    <button class="pill-btn" data-go="watch" title="Kursalarme setzt du in der Watchlist">Kursalarm setzen</button>
   </div>
-  <div class="cockpit-top">
-  <article class="card tap" data-go="depot" id="h-total">
-    <div class="card-head"><div><h3 class="card-title">Depot ${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff || "")}</div></div>${ICON.arrow}</div>
-    <div class="split" style="margin-top:12px"><div><span id="h-big">${bigNumber(o.equity, "€", 2)}</span><div class="big-label" id="h-total-sub">Depot</div></div>
-      <div style="text-align:right">${status(pct(o.pnl_pct), o.pnl_pct >= 0 ? "green" : "red")}<div class="big-label">Depot seit Start</div></div></div>
-    <div class="kpis cp-kpis">${kpi("Cash", eur(p.cash))}${kpi("Investiert", eur(o.invested))}${kpi("Startkapital", eur(p.capital))}${kpi("Freibetrag übrig", eur(tax.allowance_left))}</div>
-    <div id="h-kern"></div>
-    <div class="chips cp-markets" data-go="zinsen" title="Mehr unter Markt › Zinsen &amp; Konjunktur">${marketLine || '<span class="mut">Noch keine Marktdaten</span>'}</div>
-  </article>
-  <article class="card" id="h-alerts">
-    <div class="card-head"><div><h3 class="card-title">Zu tun</h3><div class="card-sub">${todo.length ? todo.length + " offen" : "nichts offen"}</div></div></div>
-    <div style="margin-top:8px">${todo.length ? todo.map(alertRow).join("") : '<p class="reason" style="padding:0">Keine Regel ausgelöst. Ausgelöste Regeln und neue Stops erscheinen hier.</p>'}</div>
-    ${other.length ? `<details class="more-alerts" ${todo.length || innerWidth < 980 ? "" : "open"}><summary>Weitere Hinweise (${other.length}${o.unseen ? `, ${o.unseen} neu` : ""}): Signale, Markt, Infos</summary>${other.map(alertRow).join("")}</details>` : ""}
-  </article>
-  </div>
-  <article class="card" id="h-verlauf">${cardHead("Depot gegen Welt-ETF", "gleiche Einzahlungen im ETF angelegt", "depot", "Rendite")}
-    <div id="h-verlauf-body"><div class="skeleton" style="height:150px"></div></div></article>
-  <div class="cockpit">
+  <div class="cockpit" id="h-cockpit">
     <div class="cp-col">
-      <article class="card" id="h-pos">${cardHead("Offene Positionen", `${o.positions ?? 0} im Depot`, "depot", "Depot")}
+      <article class="card" id="h-total">${kopf("Gesamt", "Depot", "depot", "Zum Depot")}
+        <div class="hero"><span id="h-big">${bigNumber(o.equity, "€", 2)}</span><span class="side ${vz(o.pnl_pct)}">${pct(o.pnl_pct)} im Depot seit Start</span></div>
+        <div class="facts" id="h-facts">${fact("Depot", eur(o.equity))}${fact("Davon Cash", eur(p.cash))}</div>
+        <div id="h-kern"></div>
+      </article>
+      <article class="card" id="h-verlauf">${kopf("Depot gegen Welt-ETF", "Gleiche Einzahlungen in beiden", "rendite", "Rendite")}
+        <div id="h-verlauf-body"><div class="skeleton" style="height:150px"></div></div></article>
+      <article class="card" id="h-pos">${kopf("Positionen", `${o.positions ?? 0} im Depot`, "depot", "Alle Details")}
         <div id="h-pos-rows"><div class="skeleton" style="height:90px"></div></div></article>
-      <article class="card" id="h-sig">${cardHead("Signale", "aus dem letzten Scan", "signale", "Alle")}
-        <div id="h-sig-rows"><div class="skeleton" style="height:90px"></div></div></article>
     </div>
     <div class="cp-col">
-      <article class="card" id="h-watch">${cardHead("Watchlist", "Kurs heute und seit Aufnahme", "watch", "Watchlist")}
+      <article class="card" id="h-alerts"></article>
+      <article class="card" id="h-sig">${kopf("Neue Signale", "Aus dem letzten Scan", "signale", "Alle")}
+        <div id="h-sig-rows"><div class="skeleton" style="height:90px"></div></div></article>
+      <article class="card" id="h-dates">${kopf("Nächste Termine", "", "termine", "Alle")}
+        <div id="h-dates-rows"><div class="skeleton" style="height:60px"></div></div></article>
+      <article class="card" id="h-watch">${kopf("Watchlist", "Veränderung zum Vortag", "watch", "Alle")}
         <div id="h-watch-rows"><div class="skeleton" style="height:60px"></div></div></article>
-      <article class="card" id="h-dates">${cardHead("Nächste Termine", "Sparplan, Zahlen, Dividenden", "termine", "Alle")}
-        <div class="rows" id="h-dates-rows"><div class="skeleton" style="height:60px"></div></div></article>
     </div>
   </div>
   <p class="foot-note">${esc(o.disclaimer)}</p>`;
   bindTageslauf();
+  drawHeuteTodo(S.positions);
   $("#h-import").addEventListener("click", openTrImport);
-  $("#h-alerts").addEventListener("click", markSeen);
   const profile = S.profile;
   const here = () => S.tab === "heute" && S.profile === profile && $("#h-total");
   // Jede Karte lädt für sich: eine langsame Quelle (Scan) hält die anderen nicht auf
-  api(`/api/positions?${q()}`).then((ps) => { if (here()) { S.positions = ps; drawHeutePositions(ps); } })
+  api(`/api/positions?${q()}`).then((ps) => { if (here()) { S.positions = ps; drawHeutePositions(ps); drawHeuteTodo(ps); } })
     .catch((e) => { if (here()) $("#h-pos-rows").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   (S.scan ? Promise.resolve(S.scan) : api(`/api/scan?${q()}`)).then((sc) => { if (here()) { S.scan = sc; drawHeuteSignals(sc); } })
     .catch((e) => { if (here()) $("#h-sig-rows").innerHTML = `<div class="empty">Scan nicht geladen: ${esc(e.message)}</div>`; });
@@ -565,22 +559,33 @@ async function renderHeute() {
     const n = kp.now, st = kp.settings, sp = n.screener_pct;
     if (plans?.value) {
       $("#h-big").innerHTML = bigNumber(n.total, "€", 2);
-      $("#h-total-sub").textContent = `Gesamt · Depot ${eur(o.equity)} plus Sparpläne ${eur(plans.value)}`;
+      $("#h-total .card-sub").textContent = "Depot und Sparpläne zusammen";
+      $("#h-facts").innerHTML = fact("Depot", eur(o.equity)) + fact("Sparpläne", eur(plans.value)) + fact("Davon Cash", eur(p.cash));
     }
-    $("#h-kern").innerHTML = `<div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${n.total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
-        <b class="kmark" style="left:${100 - st.max_pct}%"></b></div>
-      <div class="cmp-legend"><span><i style="background:${C_CORE}"></i>ETF-Basis ${sp != null ? num(100 - sp, 0) + " %" : "–"}</span><span><i style="background:${C_SCR}"></i>Einzelaktien ${sp != null ? num(sp, 0) + " %" : "–"}</span><span>Grenze Einzelaktien ${num(st.max_pct, 0)} %</span></div>
-      ${st.max_pct_own && sp != null && sp > st.max_pct + 0.05 ? `<p class="warn-line" style="margin-top:8px">Einzelaktien über deiner Grenze. Die Rechnung dazu steht unter Planen › Aufteilung.</p>` : ""}`;
+    $("#h-kern").innerHTML = splitBar(sp, n.total, st.max_pct, st.max_pct_own)
+      + (st.max_pct_own && sp != null && sp > st.max_pct + 0.05 ? `<p class="warn-line">Einzelaktien liegen über deiner Grenze. Die Rechnung dazu steht unter <button class="link-btn" data-go="planen" type="button">Planen › Aufteilung</button>.</p>` : "");
   }
   const dated = [];
-  (plans?.plans || []).forEach((pl) => pl.next && dated.push({ date: pl.next, text: `Sparplan ${esc(pl.name)} · ${eur(pl.amount)}`, tag: "Sparplan" }));
-  (Array.isArray(cal) ? cal : cal.events || []).forEach((e) => e.date && dated.push({ date: e.date, text: `${esc(e.kind || "Termin")} · ${esc(e.name || e.ticker || "")}`,
-    tag: { depot: "Depot", watch: "Watchlist", signal: "Signal", makro: "Markt" }[e.group] || "" }));
+  (plans?.plans || []).forEach((pl) => pl.next && dated.push({ date: pl.next, text: `Sparplan ${esc(shortName(pl.name))}`, sub: eur(pl.amount) }));
+  (Array.isArray(cal) ? cal : cal.events || []).forEach((e) => e.date && dated.push({ date: e.date, text: esc([e.name || e.ticker, e.kind === "Termin" && (e.name || e.ticker) ? "" : e.kind].filter(Boolean).join(": ") || "Termin"),
+    sub: { depot: "im Depot", watch: "auf der Watchlist", signal: "aktuelles Signal", makro: "" }[e.group] || "" }));
   dated.sort((x, y) => String(x.date).localeCompare(String(y.date)));
-  $("#h-dates-rows").innerHTML = dated.length ? dated.slice(0, 8).map((d) => `<div class="row"><span class="k">${d.text}${d.tag ? ` <small class="mut">${esc(d.tag)}</small>` : ""}</span><span class="v">${dayFmt(d.date, false)}</span></div>`).join("")
+  $("#h-dates-rows").innerHTML = dated.length ? dated.slice(0, 5).map((d) => `<div class="li"><span>${nameCell(d.text, d.sub)}</span><span class="r">${tagMonat(d.date)}</span></div>`).join("")
     : '<div class="empty" style="padding:10px 0">Keine Termine in den nächsten Wochen.</div>';
 }
+const tagMonat = (d) => new Date(d).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
 
+// Aufteilung des Geldes als Balken mit deiner Grenze, überall mit denselben Farben
+function splitBar(sp, total, max, own = true) {
+  return `<div class="kbar" role="img" aria-label="Aufteilung: ETF-Basis ${sp != null ? num(100 - sp, 0) : "–"} %, Einzelaktien ${sp != null ? num(sp, 0) : "–"} %"><i style="width:${total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
+      <b class="kmark" style="left:${100 - max}%" title="Grenze für Einzelaktien ${num(max, 0)} %"></b></div>
+    <div class="cmp-legend dots"><span><i style="background:${C_CORE}"></i>ETF-Basis ${sp != null ? num(100 - sp, 0) + " %" : "–"}</span><span><i style="background:${C_SCR}"></i>Einzelaktien mit Cash ${sp != null ? num(sp, 0) + " %" : "–"}</span><span>${own ? "Deine Grenze" : "Grenze (Startwert)"} ${num(max, 0)} %</span></div>`;
+}
+
+// Vorauswahl: der längste Zeitraum, in dem kaum Geld kam oder ging. Sonst zeigt die Kurve vor allem die Einzahlungen
+const zeitraum = (r, key) => r.periods.find((p) => p.key === key)
+  || [...r.periods].sort((x, y) => x.start.localeCompare(y.start)).find((p) => Math.abs(p.flows) < p.value_end / 2) || r.periods.at(-1);
+const gegenEtf = (w) => (w.etf?.gain == null ? null : w.gain - w.etf.gain);   // Gewinn im Depot minus Gewinn im Welt-ETF
 // Depotverlauf gegen den Welt-ETF mit denselben Einzahlungen (Daten wie Depot › Rendite)
 function drawHeuteVerlauf(r, key) {
   const box = $("#h-verlauf-body");
@@ -590,22 +595,30 @@ function drawHeuteVerlauf(r, key) {
     box.innerHTML = `<div class="empty" style="padding:10px 0">${esc(s && !s.etf ? "Für den Welt-ETF sind noch keine Kurse geladen." : r.note)}</div>`;
     return;
   }
-  const sel = r.periods.find((p) => p.key === key) || r.periods.find((p) => p.key === "start") || r.periods.at(-1);
-  const idx = s.dates.map((d, i) => i).filter((i) => s.dates[i] >= sel.start && s.dates[i] <= sel.end);
-  const e = sel.etf, diff = e ? sel.value_end - e.value_end : null, cls = (v) => (v == null ? "" : v >= 0 ? "up" : "dn");
-  box.innerHTML = `<div class="btn-row" style="margin-top:8px;flex-wrap:wrap">${r.periods.map((p) => `<button class="pill-btn${p.key === sel.key ? " on" : ""}" data-hk="${p.key}" aria-pressed="${p.key === sel.key}" type="button">${esc(p.label)}</button>`).join("")}</div>
-    <div class="kpis cp-kpis">
-      <div><span class="mut">Depot</span><b class="${cls(sel.ttwror)}">${pct(sel.ttwror * 100)}</b></div>
-      <div><span class="mut">${esc(r.etf_name)}</span><b class="${cls(e?.ttwror)}">${e?.ttwror == null ? "–" : pct(e.ttwror * 100)}</b></div>
-      <div><span class="mut">Abstand zum ETF heute</span><b class="${cls(diff)}">${diff == null ? "–" : (diff > 0 ? "+" : "") + eur(diff)}</b></div></div>
+  const sel = zeitraum(r, key), e = sel.etf, diff = gegenEtf(sel);
+  box.innerHTML = `<div class="btn-row chips-row">${r.periods.map((p) => `<button class="fchip${p.key === sel.key ? " on" : ""}" data-hk="${p.key}" aria-pressed="${p.key === sel.key}" type="button">${esc(p.label)}</button>`).join("")}</div>
+    <div class="facts">${fact("Depot", pct(sel.ttwror * 100), vz(sel.ttwror))}${fact("Welt-ETF", e?.ttwror == null ? "–" : pct(e.ttwror * 100), vz(e?.ttwror))}${fact("Unterschied", diff == null ? "–" : signEur(diff), vz(diff))}</div>
     <div class="proj" id="h-vchart"></div>
-    <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.85)"></i>Depot ${eur(sel.value_end)}</span><span><i style="background:rgba(255,255,255,.45)"></i>Welt-ETF ${e ? eur(e.value_end) : "–"}</span></div>`;
+    <div class="cmp-legend dots"><span><i style="background:rgba(255,255,255,.85)"></i>Depot</span><span><i style="background:rgba(255,255,255,.45)"></i>Welt-ETF, gestrichelt</span></div>`;
   box.querySelectorAll("[data-hk]").forEach((b) => b.addEventListener("click", () => drawHeuteVerlauf(r, b.dataset.hk)));
+  verlaufChart($("#h-vchart"), r, sel);
+}
+function verlaufChart(el, r, sel) {
+  const s = r.series, idx = s.dates.map((d, i) => i).filter((i) => s.dates[i] >= sel.start && s.dates[i] <= sel.end);
   const lbl = idx.map((i) => new Date(s.dates[i]).toLocaleDateString("de-DE", idx.length > 70 ? { month: "short", year: "2-digit" } : { day: "2-digit", month: "2-digit" }));
-  drawLines($("#h-vchart"), lbl, [{ v: idx.map((i) => s.etf[i]), c: "rgba(255,255,255,.45)", dash: true }, { v: idx.map((i) => s.value[i]), c: "rgba(255,255,255,.85)" }], { fit: true });
+  drawLines(el, lbl, [...(s.etf ? [{ v: idx.map((i) => s.etf[i]), c: "rgba(255,255,255,.45)", dash: true }] : []), { v: idx.map((i) => s.value[i]), c: "rgba(255,255,255,.85)" }], { fit: true });
 }
 
-// Positionen kompakt: Kursverlauf, Ergebnis und die Lage zwischen Stop und Ziel
+// Abstand zum Stop in Worten; Orange nur, wenn der Kurs schon darunter liegt
+function stopLage(p, kurz = false) {
+  if (p.stop == null) return '<span class="mut">kein Stop</span>';
+  if (!p.price) return '<span class="mut">–</span>';
+  // über dem Stop: so weit darf der Kurs noch fallen; unter dem Stop: so weit liegt er schon darunter
+  const weg = p.side !== "short" ? p.price - p.stop : p.stop - p.price, d = weg / (weg > 0 ? p.price : p.stop) * 100;
+  return d <= 0 ? `<span class="warn">${kurz ? "unterschritten" : `${num(-d, 1)} % ${p.side !== "short" ? "darunter" : "darüber"}`}</span>` : `<span class="mut">${num(d, 1)} % ${kurz ? "entfernt" : "Abstand"}</span>`;
+}
+
+// Positionen als Tabelle: Wert, Ergebnis und Abstand zum Stop
 function drawHeutePositions(ps) {
   const box = $("#h-pos-rows");
   if (!box) return;
@@ -614,44 +627,62 @@ function drawHeutePositions(ps) {
       <div class="btn-row" style="justify-content:center;margin-top:12px"><button class="btn ghost" data-page="signale" type="button">Zu den Signalen</button></div></div>`;
     return;
   }
-  const offen = ps.filter((x) => x.data_issue).length;   // „nichts offen“ wäre sonst falsch beruhigend
-  if (offen && !$("#h-ungeprueft")) $("#h-alerts .card-sub")?.insertAdjacentHTML("afterend", `<div class="warn-line" id="h-ungeprueft">${offen} Position${offen === 1 ? "" : "en"} nicht geprüft: Kursdaten fehlen oder sind nicht verlässlich. Kurs und Stop beim Broker prüfen.</div>`);
-  box.innerHTML = ps.map((x, i) => {
-    const target = x.tp1 ?? x.tp2, long = x.side !== "short";
-    const dist = x.stop != null && x.price ? (long ? x.price - x.stop : x.stop - x.price) / x.price * 100 : null;
-    return `<div class="cp-row tap" data-hp="${i}">
-      <div class="cp-name"><b>${esc(x.ticker)}</b> ${actionStatus(x)}<div class="mut">${esc(String(x.name ?? "").slice(0, 34))} · ${num(x.shares, x.shares % 1 ? 3 : 0)} Stk · seit ${shortDate(x.entry_date)}</div></div>
-      <div class="cp-spark" data-chart="${esc(x.ticker)}" ${x.stop != null ? `data-stop="${x.stop}"` : ""} ${target ? `data-target="${target}"` : ""}><svg class="spark"></svg></div>
-      <div class="cp-res"><b class="${x.pnl_pct == null ? "" : x.pnl_pct >= 0 ? "up" : "dn"}">${pct(x.pnl_pct)}</b><span class="mut">${x.value_eur != null ? eur(x.value_eur) : "kein Kurs"}</span></div>
-      ${x.data_issue ? `<div class="warn-line cp-range">${esc(x.data_issue)}</div>` : ""}
-      ${x.stop != null ? `<div class="cp-range">${rangeBar(x.stop, x.price, target, x.side, ["Stop " + num(x.stop) + (dist != null ? ` · ${num(dist, 1)} % entfernt` : ""), target ? "Ziel " + num(target) : exitName(x.horizon)])}</div>` : ""}
-    </div>`;
-  }).join("");
+  box.innerHTML = `<table class="t lead"><thead><tr><th>Name</th><th>Wert</th><th>Seit Kauf</th><th class="opt">Stop</th></tr></thead><tbody>
+    ${sortBy(ps, regelRang, 1).map((x) => `<tr class="tap" data-hp="${ps.indexOf(x)}"><td>${nameCell(esc(nameOf(x)), [artOf(x), tk(x), x.side === "short" ? "Short" : ""].filter(Boolean).join(" · "))}${x.data_issue ? `<small class="ns warn">${esc(x.data_issue)}</small>` : ""}</td>
+      <td>${x.value_eur != null ? eur(x.value_eur) : "kein Kurs"}</td><td class="${vz(x.pnl_pct)}">${pct(x.pnl_pct)}</td><td class="opt">${stopLage(x, true)}</td></tr>`).join("")}</tbody></table>`;
   box.querySelectorAll("[data-hp]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.hp])));
-  hydrateCharts(box);
 }
 
-// Signale kompakt: was die Regel heute zeigt, ohne Stückzahl (die rechnet jeder im Signal-Blatt selbst)
+// „Zu tun“: Positionen, bei denen gerade eine deiner Regeln greift. Sie bleiben stehen, bis es erledigt ist.
+// Dazu ungelesene Hinweise zu Stop und Verkauf, die davon noch nicht abgedeckt sind.
+const TODO_AKTION = ["verkaufen", "teilverkauf", "stop"];
+const deText = (s) => String(s ?? "").replace(/(\d)\.(\d{2})(?![\d.])/g, "$1,$2");   // „157.74“ aus Servertexten
+function drawHeuteTodo(ps) {
+  const box = $("#h-alerts"), o = S.overview;
+  if (!box || !o) return;
+  const live = (ps || []).filter((p) => TODO_AKTION.includes(p.action)), done = new Set(live.map((p) => p.ticker));
+  const isTodo = (a) => !a.seen && (a.level === "sell" || a.kind === "stop" || a.kind === "verkauf") && !done.has(a.ticker);
+  const hints = (o.alerts || []).filter(isTodo).slice(0, 6), other = (o.alerts || []).filter((a) => !isTodo(a) && !(done.has(a.ticker) && !a.seen)).slice(0, 8);
+  const pos = (tk) => (ps || []).find((p) => p.ticker === tk);
+  const zeile = (titel, text, knopf) => `<div class="todo"><span class="dot"></span><div><b>${titel}</b><p>${text}</p><div class="todo-b">${knopf}</div></div></div>`;
+  const liveRow = (p) => {
+    const i = ps.indexOf(p), name = esc(nameOf(p)), long = p.side !== "short", d = p.stop != null && p.price ? (long ? p.stop - p.price : p.price - p.stop) / p.stop * 100 : null;
+    if (p.action === "stop") return zeile(`${name}: ${RULE_STATE.stop}`, `Von ${num(p.stop)} auf ${num(p.new_stop)} ${esc(cur(p.currency))}. Danach auch beim Broker ändern.`, `<button class="btn small ghost" data-todo="${i}">Stop ansehen</button>`);
+    if (p.action === "teilverkauf") return zeile(`${name}: ${RULE_STATE.teilverkauf}`, esc(deText(p.reason)), `<button class="btn small" data-todo="${i}">Teilverkauf prüfen</button>`);
+    return zeile(`${name}: ${d > 0 ? `Stop ist ${long ? "unterschritten" : "überschritten"}` : RULE_STATE.verkaufen}`,
+      d > 0 ? `Kurs ${num(d, 1)} % ${long ? "unter" : "über"} dem Stop bei ${num(p.stop)} ${esc(cur(p.currency))}. Deine Regel meldet einen Verkauf.` : esc(deText(p.reason)), `<button class="btn small" data-todo="${i}">Verkauf prüfen</button>`);
+  };
+  const hintRow = (a) => { const p = pos(a.ticker); return zeile(esc(p ? a.title.replace(a.ticker, nameOf(p)) : a.title), esc(deText(a.detail)),
+    `${p ? `<button class="btn small ghost" data-todo="${ps.indexOf(p)}">Ansehen</button>` : ""}<button class="btn small ghost" data-seen="${a.id}">Erledigt</button>`); };
+  const n = live.length + hints.length, offen = (ps || []).filter((x) => x.data_issue).length;   // „nichts offen“ wäre sonst falsch beruhigend
+  const neu = other.filter((a) => !a.seen).length;
+  $("#h-cockpit")?.classList.toggle("hat-todo", n + offen > 0);
+  box.innerHTML = `${kopf("Zu tun", n ? `${n} ${n === 1 ? "Punkt" : "Punkte"} aus deinem Depot` : ps ? "Nichts offen" : "Positionen werden geprüft …")}
+    ${offen ? `<div class="warn-line" id="h-ungeprueft">${offen} Position${offen === 1 ? "" : "en"} nicht geprüft: Kursdaten fehlen oder sind nicht verlässlich. Kurs und Stop beim Broker prüfen.</div>` : ""}
+    ${live.map(liveRow).join("")}${hints.map(hintRow).join("")}
+    ${n || !ps ? "" : '<p class="card-sub" style="margin-top:10px">Keine Regel ausgelöst. Ausgelöste Regeln und neue Stops erscheinen hier.</p>'}
+    ${other.length ? `<details class="more-alerts"><summary>Weitere Hinweise: ${other.length}${neu ? `, davon ${neu} neu` : ""}</summary>${other.map(alertRow).join("")}
+      ${neu ? '<div class="btn-row"><button class="btn small ghost" data-seen="">Alle als gelesen markieren</button></div>' : ""}</details>` : ""}`;
+  box.querySelectorAll("[data-todo]").forEach((b) => b.addEventListener("click", () => openPosition(ps[+b.dataset.todo])));
+  box.querySelectorAll("[data-seen]").forEach((b) => b.addEventListener("click", () => { b.disabled = true; markSeen(+b.dataset.seen || null).catch((e) => toast(e.message)); }));
+}
+
+// Signale kurz: was die Regel heute zeigt, ohne Stückzahl (die rechnet jeder im Signal-Blatt selbst)
 function drawHeuteSignals(sc) {
   const box = $("#h-sig-rows");
   if (!box) return;
-  const all = sc?.cands || [], ok = all.filter((c) => c.rule_ok !== false), off = all.filter((c) => c.rule_ok === false);
-  const why = {};
-  off.forEach((c) => { const k = c.rule_note || "Regel greift heute nicht"; why[k] = (why[k] || 0) + 1; });
+  const all = sc?.cands || [], ok = all.filter((c) => c.rule_ok !== false), off = all.length - ok.length;
   const sub = $("#h-sig .card-sub");
-  if (sub && sc?.time) sub.textContent = "Scan vom " + new Date(sc.time).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + " Uhr" + (sc.stand?.alt ? " · Kurse veraltet" : "");
-  box.innerHTML = (ok.length ? ok.slice(0, 6).map((c) => {
-    const st = c.stats, target = c.tp1 ?? c.tp2, long = c.side === "long";
-    return `<div class="cp-sig tap" data-hs="${all.indexOf(c)}">
-      <div class="cp-name"><b>${esc(c.ticker)}</b> ${status(long ? "Long" : "Short", long ? "green" : "red")}<div class="mut">${esc(String(c.name ?? "").slice(0, 34))} · ${esc(c.horizon_label || "")}</div></div>
-      <div class="cp-nums"><span><small class="mut">Kurs</small>${num(c.price)} ${esc(cur(c.currency))}</span><span><small class="mut">Stop</small>${num(c.stop)}</span>
-        <span><small class="mut">Ziel</small>${target ? num(target) : "–"}</span><span><small class="mut">Backtest Ø netto</small><b class="${(st?.avg_net_pct ?? 0) >= 0 ? "up" : "dn"}">${st ? pct(st.avg_net_pct) : "–"}</b></span></div>
-    </div>`;
-  }).join("") : '<div class="empty" style="padding:10px 0">Heute keine Signale, bei denen die Regel greift.</div>')
-    + (ok.length > 6 ? `<p class="foot-note" style="margin:8px 0 0">${ok.length - 6} weitere unter Signale.</p>` : "")
-    + (off.length ? `<p class="foot-note" style="margin:8px 0 0">${off.length} weitere, bei denen die Regel heute nicht greift: ${Object.entries(why).map(([k, n]) => `${esc(k)} (${n})`).join(", ")}</p>` : "");
+  if (sub && sc?.time) sub.innerHTML = `Scan vom ${zeitDe(sc.time)}${sc.stand?.alt ? ' · <span class="warn">Kurse veraltet</span>' : ""}`;
+  const unbelegt = ok.filter((c) => c.market_evidence === "nicht belegt").length;
+  box.innerHTML = (ok.length ? ok.slice(0, 4).map((c) => `<button class="li tap" data-hs="${all.indexOf(c)}" type="button"><span>${nameCell(`${esc(nameOf(c))}${c.side === "short" ? " (Short)" : ""}`, `${esc(hzKurz(c))} · Stop ${num(c.stop)} ${esc(cur(c.currency))}`)}</span>
+      <span class="r">${num(c.price)} ${esc(cur(c.currency))}</span></button>`).join("") : '<div class="empty" style="padding:10px 0">Heute keine Signale, bei denen die Regel greift.</div>')
+    + (ok.length > 4 || off ? `<p class="foot-note" style="margin:10px 0 0">${[ok.length > 4 ? `${ok.length - 4} weitere unter Aktien-Ideen` : "", off ? `${off} weitere, bei denen die Regel heute nicht greift` : ""].filter(Boolean).join(", ")}.</p>` : "")
+    + (unbelegt ? `<p class="foot-note" style="margin:10px 0 0">Bei ${unbelegt === ok.length ? (ok.length === 1 ? "diesem Signal" : "allen Signalen") : `${unbelegt} von ${ok.length} Signalen`} ist nicht belegt, dass die Regel im Markt der Aktie einen Index-ETF schlägt.</p>` : "");
   box.querySelectorAll("[data-hs]").forEach((el) => el.addEventListener("click", () => openSignal(all[+el.dataset.hs])));
 }
+const HZ_KURZ = { kurz: "Kurz", swing: "Swing", mittel: "Mittel" };
+const hzKurz = (c) => HZ_KURZ[c.horizon] || c.horizon_label || "";
 
 // Kursdatum nur nennen, wenn der Kurs alt ist; „Heute“ bleibt dann leer
 const kursAlt = (w) => (w.price_stale ? `<small class="cp-sub" style="color:var(--orange)">vom ${tagDe(w.price_date)}</small>` : "");
@@ -660,21 +691,20 @@ function drawHeuteWatch(ws) {
   const box = $("#h-watch-rows");
   if (!box) return;
   if (!ws.length) { box.innerHTML = '<div class="empty" style="padding:10px 0">Noch nichts auf der Watchlist.</div>'; return; }
-  box.innerHTML = `<div class="tscroll"><table class="t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Heute</th><th>Seit Aufn.</th></tr></thead><tbody>
-    ${ws.slice(0, 10).map((w, i) => `<tr class="tap" data-hw="${i}"><td>${esc(w.ticker)}${w.signal ? ` ${status("Signal", "green")}` : ""}${w.triggered ? ` ${status("Alarm", "orange")}` : ""}<small class="mut cp-sub">${esc(String(w.name ?? "").slice(0, 30))}</small></td>
-      <td>${w.price == null ? "–" : num(w.price) + " " + esc(cur(w.currency))}${kursAlt(w)}</td>
-      <td class="${w.change_pct == null ? "" : w.change_pct >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
-      <td class="${(w.since_pct ?? 0) >= 0 ? "up" : "dn"}">${pct(w.since_pct)}</td></tr>`).join("")}</tbody></table></div>
-    ${ws.length > 10 ? `<p class="foot-note" style="margin:8px 0 0">${ws.length - 10} weitere unter Watchlist.</p>` : ""}`;
+  const rows = [...ws].sort((a, b) => (b.triggered ? 1 : 0) - (a.triggered ? 1 : 0)).slice(0, 5);   // ausgelöste Alarme zuerst
+  box.innerHTML = rows.map((w) => `<button class="li tap" data-hw="${ws.indexOf(w)}" type="button"><span>${nameCell(esc(nameOf(w)), `${w.price == null ? "kein Kurs" : `${num(w.price)} ${esc(cur(w.currency))}`}${w.triggered ? ' · <span class="warn">Kursalarm ausgelöst</span>' : w.signal ? " · aktuelles Signal" : ""}`)}${kursAlt(w)}</span>
+      <span class="r ${vz(w.change_pct)}">${pct(w.change_pct)}</span></button>`).join("")
+    + (ws.length > 5 ? `<p class="foot-note" style="margin:10px 0 0">${ws.length - 5} weitere auf der Watchlist.</p>` : "");
   box.querySelectorAll("[data-hw]").forEach((el) => el.addEventListener("click", () => openWatch(ws[+el.dataset.hw])));
 }
 
 function alertRow(a) {
   return `<div class="alert ${esc(a.level)} ${a.seen ? "" : "unseen"}"><span class="dot"></span>
-    <div><div class="t">${esc(a.title)}</div>${a.detail ? `<div class="d">${esc(a.detail)}</div>` : ""}</div>
+    <div><div class="t">${esc(a.title)}</div>${a.detail ? `<div class="d">${esc(deText(a.detail))}</div>` : ""}</div>
     <span class="time">${when(a.created)}</span></div>`;
 }
-async function markSeen() { if (S.overview?.unseen) { await api("/api/alerts/seen", { body: { profil: S.profile } }); await refreshOverview(); } }
+// Einen Hinweis (id) oder alle des Profils als gelesen speichern
+async function markSeen(id = null) { await api("/api/alerts/seen", { body: { profil: S.profile, ...(id ? { id } : {}) } }); await refreshOverview(); }
 
 let jobTimer = null;
 async function refreshDepotPrices(event) {
@@ -716,7 +746,7 @@ function pollJob() {
       }
       S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null;
       await refreshOverview();
-      if (j.mode === "prices" && S.tab === "depot") renderDepot();
+      if (["heute", "depot"].includes(S.tab)) PAGES[S.tab]();   // neue Kurse gleich zeigen
       const message = j.mode === "prices" ? (j.error || [j.step, j.warning].filter(Boolean).join(" · "))
         : (j.error ? "Tageslauf mit Fehler beendet" : "Tageslauf fertig");
       toast(message);
@@ -727,30 +757,21 @@ function pollJob() {
 
 /* ---------- Signale ---------- */
 
-// Filter-Screener (Kennzahlen, Frag den Screener): erreichbar über den Filter-Knopf in der Suche
+// Aktien filtern nach Kennzahlen (und Frag den Screener): erreichbar über den Filter-Knopf in der Suche
 function renderFilter() {
   view.innerHTML = `<button class="pill-btn back-btn" data-go="suche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>Zur Suche</button>
-    <h1 class="page">Filter</h1><p class="page-sub">Alle Aktien aus S&amp;P 500, Nasdaq 100 und den DAX-Indizes nach Kennzahlen filtern</p><div id="scr"></div>`;
+    <h1 class="page">Aktien filtern</h1><p class="page-sub">Alle Aktien aus S&amp;P 500, Nasdaq 100 und den DAX-Indizes nach Kennzahlen</p><div id="scr"></div>`;
   return renderScreener($("#scr"));
 }
 
 async function renderSignale(force = false) {
-  // Ein Werkzeugzeile statt drei Umschalter übereinander: Horizont und Auswahl als kleine Auswahllisten
-  view.innerHTML = `${head("signale")}
-    <div class="toolbar sig-tools">
-      <label class="mini-sel">Horizont <select id="hzsel" class="pill-btn">${[["", "Auto"], ["kurz", "Kurz"], ["swing", "Swing"], ["mittel", "Mittel"]].map(([h, l]) => `<option value="${h}" ${(S.hz || "") === h ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label class="mini-sel">Zeigen <select id="fsel" class="pill-btn">${[["alle", "Alle"], ["belegt", "Ohne „nicht belegt“"], ["regel", "Regel erfüllt"], ["long", "Long"], ["short", "Short"]].map(([f, l]) => `<option value="${f}" ${S.filter === f ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <button class="pill-btn icon-btn" id="rescan" aria-label="Neu scannen" title="Neu scannen">${ICON.refresh}</button></div>
-    <div class="nfilter bull-f" id="bullf" role="group" aria-label="Bullenfilter"></div>
-    <div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
-  $("#fsel").addEventListener("change", (e) => { S.filter = e.target.value; drawSignals(); });
-  drawBullChips();
-  $("#rescan").addEventListener("click", () => renderSignale(true));
-  $("#hzsel").addEventListener("change", (e) => { S.hz = e.target.value; S.hscan = null; renderSignale(); });
+  view.innerHTML = `${head("signale")}<div id="sig-bar"></div><div id="bullf"></div><div id="list">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
+  drawSigBar();
+  drawBull();
   try {
     if (S.hz) {   // gewählter Horizont: eigener Scan, Standard-Scan (S.scan) bleibt unberührt
       if (!S.hscan || S.hscan.horizon !== S.hz || force) {
-        ($("#list") || {}).innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan für ${esc(S.hz)} läuft, etwa eine halbe Minute …</div>`;
+        ($("#list") || {}).innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan für ${esc(HZ_KURZ[S.hz] || S.hz)} läuft, etwa eine halbe Minute …</div>`;
         S.hscan = await api(`/api/scan?${q(`&horizont=${S.hz}` + (force ? "&refresh=1" : ""))}`);
       }
     } else if (!S.scan || force) {
@@ -762,7 +783,25 @@ async function renderSignale(force = false) {
   } catch (e) { ($("#list") || {}).innerHTML = `<div class="empty">Scan fehlgeschlagen: ${esc(e.message)}</div>`; }
 }
 
-// Signal-Karten sortieren. "Score" ist die Reihenfolge des Scanners (Composite-Score).
+// Eine Zeile zum Einstellen: Horizont, Auswahl, Sortierung und der Bullenfilter als „Weitere Filter“
+const SIG_FILTER = [["alle", "Alle Signale"], ["belegt", "Ohne „nicht belegt“"], ["regel", "Regel erfüllt"], ["long", "Long"], ["short", "Short"]];
+function drawSigBar() {
+  const box = $("#sig-bar"); if (!box) return;
+  const sf = sortPref("signale", { k: "score", dir: 1 }), sel = (id, opts, cur0) => `<select id="${id}" class="pill-btn">${opts.map(([v, l]) => `<option value="${v}" ${cur0 === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const n = BULL_F.filter(([k]) => bullPref()[k]).length;
+  box.innerHTML = `<button class="pill-btn bar-auf" type="button" aria-expanded="${!!S.barAuf}">Filter und Sortierung</button>` + sortBar("ssort", SIGNAL_SORT, sf,
+    `<label>Horizont ${sel("hzsel", [["", "Automatisch"], ...Object.entries(HZ_KURZ)], S.hz || "")}</label><label>Zeigen ${sel("fsel", SIG_FILTER, S.filter)}</label>`,
+    `<button class="pill-btn${n || S.bullOpen ? " on" : ""}" id="bull-auf" type="button" aria-expanded="${!!S.bullOpen}">Weitere Filter${n ? ` (${n})` : ""}</button><button class="pill-btn push" id="rescan" type="button">Neu scannen</button>`);
+  $("#ssort").classList.toggle("auf", !!S.barAuf);
+  $(".bar-auf").addEventListener("click", (e) => { S.barAuf = !S.barAuf; e.currentTarget.setAttribute("aria-expanded", S.barAuf); $("#ssort").classList.toggle("auf", S.barAuf); });
+  $("#fsel").addEventListener("change", (e) => { S.filter = e.target.value; drawSignals(); });
+  $("#hzsel").addEventListener("change", (e) => { S.hz = e.target.value; S.hscan = null; renderSignale(); });
+  $("#rescan").addEventListener("click", () => renderSignale(true));
+  $("#bull-auf").addEventListener("click", () => { S.bullOpen = !S.bullOpen; drawSigBar(); drawBull(); });
+  bindSortBar("ssort", sf, (k) => (SIGNAL_SORT.find((c) => c[0] === k) || SIGNAL_SORT[0])[3], () => { drawSigBar(); drawSignals(); });
+}
+
+// Signale sortieren. "Score" ist die Reihenfolge des Scanners (Composite-Score).
 const SIGNAL_SORT = [
   ["score", "Score", null, 1],
   ["comp_rank", "Rang", (c) => c.comp_rank, -1],
@@ -771,12 +810,13 @@ const SIGNAL_SORT = [
   ["name", "Name", (c) => (c.name || c.ticker).toLowerCase(), 1],
 ];
 
-// Stand der Signale ganz oben: Kursdatum und Scanzeit, veraltet als Warnung (Urteil kommt vom Server)
-function signalStand(scan) {
+// Stand der Signale: Kursdatum und Scanzeit in der Karte, veraltet zusätzlich als Warnung oben (Urteil kommt vom Server)
+function standText(scan) {
   const s = scan.stand || {};
-  const text = `${s.bis ? `Schlusskurse vom ${s.von === s.bis ? "" : `${tagDe(s.von)} bis `}${tagDe(s.bis)}` : "Kein Kursdatum"} · Scan vom ${scan.time ? zeitDe(scan.time) : "–"}`;
-  return s.alt ? `<div class="warn-line">Veraltet: ${text}. Kurse und Stops können überholt sein. Neue Kurse lädt der Tageslauf (Einstellungen).</div>`
-    : `<p class="page-sub" style="margin-bottom:8px">${text}</p>`;
+  return `${s.bis ? `Schlusskurse vom ${s.von === s.bis ? "" : `${tagDe(s.von)} bis `}${tagDe(s.bis)}` : "Kein Kursdatum"}, Scan vom ${scan.time ? zeitDe(scan.time) : "–"}`;
+}
+function signalStand(scan) {
+  return scan.stand?.alt ? `<div class="warn-line" style="margin:0 4px 12px">Veraltet: ${standText(scan)}. Kurse und Stops können überholt sein. Neue Kurse lädt der Tageslauf (Einstellungen › App).</div>` : "";
 }
 
 function drawSignals() {
@@ -801,26 +841,37 @@ function drawSignals() {
   const dw = scan.info?.data_warning, dd = scan.info?.dropped?.dropped_data || 0,
     db = scan.info?.dropped?.dropped_broker || 0;
   const neg = cs.filter((c) => (c.warnings || []).some((w) => w.startsWith("Backtest negativ"))).length;
-  list.innerHTML = signalStand(scan) + (dw ? `<div class="warn-line">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
-    (evHidden ? `<p class="page-sub">${evHidden} Signal${evHidden === 1 ? "" : "e"} mit Status „nicht belegt“ ausgeblendet.</p>` : "") +
-    (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben.</div>` : "") +
-    (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
-    (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
-    (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Depot-Backtest sagte der Score unter den Signalen eines Tages nichts voraus. Was die Regel im Test brachte, zeigte sich nur im Schnitt über viele Signale. Mehr als der Index-ETF ist in den meisten Märkten nicht belegt.</p>` : "") +
-    (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
-    (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
-      : `<div class="empty"><b>Heute keine Signale.</b><br>${cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : evHidden ? "Alle heutigen Signale hatten den Status „nicht belegt“ (Filter „Alle“ zeigt sie)." : scan.info?.scanned ? "Keine Aktie erfüllt heute die Regeln." : "Es wurde keine Aktie geprüft, weil keine brauchbaren Kurse gespeichert sind. Das ist kein Urteil über den Markt."}</div>`) +
+  const shorts = buy.some((c) => c.side === "short");
+  const leer = cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : evHidden ? "Alle heutigen Signale hatten den Status „nicht belegt“ („Alle Signale“ zeigt sie)."
+    : scan.info?.scanned ? "Keine Aktie erfüllt heute die Regeln." : "Es wurde keine Aktie geprüft, weil keine brauchbaren Kurse gespeichert sind. Das ist kein Urteil über den Markt.";
+  const zusatz = [scan.info?.scanned ? `${scan.info.scanned} Aktien geprüft` : "", evHidden ? `${evHidden} mit Status „nicht belegt“ ausgeblendet` : "", dd ? `${dd} ausgelassen, weil Kursdaten veraltet, lückenhaft oder eingefroren sind` : "",
+    db ? `${db} ausgeblendet, die es bei Trade Republic nicht gibt` : ""].filter(Boolean).join(", ");
+  list.innerHTML = signalStand(scan) + (dw ? `<div class="warn-line" style="margin:0 4px 12px">${esc(dw)}</div>` : "") + bullLine(bf, bullHidden) +
+    `<article class="card">${kopf(buy.length ? `${buy.length} ${shorts ? (buy.length === 1 ? "Signal" : "Signale") : buy.length === 1 ? "Kaufsignal" : "Kaufsignale"}` : "Heute keine Signale", standText(scan))}
+      ${buy.length ? `<table class="t lead sig-t"><thead><tr><th>Aktie</th><th>Kurs</th><th>Stop</th><th>Abstand</th><th>Risikoklasse</th><th>Beleg im Markt</th><th></th></tr></thead><tbody>${buy.map(signalRow).join("")}</tbody></table>` : `<div class="empty">${leer}</div>`}
+      ${neg ? `<div class="warn-line">${neg} dieser Signale kommen aus Regeln, die im Backtest für diesen Horizont nach Kosten Geld verloren haben.</div>` : ""}
+      ${zusatz ? `<p class="foot-note">${zusatz}.</p>` : ""}</article>` +
     (S.filter === "short" && !cs.length ? shortEmptyNote(scan) : "") +
-    (blocked.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Gesperrt (${blocked.length}) · Regel nicht erfüllt</h3>
-      <article class="card"><div class="rows">${blocked.map((c) => `<div class="row tap" data-b="${cs.indexOf(c)}"><span class="k"><b>${esc(c.ticker)}</b> ${esc((c.name || "").slice(0, 26))}</span>
-        <span class="v" style="color:var(--orange);text-align:right;white-space:normal">${esc(c.rule_note || "Regel greift nicht")}</span></div>`).join("")}</div></article>` : "") +
-    `<div id="near"></div>` + offenlegungCard(scan.offenlegung) +
-    `<p class="foot-note">Stand ${when(scan.time)} · ${scan.info?.scanned ?? 0} Aktien geprüft${S.hz ? ` · Horizont ${esc(S.hz)}` : ""}</p>`;
+    (blocked.length ? `<article class="card">${kopf(`Gesperrt: ${blocked.length} ${blocked.length === 1 ? "Signal" : "Signale"}`, "Die Regel greift heute nicht, deshalb kein Kauf nach Regel")}
+      ${blocked.map((c) => `<button class="li tap" data-b="${cs.indexOf(c)}" type="button"><span>${nameCell(esc(nameOf(c)), esc(c.ticker))}</span><span class="r warn" style="white-space:normal">${esc(c.rule_note || "Regel greift nicht")}</span></button>`).join("")}</article>` : "") +
+    `<div id="near"></div>` + signalLegende(buy) + offenlegungCard(scan.offenlegung);
   drawNearSignals();
-  bindSortBar("ssort", sf, (k) => (SIGNAL_SORT.find((c) => c[0] === k) || SIGNAL_SORT[0])[3], drawSignals);
   list.querySelectorAll("[data-i]").forEach((el) => el.addEventListener("click", () => openSignal(buy[+el.dataset.i])));
   list.querySelectorAll("[data-b]").forEach((el) => el.addEventListener("click", () => openSignal(cs[+el.dataset.b])));
-  hydrateCharts(list);
+}
+
+// Was unter jedem Signal gleich ist, steht einmal hier: Reihenfolge, Beleg, Risikoklasse und das Testergebnis der Regel
+function signalLegende(list) {
+  if (!list.length) return "";
+  const regeln = new Map();
+  list.forEach((c) => regeln.set([c.setup, c.horizon, c.side].join("|"), c));
+  // Der Backtest zählt alle Märkte des Scans zusammen, „Beleg im Markt“ jeden Markt für sich
+  const bt = (c) => { const st = c.stats; return !st ? "kein Backtest" : `im Backtest über alle Märkte zusammen nach Kosten ${c.robust ? "verlässlich im Plus" : st.avg_net_pct > 0 ? "im Plus, aber nicht verlässlich" : "im Minus"}. ${gegenIndex(c).text}, ${SURV}`; };
+  return `<article class="card">${kopf("So liest du die Signale")}
+    <div class="legend3"><div><b>Reihenfolge</b><span>Keine Rangliste. Im Depot-Backtest sagte der Score unter den Signalen eines Tages nichts voraus. Was die Regel brachte, zeigte sich nur im Schnitt über viele Signale.</span></div>
+      <div><b>Beleg im Markt</b><span>Ob die Regel in diesem Markt im Rückblick mehr brachte als ein Index-ETF mit Dividenden. In den meisten Märkten ist das nicht belegt.</span></div>
+      <div><b>Risikoklasse</b><span>Wie stark die Aktie schwankt. Mehr Schwankung heißt mehr Abstand zum Stop und weniger Stück bei gleichem Risiko.</span></div></div>
+    <div class="rows">${[...regeln.values()].map((c) => `<div class="row"><span class="k">${esc(c.setup_text)}<br><small class="mut">${esc(c.horizon_label)} · ${bt(c)}.</small></span><span class="v">Regel: ${esc(c.evidence)}</span></div>`).join("")}</div></article>`;
 }
 
 // Kurz vor Signal: Aktien, denen für die Standardregel genau eine Bedingung fehlt. Nur Beobachtung, kein Kauf.
@@ -829,14 +880,14 @@ async function drawNearSignals() {
   const box = $("#near"); if (!box) return;
   let d;
   try { d = await api(`/api/kurz-vor-signal?${q()}`); } catch (e) { box.remove(); return; }
-  if (!$("#near")) return;
+  if (!box.isConnected) return;
   const items = d.items || [];
-  if (d.pending) { box.innerHTML = `<p class="foot-note">Kurz vor Signal erscheint, sobald der Scan fertig ist.</p>`; return; }
+  if (d.pending) { box.innerHTML = `<p class="foot-note">„Kurz vor einem Signal“ erscheint, sobald der Scan fertig ist.</p>`; return; }
   if (!items.length) { box.innerHTML = ""; return; }
-  box.innerHTML = `<h3 class="sub-title" style="margin:26px 0 8px">Kurz vor Signal (${items.length}) · eine Bedingung fehlt noch</h3>
-    <p class="page-sub">Diesen Aktien fehlt für die Regel genau eine Bedingung. Die App beobachtet sie selbst: Ist die Bedingung zum Tagesschluss erfüllt, kommt das normale Kaufsignal mit Push. Vorher kaufen ist nicht belegt.</p>
-    <article class="card"><div class="rows">${items.map((x, i) => `<div class="row tap" data-near="${i}"><span class="k"><b>${esc(x.ticker)}</b> ${esc((x.name || "").slice(0, 26))}<br><span style="font-size:12px;color:var(--text-2)">Fehlt: ${esc(x.label)}</span></span>
-      <span class="v" style="text-align:right;white-space:normal">${esc(x.gap_text)}</span></div>`).join("")}</div></article>`;
+  box.innerHTML = `<article class="card">${kopf("Kurz vor einem Signal", `${items.length} ${items.length === 1 ? "Aktie, bei der" : "Aktien, bei denen"} genau eine Bedingung fehlt. Vorher kaufen ist nicht belegt.`)}
+    <table class="t lead"><thead><tr><th>Aktie</th><th class="l">Was fehlt</th><th class="opt">Stand</th></tr></thead><tbody>
+    ${items.map((x, i) => `<tr class="tap" data-near="${i}"><td>${nameCell(esc(nameOf(x)), tk(x))}</td><td class="l txt">${esc(x.label)}<small class="ns nur-schmal">${esc(x.gap_text)}</small></td><td class="opt">${esc(x.gap_text)}</td></tr>`).join("")}</tbody></table>
+    <p class="foot-note">Ist die Bedingung zum Tagesschluss erfüllt, kommt das normale Kaufsignal mit Push.</p></article>`;
   box.querySelectorAll("[data-near]").forEach((el) => el.addEventListener("click", () => { const x = items[+el.dataset.near]; openStock(x.ticker, x.name); }));
 }
 
@@ -844,7 +895,7 @@ async function drawNearSignals() {
 // Status bewusst ohne Grün/Rot (das heißt in der App Gewinn/Verlust): voller, halber, leerer, gestrichelter Kreis
 const EBENE_ZEICHEN = { "erfüllt": "voll", "teilweise": "halb", "nicht erfüllt": "leer", "keine Daten": "ohne" };
 const PRUEF_FILTER = [["alle", "Alle"], ["voll", "Ertragsdaten vollständig"], ["luecke", "Ertragsdaten mit Lücken"], ["fehler", "Abruf gescheitert"]];
-const tagDe = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
+const tagDe = dmy;
 const zeitDe = (iso) => `${new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}, ${hhmm(iso)} Uhr`;   // Ortszeit, auch für UTC-Stempel
 const grossGeld = (v, c) => {
   const a = Math.abs(v), [t, e] = a >= 1e12 ? [1e12, "Bio."] : a >= 1e9 ? [1e9, "Mrd."] : [1e6, "Mio."];
@@ -871,22 +922,23 @@ function drawPruefung(d) {
   const f = S.pruefFilter || "alle";
   const items = d.items.filter((x) => f === "alle" || (f === "voll" && x.ertrag_vollstaendig) || (f === "luecke" && !x.ertrag_vollstaendig)
     || (f === "fehler" && x.lade_status.status === "fehler"));
-  const voll = d.items.filter((x) => x.ertrag_vollstaendig).length;
+  const voll = d.items.filter((x) => x.ertrag_vollstaendig).length, zelle = (x, k, l) => `<td class="l" data-l="${l}">${ebene(x.checks[k].status)}</td>`;
+  const leer = d.items.length ? "Keine Aktie passt zu diesem Filter." : d.pending ? "Der Scan läuft noch. Gleich noch einmal öffnen." : "Heute keine Kaufsignale zum Prüfen.";
   $("#prf").innerHTML = `
-    <div class="toolbar sig-tools"><label class="mini-sel">Datenlage <select id="prf-f" class="pill-btn">${PRUEF_FILTER.map(([k, l]) => `<option value="${k}" ${f === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      ${d.laden_erlaubt ? `<button class="pill-btn" id="prf-load">Kennzahlen laden</button>` : ""}</div>
-    <article class="card"><h3 class="card-title">So liest du das</h3>
-      <p class="reason" style="padding:0"><b>${esc(d.hinweis)}</b> ${esc(d.trend_hinweis)} ${esc(d.qualitaet_hinweis)}</p>
-      <div class="ebenen-legende">${Object.entries(EBENE_ZEICHEN).map(([t, z]) => `<span class="ebene"><i class="eb ${z}"></i>${t}</span>`).join("")}</div>
-      <p class="foot-note" style="margin:12px 0 0">Stand: Scan ${d.scan_time ? zeitDe(d.scan_time) : "–"} · Ertragsdaten vollständig bei ${voll} von ${d.items.length} Aktien (Quelle: Yahoo)</p></article>
-    ${d.items.length ? klumpenCard(d) : ""}
-    ${items.length ? `<div class="cards">${items.map(pruefCard).join("")}</div>` : `<div class="empty">${d.items.length ? "Keine Aktie passt zu diesem Filter." : d.pending ? "Der Scan läuft noch. Gleich noch einmal öffnen." : "Heute keine Kaufsignale zum Prüfen."}</div>`}
-    ${d.ausgelassen.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Nicht geprüft (${d.ausgelassen.length})</h3><article class="card"><div class="rows">${d.ausgelassen.map((x) => `<div class="row"><span class="k"><b>${esc(x.ticker)}</b> ${esc(String(x.name).slice(0, 26))}</span><span class="v" style="white-space:normal">${esc(x.grund)}</span></div>`).join("")}</div></article>` : ""}
-    ${d.shorts ? `<p class="foot-note">${d.shorts} Short-Signal${d.shorts === 1 ? "" : "e"} nicht geprüft: Die Ebenen gelten nur für Long.</p>` : ""}
-    <article class="card" style="margin-top:14px"><h3 class="card-title">Schattenprotokoll</h3>
-      <p class="reason" style="padding:0">Der Tageslauf speichert jeden Tag alle geprüften Signale mit Rohwerten, Ebenen, Stop und Lücken. Dazu kommen täglich ${d.querschnitt_je_tag} Aktien des S&P 500 reihum, unabhängig vom Scan. Einträge werden nie geändert. Erst daraus lässt sich später sagen, ob die Ebenen etwas taugen.</p>
-      <div class="rows"><div class="row"><span class="k">Bisher</span><span class="v">${d.protokoll.n} Einträge an ${d.protokoll.tage} Tag${d.protokoll.tage === 1 ? "" : "en"}${d.protokoll.von ? `, seit ${tagDe(d.protokoll.von)}` : ""}</span></div></div>
-      <div class="btn-row"><button class="btn ghost" id="prf-export" ${d.protokoll.n ? "" : "disabled"}>Protokoll als JSON speichern</button></div></article>`;
+    <div class="bar"><label>Ertragsdaten <select id="prf-f" class="pill-btn">${PRUEF_FILTER.map(([k, l]) => `<option value="${k}" ${f === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      ${d.laden_erlaubt ? `<button class="pill-btn push" id="prf-load" type="button">Kennzahlen laden</button>` : ""}</div>
+    <article class="card">${kopf(`${items.length} ${items.length === 1 ? "Kaufsignal" : "Kaufsignale"} auf drei Ebenen`, `Scan vom ${d.scan_time ? zeitDe(d.scan_time) : "–"}. Ertragsdaten vollständig bei ${voll} von ${d.items.length} Aktien (Quelle: Yahoo)`)}
+      ${items.length ? `<table class="t lead sig-t"><thead><tr><th>Aktie</th><th class="l">Ertrag</th><th class="l">Qualität und Bewertung</th><th class="l">Trend</th><th>Kurs</th><th>Stop</th></tr></thead><tbody>
+        ${items.map((x) => `<tr class="tap" data-pr="${d.items.indexOf(x)}"><td>${nameCell(esc(nameOf(x)), [tk(x), esc(x.eingabe.sector || "Sektor unbekannt"), esc(x.eingabe.country || "Land unbekannt")].filter(Boolean).join(" · "))}${x.lade_status.status === "fehler" ? `<small class="ns warn">${esc(x.lade_status.text)}</small>` : ""}</td>
+          ${zelle(x, "earnings", "Ertrag")}${zelle(x, "quality_valuation", "Qualität und Bewertung")}${zelle(x, "trend", "Trend")}<td data-l="Kurs">${num(x.eingabe.price)} ${esc(cur(x.eingabe.currency))}</td><td class="breit">${num(x.eingabe.stop_price)} ${esc(cur(x.eingabe.currency))}</td></tr>`).join("")}</tbody></table>
+        <p class="foot-note">Antippen zeigt die Werte dahinter und was fehlt.${d.shorts ? ` ${d.shorts} Short-Signal${d.shorts === 1 ? "" : "e"} nicht geprüft: Die Ebenen gelten nur für Long.` : ""}</p>` : `<div class="empty">${leer}</div>`}</article>
+    ${cols(`<article class="card">${kopf("So liest du die Ebenen")}
+      <div class="ebenen-legende">${Object.keys(EBENE_ZEICHEN).map(ebene).join("")}</div>
+      <p class="reason">${esc(d.hinweis)}</p><p class="reason">${esc(d.trend_hinweis)}</p><p class="reason">${esc(d.qualitaet_hinweis)}</p></article>`, d.items.length ? klumpenCard(d) : "")}
+    ${d.ausgelassen.length ? `<article class="card">${kopf(`Nicht geprüft: ${d.ausgelassen.length}`)}${d.ausgelassen.map((x) => `<div class="li"><span>${nameCell(esc(nameOf(x)), tk(x))}</span><span class="r" style="white-space:normal">${esc(x.grund)}</span></div>`).join("")}</article>` : ""}
+    <details class="card fold"><summary>${foldHead("Schattenprotokoll", `${d.protokoll.n} Einträge an ${d.protokoll.tage} Tag${d.protokoll.tage === 1 ? "" : "en"}${d.protokoll.von ? `, seit ${tagDe(d.protokoll.von)}` : ""}`)}</summary><div class="in">
+      <p class="reason">Der Tageslauf speichert jeden Tag alle geprüften Signale mit Rohwerten, Ebenen, Stop und Lücken. Dazu kommen täglich ${d.querschnitt_je_tag} Aktien des S&amp;P 500 reihum, unabhängig vom Scan. Einträge werden nie geändert. Erst daraus lässt sich später sagen, ob die Ebenen etwas taugen.</p>
+      <div class="btn-row"><button class="btn small ghost" id="prf-export" type="button" ${d.protokoll.n ? "" : "disabled"}>Protokoll als JSON speichern</button></div></div></details>`;
   $("#prf-f").addEventListener("change", (e) => { S.pruefFilter = e.target.value; drawPruefung(d); });
   $("#prf-load")?.addEventListener("click", async (e) => {
     e.currentTarget.disabled = true;
@@ -901,43 +953,46 @@ function drawPruefung(d) {
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     } catch (err) { toast(err.message); }
   });
-  $("#prf").querySelectorAll("[data-pt]").forEach((el) => el.addEventListener("click", () => openStock(el.dataset.pt, el.dataset.pn)));
+  $("#prf").querySelectorAll("[data-pr]").forEach((el) => el.addEventListener("click", () => openPruef(d.items[+el.dataset.pr])));
 }
+const ebene = (s) => `<span class="ebene"><i class="eb ${EBENE_ZEICHEN[s]}"></i>${esc(s)}</span>`;
 
 function klumpenCard(d) {
   const n = new Set(d.items.map((x) => x.ticker)).size;
   const zeile = (k, titel) => `<div class="row"><span class="k">${titel}</span><span class="v" style="white-space:normal">${Object.entries(d.concentration[k])
-    .map(([w, a]) => `${w === "?" ? "unbekannt" : esc(k === "currency" ? (CUR_NAME[w] || w) : w)} ${a}`).join(" · ")}</span></div>`;
-  return `<article class="card" style="margin-top:14px"><h3 class="card-title">Klumpenrisiko in dieser Liste</h3>
-    <p class="${d.concentration_warning.startsWith("Klumpen") ? "warn-line" : "reason"}" style="padding:0">${esc(d.concentration_warning)}</p>
-    <div class="rows">${zeile("sector", "Sektor")}${zeile("country", "Land")}${zeile("currency", "Währung")}</div>
-    <p class="foot-note" style="margin:12px 0 0">Gezählt über ${n} Aktien, ohne dein Depot. Dessen Aufteilung steht unter Depot › Verteilung.</p></article>`;
+    .map(([w, a]) => `${w === "?" ? "unbekannt" : esc(k === "currency" ? (CUR_NAME[w] || w) : w)} ${a}`).join(", ")}</span></div>`;
+  return `<article class="card">${kopf("Klumpen in dieser Liste", `Gezählt über ${n} Aktien, ohne dein Depot`, "verteilung", "Depot-Verteilung")}
+    <p class="${d.concentration_warning.startsWith("Klumpen") ? "warn-line" : "reason"}">${esc(d.concentration_warning)}</p>
+    <div class="rows">${zeile("sector", "Sektor")}${zeile("country", "Land")}${zeile("currency", "Währung")}</div></article>`;
 }
 
-function pruefCard(x) {
+// Werte hinter den drei Ebenen einer Aktie und was fehlt
+function openPruef(x) {
   const e = x.eingabe, ue = x.ertrag.eps_surprise_pct, rv = x.ertrag.eps_revision_90d_pct, cf = x.ertrag.free_cashflow;
   // Wert nur ohne Zusatz zeigen, wenn er gilt; veraltete Werte stehen da, aber als veraltet; sonst der Grund
   const wert = (k, text) => (k.status === "ok" ? text(k) : k.status === "veraltet" && k.wert != null ? `<span class="mut">${text(k)}</span><br><span class="mut">veraltet: ${esc(k.grund)}</span>` : `<span class="mut">keine Daten: ${esc(k.grund)}</span>`);
   const zeile = (l, v) => `<div class="row"><span class="k">${l}</span><span class="v" style="white-space:normal">${v}</span></div>`;
   const ls = x.lade_status;
-  return `<article class="card"><div class="card-head tap" data-pt="${esc(x.ticker)}" data-pn="${esc(x.name)}"><div><h3 class="card-title">${esc(x.ticker)}</h3><div class="card-sub">${esc(String(x.name).slice(0, 34))}</div></div>${ICON.arrow}</div>
-    <div class="ebenen">${[["earnings", "Ertrag"], ["quality_valuation", "Qualität und Bewertung"], ["trend", "Trend"]].map(([k, l]) => `<div class="ebene"><i class="eb ${EBENE_ZEICHEN[x.checks[k].status]}"></i><span>${l}<b>${esc(x.checks[k].status)}</b></span></div>`).join("")}</div>
-    <div class="rows">
-      ${zeile("Gewinnüberraschung", wert(ue, (k) => `${pct(k.wert)} · gemeldet ${tagDe(k.gemeldet_am)}`))}
-      ${zeile("Gewinnschätzung, 90 Tage", wert(rv, (k) => `${pct(k.wert)}${k.roh.hoch_30 != null && k.roh.runter_30 != null ? ` · 30 Tage: ${k.roh.hoch_30} hoch, ${k.roh.runter_30} runter` : ""}`))}
-      ${zeile("Free Cashflow, 12 Monate", wert(cf, (k) => `${grossGeld(k.wert, k.waehrung)} · bis ${tagDe(k.stichtag)}`))}
-      ${zeile("Kurs · Stop", `${num(e.price)} · ${num(e.stop_price)} ${cur(e.currency)}`)}
-    </div>
-    ${x.data_gaps.length ? `<details class="luecken"><summary>Keine Daten bei ${x.data_gaps.length} Feld${x.data_gaps.length === 1 ? "" : "ern"}: ${x.data_gaps.map((g) => esc(g.name)).join(", ")}</summary>
-      <div class="rows">${x.data_gaps.map((g) => zeile(esc(g.name), esc(g.grund))).join("")}</div></details>` : ""}
-    <p class="foot-note" style="margin:12px 0 0">Stand: Kurs ${tagDe(e.data_as_of)} · Kennzahlen ${x.ertrag.abgerufen ? zeitDe(x.ertrag.abgerufen) : "nicht geladen"}${ls.status === "fehler" ? ` · <span style="color:var(--orange)">${esc(ls.text)}</span>` : ""}
-      <br>${esc([e.sector || "Sektor unbekannt", e.country || "Land unbekannt", CUR_NAME[e.currency] || e.currency].join(" · "))}</p></article>`;
+  openSheet(`<div class="sheet-head"><div><h2>${esc(nameOf(x))}</h2><p>${esc([x.ticker, e.sector || "Sektor unbekannt", e.country || "Land unbekannt", CUR_NAME[e.currency] || e.currency].join(" · "))}</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub"><div class="sub-title">Drei Ebenen</div><div class="rows">
+      ${[["earnings", "Ertrag"], ["quality_valuation", "Qualität und Bewertung"], ["trend", "Trend"]].map(([k, l]) => zeile(l, ebene(x.checks[k].status))).join("")}</div></div>
+    <div class="sub"><div class="sub-title">Werte dahinter</div><div class="rows">
+      ${zeile("Gewinnüberraschung", wert(ue, (k) => `${pct(k.wert)}, gemeldet ${tagDe(k.gemeldet_am)}`))}
+      ${zeile("Gewinnschätzung, 90 Tage", wert(rv, (k) => `${pct(k.wert)}${k.roh.hoch_30 != null && k.roh.runter_30 != null ? `, in 30 Tagen ${k.roh.hoch_30} hoch, ${k.roh.runter_30} runter` : ""}`))}
+      ${zeile("Free Cashflow, 12 Monate", wert(cf, (k) => `${grossGeld(k.wert, k.waehrung)}, bis ${tagDe(k.stichtag)}`))}
+      ${zeile("Kurs", `${num(e.price)} ${cur(e.currency)}`)}${zeile("Stop laut Regel", `${num(e.stop_price)} ${cur(e.currency)}`)}</div>
+      <p class="foot-note">Kurs vom ${tagDe(e.data_as_of)}, Kennzahlen ${x.ertrag.abgerufen ? `vom ${zeitDe(x.ertrag.abgerufen)}` : "nicht geladen"}${ls.status === "fehler" ? `. <span class="warn">${esc(ls.text)}</span>` : ""}</p></div>
+    ${x.data_gaps.length ? `<div class="sub"><div class="sub-title">Keine Daten bei ${x.data_gaps.length} Feld${x.data_gaps.length === 1 ? "" : "ern"}</div>
+      <div class="rows">${x.data_gaps.map((g) => zeile(esc(g.name), esc(g.grund))).join("")}</div></div>` : ""}
+    <div class="sub"><div class="btn-row"><button class="btn small" id="prf-stock" type="button">Signal und Chart ansehen</button></div></div>`);
+  $("#prf-stock").addEventListener("click", () => openStock(x.ticker, x.name));
 }
 
 /* Bullenfilter (wie im Stock-Screener v2): Kaufsignale nur, wenn Land und/oder Sektor im Aufwärtstrend sind.
    Reiner Anzeige-Filter, Standard aus, Wahl bleibt im Browser. Ändert keine Regel, keinen Tageslauf, kein Papier-Profil.
    Gleiche Bedingungen wie in Runde 11 getestet (B1 Sektor, B2 Land, B4 beide): keine Variante bestand. */
-const BULL_F = [["land", "Land im Aufwärtstrend"], ["sektor", "Sektor im Aufwärtstrend"]];
+const BULL_F = [["land", "Land im Aufwärtstrend", "Nur wenn der Index des Markts über seiner 200-Tage-Linie liegt"],
+  ["sektor", "Sektor im Aufwärtstrend", "Nur wenn die Branche im selben Markt im Schnitt über ihrer 200-Tage-Linie liegt (mindestens 5 Aktien, sonst kein Urteil)"]];
 const BULL_TEST = { land: "10,3 %", sektor: "10,2 %", beide: "7,4 %", basis: "11,2 %" };
 function bullPref() { try { return { land: false, sektor: false, ...JSON.parse(localStorage.getItem("fs.bull") || "{}") }; } catch (e) { return { land: false, sektor: false }; } }
 // Short-Signale lässt der Filter in Ruhe; nicht beurteilbar (keine Index- oder Sektordaten) bleibt sichtbar, wie im Test
@@ -947,42 +1002,37 @@ function bullOk(c, bf) {
   if (bf.sektor && c.sektor_trend === false) return false;
   return true;
 }
-function drawBullChips() {
+// Bullenfilter-Karte hinter „Weitere Filter“: zwei Schalter und was der Test dazu sagt
+function drawBull() {
   const box = $("#bullf"); if (!box) return;
   const bf = bullPref();
-  box.innerHTML = BULL_F.map(([k, l]) => `<button class="fchip ${bf[k] ? "on" : ""}" data-bull="${k}" aria-pressed="${bf[k]}">${esc(l)}</button>`).join("") +
-    `<button class="fchip ghost" id="bull-info" aria-expanded="false">Was ist das?</button>`;
+  box.innerHTML = S.bullOpen ? `<article class="card">${kopf("Bullenfilter", "Blendet Kaufsignale gegen den Trend aus. Reiner Anzeige-Filter: Regeln, Tageslauf und Push bleiben gleich.")}
+    ${BULL_F.map(([k, l, t]) => `<div class="opt-row"><div><b>${esc(l)}</b><small>${esc(t)}</small></div><button class="sw${bf[k] ? " on" : ""}" data-bull="${k}" aria-pressed="${bf[k]}" type="button">${bf[k] ? "an" : "aus"}</button></div>`).join("")}
+    <p class="foot-note">Nicht belegt: Im Test mit allen Märkten seit 2012 (nach Kosten und Steuern) war jeder Filter schlechter als ohne: Land ${BULL_TEST.land}, Sektor ${BULL_TEST.sektor}, beide ${BULL_TEST.beide} pro Jahr statt ${BULL_TEST.basis}. Der größte Rückgang wurde nur wenig kleiner. Ohne Index- oder Branchendaten bleibt ein Signal sichtbar, Shorts bleiben unberührt.</p></article>` : "";
   box.querySelectorAll("[data-bull]").forEach((b) => b.addEventListener("click", () => {
     const p = bullPref(); p[b.dataset.bull] = !p[b.dataset.bull];
     try { localStorage.setItem("fs.bull", JSON.stringify(p)); } catch (e) {}
-    drawBullChips(); drawSignals();
+    drawBull(); drawSigBar(); drawSignals();
   }));
-  $("#bull-info").addEventListener("click", () => { S.bullInfo = !S.bullInfo; drawSignals(); });
 }
 function bullLine(bf, hidden) {
   const on = BULL_F.filter(([k]) => bf[k]);
+  if (!on.length) return "";
   const test = bf.land && bf.sektor ? BULL_TEST.beide : bf.land ? BULL_TEST.land : BULL_TEST.sektor;
-  const info = S.bullInfo ? `<article class="card bull-card"><h3 class="card-title">Bullenfilter</h3><div class="rows">
-    <div class="row"><span class="k" style="white-space:normal"><b>Land im Aufwärtstrend:</b> Kaufsignale nur, wenn der Index des Markts der Aktie über seiner 200-Tage-Linie liegt.</span></div>
-    <div class="row"><span class="k" style="white-space:normal"><b>Sektor im Aufwärtstrend:</b> Kaufsignale nur, wenn die Aktien derselben Branche im selben Markt zusammen über ihrer 200-Tage-Linie liegen (mindestens 5 Aktien, sonst kein Urteil).</span></div>
-    <div class="row"><span class="k" style="white-space:normal">Beide an: beides muss stimmen. Ohne Index- oder Branchendaten bleibt ein Signal sichtbar. Shorts, Tageslauf, Push und das Claude-Profil bleiben unberührt.</span></div>
-    <div class="row"><span class="k" style="white-space:normal"><b class="neg">Nicht belegt.</b> Im Test mit allen Märkten seit 2012 (nach Kosten und Steuern) war jeder Filter schlechter als ohne: Land ${BULL_TEST.land}, Sektor ${BULL_TEST.sektor}, beide ${BULL_TEST.beide} pro Jahr statt ${BULL_TEST.basis}. Der größte Rückgang wurde nur wenig kleiner, und in der ersten Hälfte gar nicht.</span></div>
-    </div></article>` : "";
-  if (!on.length) return info;
-  return `<div class="warn-line">Bullenfilter an (${on.map(([, l]) => l).join(" und ")}): ${hidden ? `${hidden} Kaufsignal${hidden === 1 ? "" : "e"} ausgeblendet` : "nichts ausgeblendet"}. Nicht belegt: im Test ${test} statt ${BULL_TEST.basis} pro Jahr.</div>` + info;
+  return `<div class="warn-line" style="margin:0 4px 12px">Bullenfilter an (${on.map(([, l]) => l).join(" und ")}): ${hidden ? `${hidden} Kaufsignal${hidden === 1 ? "" : "e"} ausgeblendet` : "nichts ausgeblendet"}. Nicht belegt: im Test ${test} statt ${BULL_TEST.basis} pro Jahr.</div>`;
 }
 
-// Warum der Short-Filter leer ist: Profil-Schalter, Marktlage (nur US/DE unter MA200) und negativer Backtest
+// Warum der Short-Filter leer ist: Profil-Schalter, Marktlage (nur US/DE unter der 200-Tage-Linie) und negativer Backtest
 function shortEmptyNote(scan) {
   const p = S.overview?.profile || {}, mk = scan.info?.markets || S.overview?.markets || {};
   const nb = scan.info?.dropped?.dropped_backtest_short || 0;
-  const bear = ["us", "de"].filter((m) => mk[m] && !mk[m].bull).map((m) => m.toUpperCase());
+  const bear = ["us", "de"].filter((m) => mk[m] && !mk[m].bull).map((m) => (m === "us" ? "den USA" : "Deutschland"));
   const why = [];
-  if (!p.allow_short) why.push(`Shorts sind im Profil „${esc(p.name || S.profile || "")}“ ausgeschaltet (einschalten nur im Terminal: find-stocks profil aendern ${esc(p.name || "NAME")} --short).`);
-  why.push(bear.length ? `Shorts sucht die App nur bei US- und deutschen Aktien, wenn der Index unter seiner 200-Tage-Linie liegt. Das ist jetzt bei ${bear.join(" und ")} der Fall.`
+  if (!p.allow_short) why.push(`Shorts sind im Profil „${esc(p.name || S.profile || "")}“ ausgeschaltet (<button class="link-btn" data-go="profil" type="button">Einstellungen</button> › Kauf- und Verkaufsregeln).`);
+  why.push(bear.length ? `Shorts sucht die App nur bei US- und deutschen Aktien, wenn der Index unter seiner 200-Tage-Linie liegt. Das ist jetzt in ${bear.join(" und ")} der Fall.`
     : "Shorts sucht die App nur bei US- und deutschen Aktien, wenn der Index unter seiner 200-Tage-Linie liegt. Im Moment liegen beide darüber.");
-  why.push(`Alle Short-Setups haben im Backtest nach Kosten (inkl. Knock-out-Finanzierung) in jedem Horizont Geld verloren und werden deshalb ausgeblendet${nb ? ` (heute ${nb} Short-Signale)` : ""}. Die Short-Regeln gelten als nicht belegt.`);
-  return `<article class="card" style="margin-top:14px"><h3 class="card-title">Warum hier keine Shorts stehen</h3><div class="rows">${why.map((w) => `<div class="row"><span class="k" style="white-space:normal">${w}</span></div>`).join("")}</div></article>`;
+  why.push(`Alle Short-Regeln haben im Backtest nach Kosten (inkl. Knock-out-Finanzierung) in jedem Horizont Geld verloren und werden deshalb ausgeblendet${nb ? ` (heute ${nb} Short-Signale)` : ""}. Die Short-Regeln gelten als nicht belegt.`);
+  return `<article class="card">${kopf("Warum hier keine Shorts stehen")}${why.map((w) => `<p class="reason">${w}</p>`).join("")}</article>`;
 }
 
 // Mittel steigt über das Halteband aus (Rang fällt), nicht über einen Trailing-Stop. Kurz/Swing ziehen den Stop nach.
@@ -1050,45 +1100,22 @@ const SETUP_EV = {
   Heuristik: { col: "orange", tip: "Faustregel ohne eigenen Test" },
 };
 
-function signalCard(c, i) {
-  const long = c.side === "long";
-  const target = c.tp1 ?? c.tp2;
-  const st = c.stats;
-  const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
-  const btCol = st ? (c.robust ? robustFarbe(c) : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
-  const btTip = st ? `Backtest: ${c.robust ? "nach Kosten verlässlich im Plus" : st.avg_net_pct > 0 ? "nach Kosten im Plus, aber nicht verlässlich" : "nach Kosten im Minus"}. ${gegenIndex(c).text}` : "";
-  const sev = SETUP_EV[c.evidence] || { col: "grey", tip: "" };
-  const ev = sev.col;
-  const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
-  return `<article class="card tap ${c.rule_ok !== false ? "" : "muted-card"}" data-i="${i}" style="animation-delay:${Math.min(i, 8) * 40}ms">
-    <div class="card-head"><div><h3 class="card-title">${esc(c.ticker)}</h3><div class="card-sub">${esc(String(c.name ?? "").slice(0, 28))}</div></div>${ICON.arrow}</div>
-    <div class="sig-body">
-      <div data-chart="${esc(c.ticker)}" data-stop="${c.stop}" ${target ? `data-target="${target}"` : ""}><svg class="spark"></svg></div>
-      <div class="sig-side">
-        ${status(long ? "Long" : "Short", long ? "green" : "red")}
-        <div class="chips" style="margin:0;justify-content:flex-end">
-          <span class="chip ${ev}" title="${esc(sev.tip)}">${ICON.shield}${esc(c.evidence)}</span>
-          <span class="chip ${btCol}" title="${esc(btTip)}">${ICON.layers}${bt}</span>
-          <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
-          ${c.eigenbestand ? `<span class="chip orange" title="Der Ersteller der Signale hält diese Aktie selbst">Eigenbestand Ersteller</span>` : ""}
-        </div>
-      </div>
-    </div>
-    <div class="sig-foot">
-      <div><div class="k">${esc(c.sector || "Sektor ?")} · ${esc(c.country)}</div><div class="v">${esc(c.horizon_label)}</div></div>
-      <div style="text-align:right"><div class="k">Kurs ${num(c.price)} · Stop ${num(c.stop)}${target ? ` · Ziel ${num(target)}` : ""} ${cur(c.currency)}${sigRR(c, true) ? ` · ${sigRR(c, true)}` : ""}</div>
-        <div class="v">${c.rule_ok !== false ? esc(c.risk_class || "") : `<span style="color:var(--orange)">${esc(c.rule_note)}</span>`}</div></div>
-    </div>
-  </article>`;
+// Eine Zeile der Signal-Tabelle; am Handy wird daraus eine kleine Karte (data-l = Beschriftung)
+function signalRow(c, i) {
+  const target = c.tp1 ?? c.tp2, geld = esc(cur(c.currency)), mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
+  const ab = c.price && c.stop != null ? (c.stop / c.price - 1) * 100 : null;
+  return `<tr class="tap" data-i="${i}"><td>${nameCell(`${esc(nameOf(c))}${c.side === "short" ? " (Short)" : ""}`, [c.ticker, c.sector || "Sektor unbekannt", c.country, S.hz ? "" : HZ_KURZ[c.horizon]].filter(Boolean).map(esc).join(" · "))}
+      ${target ? `<small class="ns">Ziel ${num(target)} ${geld}${sigRR(c, true) ? `, ${sigRR(c, true)}` : ""}</small>` : ""}${c.eigenbestand ? '<small class="ns warn" title="Der Ersteller der Signale hält diese Aktie selbst">Eigenbestand des Erstellers</small>' : ""}</td>
+    <td data-l="Kurs">${num(c.price)} ${geld}</td><td data-l="Stop">${num(c.stop)} ${geld}</td><td class="mut breit" data-l="Abstand">${pct(ab)}</td><td data-l="Risiko">${esc(c.risk_class || "–")}</td>
+    <td data-l="Beleg im Markt" title="${esc(mev.tip)}"><span class="${mev.col === "red" || mev.col === "orange" ? "warn" : ""}">${esc(c.market_evidence || "ungetestet")}</span></td>
+    <td class="breit"><button class="pill-btn" type="button">Ansehen</button></td></tr>`;
 }
 
 // Offenlegung zu den Signalen (Art. 20 MAR): Ersteller, Methode, Stand, eigene Bestände
 function offenlegungCard(o) {
   if (!o) return "";
-  return `<details class="card offen" style="margin-top:18px"><summary><span class="card-title">Über diese Signale</span>
-    <span class="card-sub">Erstellt von ${esc(o.ersteller)}${o.stand ? ` · Stand ${when(o.stand)}` : ""} · Methode und Grenzen anzeigen</span></summary>
-    <p class="reason" style="padding:8px 0 0">${esc(o.methode)}</p>
-    <p class="foot-note" style="margin:8px 0 0">${esc(o.konflikte_text)}</p></details>`;
+  return `<details class="card fold"><summary>${foldHead("Über diese Signale", `Erstellt von ${esc(o.ersteller)}${o.stand ? `, Stand ${when(o.stand)}` : ""}. Methode und Grenzen`)}</summary><div class="in">
+    <p class="reason">${esc(o.methode)}</p><p class="foot-note">${esc(o.konflikte_text)}</p></div></details>`;
 }
 
 // Positionsgrößen-Rechner: rechnet nur mit dem, was der Nutzer selbst einträgt (kein Startkapital oder Profil-Risiko).
@@ -1133,7 +1160,7 @@ function openSignal(c) {
     <div class="sheet-head"><div><h2>${esc(c.name)}</h2><p>${esc(c.setup_text)}</p></div><button class="close" data-close>${ICON.close}</button></div>
     <div class="sub copy-row"><span>${esc(c.ticker)} · ${esc(c.sector || "?")} · ${esc(c.country)}</span><span><button class="pill-btn" data-watch="${esc(c.ticker)}">☆ Zur Watchlist</button> <button data-copy="${esc(c.ticker)}" aria-label="Ticker kopieren">${ICON.copy}</button></span></div>
     <div class="sub">
-      <div class="sub-title">Einstieg, Stop und Ziel ${ICON.arrow}</div>
+      <div class="sub-title">Einstieg, Stop und Ziel</div>
       <div class="split" style="margin-top:10px">
         <div>${rangeBar(c.stop, c.price, target, c.side, ["Stop " + num(c.stop), target ? "Ziel " + num(target) : exitName(c.horizon)],
           sigRR(c))}</div>
@@ -1145,7 +1172,7 @@ function openSignal(c) {
     ${stockBlock(c.ticker)}
     ${compareBlock(c.ticker)}
     <div class="sub">
-      <div class="sub-title">Regel des Signals ${ICON.arrow}</div>
+      <div class="sub-title">Regel des Signals</div>
       <div class="rows">
         <div class="row"><span class="k">Richtung</span><span class="v">${long ? "Long (Aktie)" : "Short (Turbo Put)"}</span></div>
         <div class="row"><span class="k">Schlusskurs${c.bar_date ? ` vom ${tagDe(c.bar_date)}` : ""}</span><span class="v">${px2(c.price, c.currency, c.fx)}</span></div>
@@ -1163,18 +1190,18 @@ function openSignal(c) {
       ${c.entry_note ? `<p class="reason" style="padding:0">${esc(c.entry_note)}</p>` : ""}
     </div>
     ${techRows(c.tech, cur(c.currency))}
-    ${fz.length ? `<div class="sub"><div class="sub-title">Faktoren (z-Wert, sektorneutral) ${ICON.arrow}</div>
+    ${fz.length ? `<div class="sub"><div class="sub-title">Faktoren (z-Wert, sektorneutral)</div>
       ${fz.map(([k, v]) => `<div class="bar-row"><span class="name">${FACTOR[k] || esc(k)}</span>
-        <div class="mini-bar"><i style="left:${v >= 0 ? 50 : 50 + (v / 3) * 50}%;width:${Math.min(50, Math.abs(v / 3) * 50)}%;background:${v >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
+        <div class="mini-bar"><i style="left:${v >= 0 ? 50 : 50 + (v / 3) * 50}%;width:${Math.min(50, Math.abs(v / 3) * 50)}%;background:${v >= 0 ? "var(--text)" : "var(--text-3)"}"></i></div>
         <span class="num">${v > 0 ? "+" : ""}${num(v, 1)}</span></div>`).join("")}</div>` : ""}
-    <div class="sub"><div class="sub-title">Begründung ${ICON.arrow}</div>
+    <div class="sub"><div class="sub-title">Begründung</div>
       <ul class="reason">${(c.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
       ${c.sector_note ? `<p class="reason" style="padding:0">Sektor: ${esc(c.sector_note)}</p>` : ""}
       ${c.expected_note ? `<p class="reason" style="padding:0">${esc(c.expected_note)}</p>` : ""}
       <p class="reason" style="padding:0">Belastbarkeit in diesem Markt: <b>${esc(c.market_evidence || "ungetestet")}</b>. ${esc((MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet).tip)}.</p>
       ${st ? `<p class="reason" style="padding:0">Backtest (${SURV}): ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}. ${esc(gegenIndex(c).text)}${c.gegen_index && c.gegen_index !== "keine Daten" ? `: ${pct(st.alpha_div_pct)} je Trade, t ${num(st.t_alpha)}` : ""}.</p>` : ""}
       ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
-      ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
+      ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${/^\d{4}-\d\d-\d\d/.test(c.earnings) ? tagDe(c.earnings) : esc(c.earnings)}</div>` : ""}
       ${(c.warnings || []).map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
       ${c.eigenbestand ? `<div class="warn-line">Interessenkonflikt: Der Ersteller der Signale hält diese Aktie selbst.</div>` : ""}
       <p class="foot-note" style="margin:8px 0 0">Ergebnis fester Regeln, für alle gleich, ohne Blick auf dein Depot. Keine persönliche Empfehlung.</p>
@@ -1196,7 +1223,7 @@ function openSignal(c) {
   const cash = S.overview?.profile?.cash;
   const upd = () => {
     const v = parseDe($("#b-shares").value) * parseDe($("#b-price").value) * (fxc || NaN);
-    $("#b-sum").innerHTML = Number.isFinite(v) ? `Ordervolumen ≈ <b>${eur(v)}</b>${cash != null ? ` · frei ${eur(cash)}` : ""}${cash != null && v > cash ? ' <span class="neg">· zu wenig Cash</span>' : ""}` : "";
+    $("#b-sum").innerHTML = Number.isFinite(v) ? `Ordervolumen ≈ <b>${eur(v)}</b>${cash != null ? ` · frei ${eur(cash)}` : ""}${cash != null && v > cash ? ' <span class="warn">· zu wenig Cash</span>' : ""}` : "";
   };
   // Erst prüfen: harte Limits (Sektor, Anzahl, Gesamtrisiko, schon im Depot, kein Stop) blockieren den Kauf.
   // Nur weiche Hinweise (Korrelation) lassen sich mit einem zweiten Klick bestätigen.
@@ -1273,43 +1300,48 @@ const deIn = (v, d = 2) => (v == null || Number.isNaN(v) ? "" : Number(v).toFixe
 
 /* ---------- Depot ---------- */
 
-// Depot: was dir gehört. Übersicht (ETF-Basis und Einzelaktien getrennt), Sparpläne, Buchungen, Verteilung, Steuer, Termine, Vermögen.
+// Depot: was dir gehört. Übersicht (ETF-Basis und Einzelaktien getrennt), Rendite, Verteilung, Sparpläne, Buchungen, Termine, Steuer, Vermögen.
 async function renderDepot() {
-  const page = S.tab;
-  if (page === "aktivitaet") {
-    view.innerHTML = `${head(page)}
-      <div class="btn-row" style="margin-top:0"><button class="btn ghost" id="tr-imp">Abrechnungen oder CSV einlesen</button></div>
-      <div id="tj"><div class="skeleton"></div></div><div id="pruns"></div><div id="divs"></div>`;
-    $("#tr-imp").addEventListener("click", openTrImport);
+  const page = S.tab, warte = '<div class="skeleton"></div>';
+  if (page === "rendite") {
+    view.innerHTML = `${head(page)}${cols(`<div id="rendite">${warte}</div><div id="khist-box"></div>`, `<div id="vgl"></div><div id="tj-sum"></div>`, true)}<div id="tj-grp"></div>`;
+    loadRendite();
+    loadKernVerlauf($("#khist-box"));
     loadJournal();
-    loadPlanRuns($("#pruns"));
-    loadDividends($("#divs"));
+    const box = $("#vgl"), vg = await api(`/api/vergleich?${q()}`).catch(() => null);
+    if (box.isConnected) box.innerHTML = vg ? vergleichLive(vg) : "";
     return;
   }
-  if (page === "verteilung") { view.innerHTML = `${head(page)}<div id="risk"><div class="skeleton"></div></div>`; return loadRisk(); }
-  if (page === "steuer") { view.innerHTML = `${head(page)}<div id="tax"><div class="skeleton"></div></div>`; return loadTax(); }
-  if (page === "vermoegen") { view.innerHTML = `${head(page)}<div id="vm"><div class="skeleton"></div></div>`; return loadVermoegen(); }
+  if (page === "aktivitaet") {
+    view.innerHTML = `${head(page)}
+      <div class="quick"><button class="pill-btn" data-import type="button">Abrechnungen oder CSV einlesen</button></div>
+      ${cols(`<div id="tj">${warte}</div>`, `<div id="cashflow">${warte}</div><div id="pruns"></div>`, true)}<div id="divs"></div>`;
+    loadJournal();
+    loadCashFlow($("#cashflow"));
+    loadPlanRuns($("#pruns"));
+    loadDividends($("#divs"), "erhalten");
+    return;
+  }
+  if (page === "verteilung") { view.innerHTML = `${head(page)}<div id="risk">${warte}</div>`; return loadRisk(); }
+  if (page === "steuer") { view.innerHTML = `${head(page)}<div id="tax">${warte}</div>`; return loadTax(); }
+  if (page === "vermoegen") { view.innerHTML = `${head(page)}<div id="vm">${warte}</div>`; return loadVermoegen(); }
   view.innerHTML = `${head("depot")}
-    <div class="btn-row" style="margin-top:0"><button class="btn ghost" id="quick-prices" ${S.overview?.job?.running ? "disabled" : ""}>${ICON.refresh} Depotkurse aktualisieren</button></div>
+    <div id="psum">${depotSummary(S.positions)}</div>
     <p id="view-price-status" class="foot-note" role="status"></p>
-    <div id="psum">${depotSummary(S.positions)}</div><div id="ksplit"></div><div id="plansum"></div><div id="depot-day"></div><div id="rendite"></div><div id="plist">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
-  $("#quick-prices")?.addEventListener("click", refreshDepotPrices);
+    <div id="plist">${warte.repeat(2)}</div><div id="depot-day"></div>`;
+  const profile = S.profile;
   api(`/api/plans?${q()}`).then((r) => {
-    if (!r.plans.length || !$("#plansum")) return;
-    $("#plansum").innerHTML = `<article class="card tap" data-go="sparplaene"><div class="card-head"><div><h3 class="card-title">Dazu Sparpläne ${eur(r.value)}</h3>
-      <div class="card-sub">werden getrennt geführt · zusammen mit dem Depot ${eur((S.overview?.equity || 0) + r.value)} · ${r.plans.length} ${r.plans.length === 1 ? "Plan" : "Pläne"}, ${eur(r.monthly)} im Monat</div></div>${ICON.arrow}</div></article>`;
-  }).catch(() => {});
-  api(`/api/kernplan?${q()}`).then((kp) => {
-    if (!$("#ksplit") || !kp?.now?.total) return;
-    const n = kp.now, st = kp.settings, sp = n.screener_pct || 0;
-    $("#ksplit").innerHTML = `<article class="card tap" data-go="planen"><div class="card-head"><div><h3 class="card-title">Aufteilung ${eur(n.total)}</h3>
-      <div class="card-sub">ETF-Basis ${eur(n.core)} · Einzelaktien ${eur(n.screener)} · Grenze ${num(st.max_pct, 0)} %</div></div>${ICON.arrow}</div>
-      <div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${100 - sp}%;background:${C_CORE}"></i><i style="width:${sp}%;background:${C_SCR}"></i><b class="kmark" style="left:${100 - st.max_pct}%"></b></div></article>`;
+    S.planSum = { profile, value: r.value || 0, n: r.plans.length, monthly: r.monthly };
+    if ($("#psum") && S.profile === profile) $("#psum").innerHTML = depotSummary(S.positions);
   }).catch(() => {});
   loadDepotDay();
-  loadRendite();
   loadDepotPositions();
 }
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-import]")) openTrImport();
+  const b = e.target.closest("[data-kurse]");
+  if (b) refreshDepotPrices({ currentTarget: b });
+});
 
 // Vermögensübersicht: Depot aus der App plus eigene Posten (Cash, Immobilie, Sonstiges, Schulden) zum Nettovermögen
 async function loadVermoegen() {
@@ -1317,26 +1349,24 @@ async function loadVermoegen() {
   let r;
   try { r = await api(`/api/vermoegen?${q()}`); } catch (e) { if (box) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (!box || !box.isConnected) return;
-  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
   const verlauf = r.verlauf.map((p) => p.netto);
-  box.innerHTML = `<article class="card" data-part="vermoegen"><div class="card-head"><div><h3 class="card-title">${eur(r.netto)}</h3>
-      <div class="card-sub">Nettovermögen: ${eur(r.vermoegen)} Vermögen minus ${eur(r.schulden)} Schulden</div></div></div>
-      ${verlauf.length > 1 ? `<div style="margin-top:10px">${sparkSVG(verlauf)}</div><div class="card-sub">Monatsenden ab ${esc(r.verlauf[0].datum)}</div>` : ""}</article>
-    <article class="card" data-part="vermoegen"><div class="card-head"><div><h3 class="card-title">Aufteilung</h3></div></div>
-      <div class="rows">${r.anteile.length ? rows(r.anteile.map((a) => [a.name, `${eur(a.betrag)} · ${num(a.anteil_pct, 1)} %`])) : '<div class="empty">Noch nichts erfasst.</div>'}</div></article>
-    <article class="card" data-part="vermoegen"><div class="card-head"><div><h3 class="card-title">Deine Posten</h3>
-      <div class="card-sub">Das Depot kommt automatisch aus der App. Alles andere trägst du selbst ein und passt den Stand an, wenn er sich ändert.</div></div></div>
+  box.innerHTML = cols(`<article class="card">${kopf("Nettovermögen", `${eur(r.vermoegen)} Vermögen minus ${eur(r.schulden)} Schulden`)}
+      <div class="hero">${bigNumber(r.netto, "€", 2)}</div>
+      ${verlauf.length > 1 ? `<div style="margin-top:10px">${sparkSVG(verlauf)}</div><div class="card-sub">Monatsenden ab ${tagDe(r.verlauf[0].datum)}</div>` : ""}
+      ${r.anteile.length ? `<table class="t lead"><thead><tr><th>Woraus es besteht</th><th>Betrag</th><th>Anteil</th></tr></thead><tbody>
+        ${r.anteile.map((a) => `<tr><td>${esc(a.name)}</td><td>${eur(a.betrag)}</td><td>${num(a.anteil_pct, 1)} %</td></tr>`).join("")}</tbody></table>` : '<div class="empty">Noch nichts erfasst.</div>'}
+      <p class="foot-note">${esc(r.hinweis)}</p></article>`,
+    `<article class="card">${kopf("Deine Posten", "Das Depot kommt aus der App. Alles andere trägst du selbst ein und passt den Stand an, wenn er sich ändert.")}
       ${r.posten.length ? r.posten.map((p) => `<div class="vm-row" data-pid="${p.id}"><div class="vm-t"><div class="t">${esc(p.name)}</div>
-        <div class="d">${esc(p.art_label)} · Stand ${esc(p.datum || "–")} · ${eur(p.betrag)}</div></div>
+        <div class="d">${esc(p.art_label)} · Stand ${tagDe(p.datum)} · ${eur(p.betrag)}</div></div>
         <input class="vm-in" inputmode="decimal" aria-label="Neuer Stand" placeholder="Neuer Stand">
-        <button class="btn ghost vm-save" type="button">Speichern</button><button class="btn ghost vm-del" type="button">Löschen</button></div>`).join("") : '<div class="empty">Noch keine eigenen Posten.</div>'}</article>
-    <article class="card" data-part="vermoegen"><div class="card-head"><div><h3 class="card-title">Neuer Posten</h3></div></div>
+        <button class="btn small ghost vm-save" type="button">Speichern</button><button class="btn small ghost vm-del" type="button">Löschen</button></div>`).join("") : '<div class="empty">Noch keine eigenen Posten.</div>'}</article>
+    <article class="card">${kopf("Neuer Posten", "Zum Beispiel Tagesgeld, Immobilie oder ein Kredit")}
       <form id="vm-form" class="form"><div class="field"><label for="vm-n">Name</label><input id="vm-n" name="name" required maxlength="60" placeholder="z. B. Tagesgeld"></div>
       <div class="field"><label for="vm-a">Art</label><select id="vm-a" name="art">${r.arten_liste.map((a) => `<option value="${a.art}">${esc(a.label)}</option>`).join("")}</select></div>
       <div class="field"><label for="vm-b">Betrag in €</label><input id="vm-b" name="betrag" inputmode="decimal" required placeholder="1000"></div>
       <div class="field"><label for="vm-d">Stand vom (leer = heute)</label><input id="vm-d" name="datum" type="date"></div>
-      <div class="field full"><button class="btn" type="submit">Hinzufügen</button></div></form></article>
-    <p class="card-sub">${esc(r.hinweis)}</p>`;
+      <div class="field full"><button class="btn" type="submit">Hinzufügen</button></div></form></article>`);
   const neu = async (path, body, msg) => {
     try { await api(path, { body: { profil: S.profile, ...body } }); toast(msg); loadVermoegen(); } catch (e) { toast(e.message); }
   };
@@ -1363,52 +1393,58 @@ async function loadRendite(key) {
   const box = $("#rendite"), profile = S.profile;
   if (!box) return;
   const r = box.data && box.dataset.profile === profile ? box.data : await api(`/api/rendite?${q()}`).catch(() => null);
-  if (!box.isConnected || S.profile !== profile || !r) return;
+  if (!box.isConnected || S.profile !== profile) return;
+  if (!r) { box.innerHTML = '<div class="empty">Rendite gerade nicht verfügbar.</div>'; return; }
   box.data = r; box.dataset.profile = profile;
-  if (!r.periods.length) {
-    box.innerHTML = `<article class="card" style="margin-top:14px"><div class="card-head"><div><h3 class="card-title">Rendite</h3>
-      <div class="card-sub">${esc(r.note)}</div></div></div>${cashFlowForm()}</article>`;
-    bindCashFlow(box);
-    return;
-  }
-  const sel = r.periods.find((p) => p.key === (key || box.dataset.key)) || r.periods.find((p) => p.key === "1j") || r.periods.at(-1);
+  if (!r.periods.length) { box.innerHTML = `<article class="card">${kopf("Depot gegen Welt-ETF", esc(r.note))}</article>`; return; }
+  const sel = zeitraum(r, key || box.dataset.key);
   box.dataset.key = sel.key;
-  const irr = (w) => (w.irr_pa != null ? w.irr_pa : w.irr_period);
-  const irrLbl = sel.irr_pa != null ? "Zinsfuß (IZF) im Jahr" : "Zinsfuß (IZF) im Zeitraum";
-  const e = sel.etf, diff = e ? sel.value_end - e.value_end : null;   // beide Reihen mit denselben Einzahlungen
-  const s = r.series;
-  box.innerHTML = `<article class="card" style="margin-top:14px"><div class="card-head"><div><h3 class="card-title">Rendite</h3>
-      <div class="card-sub">${new Date(sel.start).toLocaleDateString("de-DE")} bis ${new Date(sel.end).toLocaleDateString("de-DE")} · Depot mit Sparplänen · gegen ${esc(r.etf_name)} mit denselben Einzahlungen</div></div></div>
-    <div class="btn-row" style="margin-top:8px;flex-wrap:wrap">${r.periods.map((p) => `<button class="pill-btn${p.key === sel.key ? " on" : ""}" data-rk="${p.key}" aria-pressed="${p.key === sel.key}">${esc(p.label)}</button>`).join("")}</div>
-    <div class="kpis div-kpis">
-      <div><span class="mut">Zeitgewichtet (TTWROR)</span><b class="${sel.ttwror >= 0 ? "up" : "dn"}">${pct(sel.ttwror * 100)}</b>${e && e.ttwror != null ? `<span class="mut">ETF ${pct(e.ttwror * 100)}</span>` : ""}</div>
-      <div><span class="mut">${irrLbl}</span><b class="${irr(sel) >= 0 ? "up" : "dn"}">${irr(sel) == null ? "–" : pct(irr(sel) * 100)}</b>${e && irr(e) != null ? `<span class="mut">ETF ${pct(irr(e) * 100)}</span>` : ""}</div>
-      <div><span class="mut">Gewinn im Zeitraum</span><b>${eur(sel.gain)}</b>${e ? `<span class="mut">ETF ${eur(e.gain)}</span>` : ""}</div>
-      <div><span class="mut">Abstand zum ETF heute</span><b class="${diff == null ? "" : diff >= 0 ? "up" : "dn"}">${diff == null ? "–" : (diff > 0 ? "+" : "") + eur(diff)}</b><span class="mut">Ein-/Auszahlungen im Zeitraum ${eur(sel.flows)}</span></div></div>
+  const irr = (w) => (w.irr_pa != null ? w.irr_pa : w.irr_period), pc = (v) => (v == null ? "–" : pct(v * 100));
+  const zeile = (name, w) => `<td>${name}</td><td class="${vz(w.ttwror)}">${pc(w.ttwror)}</td><td class="${vz(w.etf?.ttwror)}">${pc(w.etf?.ttwror)}</td><td class="${vz(gegenEtf(w))}">${signEur(gegenEtf(w))}</td>`;
+  const e = sel.etf, s = r.series;
+  box.innerHTML = `<article class="card">${kopf("Depot gegen Welt-ETF", `Depot mit Sparplänen. Vergleich: ${esc(r.etf_name)} mit denselben Einzahlungen`)}
+    <div class="btn-row chips-row">${r.periods.map((p) => `<button class="fchip${p.key === sel.key ? " on" : ""}" data-rk="${p.key}" aria-pressed="${p.key === sel.key}" type="button">${esc(p.label)}</button>`).join("")}</div>
     <div class="proj" id="rchart"></div>
-    <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.85)"></i>Depot ${eur(s.value.at(-1))}</span>${s.etf ? `<span><i style="background:${"rgba(255,255,255,.45)"}"></i>Gleiche Einzahlungen im ETF ${eur(s.etf.at(-1))}</span>` : ""}<span><i style="background:rgba(255,255,255,.2)"></i>Eingezahlt ${eur(s.paid.at(-1))}</span></div>
-    ${r.years.length ? `<div class="tscroll"><table class="t"><thead><tr><th>Jahr</th><th>TTWROR</th><th>IZF</th><th class="opt">Gewinn</th><th>ETF TTWROR</th><th class="opt">Abstand Jahresende</th></tr></thead><tbody>
-      ${r.years.map((y) => `<tr><td>${y.year}${y.partial ? ' <span class="mut">(Teiljahr)</span>' : ""}</td><td class="${y.ttwror >= 0 ? "up" : "dn"}">${pct(y.ttwror * 100)}</td>
-        <td>${irr(y) == null ? "–" : pct(irr(y) * 100)}</td><td class="opt">${eur(y.gain)}</td><td>${y.etf && y.etf.ttwror != null ? pct(y.etf.ttwror * 100) : "–"}</td>
-        <td class="opt">${y.etf ? eur(y.value_end - y.etf.value_end) : "–"}</td></tr>`).join("")}</tbody></table></div>` : ""}
-    <p class="foot-note" style="margin:10px 0 0">TTWROR zeigt, wie gut deine Anlagen liefen, egal wann wie viel Geld kam. Der IZF zeigt, was dein eingezahltes Geld tatsächlich verdient hat, also auch, ob du zu guten Zeitpunkten nachgelegt hast. Im Jahr gerechnet erst ab einem Jahr Zeitraum. ${esc(r.note)}</p>
-    ${cashFlowForm(r.flows)}</article>`;
+    <div class="cmp-legend dots"><span><i style="background:rgba(255,255,255,.85)"></i>Depot ${eur(sel.value_end)}</span>${e ? `<span><i style="background:rgba(255,255,255,.45)"></i>Welt-ETF, gestrichelt ${eur(e.value_end)}</span>` : ""}</div>
+    <div class="facts">${fact("Gewinn im Zeitraum", signEur(sel.gain), vz(sel.gain))}${fact("Gewinn im Welt-ETF", e ? signEur(e.gain) : "–", vz(e?.gain))}${fact("Ein- und Auszahlungen", eur(sel.flows))}
+      ${fact(sel.irr_pa != null ? "Zinsfuß im Jahr" : "Zinsfuß im Zeitraum", `${pc(irr(sel))}${e && irr(e) != null ? `<small>Welt-ETF ${pc(irr(e))}</small>` : ""}`)}</div>
+    <table class="t lead"><thead><tr><th>Zeitraum</th><th>Depot</th><th>Welt-ETF</th><th>Unterschied</th></tr></thead><tbody>
+      ${r.periods.map((p) => `<tr>${zeile(esc(p.label.charAt(0).toUpperCase() + p.label.slice(1)), p)}</tr>`).join("")}</tbody></table>
+    ${r.years.length ? `<details class="more-alerts"><summary>Nach Kalenderjahren</summary><table class="t lead"><thead><tr><th>Jahr</th><th>Depot</th><th>Welt-ETF</th><th>Unterschied</th></tr></thead><tbody>
+      ${r.years.map((y) => `<tr>${zeile(`${y.year}${y.partial ? ' <span class="mut">Teiljahr</span>' : ""}`, y)}</tr>`).join("")}</tbody></table></details>` : ""}
+    <p class="foot-note">Prozentwerte sind zeitgewichtet (TTWROR): wie gut die Anlagen liefen, egal wann wie viel Geld kam. Der Zinsfuß (IZF) zeigt, was dein eingezahltes Geld verdient hat, also auch den Zeitpunkt der Einzahlungen. Unterschied: Gewinn deines Depots minus Gewinn im Welt-ETF, in Euro. ${esc(r.note)}</p></article>`;
   box.querySelectorAll("[data-rk]").forEach((b) => b.addEventListener("click", () => loadRendite(b.dataset.rk)));
-  bindCashFlow(box);
-  const lbl = s.dates.map((d) => new Date(d).toLocaleDateString("de-DE", { month: "short", year: "2-digit" }));
-  drawLines($("#rchart"), lbl, [{ v: s.paid, c: "rgba(255,255,255,.2)", dash: true },
-    ...(s.etf ? [{ v: s.etf, c: "rgba(255,255,255,.45)", dash: true }] : []), { v: s.value, c: "rgba(255,255,255,.85)" }]);
+  verlaufChart($("#rchart"), r, sel);
 }
 
+// Entwicklung beider Teile seit dem Start (Daten wie Planen › Aufteilung)
+async function loadKernVerlauf(box) {
+  const h = (await api(`/api/kernplan?${q()}`).catch(() => null))?.history;
+  if (!box.isConnected || !h || h.dates.length < 2) return;
+  box.innerHTML = `<article class="card">${kopf("ETF-Basis und Einzelaktien im Verlauf", `Monatsenden seit ${new Date(h.dates[0]).toLocaleDateString("de-DE", { month: "long", year: "numeric" })}, ${eur(h.paid.at(-1))} eingesetzt`)}
+    <div class="proj" id="khist"></div>
+    <div class="cmp-legend dots"><span><i style="background:rgba(255,255,255,.8)"></i>Zusammen ${eur(h.core.at(-1) + h.screener.at(-1))}</span><span><i style="background:${C_CORE}"></i>ETF-Basis ${eur(h.core.at(-1))}</span><span><i style="background:${C_SCR}"></i>Einzelaktien mit Cash ${eur(h.screener.at(-1))}</span>
+      ${h.all_etf ? `<span><i style="background:${C_ALL}"></i>Alles im Welt-ETF ${eur(h.all_etf.at(-1))}</span>` : ""}<span><i style="background:rgba(255,255,255,.25)"></i>Eingesetzt</span></div>
+    <p class="foot-note">„Alles im Welt-ETF“ legt Startkapital, gebuchte Einzahlungen und Sparraten frühestens am jeweiligen Tag zum ersten verfügbaren Schlusskurs an. Der Teil der Einzelaktien ist aus deinen Buchungen nachgerechnet (Short vereinfacht zum Einstand).</p></article>`;
+  drawLines($("#khist"), h.dates.map((d) => new Date(d).toLocaleDateString("de-DE", { month: "short", year: "2-digit" })), [
+    { v: h.paid, c: "rgba(255,255,255,.25)", dash: true },
+    ...(h.all_etf ? [{ v: h.all_etf, c: C_ALL, dash: true }] : []),
+    { v: h.core, c: C_CORE }, { v: h.screener, c: C_SCR }], { total: h.core.map((v, i) => v + h.screener[i]) });
+}
+
+async function loadCashFlow(box) {
+  const r = await api(`/api/rendite?${q()}`).catch(() => null);
+  if (!box.isConnected) return;
+  box.innerHTML = cashFlowForm(r?.flows || []);
+  bindCashFlow(box);
+}
 function cashFlowForm(flows = []) {
-  return `<details class="cf" style="margin-top:12px"><summary class="mut">Ein- oder Auszahlung eintragen</summary>
-    <form id="cf-form" class="cf-form">
+  return `<article class="card">${kopf("Ein- oder Auszahlung eintragen", "Geld, das du aufs Verrechnungskonto überweist oder abhebst. Zählt nicht als Gewinn oder Verlust.")}
+    <form id="cf-form" class="form">
       <div class="field"><label for="cf-amt">Betrag in € (minus = Auszahlung)</label><input id="cf-amt" name="amount" inputmode="decimal" placeholder="500 oder -200" required></div>
       <div class="field"><label for="cf-date">Tag</label><input id="cf-date" name="date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
-      <button class="btn" type="submit">Buchen</button></form>
-    <p class="foot-note" style="margin:8px 0 0">Geld, das du aufs Verrechnungskonto überweist oder abhebst. Zählt nicht als Gewinn oder Verlust.</p>
-    ${flows.length ? `<div style="margin-top:6px">${flows.slice(0, 6).map((f) => `<div class="alert"><span class="dot" style="background:${f.amount >= 0 ? "var(--green)" : "var(--orange)"}"></span>
-      <div><div class="t">${f.amount >= 0 ? "Einzahlung" : "Auszahlung"} ${eur(Math.abs(f.amount))}</div><div class="d">${esc(f.source || "")}</div></div><span class="time">${esc(f.date)}</span></div>`).join("")}</div>` : ""}</details>`;
+      <div class="field full"><button class="btn" type="submit">Buchen</button></div></form>
+    ${flows.length ? `<div style="margin-top:12px">${flows.slice(0, 6).map((f) => `<div class="li"><span>${nameCell(f.amount >= 0 ? "Einzahlung" : "Auszahlung", [tagDe(f.date), esc(f.source || "")].filter(Boolean).join(" · "))}</span><span class="r">${eur(Math.abs(f.amount))}</span></div>`).join("")}</div>` : ""}</article>`;
 }
 
 function bindCashFlow(box) {
@@ -1421,9 +1457,8 @@ function bindCashFlow(box) {
       const amount = parseEur(form.elements.amount.value);
       const res = await api("/api/cashflow", { body: { profil: S.profile, amount, date: form.elements.date.value } });
       toast(`${res.amount >= 0 ? "Einzahlung" : "Auszahlung"} ${eur(Math.abs(res.amount))} gebucht`);
-      box.data = null;
       await refreshOverview();   // Cash und Startkapital neu; ohne Übersicht zeigte Heute „Willkommen“ wie ohne Profil
-      if (S.tab === "depot") renderDepot();
+      if (S.tab === "aktivitaet") renderDepot();
     } catch (e) { toast(e.message); btn.disabled = false; }
   });
 }
@@ -1432,19 +1467,18 @@ async function loadPlanRuns(box) {
   const r = await api(`/api/plans?${q()}`).catch(() => null);
   if (!box.isConnected || !r || !r.plans.length) return;
   const runs = r.plans.flatMap((p) => (p.runs || []).map((x) => ({ ...x, name: p.name, ticker: p.ticker })))
-    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
-  box.innerHTML = `<article class="card" style="margin-top:14px"><div class="card-head"><div><h3 class="card-title">Sparplan-Ausführungen</h3>
-    <div class="card-sub">geschätzt zum Schlusskurs am Ausführungstag · Pläne verwalten unter Depot › Sparpläne</div></div></div>
-    <div style="margin-top:8px">${runs.length ? runs.map((x) => `<div class="alert"><span class="dot" style="background:var(--green)"></span>
-      <div><div class="t">${esc(x.ticker)} · Sparplan ${eur(x.amount)}</div><div class="d">${esc(x.name)} · ${num(x.shares, 4)} Stück</div></div>
-      <span class="time">${esc(x.date)}</span></div>`).join("") : '<div class="empty">Noch keine Ausführung.</div>'}</div></article>`;
+    .sort((a, b) => b.date.localeCompare(a.date));
+  box.innerHTML = `<article class="card">${kopf("Sparplan-Ausführungen", "Geschätzt zum Schlusskurs am Ausführungstag", "sparplaene", "Sparpläne")}
+    ${runs.length ? runs.map((x, i) => `<div class="li"${i > 5 ? " data-more hidden" : ""}><span>${nameCell(esc(shortName(x.name)), `${tagDe(x.date)} · ${num(x.shares, 4)} Stück`)}</span><span class="r">${eur(x.amount)}</span></div>`).join("") : '<div class="empty">Noch keine Ausführung.</div>'}
+    ${runs.length > 6 ? `<div class="btn-row"><button class="btn small ghost" data-show-all type="button">Alle ${runs.length} zeigen</button></div>` : ""}</article>`;
 }
 
-async function loadDividends(box) {
+// Erhaltene Dividenden stehen bei den Buchungen, die erwarteten bei den Terminen
+async function loadDividends(box, teil) {
   if (!box) return;
   const dv = await api(`/api/dividends?${q()}`).catch(() => null);
   if (!box.isConnected || !dv) return;
-  box.innerHTML = `<div class="grid">${dv.received ? receivedCard(dv.received) : ""}${dividendCard(dv)}</div>`;
+  box.innerHTML = teil === "erhalten" ? (dv.received ? receivedCard(dv.received) : "") : dividendCard(dv);
   bindIcal(box);
 }
 
@@ -1464,36 +1498,52 @@ async function loadDepotPositions(fresh = false) {
   }
 }
 
-// Depot-Karten sortieren. "Regelstand" ist die Reihenfolge des Servers (ausgelöste Regeln zuerst).
+// Positionen sortieren. "Regelstand": ausgelöste Regeln zuerst, dann Positionen ohne verlässlichen Kurs, dann der Rest.
+function regelRang(p) { const i = ["verkaufen", "teilverkauf", "stop"].indexOf(p.action); return i >= 0 ? i : p.data_issue ? 3 : 4; }
 const gainEur = (p) => (p.value_eur == null ? null : p.value_eur - p.shares * p.entry * (p.fx_entry || 1));
 const DEPOT_SORT = [
-  ["empfehlung", "Regelstand", null, 1],
+  ["empfehlung", "Regelstand", regelRang, 1],
   ["pnl_pct", "Gewinn in %", (p) => p.pnl_pct, -1],
   ["gain_eur", "Gewinn in €", gainEur, -1],
   ["value_eur", "Wert", (p) => p.value_eur, -1],
   ["entry_date", "Kaufdatum", (p) => p.entry_date, -1],
   ["name", "Name", (p) => (p.name || p.ticker).toLowerCase(), 1],
 ];
+// Zwei Gruppen wie unter Planen › Aufteilung: ETFs (und ETCs) zählen zur ETF-Basis, Aktien und Knock-outs zu den Einzelaktien
+const isCore = (p) => p.instrument === "etf" || p.instrument === "fonds" || p.instrument === "etc";
+const stueck = (n) => num(n, 3).replace(/,?0+$/, "");
 function drawDepotCards() {
   const box = $("#plist"), ps = S.positions || [];
   if (!box) return;
+  if (!ps.length) {
+    box.innerHTML = `<article class="card"><div class="empty">Noch keine offenen Positionen.<br>Lies deine Abrechnungen ein oder trage einen Kauf bei einem Signal ein.
+      <div class="btn-row" style="justify-content:center;margin-top:14px"><button class="btn" data-import type="button">Abrechnung einlesen</button><button class="btn ghost" data-page="signale" type="button">Zu den Signalen</button></div></div></article>`;
+    return;
+  }
   const f = sortPref("depot", { k: "empfehlung", dir: 1 });
   const col = DEPOT_SORT.find((c) => c[0] === f.k) || DEPOT_SORT[0];
-  const order = col[2] ? sortBy(ps, col[2], f.dir) : (f.dir < 0 ? [...ps].reverse() : ps);
-  // Zwei Gruppen wie unter Planen › Aufteilung: ETFs (und ETCs) zählen zur ETF-Basis, Aktien und Knock-outs zu den Einzelaktien
-  const isCore = (p) => p.instrument === "etf" || p.instrument === "fonds" || p.instrument === "etc";
+  const order = sortBy(ps, col[2], f.dir), tag = S.dayRows?.profile === S.profile ? S.dayRows : null;
+  const zahl = (l, art) => `${l.length} ${l.length === 1 ? "Position" : "Positionen"}, <span data-live-gruppe="${art}">${gruppenWert(l)}</span>`;
   const core = order.filter(isCore), rest = order.filter((p) => !isCore(p));
-  const group = (title, sub, list) => list.length ? `<h2 class="section">${title} <small class="mut">${sub}</small></h2>
-    <div class="cards">${list.map((p, j) => positionCard(p, ps.indexOf(p), j)).join("")}</div>` : "";
+  const gruppe = (titel, farbe, sub, list) => {
+    if (!list.length) return "";
+    const mitStop = list.some((p) => p.stop != null);
+    return `<article class="card">${kopf(`<span class="dot" style="background:${farbe}"></span>${titel}`, sub)}
+      <table class="t lead"><thead><tr><th>Name</th><th>Wert</th>${tag ? "<th class=\"opt\">Heute</th>" : ""}<th>Seit Kauf</th>${mitStop ? '<th class="opt">Stop</th><th class="opt">Zum Stop</th>' : ""}<th class="opt"></th></tr></thead>
+      <tbody>${list.map((p) => positionRow(p, ps.indexOf(p), mitStop, tag)).join("")}</tbody></table>${positionHints(list)}</article>`;
+  };
   box.innerHTML = (ps.length > 1 ? sortBar("dsort", DEPOT_SORT, f) : "")
-    + (ps.length ? group("ETF-Basis", "ETFs", core) + group("Einzelaktien", "Aktien und Knock-outs", rest)
-      : `<div class="empty">Noch keine offenen Positionen.<br>Lies deine Abrechnungen ein oder trage einen Kauf bei einem Signal ein.
-        <div class="btn-row" style="justify-content:center;margin-top:14px"><button class="btn" data-page="aktivitaet" type="button">Abrechnung einlesen</button><button class="btn ghost" data-page="signale" type="button">Zu den Signalen</button></div></div>`);
+    + gruppe("Einzelaktien", C_SCR, `${zahl(rest, "einzel")}. Aktien und Knock-outs mit Stop.`, rest)
+    + gruppe("ETF-Basis", C_CORE, `${zahl(core, "basis")}. ${core.some((p) => p.stop != null) ? "Langfristig gehalten." : "Langfristig gehalten, kein Stop."}`, core);
   bindSortBar("dsort", f, (k) => (DEPOT_SORT.find((c) => c[0] === k) || DEPOT_SORT[0])[3], drawDepotCards);
-  box.querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", () => openPosition(ps[+el.dataset.p])));
-  hydrateCharts(box);
+  box.querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", (e) => openPosition(ps[+el.dataset.p], !!e.target.closest("[data-verkauf]"))));
 }
 
+// Wert einer Gruppe in Euro, ohne Kurs mit dem Einstand; läuft mit den Live-Kursen mit
+const gruppenWert = (l) => eur(l.reduce((a, p) => a + (p.value_eur ?? p.shares * p.entry * (p.fx_entry || 1)), 0));
+
+// Tagesbewegung als Spalte „Heute“ in den Tabellen, Meldungen der letzten Tage als eigene Karte.
+// Die nächsten Dividenden stehen unter Termine.
 async function loadDepotDay() {
   const box = $("#depot-day");
   if (!box) return;
@@ -1503,22 +1553,18 @@ async function loadDepotDay() {
   try {
     const { rows } = await api(`/api/depot-tag?${q()}`);
     if (!box.isConnected || S.profile !== profile || box.priceRequest !== request || !rows.length) return;
-    box.innerHTML = `<details class="card" open><summary>Depot auf einen Blick</summary>
-      <p class="foot-note">Letzter Handelstag in Handelswährung · Meldungen der letzten drei Tage · Dividendentermine der nächsten 90 Tage</p>
-      <ul>${rows.map((r) => {
-        const news = r.news && /^https?:\/\//i.test(r.news.link)
-          ? `<a href="${esc(r.news.link)}" target="_blank" rel="noopener noreferrer">${esc(r.news.title)}</a> · ${esc(r.news.source || "")}` : "";
-        return `<li><b>${esc(r.ticker)}</b> · ${r.change_pct == null ? "Tagesbewegung fehlt" : pct(r.change_pct)}
-          ${r.date ? ` · ${esc(r.date)}` : ""}${r.dividend ? ` · Dividende ${esc(r.dividend.pay_date)} (${esc(r.dividend.status)})` : ""}
-          ${news ? `<div class="foot-note">${news}</div>` : ""}</li>`;
-      }).join("")}</ul></details>`;
+    S.dayRows = { profile, rows: Object.fromEntries(rows.map((r) => [r.ticker, r])), bis: rows.map((r) => r.date).filter(Boolean).sort().at(-1) };
+    if (S.positions) drawDepotCards();
+    const news = rows.filter((r) => r.news && /^https?:\/\//i.test(r.news.link));
+    box.innerHTML = news.length ? `<article class="card">${kopf("Meldungen zu deinen Positionen", "Letzte drei Tage", "news", "Alle News")}
+      ${news.map((r) => `<a class="li" href="${esc(r.news.link)}" target="_blank" rel="noopener noreferrer"><span>${nameCell(esc(r.news.title), [esc(nameOf(r)), esc(r.news.source || "")].filter(Boolean).join(" · "))}</span></a>`).join("")}</article>` : "";
   } catch {
-    if (box.isConnected && box.priceRequest === request && !box.children.length) box.textContent = "Depot-Tagesübersicht vorübergehend nicht verfügbar.";
+    if (box.isConnected && box.priceRequest === request && !box.children.length) box.innerHTML = '<p class="foot-note">Die Tagesbewegung ist gerade nicht verfügbar.</p>';
   }
 }
 
 /* ---------- TR-Abrechnungen (PDF) einlesen: Vorschau, Doppelte, Grund/Gefühl, dann buchen ---------- */
-const TRI_STATUS = { neu: ["neu", "green"], pruefen: ["prüfen", "orange"], doppelt: ["schon da", "grey"], "übersprungen": ["übersprungen", "grey"], fehler: ["nicht lesbar", "red"] };
+const TRI_STATUS = { neu: ["neu", "grey"], pruefen: ["prüfen", "orange"], doppelt: ["schon da", "grey"], "übersprungen": ["übersprungen", "grey"], fehler: ["nicht lesbar", "orange"] };
 const readB64 = (f) => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
 
 function openTrImport() {
@@ -1556,8 +1602,8 @@ function trItem(it, i) {
   return `<div class="sub tri" data-i="${i}">
     <div class="sub-title" style="gap:10px">${can ? `<input type="checkbox" data-on ${it.on ? "checked" : ""} style="width:20px;height:20px">` : ""}
       <span>${esc(it.label || "Abrechnung")}${it.name ? ` · ${esc(it.name)}` : ""}</span><span style="margin-left:auto">${status(st, col)}</span></div>
-    <div class="rows"><div class="row"><span class="k">${esc(it.date || "")}${it.ex_date ? ` <small class="mut">Ex-Tag ${esc(it.ex_date)}</small>` : ""}<br><small class="mut">${detail}</small></span><span class="v">${amount}</span></div></div>
-    ${(it.skip ? [it.skip] : []).concat(it.errors || []).map((x) => `<div class="warn-line" style="color:${it.status === "fehler" ? "var(--red)" : "var(--text-2)"}">${esc(x)}</div>`).join("")}
+    <div class="rows"><div class="row"><span class="k">${it.date ? tagDe(it.date) : ""}${it.ex_date ? ` <small class="mut">Ex-Tag ${tagDe(it.ex_date)}</small>` : ""}<br><small class="mut">${detail}</small></span><span class="v">${amount}</span></div></div>
+    ${(it.skip ? [it.skip] : []).concat(it.errors || []).map((x) => `<div class="warn-line" style="color:${it.status === "fehler" ? "var(--orange)" : "var(--text-2)"}">${esc(x)}</div>`).join("")}
     ${(it.notes || []).map((x) => `<div class="warn-line">${esc(x)}</div>`).join("")}
     ${can && !["einzahlung", "auszahlung"].includes(it.kind) ? `<div class="form">
       <div class="field"><label>Kürzel${it.ticker_source ? ` (${esc(it.ticker_source)})` : ""}</label><input data-tk value="${esc(it.ticker || "")}" placeholder="${esc(it.isin || "")}"></div>
@@ -1630,53 +1676,50 @@ function journalRows(e) {
     ...(e.flags || []).map((f) => `<div class="warn-line">${esc(f)}</div>`)].join("");
 }
 
+// Trade-Journal: auf Buchungen die Liste zum Nachtragen (#tj), auf Rendite die Auswertung (#tj-sum, #tj-grp)
 async function loadJournal(group) {
-  const box = $("#tj"); if (!box) return;
+  const box = $("#tj"), sum = $("#tj-sum"), grp = $("#tj-grp");
+  if (!box && !sum) return;
   try {
     const j = S.tj && group ? S.tj : await api(`/api/tradejournal?${q()}`);
-    S.tj = j; if (!$("#tj")) return;
+    S.tj = j;
+    if (box?.isConnected) {
+      box.innerHTML = `<article class="card">${kopf("Käufe und Verkäufe", "Antippen, um Grund und Gefühl zu ergänzen")}
+        ${j.entries.length ? j.entries.slice(0, 60).map((e, i) => `<button class="li tap" data-j="${i}" type="button"><span>${nameCell(`${esc(nameOf(e))}: ${e.action === "kauf" ? "Kauf" : "Verkauf"}`,
+          `${tagDe(e.date)} · ${stueck(e.shares)} Stück · ${e.has_note ? esc([e.grund, e.gefuehl, e.plan === 0 ? "nicht nach Plan" : ""].filter(Boolean).join(" · ")) || "mit Notiz" : "ohne Notiz"}`)}
+          ${e.notiz ? `<small class="ns">${esc(e.notiz.length > 90 ? e.notiz.slice(0, 90) + "…" : e.notiz)}</small>` : ""}${e.flags.map((x) => `<small class="ns warn">${esc(x)}</small>`).join("")}</span>
+          <span class="r ${vz(e.net_pnl)}">${e.net_pnl != null ? signEur(e.net_pnl) : ""}</span></button>`).join("") : '<div class="empty">Noch keine Käufe oder Verkäufe gebucht.</div>'}</article>`;
+      box.querySelectorAll("[data-j]").forEach((el) => el.addEventListener("click", () => openJournalEdit(j.entries[+el.dataset.j])));
+    }
+    if (!sum?.isConnected) return;
     const s = j.summary, g = j.groups.find((x) => x.key === (group || S.tjGroup || "kauf_grund")) || j.groups[0];
     S.tjGroup = g.key;
-    const few = s.n && s.n < 10 ? `<p class="foot-note" style="margin:10px 0 0">Erst ${s.n} abgeschlossene Trade${s.n === 1 ? "" : "s"}: Unterschiede sind noch weitgehend Zufall. Aussagekräftig wird es ab etwa 20.</p>` : "";
-    box.innerHTML = `<div class="grid">
-    <article class="card" data-part="lernen"><div class="card-head"><div><h3 class="card-title">Auswertung</h3><div class="card-sub">abgeschlossene Positionen · nach Gebühren, vor Steuer</div></div>${ICON.arrow}</div>
-      ${s.n ? `<div class="inset split">
-        <div>${bigNumber(s.win_rate, "%", 0)}<div class="big-label">Trefferquote (${s.wins} von ${s.n})</div></div>
-        <div style="text-align:right">${bigNumber(s.avg_pct, "%", 1)}<div class="big-label">Ø je Trade</div></div></div>
-      <div class="rows">
-        <div class="row"><span class="k">Summe</span><span class="v" style="color:${colorOf(s.sum_eur)}">${signEur(s.sum_eur)}</span></div>
-        <div class="row"><span class="k">Ø Gewinner · Ø Verlierer</span><span class="v">${pct(s.avg_win_pct)} · ${pct(s.avg_loss_pct)}</span></div>
-        <div class="row"><span class="k">Gewinnfaktor<br><small class="mut">Summe Gewinne ÷ Summe Verluste, über 1 = profitabel</small></span><span class="v">${num(s.profit_factor)}</span></div>
-        <div class="row"><span class="k">Haltedauer Gewinner · Verlierer</span><span class="v">${num(s.avg_days_win, 0)} · ${num(s.avg_days_loss, 0)} Tage</span></div>
-      </div>${few}` : '<div class="empty">Noch keine abgeschlossenen Trades.<br>Die Auswertung startet mit dem ersten Verkauf.</div>'}
-    </article>
-    <article class="card" data-part="lernen"><div class="card-head"><div><h3 class="card-title">Was auffällt</h3><div class="card-sub">ab ${j.min_n} Trades je Gruppe</div></div>${ICON.arrow}</div>
-      ${j.insights.length ? `<ul class="reason">${j.insights.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="reason" style="padding:0">Noch nichts Belastbares. Trag bei jedem Kauf und Verkauf Grund und Gefühl ein, dann zeigt sich hier, was bei dir funktioniert.</p>`}
-      ${j.flagged ? `<div class="warn-line">${j.flagged} Trade${j.flagged === 1 ? "" : "s"} mit Regel-Abweichung</div>` : ""}
-      ${j.missing ? `<div class="warn-line" style="color:var(--text-2)">${j.missing} Trade${j.missing === 1 ? "" : "s"} ohne Notiz. Unter Depot › Buchungen antippen und nachtragen.</div>` : ""}
-    </article>
-    ${s.n ? `<article class="card" data-part="lernen"><div class="card-head"><div><h3 class="card-title">Ergebnis nach …</h3><div class="card-sub">${esc(g.label)}</div></div>${ICON.arrow}</div>
-      <div class="toolbar" style="margin-top:12px"><div class="segmented" id="tj-seg">${j.groups.map((x) => `<button data-g="${x.key}" class="${x.key === g.key ? "on" : ""}">${esc(x.label)}</button>`).join("")}</div></div>
-      <div class="scroll-x"><table class="bt tj-t"><thead><tr><th>${esc(g.label)}</th><th>Trades</th><th>Treffer</th><th>Ø</th><th>Summe</th></tr></thead><tbody>
-      ${g.rows.map((r) => `<tr${r.n < j.min_n ? ' class="mut"' : ""}><td>${esc(r.name)}</td><td>${r.n}</td><td>${num(r.win_rate, 0)} %</td>
-        <td style="color:${colorOf(r.avg_pct)}">${pct(r.avg_pct)}</td><td style="color:${colorOf(r.sum_eur)}">${signEur(r.sum_eur)}</td></tr>`).join("")}
-      </tbody></table></div></article>` : ""}
-    <article class="card" data-part="aktivitaet"><div class="card-head"><div><h3 class="card-title">Käufe und Verkäufe</h3><div class="card-sub">antippen, um Grund und Gefühl zu ergänzen</div></div>${ICON.arrow}</div>
-      <div style="margin-top:8px">${j.entries.length ? j.entries.slice(0, 60).map((e, i) => `<div class="alert tap j-row" data-j="${i}"><span class="dot" style="background:${e.flags.length ? "var(--orange)" : e.action === "kauf" ? "var(--green)" : "var(--red)"}"></span>
-        <div><div class="t">${esc(e.ticker)} · ${e.action === "kauf" ? "Kauf" : "Verkauf"}${e.net_pnl != null ? ` <span style="color:${colorOf(e.net_pnl)}">${signEur(e.net_pnl)}</span>` : ""}</div>
-        <div class="d">${e.has_note ? esc([e.grund, e.gefuehl, e.plan === 0 ? "nicht nach Plan" : ""].filter(Boolean).join(" · ")) || "Notiz" : '<span class="mut">ohne Notiz, antippen</span>'}${e.notiz ? `<br>${esc(e.notiz.length > 90 ? e.notiz.slice(0, 90) + "…" : e.notiz)}` : ""}
-        ${e.flags.map((f) => `<br><span style="color:var(--orange)">${esc(f)}</span>`).join("")}</div></div>
-        <span class="time">${esc(e.date)}</span></div>`).join("") : '<div class="empty">Noch keine Trades.</div>'}</div></article>
-    </div>`;
-    showParts(box);
-    box.querySelectorAll("#tj-seg button").forEach((b) => b.addEventListener("click", () => loadJournal(b.dataset.g)));
-    box.querySelectorAll("[data-j]").forEach((el) => el.addEventListener("click", () => openJournalEdit(j.entries[+el.dataset.j])));
-  } catch (e) { ($("#tj") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    const sold = j.entries.filter((e) => e.action !== "kauf" && e.net_pnl != null);
+    sum.innerHTML = `<article class="card">${kopf("Deine abgeschlossenen Käufe", s.n ? `${s.n} ${s.n === 1 ? "Verkauf" : "Verkäufe"}, Ergebnis nach Gebühren, vor Steuer` : "", "aktivitaet", "Buchungen")}
+      ${s.n ? `<div class="facts">${fact("Zusammen", signEur(s.sum_eur), vz(s.sum_eur))}${fact("Im Gewinn", `${s.wins} von ${s.n}`)}${fact("Ø je Kauf", pct(s.avg_pct), vz(s.avg_pct))}</div>
+        ${sold.slice(0, 5).map((e) => `<div class="li"><span>${nameCell(esc(nameOf(e)), `${tagDe(e.date)}${e.grund ? ` · ${esc(e.grund)}` : ""}`)}</span><span class="r ${vz(e.net_pnl)}">${signEur(e.net_pnl)}</span></div>`).join("")}
+        <div class="rows">
+          <div class="row"><span class="k">Ø Gewinner und Verlierer</span><span class="v">${pct(s.avg_win_pct)} · ${pct(s.avg_loss_pct)}</span></div>
+          <div class="row"><span class="k">Haltedauer Gewinner und Verlierer</span><span class="v">${num(s.avg_days_win, 0)} · ${num(s.avg_days_loss, 0)} Tage</span></div>
+          <div class="row"><span class="k">Gewinnfaktor<br><small class="mut">Summe Gewinne geteilt durch Summe Verluste</small></span><span class="v">${num(s.profit_factor)}</span></div></div>
+        ${s.n < 10 ? `<p class="foot-note">Erst ${s.n} abgeschlossene${s.n === 1 ? "r Kauf" : " Käufe"}: Unterschiede sind noch weitgehend Zufall. Aussagekräftig wird es ab etwa 20.</p>` : ""}`
+      : '<div class="empty">Noch keine abgeschlossenen Käufe. Die Auswertung startet mit dem ersten Verkauf.</div>'}</article>
+      <article class="card">${kopf("Was auffällt", `Muster ab ${j.min_n} Käufen je Gruppe`)}
+        ${j.insights.length ? j.insights.map((x) => `<p class="reason">${esc(x)}</p>`).join("") : '<p class="reason">Noch nichts Belastbares. Trag bei jedem Kauf und Verkauf Grund und Gefühl ein, dann zeigt sich hier, was bei dir funktioniert.</p>'}
+        ${j.flagged ? `<div class="warn-line">${j.flagged} ${j.flagged === 1 ? "Buchung" : "Buchungen"} mit Regel-Abweichung</div>` : ""}
+        ${j.missing ? `<p class="foot-note">${j.missing} ${j.missing === 1 ? "Buchung" : "Buchungen"} ohne Notiz. Unter <button class="link-btn" data-go="aktivitaet" type="button">Depot › Buchungen</button> antippen und nachtragen.</p>` : ""}</article>`;
+    grp.innerHTML = s.n ? `<article class="card">${kopf(`Ergebnis nach ${esc(g.label)}`, `Gruppen unter ${j.min_n} Käufen sind blass`)}
+      <div class="chips-row btn-row">${j.groups.map((x) => `<button class="fchip${x.key === g.key ? " on" : ""}" data-g="${x.key}" aria-pressed="${x.key === g.key}" type="button">${esc(x.label)}</button>`).join("")}</div>
+      <table class="t lead"><thead><tr><th>${esc(g.label)}</th><th class="opt">Käufe</th><th>Im Gewinn</th><th>Ø</th><th>Summe</th></tr></thead><tbody>
+      ${g.rows.map((r) => `<tr${r.n < j.min_n ? ' style="opacity:.65"' : ""}><td class="txt">${esc(r.name)}</td><td class="opt">${r.n}</td><td>${r.wins} von ${r.n}</td>
+        <td class="${vz(r.avg_pct)}">${pct(r.avg_pct)}</td><td class="${vz(r.sum_eur)}">${signEur(r.sum_eur)}</td></tr>`).join("")}</tbody></table></article>` : "";
+    grp.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => loadJournal(b.dataset.g)));
+  } catch (e) { const el = box || sum; if (el?.isConnected) el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
 function openJournalEdit(e) {
   openSheet(`
-    <div class="sheet-head"><div><h2>${esc(e.ticker)} · ${e.action === "kauf" ? "Kauf" : "Verkauf"}</h2><p>${esc(e.date)} · ${num(e.shares, 3)} × ${num(e.price)}${e.net_pnl != null ? ` · netto ${signEur(e.net_pnl)}` : ""}</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sheet-head"><div><h2>${esc(nameOf(e))}: ${e.action === "kauf" ? "Kauf" : "Verkauf"}</h2><p>${tagDe(e.date)} · ${num(e.shares, 3)} × ${num(e.price)}${e.net_pnl != null ? ` · netto ${signEur(e.net_pnl)}` : ""}</p></div><button class="close" data-close>${ICON.close}</button></div>
     <div class="sub"><div class="sub-title">Journal</div>
       ${journalFields("je", e.action === "kauf" ? "kauf" : "verkauf", e)}
       ${e.flags.length ? `<p class="reason" style="padding:0;margin-top:12px"><b>Von der App erkannt:</b></p>${e.flags.map((f) => `<div class="warn-line">${esc(f)}</div>`).join("")}` : ""}
@@ -1703,15 +1746,12 @@ async function loadTax() {
     const usedPct = al ? Math.min(100, used / al * 100) : 100;
     const rl = t.realized || {}, sold = rl.verkauf || {}, div = rl.dividende || {};
     const ps = t.positions || [];
-    box.innerHTML = `<div class="grid">
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Steuer ${t.year}</h3><div class="card-sub">${num(st.rate * 100, 3)} % inkl. Soli${t.church_tax ? ` und ${num(t.church_tax * 100, 0)} % Kirchensteuer` : ""} · Schätzung</div></div>${ICON.arrow}</div>
-      <div class="inset split">
-        <div>${bigNumber(st.allowance_left, "€", 0)}<div class="big-label">Freibetrag übrig</div></div>
-        <div style="text-align:right">${bigNumber(st.tax_paid, "€", 2)}<div class="big-label">Steuer gezahlt ${t.year}</div></div>
-      </div>
-      <div class="wbar" title="Freibetrag genutzt"><i style="width:${usedPct.toFixed(1)}%;background:${usedPct >= 100 ? "var(--orange)" : "var(--green)"}"></i></div>
+    const extra = taxExtraCards(t);
+    box.innerHTML = cols(`<article class="card">${kopf(`Steuer ${t.year}`, `Satz ${num(st.rate * 100, 3)} % mit Soli${t.church_tax ? ` und ${num(t.church_tax * 100, 0)} % Kirchensteuer` : ""}. Schätzung, keine Steuerberatung.`)}
+      <div class="facts">${fact("Freibetrag übrig", eur(st.allowance_left))}${fact("Steuer gezahlt", eur(st.tax_paid))}</div>
+      <div class="wbar" title="Freibetrag genutzt"><i style="width:${usedPct.toFixed(1)}%;background:${usedPct >= 100 ? "var(--orange)" : "var(--text-2)"}"></i></div>
       <div class="rows">
-        <div class="row"><span class="k">Freistellungsauftrag<br><small class="mut">genutzt ${eur(used)} von ${eur(al)}, verfällt am 31.12.</small></span><span class="v">${num(al, 0)} €</span></div>
+        <div class="row"><span class="k">Freistellungsauftrag<br><small class="mut">genutzt ${eur(used)}, Rest verfällt am 31.12.</small></span><span class="v">${eur(al)}</span></div>
         <div class="row"><span class="k">Aktien-Verlusttopf<br><small class="mut">nur gegen Gewinne aus Einzelaktien</small></span><span class="v">${eur(st.stock_loss_pot)}</span></div>
         <div class="row"><span class="k">Allgemeiner Verlusttopf<br><small class="mut">ETFs, Hebelpapiere, Dividenden: gegen alles</small></span><span class="v">${eur(st.general_loss_pot)}</span></div>
         <div class="row"><span class="k">Verkäufe ${t.year} (${sold.n || 0})<br><small class="mut">nach Gebühren und Steuer</small></span><span class="v" style="color:${colorOf(sold.net)}">${signEur(sold.net || 0)}</span></div>
@@ -1719,21 +1759,20 @@ async function loadTax() {
         ${div.n ? `<div class="row"><span class="k">Dividenden ${t.year} (${div.n})<br><small class="mut">netto nach Quellen- und Abgeltungsteuer</small></span><span class="v">${eur(div.net)}</span></div>` : ""}
         <div class="row"><span class="k">Steuerfrei realisierbar<br><small class="mut">Gewinn mit Aktien · mit ETFs (30 % Teilfreistellung)</small></span><span class="v">${eur(t.room.aktie)} · ${eur(t.room.etf)}</span></div>
       </div>
-      <div class="btn-row"><button class="btn ghost" id="tx-edit">Steuerstand anpassen</button></div></article>
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Wenn du heute verkaufst</h3><div class="card-sub">je Position einzeln, nach Kauf- und Verkaufsgebühr</div></div>${ICON.arrow}</div>
-      ${ps.length ? `<div class="scroll-x" style="margin-top:10px"><table class="bt"><thead><tr><th>Position</th><th>vor Steuer</th><th>Steuer</th><th>netto</th></tr></thead><tbody>
-        ${ps.map((x) => `<tr title="${esc(x.note)}"><td>${esc(x.ticker)}<br><small class="mut">${esc(x.instrument === "etf" ? "ETF" : x.instrument === "fonds" ? "Renten-/Geldmarkt-ETF" : x.instrument === "etc" ? "ETC" : x.instrument === "aktie" ? "Aktie" : x.instrument)}</small></td>
-          <td style="color:${colorOf(x.pnl)}">${signEur(x.pnl)}</td><td>${x.tax < -0.005 ? `<span style="color:var(--green)">${signEur(-x.tax)}</span><br><small class="mut">Erstattung</small>` : eur(Math.max(0, x.tax))}</td>
-          <td style="color:${colorOf(x.net)}">${signEur(x.net)}</td></tr>`).join("")}
-        </tbody></table></div>
+      <div class="btn-row"><button class="btn small ghost" id="tx-edit">Steuerstand anpassen</button></div></article>
+    <article class="card">${kopf("Wenn du heute verkaufst", "Jede Position einzeln, nach Kauf- und Verkaufsgebühr")}
+      ${ps.length ? `<table class="t lead"><thead><tr><th>Position</th><th class="opt">Vor Steuer</th><th>Steuer</th><th>Netto</th></tr></thead><tbody>
+        ${ps.map((x) => `<tr title="${esc(x.note)}"><td>${nameCell(esc(nameOf(x)), x.instrument === "fonds" ? "Renten- oder Geldmarkt-ETF" : esc(ART[x.instrument] || x.instrument))}</td>
+          <td class="opt ${vz(x.pnl)}">${signEur(x.pnl)}</td><td>${x.tax < -0.005 ? `${eur(-x.tax)}<small class="ns">Erstattung</small>` : eur(Math.max(0, x.tax))}</td>
+          <td class="${vz(x.net)}">${signEur(x.net)}</td></tr>`).join("")}
+        </tbody></table>
       <div class="rows">
         <div class="row"><span class="k">Alles verkaufen: Steuer<br><small class="mut">Gewinne und Verluste miteinander verrechnet</small></span><span class="v">${t.tax_all < -0.005 ? `${eur(-t.tax_all)} zurück` : eur(t.tax_all)}</span></div>
         <div class="row"><span class="k">Alles verkaufen: netto</span><span class="v" style="color:${colorOf(t.net_all)}">${signEur(t.net_all)}</span></div>
       </div>` : '<div class="empty">Keine offenen Positionen.</div>'}
-      ${(t.hints || []).map((h) => `<div class="warn-line" style="color:var(--text-2)">${esc(h)}</div>`).join("")}
-      <p class="foot-note" style="margin:12px 0 0">Schätzung, keine Steuerberatung. Die echte Abrechnung macht der Broker. Tippe auf eine Position für die genaue Vorschau.</p></article>
-    ${taxSettingsCard(t)}${taxExtraCards(t)}
-    </div>`;
+      ${(t.hints || []).map((h) => `<p class="reason">${esc(h)}</p>`).join("")}
+      <p class="foot-note">Die echte Abrechnung macht der Broker. Die genaue Vorschau mit Stückzahl und Kurs steht unter Depot › Übersicht bei „Verkaufen“.</p></article>${extra.jahr}`,
+    `${taxSettingsCard(t)}${extra.sonst}`, true);
     $("#tx-edit").addEventListener("click", () => openTaxEdit(t));
     bindTaxSettings(t);
   } catch (e) { ($("#tax") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
@@ -1788,15 +1827,15 @@ function taxExtraCards(t) {
     </div>
     <p class="reason" style="padding:0">Der Broker bucht sie am ersten Werktag des neuen Jahres vom Verrechnungskonto, die App bucht sie am selben Tag. Beim Verkauf zieht der Broker sie vom Gewinn ab; die App rechnet das in der Vorschau und beim Buchen ebenso. Kurs zum Jahresende geschätzt mit dem letzten Kurs.</p></article>` : "";
   const ft = (se.fund_types || []).map(([l, p]) => `<div class="row"><span class="k">${esc(l)}</span><span class="v">${num(p * 100, 0)} % steuerfrei</span></div>`).join("");
-  const more = `<article class="card"><div class="card-head"><div><h3 class="card-title">Was sonst noch dazukommen kann</h3><div class="card-sub">Regeln, die die App nicht einzeln rechnet</div></div></div>
-    <div class="rows">
+  const more = `<details class="card fold"><summary>${foldHead("Was sonst noch dazukommen kann", "Regeln, die die App nicht einzeln rechnet")}</summary><div class="in">
+    <div class="rows" style="margin-top:0">
       <div class="row"><span class="k">Teilfreistellung je Fondsart<br><small class="mut">§ 20 InvStG; die App rechnet ETFs als Aktienfonds</small></span></div>${ft}
       <div class="row"><span class="k">NV-Bescheinigung<br><small class="mut">Liegt das gesamte zu versteuernde Einkommen unter dem Grundfreibetrag (2026: 12.348 €), stellt das Finanzamt sie auf Antrag aus. Der Broker behält dann keine Abgeltungsteuer ein, auch über den Pauschbetrag hinaus. Die Rechnungen der App gehen von Steuerabzug aus.</small></span></div>
       <div class="row"><span class="k">Günstigerprüfung<br><small class="mut">Ist der persönliche Steuersatz unter 25 %, rechnet das Finanzamt Kapitalerträge auf Antrag (Anlage KAP) mit diesem Satz und erstattet die Differenz. Braucht das ganze Einkommen, deshalb nicht in der App.</small></span></div>
       <div class="row"><span class="k">Verlustbescheinigung<br><small class="mut">Bis 15.12. beim Broker beantragt, lassen sich Verluste aus diesem Depot in der Steuererklärung mit Gewinnen bei einer anderen Bank verrechnen. Der Topf startet dort im neuen Jahr dann leer.</small></span></div>
       <div class="row"><span class="k">Ehegatten<br><small class="mut">Bei gemeinsamem Freistellungsauftrag verrechnet die Bank zum Jahresende Verluste des einen mit Gewinnen des anderen, nur für Depots bei derselben Bank. Die App rechnet je Depot.</small></span></div>
-    </div></article>`;
-  return qst + vapBooked + vap + more;
+    </div></div></details>`;
+  return { jahr: qst + vapBooked + vap, sonst: more };
 }
 
 function bindTaxSettings(t) {
@@ -1838,33 +1877,34 @@ async function loadRisk() {
   const box = $("#risk"); if (!box) return;
   try {
     const r = await api(`/api/risk?${q()}`);
-    const col = (i) => ["var(--green)", "#7fb8ff", "#e4c26b", "#c9a7ff", "var(--orange)", "#9ad0c8"][i % 6];
-    const cash = { label: "Cash", pct: r.cash_pct, c: "rgba(255,255,255,.35)" };
+    if (!box.isConnected) return;
+    const KLASSE = { ETFs: C_CORE, Aktien: C_SCR };
+    const cash = { label: "Cash", pct: r.cash_pct, c: "var(--text-3)" };
     const groups = {
-      pos: r.positions.map((p) => ({ label: `${p.name} · ${p.market.toUpperCase()}, ${p.sector}`, pct: p.weight_pct })),
-      klasse: r.asset_classes || [],
+      pos: r.positions.map((p) => ({ label: nameOf(p), pct: p.weight_pct, c: KLASSE[p.asset_class] })),
+      klasse: (r.asset_classes || []).map((x) => ({ ...x, c: KLASSE[x.label] })),
       sektor: r.sectors.map((x) => ({ label: x.sector, pct: x.pct })),
       land: r.countries || [],
     };
-    const bars = (k) => groups[k].map((x, i) => ({ ...x, c: col(i) })).concat(r.positions.length || k === "pos" ? [cash] : [])
+    const bars = (k) => [...groups[k]].sort((a, b) => b.pct - a.pct).concat(cash)
       .map((x) => `<div><div class="row"><span class="k">${esc(x.label)}</span><span class="v">${num(x.pct, 0)} %</span></div>
-        <div class="wbar"><i style="width:${Math.max(1, x.pct).toFixed(1)}%;background:${x.c}"></i></div></div>`).join("");
+        <div class="wbar"><i style="width:${Math.max(1, x.pct).toFixed(1)}%;background:${x.c || "var(--text-2)"}"></i></div></div>`).join("");
     const SEG = [["pos", "Positionen"], ["klasse", "Anlageklasse"], ["sektor", "Branche"], ["land", "Land"]];
     const cur0 = SEG.some(([k]) => k === S.allocBy) ? S.allocBy : "pos";
-    box.innerHTML = `<div class="grid">
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Verteilung</h3><div class="card-sub">${eur(r.equity)} Depotwert${r.usd_pct ? ` · ${num(r.usd_pct, 0)} % in Dollar` : ""}${r.fx_pct > (r.usd_pct || 0) + 0.5 ? ` · ${num(r.fx_pct, 0)} % in Fremdwährung` : ""}</div></div>${ICON.arrow}</div>
-      ${r.positions.length ? `<div class="toolbar" style="margin:0 0 10px"><div class="segmented" id="alloc-seg">${SEG.map(([k, l]) => `<button data-a="${k}" class="${k === cur0 ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}
+    const fremd = [r.usd_pct ? `${num(r.usd_pct, 0)} % in Dollar` : "", r.fx_pct > (r.usd_pct || 0) + 0.5 ? `${num(r.fx_pct, 0)} % in Fremdwährung` : ""].filter(Boolean).join(", ");
+    box.innerHTML = cols(`<article class="card">${kopf("Wie dein Depot verteilt ist", `${eur(r.equity)} mit Cash, ohne Sparpläne${fremd ? `, davon ${fremd}` : ""}`)}
+      ${r.positions.length ? `<div class="btn-row chips-row" id="alloc-seg">${SEG.map(([k, l]) => `<button class="fchip${k === cur0 ? " on" : ""}" data-a="${k}" type="button">${l}</button>`).join("")}</div>` : ""}
       <div class="rows" id="alloc-rows">${bars(cur0)}</div>
-      <p class="reason" id="alloc-note" style="padding:0" ${cur0 === "land" ? "" : "hidden"}>Land des Firmensitzes. ETFs streuen über viele Länder und stehen deshalb gesammelt.</p>
+      <p class="foot-note" id="alloc-note" ${cur0 === "land" ? "" : "hidden"}>Land des Firmensitzes. ETFs streuen über viele Länder und stehen deshalb gesammelt.</p>
     </article>
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Was wäre wenn</h3><div class="card-sub">Stresstest über das Beta jeder Position</div></div>${ICON.arrow}</div>
-      <div class="rows">${r.stress.map((x) => `<div class="row"><span class="k">${esc(x.label)}</span><span class="v ${x.eur < 0 ? "dn" : ""}">${x.eur < 0 ? "−" : ""}${eur(Math.abs(x.eur))} <span class="mut">(${num(Math.abs(x.pct), 1)} %)</span></span></div>`).join("")}</div>
-      ${r.positions.length ? "" : '<p class="reason" style="padding:0">Ohne Positionen ist alles Cash, also kein Marktrisiko.</p>'}
-    </article>
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Klumpen-Ampel</h3><div class="card-sub">gegen die Limits der aktuellen Marktlage</div></div>${ICON.arrow}</div>
-      <div class="rows">${r.lights.map((l) => `<div class="row"><span class="k">${esc(l.label)}${l.hint ? `<br><small class="mut">${esc(l.hint)}</small>` : ""}</span><span class="v">${status(l.value, l.color)}</span></div>`).join("")}</div>
+    <article class="card">${kopf("Wenn der Markt fällt", "Geschätzt über das Beta: wie stark jede Position Marktbewegungen mitmacht")}
+      <div class="rows">${r.stress.map((x) => `<div class="row"><span class="k">${esc(x.label)}</span><span class="v ${vz(x.eur)}">${signEur(x.eur)} <span class="mut">${num(Math.abs(x.pct), 1)} %</span></span></div>`).join("")}</div>
+      ${r.positions.length ? "" : '<p class="reason">Ohne Positionen ist alles Cash, also kein Marktrisiko.</p>'}
+    </article>`,
+    `<article class="card">${kopf("Klumpen im Depot", "Stand heute gegen deine Limits")}
+      <div class="rows">${r.lights.map((l) => `<div class="row"><span class="k">${esc(l.label)}${l.hint ? `<br><small class="mut">${esc(l.hint)}</small>` : ""}</span><span class="v">${l.color === "green" ? esc(l.value).replace(/(\d) von (\d)/, "$1&nbsp;von&nbsp;$2") : status(l.value, l.color)}</span></div>`).join("")}</div>
       ${r.plan?.tradeoff ? `<div class="warn-line">${esc(r.plan.tradeoff)}</div>` : ""}
-    </article></div>`;
+    </article>${limitsCard(r.limits_detail)}`, true);
     $("#alloc-seg")?.addEventListener("click", (ev) => {
       const b = ev.target.closest("button[data-a]"); if (!b) return;
       S.allocBy = b.dataset.a;
@@ -1878,16 +1918,15 @@ async function loadRisk() {
 /* ---------- Watchlist ---------- */
 
 async function renderWatch() {
-  view.innerHTML = `${head("watch")}<p class="page-sub">Werte beobachten. Der Tageslauf meldet Kursalarme, neue Signale und Quartalszahlen. Termine stehen unter Markt.</p>
+  view.innerHTML = `${head("watch")}<div id="wl"><div class="skeleton"></div></div>
     <p id="view-price-status" class="foot-note" role="status"></p>
-    <article class="card"><h3 class="card-title">Hinzufügen</h3>
+    <article class="card">${kopf("Aktie hinzufügen", "Der Tageslauf meldet Kursalarme, neue Signale und Quartalszahlen. Termine stehen unter Depot › Termine.")}
       <div class="inline-form">
-        <div class="field"><label>Ticker (z. B. RHM.DE, NVDA)</label><input id="w-t" autocapitalize="characters" placeholder="Ticker"></div>
+        <div class="field"><label>Kürzel, z. B. RHM.DE oder NVDA</label><input id="w-t" autocapitalize="characters" placeholder="Kürzel"></div>
         <div class="field"><label>Alarm über</label><input id="w-a" inputmode="decimal" placeholder="optional"></div>
         <div class="field"><label>Alarm unter</label><input id="w-b" inputmode="decimal" placeholder="optional"></div>
         <button class="btn" id="w-go">Hinzufügen</button>
-      </div></article>
-    <div id="wl"><div class="skeleton"></div></div>`;
+      </div></article>`;
   $("#w-go").addEventListener("click", async () => {
     const t = $("#w-t").value.trim().toUpperCase(); if (!t) return;
     $("#w-go").disabled = true;
@@ -1918,7 +1957,7 @@ const WATCH_COLS = [
   ["name", "Aktie", (w) => (w.name || w.ticker).toLowerCase(), 1],
   ["price", "Kurs", null, 0],
   ["change_pct", "Heute", (w) => w.change_pct, -1],
-  ["since_pct", "Seit Aufn.", (w) => w.since_pct, -1],
+  ["since_pct", "Seit Aufnahme", (w) => w.since_pct, -1],
   ["comp_rank", "Rang", (w) => w.comp_rank, -1],
   ["rsi14", "RSI", (w) => w.rsi14, -1],
   ["signal", "Signal", (w) => (w.signal ? 1 : 0), -1],
@@ -1930,22 +1969,23 @@ const shortDate = (d) => (d ? new Date(d).toLocaleDateString("de-DE", { day: "2-
 function drawWatchRows() {
   const box = $("#wl"), all = S.watchRows || [];
   if (!box) return;
-  if (!all.length) { box.innerHTML = '<div class="empty">Noch nichts auf der Watchlist. Füge oben einen Ticker hinzu oder tippe bei einem Signal auf „Zur Watchlist“.</div>'; return; }
+  if (!all.length) { box.innerHTML = '<div class="empty">Noch nichts auf der Watchlist. Füge unten eine Aktie hinzu oder tippe bei einem Signal auf „Zur Watchlist“.</div>'; return; }
   const f = sortPref("watch", { k: "added", dir: -1 });
   const col = WATCH_COLS.find((c) => c[0] === f.k && c[2]) || WATCH_COLS.at(-1);
   const ws = sortBy(all, col[2], f.dir);
   const head = WATCH_COLS.map(([k, l, get]) => get
     ? `<th data-sort="${k}" class="${col[0] === k ? "on" : ""}" ${k === "comp_rank" ? 'title="Rang aus der letzten Berechnung"' : k === "since_pct" ? 'title="Kursänderung seit dem Tag, an dem die Aktie auf die Watchlist kam"' : ""}>${l}${col[0] === k ? (f.dir < 0 ? " ↓" : " ↑") : ""}</th>`
     : `<th>${l}</th>`).join("") + "<th></th>";
-  box.innerHTML = `<article class="card"><div class="tscroll"><table class="t watch-t"><thead><tr>${head}</tr></thead><tbody>
-      ${ws.map((w) => `<tr class="tap" data-w="${all.indexOf(w)}"><td>${esc(String(w.name ?? "").slice(0, 26))} <span class="mut">${esc(w.ticker)}</span></td>
+  box.innerHTML = `<article class="card">${kopf("Deine Watchlist", `${all.length} ${all.length === 1 ? "Aktie" : "Aktien"}, antippen für Chart, Kennzahlen und Kursalarm`)}
+      <div class="tscroll"><table class="t watch-t"><thead><tr>${head}</tr></thead><tbody>
+      ${ws.map((w) => `<tr class="tap" data-w="${all.indexOf(w)}"><td>${nameCell(esc(nameOf(w)), tk(w))}</td>
         <td data-live-price="${esc(w.ticker)}">${w.price == null ? "–" : num(w.price) + " " + cur(w.currency)}${kursAlt(w)}</td>
         <td class="${w.change_pct == null ? "" : w.change_pct >= 0 ? "up" : "dn"}">${pct(w.change_pct)}</td>
         <td class="${(w.since_pct ?? 0) >= 0 ? "up" : "dn"}" data-live-since="${esc(w.ticker)}" ${w.added_price ? `data-p0="${w.added_price}"` : ""}
           title="${w.added_price ? `Aufnahme ${shortDate(w.added)} zu ${num(w.added_price)} ${cur(w.currency)}` : ""}">${pct(w.since_pct)}</td>
         <td>${w.comp_rank == null ? "–" : num(w.comp_rank * 100, 0) + " %"}</td>
         <td>${w.rsi14 == null ? "–" : num(w.rsi14, 0)}</td>
-        <td>${w.signal ? status("Signal", "green") : status("kein", "grey")}</td>
+        <td>${w.signal ? status("Signal", "grey") : '<span class="mut">–</span>'}</td>
         <td>${w.triggered ? status("erreicht", "orange") : [w.above ? "über " + num(w.above) : "", w.below ? "unter " + num(w.below) : ""].filter(Boolean).join(" · ") || (w.earnings ? "Zahlen " + new Date(w.earnings).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) : "–")}</td>
         <td class="mut">${shortDate(w.added)}</td>
         <td><button class="pill-btn" data-del="${esc(w.ticker)}" title="Entfernen">✕</button></td></tr>`).join("")}
@@ -1985,16 +2025,15 @@ async function loadCalendar(box) {
   if (!box) return;
   try {
     const ev = await api(`/api/calendar?${q()}`);
-    const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey"), makro: status("Termin", "grey") };
+    const wo = { depot: "im Depot", watch: "auf der Watchlist", signal: "aktuelles Signal" };
     const line = (e) => e.kind === "Dividende"
-      ? `<span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span><br><span class="mut">Ex-Tag · Zahlung ${dayFmt(e.pay_date, false)} · ${e.net == null ? num(e.per_share) + " " + esc(e.currency) + " je Stück" : "netto " + eur(e.net)}${e.status === "geschätzt" ? " · geschätzt" : ""}</span></span>${status("Dividende", "green")}`
-      : `<span>${esc(e.name)} <span class="mut">${esc(e.ticker)}</span></span>${tag[e.group] || ""}`;
-    box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Quartalszahlen, Dividenden und Termine</h3>
-      <div class="card-sub">nächste 45 Tage · Depot, Watchlist und aktuelle Signale</div></div>
-      <button class="pill-btn" id="cal-r" title="Termine neu laden">${ICON.refresh}</button></div>
+      ? `<span>${nameCell(`${esc(e.name)}: Dividende`, `Ex-Tag, Zahlung am ${tagDe(e.pay_date)}${e.status === "geschätzt" ? " · geschätzt" : ""}`)}</span><span>${e.net == null ? `${num(e.per_share)} ${esc(cur(e.currency))} je Stück` : `${eur(e.net)} netto`}</span>`
+      : `<span>${nameCell(`${esc(e.name)}${e.ticker ? `: ${esc(e.kind || "Quartalszahlen")}` : ""}`, wo[e.group] || "")}</span><span></span>`;
+    box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Nächste Termine</h3>
+      <div class="card-sub">Quartalszahlen, Ex-Tage und Zinsentscheide der nächsten 45 Tage, für Depot, Watchlist und aktuelle Signale</div></div>
+      <button class="pill-btn" id="cal-r" type="button">Neu laden</button></div>
       <div class="cal-list">${ev.length ? ev.map((e) => `<div class="ev"><span class="d">${dayFmt(e.date)}</span>${line(e)}</div>`).join("")
-        : '<div class="empty">Keine Termine gespeichert. Der Tageslauf lädt sie, oder tippe oben auf Aktualisieren.</div>'}</div></article>
-`;
+        : '<div class="empty">Keine Termine gespeichert. Der Tageslauf lädt sie, oder tippe auf „Neu laden“.</div>'}</div></article>`;
     $("#cal-r").addEventListener("click", async () => {
       $("#cal-r").disabled = true; toast("Termine und Dividenden werden geladen …");
       try { await api("/api/earnings/refresh", { body: { profil: S.profile } }); } catch (e) { toast(e.message); }
@@ -2006,15 +2045,14 @@ async function loadCalendar(box) {
 function receivedCard(d) {
   const SHOW = 8;
   const years = d.years.map((y) => `<tr><td><b>${y.year}</b>${y.months < 12 ? ` <span class="mut">bis jetzt</span>` : ""}</td>
-    <td class="opt">${eur(y.gross)}</td><td class="opt dn">${y.tax ? "−" + eur(y.tax) : "–"}</td><td><b>${eur(y.net)}</b></td>
+    <td class="opt">${eur(y.gross)}</td><td class="opt">${y.tax ? "−" + eur(y.tax) : "–"}</td><td><b>${eur(y.net)}</b></td>
     <td>${eur(y.per_month)}</td><td class="opt">${y.count}${y.estimated ? ` <span class="mut">(${y.estimated} von der App)</span>` : ""}</td></tr>`).join("");
-  const items = d.items.map((r, i) => `<tr${i >= SHOW ? " data-more hidden" : ""}><td>${esc(String(r.name ?? "").slice(0, 26))} <span class="mut">${esc(r.ticker)}</span></td>
-    <td>${dayFmt(r.date, false)}.${r.date.slice(2, 4)}</td>
-    <td class="opt">${eur(r.gross)}</td><td class="opt dn">${r.tax ? "−" + eur(r.tax) : "–"}</td><td><b>${eur(r.net)}</b></td>
-    <td class="opt">${r.source === "Abrechnung" ? status("Abrechnung", "green") : status("von der App", "grey")}</td></tr>`).join("");
+  const items = d.items.map((r, i) => `<tr${i >= SHOW ? " data-more hidden" : ""}><td>${nameCell(esc(nameOf(r)), esc(r.ticker))}</td>
+    <td>${tagDe(r.date)}</td>
+    <td class="opt">${eur(r.gross)}</td><td class="opt">${r.tax ? "−" + eur(r.tax) : "–"}</td><td><b>${eur(r.net)}</b></td>
+    <td class="opt">${r.source === "Abrechnung" ? "Abrechnung" : "von der App"}</td></tr>`).join("");
   const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" data-show-all>alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Erhaltene Dividenden</h3>
-    <div class="card-sub">gebuchte Zahlungen je Jahr · netto nach Quellensteuer und Steuer</div></div></div>
+  return `<article class="card">${kopf("Erhaltene Dividenden", "Gebuchte Zahlungen, netto nach Quellensteuer und Steuer", "termine", "Erwartete")}
     ${d.count ? `<div class="tscroll"><table class="t div-t"><thead><tr><th>Jahr</th><th class="opt">Brutto</th><th class="opt">Steuer</th><th>Netto</th><th>Ø Monat</th><th class="opt">Zahlungen</th></tr></thead>
       <tbody>${years}</tbody></table></div>
       <h4 class="sub-title" style="margin-top:14px">Letzte Zahlungen</h4>
@@ -2030,22 +2068,17 @@ function dividendCard(d) {
     const first = !seen.has(r.ticker); seen.add(r.ticker);
     const note = first ? (r.note || "").replace(/^Betrag wie letzte Zahlung;? ?/, "") : "";
     const hide = i >= SHOW ? ' data-more hidden' : "";
-    return `<tr${hide}><td>${esc(String(r.name ?? "").slice(0, 26))} <span class="mut">${esc(r.ticker)}${r.source === "sparplan" ? " · Sparplan" : ""}</span></td>
+    return `<tr${hide}><td>${nameCell(esc(nameOf(r)), `${esc(r.ticker)}${r.source === "sparplan" ? " · Sparplan" : ""}`)}</td>
     <td>${dayFmt(r.ex_date, false)}</td><td>${dayFmt(r.pay_date, false)}</td>
     <td class="opt">${num(r.per_share, 4).replace(/0{1,2}$/, "")} ${cur(r.currency)}${r.amount_known ? "" : '<span class="mut">*</span>'}</td>
-    <td class="opt">${r.gross == null ? "–" : eur(r.gross)}</td><td class="opt dn">${r.withholding ? "−" + eur(r.withholding) : "–"}</td>
-    <td class="opt dn">${r.tax ? "−" + eur(r.tax) : "–"}</td><td><b>${r.net == null ? "–" : eur(r.net)}</b></td>
-    <td class="opt">${r.status === "geschätzt" ? status("geschätzt", "grey") : status("angekündigt", "green")}</td></tr>
+    <td class="opt">${r.gross == null ? "–" : eur(r.gross)}</td><td class="opt">${r.withholding ? "−" + eur(r.withholding) : "–"}</td>
+    <td class="opt">${r.tax ? "−" + eur(r.tax) : "–"}</td><td><b>${r.net == null ? "–" : eur(r.net)}</b></td>
+    <td class="opt"><span class="mut">${r.status === "geschätzt" ? "geschätzt" : "angekündigt"}</span></td></tr>
     ${note ? `<tr class="note"${hide}><td colspan="9" class="mut">${esc(note)}</td></tr>` : ""}`;
   }).join("");
   const more = d.items.length > SHOW ? `<div class="btn-row"><button class="pill-btn" data-show-all>alle ${d.items.length} Zahlungen zeigen</button></div>` : "";
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Dividenden nach Steuern</h3>
-    <div class="card-sub">nächste 12 Monate · offene Depotpositionen${d.plans_included ? " und Sparpläne" : ""} · Schätzung, keine Steuerberatung</div></div></div>
-    <div class="kpis div-kpis">
-      <div><span class="mut">nächste 30 Tage netto</span><b>${eur(d.next_30.net)}</b></div>
-      <div><span class="mut">12 Monate netto</span><b>${eur(t.net)}</b><span class="mut">brutto ${eur(t.gross)}</span></div>
-      <div><span class="mut">Quellensteuer + Steuer</span><b>${eur(t.withholding + t.tax)}</b></div>
-      <div><span class="mut">Freibetrag ${new Date().getFullYear()} übrig</span><b>${eur(d.allowance_left)}</b></div></div>
+  return `<article class="card">${kopf("Erwartete Dividenden", `Nächste 12 Monate nach Steuern, für offene Positionen${d.plans_included ? " und Sparpläne" : ""}. Schätzung, keine Steuerberatung.`, "aktivitaet", "Erhaltene")}
+    <div class="facts">${fact("Nächste 30 Tage", eur(d.next_30.net))}${fact("Nächste 12 Monate", `${eur(t.net)}<small>brutto ${eur(t.gross)}</small>`)}${fact("Davon Steuern", eur(t.withholding + t.tax))}${fact(`Freibetrag ${new Date().getFullYear()} übrig`, eur(d.allowance_left))}</div>
     ${divMonths(d.months)}
     ${d.yield_on_cost != null ? `<p class="mut small" style="margin:4px 0 0">Im Schnitt ${eur(d.net_per_month)} netto im Monat · Rendite auf den Einstand ${num(d.yield_on_cost, 2)} % brutto${d.yield_on_cost_payers != null && Math.abs(d.yield_on_cost_payers - d.yield_on_cost) > 0.05 ? ` (nur Dividendenzahler ${num(d.yield_on_cost_payers, 2)} %)` : ""}</p>` : ""}
     ${d.items.length ? `<div class="tscroll"><table class="t div-t"><thead><tr><th>Aktie</th><th>Ex-Tag</th><th>Zahltag</th><th class="opt">je Stück</th><th class="opt">Brutto</th><th class="opt">Quellenst.</th><th class="opt">Steuer</th><th>Netto</th><th class="opt"></th></tr></thead>
@@ -2089,7 +2122,7 @@ function bindIcal(box) {
 /* ---------- Vergleich gegen Index und Sektor ---------- */
 
 function compareBlock(ticker) {
-  return `<div class="sub" data-cmp="${esc(ticker)}"><div class="sub-title">Vergleich 1 Jahr ${ICON.arrow}</div>
+  return `<div class="sub" data-cmp="${esc(ticker)}"><div class="sub-title">Vergleich 1 Jahr</div>
     <div class="cmp-chart"></div><div class="cmp-legend"></div></div>`;
 }
 async function renderCompare(wrap) {
@@ -2120,14 +2153,12 @@ async function renderCompare(wrap) {
 // Stand der eigenen Regeln je Position. Die App nennt nur, welche Regel ausgelöst ist, kein eigenes Urteil.
 const RULE_STATE = { verkaufen: "Regel ausgelöst", teilverkauf: "Teilziel erreicht", stop: "Neuer Stop laut Regel", halten: "Keine Regel ausgelöst" };
 function actionStatus(p) {
-  if (p.action === "verkaufen") return status(RULE_STATE.verkaufen, "red");
-  if (p.action === "teilverkauf") return status(RULE_STATE.teilverkauf, "orange");
-  if (p.action === "stop") return status(RULE_STATE.stop, "orange");
+  if (RULE_STATE[p.action] && p.action !== "halten") return status(RULE_STATE[p.action], "orange");
   if (p.data_issue) return status("Nicht geprüft", "orange");   // ohne aktuellen Kurs sagt „keine Regel“ nichts
-  return status(RULE_STATE.halten, "green");
+  return status(RULE_STATE.halten, "grey");
 }
 
-// Übersicht oben im Depot: Gesamtwert, Cash, investiert, Gewinn/Verlust und Verlust bis zu den Stops
+// Übersicht oben im Depot: links woraus das Geld besteht (mit Sparplänen), rechts die Eckdaten des Depots
 function depotSummary(ps) {
   const o = S.overview; if (!o || !o.profile) return "";
   const p = o.profile;
@@ -2135,45 +2166,50 @@ function depotSummary(ps) {
     const cost = x.shares * x.entry * (x.fx_entry || 1), val = x.value_eur ?? cost, fx = x.fx || x.fx_entry || 1;
     const sign = x.side === "long" ? 1 : -1;
     // Ohne Stop (langfristig gehalten) gibt es keinen Stop-Verlust, der mitgezählt wird
-    return { val, cost, noPrice: x.value_eur == null, noStop: x.stop == null, stopLoss: x.stop == null || x.price == null ? 0 : Math.max(0, sign * (x.price - x.stop)) * x.shares * fx };
+    return { val, cost, core: isCore(x), noPrice: x.value_eur == null, noStop: x.stop == null, stopLoss: x.stop == null || x.price == null ? 0 : Math.max(0, sign * (x.price - x.stop)) * x.shares * fx };
   });
-  const invested = ps ? rows.reduce((a, r) => a + r.val, 0) : o.invested;
+  const sum = (f) => rows.filter(f).reduce((a, r) => a + r.val, 0);
+  const coreEur = ps ? sum((r) => r.core) : o.depot?.core_eur || 0, aktEur = ps ? sum((r) => !r.core) : (o.invested || 0) - coreEur;
   const open = rows.reduce((a, r) => a + r.val - r.cost, 0), stopLoss = rows.reduce((a, r) => a + r.stopLoss, 0);
   const noStop = rows.filter((r) => r.noStop).length, noPrice = rows.filter((r) => r.noPrice).length;
-  const total = o.equity, since = total - p.capital;
-  const cashPct = total ? p.cash / total * 100 : 100;
-  return `<article class="card" style="margin-bottom:16px">
-    <div class="card-head"><div><h3 class="card-title">Gesamt im Depot</h3><div class="card-sub">${esc(o.tariff)} · Start ${eur(p.capital)}</div></div>${ICON.arrow}</div>
-    <div class="inset split">
-      <div>${bigNumber(total, "€", 2)}<div class="big-label">Depotwert (Aktien + Cash)</div></div>
-      <div style="text-align:right">${status(`${since >= 0 ? "+" : "−"}${eur(Math.abs(since))}`, since >= 0 ? "green" : "red")}<div class="big-label">${pct(o.pnl_pct)} seit Start</div></div>
-    </div>
-    <div class="wbar" title="Anteil investiert"><i style="width:${Math.max(0, Math.min(100, 100 - cashPct)).toFixed(1)}%;background:var(--green)"></i></div>
-    <div class="rows">
-      <div class="row"><span class="k">In Aktien (${o.positions} Position${o.positions === 1 ? "" : "en"})</span><span class="v">${eur(invested)} <span class="mut">(${num(100 - cashPct, 0)} %)</span></span></div>
-      <div class="row"><span class="k">Cash (frei zum Kaufen)</span><span class="v">${eur(p.cash)} <span class="mut">(${num(cashPct, 0)} %)</span></span></div>
-      ${cashInterestRow(o.cash_interest)}
-      ${o.depot ? `<div class="row"><span class="k">ETF-Basis (breite ETFs, ohne Stop)</span><span class="v">${eur(o.depot.core_eur)} <span class="mut">(${num(total ? o.depot.core_eur / total * 100 : 0, 0)} %)</span></span></div>
-      <div class="row"><span class="k">Trading-Kapital<br><small class="mut">Cash + Einzelwerte, daraus rechnen Positionsgröße und Limits</small></span><span class="v">${eur(o.depot.trading_equity)}</span></div>
-      ${o.depot.dust_eur > 0 ? `<div class="row"><span class="k">Restposten<br><small class="mut">Verkauf kostet mehr als 10 %, liegen lassen</small></span><span class="v">${eur(o.depot.dust_eur)}</span></div>` : ""}` : ""}
-      ${ps && ps.length ? `<div class="row"><span class="k">Offener Gewinn/Verlust${noPrice ? `<br><small class="mut">${noPrice} Position${noPrice === 1 ? "" : "en"} ohne Kurs, mit dem Einstand gerechnet</small>` : ""}</span><span class="v" style="color:var(${open < 0 ? "--red" : "--green"})">${open >= 0 ? "+" : "−"}${eur(Math.abs(open))}</span></div>
-      <div class="row"><span class="k">Wenn alle Stops greifen${noStop ? `<br><small class="mut">${noStop} Position${noStop === 1 ? "" : "en"} ohne Stop nicht gezählt</small>` : ""}</span><span class="v" style="${stopLoss > 0 ? "color:var(--red)" : ""}">${stopLoss > 0 ? "−" : ""}${eur(stopLoss)} <span class="mut">(${num(total ? stopLoss / total * 100 : 0, 1)} %)</span></span></div>` : ""}
-    </div>
-    ${o.depot?.core_hint ? `<div class="warn-line" style="color:var(--text-2)">${esc(o.depot.core_hint)}</div>` : ""}
-    ${o.cash_interest ? `<div class="btn-row"><button class="btn ghost" id="ci-btn">Zinsen auf Cash einstellen</button></div>` : ""}
-  </article>`;
+  const depot = ps ? p.cash + coreEur + aktEur : o.equity, since = depot - p.capital, sincePct = p.capital ? since / p.capital * 100 : null;
+  const plan = S.planSum?.profile === S.profile ? S.planSum : null, planEur = plan?.value || 0, total = depot + planEur;
+  const nAkt = ps ? rows.filter((r) => !r.core).length : o.depot?.trading_positions;
+  const anteil = (v) => (total > 0 ? `${num(v / total * 100, 0)} %` : "–");
+  const zeile = (farbe, name, sub, v, attr = "") => `<tr${attr}><td>${nameCell(`<span class="dot" style="background:${farbe}"></span>${name}`, sub)}</td><td>${eur(v)}</td><td>${anteil(v)}</td></tr>`;
+  const einzel = (k, sub, v, cls = "") => `<div class="row"><span class="k">${k}${sub ? `<br><small class="mut">${sub}</small>` : ""}</span><span class="v ${cls}">${v}</span></div>`;
+  return cols(`<article class="card">${kopf("Gesamt", `${planEur ? "Depot und Sparpläne" : "Depot"}${o.last_price_date ? `, Kurse vom ${dmy(o.last_price_date)}` : ""}`, "planen", "Aufteilung planen")}
+      <div class="hero">${bigNumber(total, "€", 2)}<span class="side ${vz(since)}">${pct(sincePct)} im Depot seit Start</span></div>
+      <table class="t lead"><thead><tr><th>Woraus es besteht</th><th>Wert</th><th>Anteil</th></tr></thead><tbody>
+        ${zeile(C_CORE, "ETF-Basis im Depot", "", coreEur)}
+        ${planEur ? zeile(C_CORE, "ETF-Basis in Sparplänen", `${plan.n} ${plan.n === 1 ? "Plan" : "Pläne"}, ${eur(plan.monthly)} im Monat`, planEur, ' class="tap" data-go="sparplaene"') : ""}
+        ${zeile(C_SCR, "Einzelaktien", nAkt ? `${nAkt} ${nAkt === 1 ? "Position" : "Positionen"}` : "", aktEur)}
+        ${zeile("var(--text-3)", "Cash", cashInterestText(o.cash_interest), p.cash, o.cash_interest ? ' class="tap" id="ci-row"' : "")}
+        <tr class="sum"><td>Zusammen</td><td>${eur(total)}</td><td>${total > 0 ? "100 %" : "–"}</td></tr></tbody></table>
+      ${o.depot?.core_hint ? `<p class="foot-note">${esc(o.depot.core_hint)}</p>` : ""}</article>`,
+    `<article class="card">${kopf("Dein Depot", esc(o.tariff))}
+      <div class="rows fest">
+        ${einzel("Startkapital", "", eur(p.capital))}
+        ${einzel("Heute im Depot", planEur ? "ohne Sparpläne" : "", eur(depot))}
+        ${einzel("Gewinn seit Start", "", signEur(since), vz(since))}
+        ${ps && ps.length ? einzel("Davon noch offen", noPrice ? `${noPrice} Position${noPrice === 1 ? "" : "en"} ohne Kurs, mit dem Einstand gerechnet` : "nicht verkaufte Positionen", signEur(open), vz(open))
+          + einzel("Wenn alle Stops greifen", noStop ? `${noStop} Position${noStop === 1 ? "" : "en"} ohne Stop nicht gezählt` : "", signEur(-stopLoss), stopLoss > 0 ? "dn" : "") : ""}
+        ${o.depot ? einzel("Kapital für Einzelaktien", "Cash und Einzelaktien, daraus rechnen Stückzahl und Limits", eur(o.depot.trading_equity)) : ""}
+        ${o.depot?.dust_eur > 0 ? einzel("Restposten", "Verkauf kostet mehr als 10 %, liegen lassen", eur(o.depot.dust_eur)) : ""}
+        ${o.tax ? einzel("Freibetrag übrig", `von ${eur(p.allowance)} in ${o.tax.year}`, eur(o.tax.allowance_left)) : ""}
+      </div>
+      <div class="btn-row"><button class="btn small" data-import type="button">Abrechnung einlesen</button>
+        <button class="btn small ghost" data-kurse type="button" ${o.job?.running ? "disabled" : ""}>Kurse aktualisieren</button></div></article>`, true);
 }
 
 // Zinsen auf Cash je Profil: Satz und Obergrenze selbst eintragen (Broker-Konditionen), Gutschrift monatlich
-function cashInterestRow(z) {
+function cashInterestText(z) {
   if (!z) return "";
-  const sub = z.on
-    ? `${num(z.rate_pa, 2)} % im Jahr${z.cap ? ` bis ${eur(z.cap)}` : ""} · ${z.accrued > 0 ? `diesen Monat aufgelaufen ${eur(z.accrued)}` : "zählt ab dem Tag nach dem Einschalten, beim Tageslauf"}${z.year?.n ? ` · ${z.year.n}× gutgeschrieben, netto ${eur(z.year.net)}` : ""}`
-    : z.rate_pa > 0 ? `${num(z.rate_pa, 2)} % eingetragen, aber ausgeschaltet` : "Zinssatz deines Brokers eintragen";
-  return `<div class="row tap" id="ci-row"><span class="k">Zinsen auf Cash<br><small class="mut">${sub}</small></span><span class="v">${z.on ? `${num(z.rate_pa, 2)} %` : "aus"}</span></div>`;
+  if (!z.on) return z.rate_pa > 0 ? `Zinsen ausgeschaltet, ${num(z.rate_pa, 2)} % eingetragen` : "ohne Zinsen, Satz deines Brokers eintragen";
+  return `${num(z.rate_pa, 2)} % Zinsen im Jahr${z.cap ? ` bis ${eur(z.cap)}` : ""}${z.accrued > 0 ? `, diesen Monat ${eur(z.accrued)}` : ""}${z.year?.n ? `, ${z.year.n}× gutgeschrieben, netto ${eur(z.year.net)}` : ""}`;
 }
 
-document.addEventListener("click", (e) => { if (e.target.closest("#ci-row, #ci-btn")) openCashInterest(S.overview?.cash_interest || {}); });
+document.addEventListener("click", (e) => { if (e.target.closest("#ci-row")) openCashInterest(S.overview?.cash_interest || {}); });
 
 function openCashInterest(z) {
   openSheet(`
@@ -2203,34 +2239,40 @@ function openCashInterest(z) {
   });
 }
 
-function positionCard(p, i, pos = i) {
-  return `<article class="card tap" data-p="${i}" style="animation-delay:${Math.min(pos, 8) * 40}ms">
-    <div class="card-head"><div><h3 class="card-title">${esc(p.ticker)}</h3><div class="card-sub">${esc(String(p.name ?? "").slice(0, 28))} · ${p.side === "long" ? "Long" : "Short"}</div></div>${ICON.arrow}</div>
-    <div class="sig-body">
-      <div data-chart="${esc(p.ticker)}" ${p.stop != null ? `data-stop="${p.stop}"` : ""} ${p.tp2 || p.tp1 ? `data-target="${p.tp1 || p.tp2}"` : ""}><svg class="spark"></svg></div>
-      <div class="sig-side">${actionStatus(p)}<div class="big" style="font-size:30px" data-live-pnl>${pct(p.pnl_pct)}</div></div>
-    </div>
-    <div class="sig-foot"><div><div class="k">${esc((p.stop !== p.initial_stop && trailNow(p)?.name) || "Stop")}</div><div class="v">${num(p.stop)} ${cur(p.currency)}</div></div>
-      <div style="text-align:right"><div class="k">${esc(p.horizon_label)}</div><div class="v">${num(p.shares, 3)} Stk · seit ${esc(p.entry_date)}</div></div></div>
-    ${p.value_eur != null ? `<div class="sig-foot"><div><div class="k">Wert jetzt</div><div class="v" data-live-value>${eur(p.value_eur)}</div></div>
-      <div style="text-align:right"><div class="k">Gewinn/Verlust</div><div class="v" data-live-gain style="color:var(${p.pnl_pct < 0 ? "--red" : "--green"})">${(() => { const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1); return `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`; })()}</div></div></div>` : ""}
-    ${p.role === "restposten" ? `<div class="warn-line" style="color:var(--text-2)">${esc(p.reason)}</div>` : ""}
-    ${p.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
-    ${p.stop != null && p.role !== "hebel" && Math.abs(p.shares - Math.round(p.shares)) > 1e-6 && S.overview?.profile?.broker === "tr" ? `<div class="warn-line">Bruchstücke: Trade Republic nimmt dafür keine Stop-Order. Fällt der Kurs unter ${num(p.stop)}, selbst verkaufen (die App meldet es).</div>` : ""}
-  </article>`;
+// Eine Zeile der Depot-Tabellen; ein Tipp öffnet alle Einzelheiten, „Verkaufen“ springt gleich zum Verkauf
+function positionRow(p, i, mitStop, tag = null) {
+  const g = gainEur(p), regel = p.action !== "halten" ? RULE_STATE[p.action] : p.data_issue ? "Nicht geprüft" : "";
+  const sub = [tk(p), p.side === "short" ? "Short" : "", isCore(p) ? `${stueck(p.shares)} Stück` : `seit ${tagDe(p.entry_date)}`].filter(Boolean).join(" · ");
+  const h = tag?.rows[p.ticker], alt = h?.date && h.date !== tag.bis ? `<small class="ns">vom ${tagMonat(h.date)}</small>` : "";
+  const einheit = cur(p.currency), trail = p.stop !== p.initial_stop && trailNow(p)?.name;
+  return `<tr class="tap" data-p="${i}"><td>${nameCell(esc(nameOf(p)), sub)}${regel ? `<small class="ns warn">${regel}</small>` : ""}${mitStop && p.stop != null ? `<small class="ns nur-schmal">Stop: <span data-live-stop>${stopLage(p)}</span></small>` : ""}</td>
+    <td data-live-value>${p.value_eur != null ? eur(p.value_eur) : "kein Kurs"}</td>
+    ${tag ? `<td class="opt ${Math.abs(h?.change_pct ?? 0) < 0.05 ? "" : vz(h.change_pct)}">${h?.change_pct == null ? '<span class="mut">–</span>' : pct(h.change_pct)}${alt}</td>` : ""}
+    <td class="${vz(p.pnl_pct)}"><span data-live-pnl>${pct(p.pnl_pct)}</span>${g != null ? `<small class="ns ${vz(g)}" data-live-gain>${signEur(g)}</small>` : ""}</td>
+    ${mitStop ? `<td class="opt">${p.stop == null ? '<span class="mut">–</span>' : `${num(p.stop)} ${esc(einheit)}`}${trail ? `<small class="ns">${esc(trail)}</small>` : ""}</td><td class="opt" data-live-stop>${stopLage(p)}</td>` : ""}
+    <td class="opt"><button class="pill-btn" data-verkauf type="button">Verkaufen</button></td></tr>`;
+}
+// Hinweise unter einer Gruppe: gleiche Texte nur einmal, sonst mit Namen davor
+function positionHints(list) {
+  const texte = new Map();
+  const dazu = (t, p) => texte.set(t, [...(texte.get(t) || []), nameOf(p)]);
+  list.forEach((p) => { if (p.role === "restposten") dazu(p.reason, p); (p.warnings || []).forEach((w) => dazu(w, p)); });
+  const teile = S.overview?.profile?.broker === "tr" ? list.filter((p) => p.stop != null && p.role !== "hebel" && Math.abs(p.shares - Math.round(p.shares)) > 1e-6) : [];
+  return [...texte].map(([t, n]) => `<div class="warn-line">${n.length > 1 ? "" : `${esc(n[0])}: `}${esc(deText(t))}</div>`).join("")
+    + (teile.length ? `<p class="foot-note">Bruchstücke bei ${esc(teile.map(nameOf).join(", "))}: Trade Republic nimmt dafür keine Stop-Order. Fällt der Kurs unter den Stop, selbst verkaufen, die App meldet es.</p>` : "");
 }
 
-function openPosition(p) {
+function openPosition(p, verkaufen = false) {
   const sell = p.action === "verkaufen" || p.action === "teilverkauf";
   openSheet(`
-    <div class="sheet-head"><div><h2>${esc(p.name || p.ticker)}</h2><p>${p.side === "long" ? "Long" : "Short"} · ${esc(p.horizon_label)}</p></div><button class="close" data-close>${ICON.close}</button></div>
-    <div class="sub copy-row"><span>${esc(p.ticker)} · Einstieg ${px2(p.entry, p.currency, p.fx_entry)} am ${esc(p.entry_date)}</span><button data-copy="${esc(p.ticker)}">${ICON.copy}</button></div>
-    <div class="sub"><div class="sub-title">Position ${ICON.arrow}</div>
+    <div class="sheet-head"><div><h2>${esc(p.name || p.ticker)}</h2><p>${p.side === "short" ? "Short · " : ""}${esc(p.horizon_label)}</p></div><button class="close" data-close>${ICON.close}</button></div>
+    <div class="sub copy-row"><span>${esc(p.ticker)} · ${stueck(p.shares)} Stück · Einstieg ${px2(p.entry, p.currency, p.fx_entry)} am ${tagDe(p.entry_date)}</span><button data-copy="${esc(p.ticker)}">${ICON.copy}</button></div>
+    <div class="sub"><div class="sub-title">Position</div>
       <div class="split" style="margin-top:10px">
         <div>${rangeBar(p.stop, p.price, p.tp1 || p.tp2, p.side, ["Stop " + num(p.stop), (p.tp1 || p.tp2) ? "Ziel " + num(p.tp1 || p.tp2) : exitName(p.horizon)],
           [rrText(rr(p.price, p.stop, p.tp1 || p.tp2)) ? `R:R ab jetzt <b>${rrText(rr(p.price, p.stop, p.tp1 || p.tp2))}</b>` : "",
            rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2)) ? `beim Einstieg ${rrText(rr(p.entry, p.initial_stop ?? p.stop, p.tp1 || p.tp2))}` : ""].filter(Boolean).join(" · "))}</div>
-        <div style="text-align:right">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">Gewinn/Verlust</div></div>
+        <div style="text-align:right" class="${vz(p.pnl_pct)}">${bigNumber(p.pnl_pct, "%", 1)}<div class="big-label">seit dem Kauf</div></div>
       </div>
       ${tvBlock(p.ticker, { entry: p.entry, stop: p.stop, target: p.tp1 || p.tp2, avgwin: p.avg_win_pct, volscale: p.vol_scale, cur: cur(p.currency),
         ...(p.stop != null ? { hz: p.horizon, k: p.k, side: p.side, entrydate: p.entry_date, stop0: p.initial_stop ?? p.stop } : {}) })}
@@ -2253,7 +2295,7 @@ function openPosition(p) {
     </div>
     ${p.journal && p.journal.has_note ? `<div class="sub"><div class="sub-title">Deine Notiz beim Kauf</div>
       <div class="rows">${journalRows(p.journal)}</div></div>` : ""}
-    <div class="sub"><div class="sub-title">Verkauf eintragen</div>
+    <div class="sub" id="v-box"><div class="sub-title">Verkauf eintragen</div>
       <div class="form">
         <div class="field"><label>Verkaufskurs (${p.currency !== "EUR" ? "€, wie beim Broker" : cur(p.currency)})</label><input id="v-price" inputmode="decimal" value="${deIn((p.price || p.entry) * (p.currency !== "EUR" ? p.fx : 1))}"></div>
         <div class="field"><label>Stück (leer = alle)</label><input id="v-shares" inputmode="decimal" value="${p.action === "teilverkauf" ? deIn(p.shares / 2, 3) : ""}"></div>
@@ -2262,6 +2304,7 @@ function openPosition(p) {
       <div id="v-prev" class="rows"></div>
       <div class="btn-row"><button class="btn ${sell ? "danger" : "ghost"}" id="v-go">Verkauf eintragen</button></div>
     </div>`);
+  if (verkaufen) requestAnimationFrame(() => $("#v-box")?.scrollIntoView({ block: "start" }));
   let prevT = 0, prevN = 0;
   const preview = async () => {
     const n = ++prevN, box = $("#v-prev"); if (!box) return;
@@ -2298,55 +2341,52 @@ function openPosition(p) {
 
 /* ---------- Markt: Heatmap und Zinsen; Screener: Lernen ---------- */
 function renderTermine() {
-  view.innerHTML = `${head("termine")}<div id="cal"><div class="skeleton"></div></div>`;
+  view.innerHTML = `${head("termine")}<div id="cal"><div class="skeleton"></div></div><div id="divs"></div>`;
   loadCalendar($("#cal"));
+  loadDividends($("#divs"), "erwartet");
 }
 
 async function renderZinsen() {
   const o = S.overview || {};
-  view.innerHTML = `${head("zinsen")}<div class="grid">${marketCards(o)}${makroCard(o)}${ratesCard(o)}<div id="lim"></div></div>`;
-  try {
-    S.scan = S.scan || await api(`/api/scan?${q()}`);
-    if ($("#lim")) $("#lim").outerHTML = limitsCard((S.scan.info || {}).limits);
-  } catch (e) { ($("#lim") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  view.innerHTML = `${head("zinsen")}${cols(trendCard(o), makroCard(o) + ratesCard(o), true)}`;
 }
 // Sektoren je Markt: Übersicht mit den stärksten und schwächsten Sektoren aller Märkte, per Auswahl ein Markt im Detail
 function sectorsCard(sec) {
   const keys = MARKETS.map((x) => x[0]).filter((m) => sec.some((s) => s.market === m));
   const pick = keys.includes(S.secMarket) ? S.secMarket : "alle";
   const of = (m) => sec.filter((s) => s.market === m).sort((a, b) => (b.mom_12_1 ?? -9) - (a.mom_12_1 ?? -9));
-  const tag = (s) => `${esc(s.sector)} <small class="${(s.mom_12_1 ?? 0) >= 0 ? "pos" : "neg"}">${pct((s.mom_12_1 ?? 0) * 100, 0)}</small>`;
-  const overview = () => `<div class="scroll-x"><table class="bt sec-t"><thead><tr><th>Markt</th><th>stärkste</th><th>schwächste</th><th>über MA200</th></tr></thead><tbody>
+  const wert = (s) => `<span class="${vz(s.mom_12_1)}">${s.mom_12_1 == null ? "–" : pct(s.mom_12_1 * 100, 0)}</span>`;
+  const paar = (l) => l.map((s) => `<div>${esc(s.sector)} ${wert(s)}</div>`).join("");
+  const overview = () => `<table class="t lead sig-t"><thead><tr><th>Markt</th><th class="l">Stärkste Sektoren</th><th class="l">Schwächste Sektoren</th><th class="opt">Über 200-Tage-Linie</th></tr></thead><tbody>
     ${keys.map((m) => { const r = of(m), n = Math.min(2, Math.floor(r.length / 2));
-      return `<tr><td><button data-sm="${m}">${esc(marketName(m))}</button></td><td>${r.slice(0, n || 1).map(tag).join("<br>")}</td><td>${n ? r.slice(-n).reverse().map(tag).join("<br>") : "–"}</td><td>${r.filter((s) => s.above_ma200).length} von ${r.length}</td></tr>`; }).join("")}</tbody></table></div>`;
-  const detail = () => of(pick).map((s) => {
-    const m = s.mom_12_1 ?? 0, w = Math.min(50, Math.abs(m) * 100);
-    return `<div class="bar-row"><span class="name">${esc(s.sector)}<small>${s.members} Aktien${s.above_ma200 === false ? " · unter MA200" : ""}</small></span>
-      <div class="mini-bar"><i style="left:${m >= 0 ? 50 : 50 - w}%;width:${w}%;background:${m >= 0 ? "var(--green)" : "var(--red)"}"></i></div>
-      <span class="num">${pct(m * 100, 0)}</span></div>`; }).join("");
-  return `<article class="card" id="sec-card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Sektoren</h3><div class="card-sub">12-1-Momentum, gleichgewichtet je Markt${keys.length ? ` · ${keys.length} Märkte` : ""}</div></div>
-      ${keys.length ? `<select class="hm-sel" id="sec-m" aria-label="Markt">${[["alle", "Alle Märkte"], ...keys.map((m) => [m, marketName(m)])].map(([v, l]) => `<option value="${v}" ${pick === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}</div>
-      <div style="margin-top:10px">${!keys.length ? '<div class="empty">Keine Sektordaten. Tipp: find-stocks daten info</div>' : pick === "alle" ? overview() : detail()}</div>
+      return `<tr class="tap" data-sm="${m}"><td><span class="nm">${esc(marketName(m))}</span></td><td class="l txt" data-l="Stärkste">${paar(r.slice(0, n || 1))}</td><td class="l txt" data-l="Schwächste">${n ? paar(r.slice(-n).reverse()) : "–"}</td><td class="opt breit">${r.filter((s) => s.above_ma200).length} von ${r.length}</td></tr>`; }).join("")}</tbody></table>`;
+  const detail = () => `<table class="t lead"><thead><tr><th>Sektor</th><th>12 Monate</th><th>200-Tage-Linie</th></tr></thead><tbody>${of(pick).map((s) => `<tr><td>${nameCell(esc(s.sector), `${s.members} Aktien`)}</td><td>${wert(s)}</td><td>${s.above_ma200 == null ? "–" : s.above_ma200 ? "darüber" : "darunter"}</td></tr>`).join("")}</tbody></table>`;
+  return `<article class="card" id="sec-card">${kopf("Sektoren je Markt", "Kursentwicklung über 12 Monate ohne den letzten Monat, Aktien gleich gewichtet")}
+      ${keys.length ? `<div class="bar" style="margin:14px 0 0"><label>Markt <select class="pill-btn" id="sec-m">${[["alle", "Alle Märkte"], ...keys.map((m) => [m, marketName(m)])].map(([v, l]) => `<option value="${v}" ${pick === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label></div>` : ""}
+      ${!keys.length ? '<div class="empty">Noch keine Sektordaten. Sie kommen mit dem nächsten Tageslauf.</div>' : pick === "alle" ? overview() : detail()}
     </article>`;
 }
 function bindSectors(sec) {
   const show = (m) => { S.secMarket = m; $("#sec-card").outerHTML = sectorsCard(sec); bindSectors(sec); };
   $("#sec-m")?.addEventListener("change", (e) => show(e.target.value));
-  $("#sec-card")?.querySelectorAll("button[data-sm]").forEach((b) => b.addEventListener("click", () => show(b.dataset.sm)));
+  $("#sec-card")?.querySelectorAll("tr[data-sm]").forEach((b) => b.addEventListener("click", () => show(b.dataset.sm)));
 }
+// Limits für neue Käufe von Einzelaktien (Depot › Verteilung)
 function limitsCard(lim) {
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Limits</h3><div class="card-sub">passen sich Depotgröße und Marktlage an</div></div>${ICON.arrow}</div>
-      ${lim ? `<div class="rows">
-        ${lim.plan?.equity ? `<div class="row"><span class="k">Depot</span><span class="v">${eur(lim.plan.equity)}</span></div>
-        <div class="row"><span class="k">Mindestposition<br><small class="mut">Gebühren höchstens 1 %</small></span><span class="v">${eur(lim.plan.min_position)}</span></div>
-        <div class="row"><span class="k">Risiko je Trade<br><small class="mut">bei typischem Stop ${num(lim.plan.typ_stop_pct, 0)} %</small></span><span class="v">${num(lim.plan.eff_risk_pct, 1)} %</span></div>` : ""}
-        <div class="row"><span class="k">Max. Positionen${lim.plan?.binding ? `<br><small class="mut">begrenzt durch ${esc(lim.plan.binding)}</small>` : ""}</span><span class="v">${lim.max_positions}</span></div>
-        <div class="row"><span class="k">Gesamtrisiko offen</span><span class="v">${num(lim.open_risk_cap_pct, 1)} % · ${eur(lim.open_risk_cap_eur)}</span></div>
-        <div class="row"><span class="k">Max. Korrelation</span><span class="v">${num(lim.max_corr)}</span></div>
-        ${Object.entries(lim.market_share || {}).map(([m, v]) => `<div class="row"><span class="k">Anteil ${m.toUpperCase()}</span><span class="v">${num(v * 100, 0)} %</span></div>`).join("")}
-        ${Object.entries(lim.sector_limits || {}).map(([s, n]) => `<div class="row"><span class="k">${esc(s)}</span><span class="v">${n}</span></div>`).join("")}
-      </div>${(lim.notes || []).map((n) => `<div class="warn-line">${esc(n)}</div>`).join("")}` : '<div class="empty">Noch kein Scan.</div>'}
-    </article>`;
+  if (!lim) return "";
+  const row = (k, sub, v) => `<div class="row"><span class="k">${k}${sub ? `<br><small class="mut">${sub}</small>` : ""}</span><span class="v">${v}</span></div>`;
+  const mk = Object.entries(lim.market_share || {}), se = Object.entries(lim.sector_limits || {});
+  return `<article class="card">${kopf("Limits für neue Käufe", "Passen sich Depotgröße und Marktlage an, gelten für Einzelaktien")}
+    <div class="rows">
+      ${row("Höchstens gleichzeitig", lim.plan?.binding ? `begrenzt durch ${esc(lim.plan.binding)}` : "", `${lim.max_positions} Positionen`)}
+      ${lim.plan?.equity ? row("Mindestens je Position", "damit Gebühren höchstens 1 % kosten", eur(lim.plan.min_position))
+        + row("Risiko je Kauf", `bei typischem Stop ${num(lim.plan.typ_stop_pct, 0)} %`, `${num(lim.plan.eff_risk_pct, 1)} %`) : ""}
+      ${row("Risiko aller Positionen", "Verlust, wenn alle Stops greifen", `${num(lim.open_risk_cap_pct, 1)} % · ${eur(lim.open_risk_cap_eur)}`)}
+      ${row("Gleichlauf (Korrelation)", "höchstens zwischen zwei Aktien", num(lim.max_corr))}
+    </div>
+    ${mk.length || se.length ? `<details class="more-alerts"><summary>Grenzen je Markt und Branche</summary><div class="rows">
+      ${mk.map(([m, v]) => row(esc(marketName(m)), "", `${num(v * 100, 0)} %`)).join("")}${se.map(([s, n]) => row(esc(s), "", `${n} ${n === 1 ? "Position" : "Positionen"}`)).join("")}</div></details>` : ""}
+    ${(lim.notes || []).map((n) => `<div class="warn-line">${esc(n)}</div>`).join("")}</article>`;
 }
 // Backtest neu rechnen: Stand des Laufs (läuft, Fortschritt, Ergebnis oder Fehler des letzten Laufs)
 function backtestRunHtml(bt) {
@@ -2376,30 +2416,34 @@ function bindBacktestRun() {
     } catch (err) { toast(err.message); e.currentTarget.disabled = false; }
   });
 }
+// Kürzel der Regeln in lesbaren Worten (signals.SETUPS)
+const SETUP_NAME = { momentum_trend: "Momentum-Rang", pullback: "Rücksetzer im Aufwärtstrend", breakout: "Ausbruch aufs 52-Wochen-Hoch", insider_cluster: "Mehrere Insider-Käufe",
+  momentum_down: "Schwächste im Abwärtstrend", dtc_short: "Viele Leerverkäufe", rebound_fail: "Gescheiterte Erholung", breakdown: "Bruch des 20-Tage-Tiefs" };
+const regelZelle = (r) => nameCell(esc(SETUP_NAME[r.setup] || r.setup), `${r.side === "short" ? "Short" : "Long"} · ${esc(HZ_KURZ[r.horizon] || r.horizon)}`);
 function backtestCard(bt) {
   S.btRows = bt;
-  return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3 (t mit Monats-Clustern), DSR > 0,95, Jahre und letzte 30 % positiv · ${SURV}</div></div>${ICON.arrow}</div>
-      <div id="bt-box">${backtestRunHtml(bt)}</div>
-      <p class="foot-note" style="margin:8px 0 0">Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle. „Robust“ heißt nur: nach Kosten verlässlich im Plus. In einem steigenden Markt gelingt das auch Zufallskäufen. Ob die Regel mehr bringt als der Index, steht getrennt daneben: Alpha = Ø nach Kosten minus Index-ETF des Markts mit Dividenden, belegt ab t ≥ 2 (t nach Newey-West, weil sich die Trades überlappen).</p>
-      ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Nach Kosten</th><th>Alpha</th><th>Mehr als der Index</th></tr></thead><tbody>
-        ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
-          <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td>
+  return `<article class="card">${kopf("Backtest der Signal-Regeln", "Was jede Regel in der Vergangenheit je Kauf brachte, nach Gebühren und Spread")}
+      ${bt.length ? `<div class="scroll-x"><table class="t lead bt-t"><thead><tr><th>Regel</th><th>Käufe</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Nach Kosten</th><th>Alpha</th><th>Mehr als der Index</th></tr></thead><tbody>
+        ${bt.map((r) => `<tr><td>${regelZelle(r)}</td><td>${r.trades}</td><td class="${vz(r.avg_net_pct)}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td>
           <td>${r.robust ? status("robust", robustFarbe(r)) : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td>
           <td>${alphaText(r)}</td><td>${status(gegenIndex(r).kurz, gegenIndex(r).col)}</td></tr>`).join("")}
-      </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Oben auf „Backtest neu rechnen“ tippen.</div>'}
+      </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Unten auf „Backtest neu rechnen“ tippen.</div>'}
+      <details class="more-alerts"><summary>Was die Spalten heißen</summary>
+        <p class="reason">„Robust“ heißt: nach Kosten verlässlich im Plus (t ab 3 mit Monats-Clustern, DSR über 0,95, Jahre und letzte 30 % positiv). In einem steigenden Markt gelingt das auch Zufallskäufen. Ob die Regel mehr bringt als der Index, steht getrennt daneben: Alpha ist der Schnitt nach Kosten minus Index-ETF des Markts mit Dividenden, belegt ab t 2 (nach Newey-West, weil sich die Käufe überlappen).</p>
+        <p class="reason">Die Zahlen sind ${SURV}. Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle.</p></details>
+      <div id="bt-box">${backtestRunHtml(bt)}</div>
     </article>`;
 }
 function forwardCard(jr, vg) {
-  return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Vorwärtstest</h3><div class="card-sub">echte Signale seit dem Start, nach Kosten, gleiche Regeln wie der Backtest · unter ~30 Signalen je Zeile vor allem Zufall</div></div>${ICON.arrow}</div>
-      ${jr ? `<p class="reason" style="padding:0">${jr.saved} Signale gespeichert, ${jr.evaluated} ausgewertet, ${jr.unfilled} nicht ausgeführt (Kurslücke), ${jr.overlaps} überlappend (zählen nicht)</p>
-      <p class="reason" style="padding:0">Achtung: Zuerst enden die Trades, die am Stop scheitern, die Gewinner laufen noch und fehlen hier. Trefferquote und Ø netto sind deshalb in den ersten Monaten zu schlecht und nicht mit dem Backtest daneben vergleichbar.</p>` : ""}
-      ${jr && jr.running && jr.running.n ? `<p class="reason" style="padding:0">Laufend: ${jr.running.n} Signale, im Schnitt ${num(jr.running.avg_days, 0)} Handelstage alt, Ø ${pct(jr.running.avg_pct)} seit Einstieg${jr.running.avg_bench_pct == null ? "" : ` gegen ${pct(jr.running.avg_bench_pct)} beim Index; ${num(jr.running.beat_rate, 0)} % liegen vor dem Index`} (vor Kosten, Zwischenstand, über wenige Wochen vor allem Zufall).</p>` : ""}
-      ${jr && jr.rows.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Signale</th><th>Treffer</th><th>Ø netto</th><th>Ø brutto</th><th>Backtest Ø netto</th></tr></thead><tbody>
-        ${jr.rows.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.n}</td>
-          <td>${num(r.win_rate, 0)} %</td><td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${pct(r.avg_gross_pct)}</td><td>${r.bt_avg_net_pct == null ? "–" : pct(r.bt_avg_net_pct)}</td></tr>`).join("")}
+  const lauf = jr?.running?.n ? jr.running : null, j = vg?.journal?.n ? vg.journal : null;
+  return `<article class="card">${kopf("Vorwärtstest", "Echte Signale seit dem Start, nach Kosten, gleiche Regeln wie im Backtest")}
+      ${jr ? `<div class="facts">${fact("Gespeichert", `${jr.saved} Signale`)}${fact("Ausgewertet", String(jr.evaluated))}${fact("Nicht ausgeführt", `${jr.unfilled}<small>Kurslücke</small>`)}${fact("Überlappend", `${jr.overlaps}<small>zählen nicht</small>`)}</div>` : ""}
+      ${jr && jr.rows.length ? `<div class="scroll-x"><table class="t lead"><thead><tr><th>Regel</th><th>Signale</th><th>Treffer</th><th>Ø netto</th><th class="opt">Ø vor Kosten</th><th class="opt">Backtest Ø netto</th></tr></thead><tbody>
+        ${jr.rows.map((r) => `<tr><td>${regelZelle(r)}</td><td>${r.n}</td><td>${num(r.win_rate, 0)} %</td><td class="${vz(r.avg_net_pct)}">${pct(r.avg_net_pct)}</td><td class="opt">${pct(r.avg_gross_pct)}</td><td class="opt">${r.bt_avg_net_pct == null ? "–" : pct(r.bt_avg_net_pct)}</td></tr>`).join("")}
       </tbody></table></div>` : '<div class="empty">Noch keine ausgewerteten Signale. Sie erscheinen, sobald der Horizont der ersten Signale abgelaufen ist.</div>'}
-      ${vg && vg.journal && vg.journal.n ? `<p class="reason" style="padding:0;margin-top:10px">Gegen ${esc(vg.depot.etf_name)} im selben Zeitraum: Signale Ø ${pct(vg.journal.avg_net_pct)} nach Kosten, ETF Ø ${pct(vg.journal.avg_etf_pct)}; ${num(vg.journal.beat_rate, 0)} % der Signale lagen vor dem ETF.</p>` : ""}
-    </article>`;
+      ${lauf ? `<p class="reason">Laufend: ${lauf.n} Signale, im Schnitt ${num(lauf.avg_days, 0)} Handelstage alt, Ø ${pct(lauf.avg_pct)} seit Einstieg${lauf.avg_bench_pct == null ? "" : ` gegen ${pct(lauf.avg_bench_pct)} beim Index; ${num(lauf.beat_rate, 0)} % liegen vor dem Index`} (vor Kosten, Zwischenstand, über wenige Wochen vor allem Zufall).</p>` : ""}
+      ${j ? `<p class="reason">Gegen ${esc(vg.depot.etf_name)} im selben Zeitraum: Signale Ø ${pct(j.avg_net_pct)} nach Kosten, ETF Ø ${pct(j.avg_etf_pct)}; ${num(j.beat_rate, 0)} % der Signale lagen vor dem ETF.</p>` : ""}
+      <p class="foot-note">Unter etwa 30 Signalen je Zeile ist das Ergebnis vor allem Zufall. Zuerst enden die Käufe, die am Stop scheitern, die Gewinner laufen noch und fehlen hier. Trefferquote und Schnitt sind deshalb in den ersten Monaten zu schlecht und nicht mit dem Backtest vergleichbar.</p></article>`;
 }
 
 async function renderHeatmapPage() {
@@ -2409,25 +2453,24 @@ async function renderHeatmapPage() {
     S.scan = S.scan || await api(`/api/scan?${q()}`);
     if (!$("#mk")) return;
     const sec = (S.scan.info || {}).sectors || [];
-    $("#mk").innerHTML = `<div class="grid">${sectorsCard(sec)}</div>`;
+    $("#mk").innerHTML = sectorsCard(sec);
     bindSectors(sec);
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
-// Lernen: die Frage "lohnt sich der Screener gegen den ETF?" zuerst, dann eigenes Verhalten, dann die Tests
+// Regeltests: erst was die Signal-Regeln wirklich brachten, dann Regeln, die nur beobachtet werden.
+// Deine eigenen Käufe gegen den ETF stehen unter Depot › Rendite.
 async function renderLernen() {
-  view.innerHTML = `${head("lernen")}<div id="vg">${'<div class="skeleton"></div>'}</div>
-    <h2 class="section">Dein Verhalten</h2><div id="tj"><div class="skeleton"></div></div>
-    <h2 class="section">Tests</h2><div id="mk">${'<div class="skeleton"></div>'.repeat(2)}</div>`;
-  loadJournal();
+  view.innerHTML = `${head("lernen")}<div id="mk">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
   try {
-    const [bt, jr, vg, er, gw, tf, ad, fr, ht] = await Promise.all([api(`/api/backtest?${q()}`), api(`/api/journal?${q()}`).catch(() => null),
-      api(`/api/vergleich?${q()}`).catch(() => null), api("/api/etfrotation").catch(() => null), api("/api/gewinnwachstum").catch(() => null),
-      api("/api/trendfolge").catch(() => null), api("/api/analystendepot").catch(() => null), api("/api/faktorrotation").catch(() => null), api("/api/hebeltrend").catch(() => null)]);
+    const still = (url) => api(url).catch(() => null);
+    const [bt, jr, vg, er, gw, tf, ad, fr, ht] = await Promise.all([api(`/api/backtest?${q()}`), still(`/api/journal?${q()}`), still(`/api/vergleich?${q()}`),
+      still("/api/etfrotation"), still("/api/gewinnwachstum"), still("/api/trendfolge"), still("/api/analystendepot"), still("/api/faktorrotation"), still("/api/hebeltrend")]);
     if (!$("#mk")) return;
-    $("#vg").innerHTML = vg ? `<div class="grid">${vergleichCards(vg)}</div>` : '<div class="empty">Vergleich mit dem ETF gerade nicht verfügbar.</div>';
-    $("#mk").innerHTML = `<div class="grid">${forwardCard(jr, vg)}${backtestCard(bt)}
-      ${gw ? gewinnwachstumCard(gw) : ""}${tf ? trendfolgeCard(tf) : ""}${ad ? analystenDepotCard(ad) : ""}${fr ? faktorRotationCard(fr) : ""}${ht ? hebelTrendCard(ht) : ""}${er ? etfRotationCard(er) : ""}</div>`;
+    const beob = [gw && gewinnwachstumCard(gw), tf && trendfolgeCard(tf), ad && analystenDepotCard(ad), fr && faktorRotationCard(fr), ht && hebelTrendCard(ht), er && etfRotationCard(er)].filter(Boolean);
+    $("#mk").innerHTML = `${forwardCard(jr, vg)}${backtestCard(bt)}${vg ? vergleichSim(vg) : ""}
+      ${beob.length ? `<h2 class="section">Regeln in Beobachtung</h2><p class="page-sub">Kandidaten auf dem Papier. Sie lösen keine Kaufsignale aus. Antippen zeigt Stand und Regel.</p>${beob.join("")}` : ""}
+      <p class="foot-note">Wie deine eigenen Käufe gegen den Welt-ETF liefen, steht unter <button class="link-btn" data-go="rendite" type="button">Depot › Rendite</button>.</p>`;
     bindBacktestRun();
     if (S.overview?.job?.running && S.overview.job.mode === "backtest") pollJob();
   } catch (e) { ($("#mk") || {}).innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
@@ -2437,22 +2480,22 @@ async function renderLernen() {
 
 function etfRotationCard(er) {
   const bt = er.backtest || {}, dd = bt.dd || {};
-  const head = `<div class="card-head"><div><h3 class="card-title">Sektor-Rotation USA</h3><div class="card-sub">die 3 stärksten US-Sektoren nach 12-Monats-Momentum, einmal im Monat prüfen · Kandidat, noch kein Kaufsignal</div></div>${ICON.arrow}</div>`;
+  const head = foldHead("Sektor-Rotation USA", "Die 3 stärksten US-Sektoren nach 12-Monats-Momentum, einmal im Monat geprüft");
   const btTable = `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Backtest nach Steuern</th><th>Rotation</th><th>Welt-ETF</th><th>S&amp;P 500</th></tr></thead><tbody>
     ${(bt.zeilen || []).map((z) => `<tr><td>${esc(z.zeitraum)}</td><td class="${z.rotation >= z.sp500 ? "pos" : "neg"}">${pct(z.rotation)}</td><td>${pct(z.welt)}</td><td>${pct(z.sp500)}</td></tr>`).join("")}
     <tr><td>größter Rückgang</td><td>${pct(dd.rotation, 0)}</td><td>${pct(dd.welt, 0)}</td><td>${pct(dd.sp500, 0)}</td></tr></tbody></table></div>
-    <p class="foot-note" style="margin:10px 0 0">Pro Jahr, Median von 20 Läufen, 1.600 € und 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer mit 30 % Teilfreistellung. Gegen den Welt-ETF vorn, gegen den S&amp;P 500 nur bis 2016 (2008 rechtzeitig raus), seit 2017 gleichauf. Von 12 getesteten Varianten hat nur diese bestanden, Länder- und Europa-Sektoren lagen klar hinter dem ETF. Deshalb nur Beobachtung, keine Regel. Rund ${num(bt.orders_pa, 0)} Orders im Jahr.</p>`;
-  if (!er.available) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc((er.missing || []).join(", "))}. Der nächste Tageslauf lädt sie.</div>${btTable}</article>`;
+    <p class="foot-note">Pro Jahr, Median von 20 Läufen, 1.600 € und 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer mit 30 % Teilfreistellung. Gegen den Welt-ETF vorn, gegen den S&amp;P 500 nur bis 2016 (2008 rechtzeitig raus), seit 2017 gleichauf. Von 12 getesteten Varianten hat nur diese bestanden, Länder- und Europa-Sektoren lagen klar hinter dem ETF. Deshalb nur Beobachtung, keine Regel. Rund ${num(bt.orders_pa, 0)} Orders im Jahr.</p>`;
+  if (!er.available) return `<details class="card fold"><summary>${head}</summary><div class="in"><div class="empty">Noch keine Kurse für ${esc((er.missing || []).join(", "))}. Der nächste Tageslauf lädt sie.</div>${btTable}</div></details>`;
   const rows = er.ranking.map((r) => `<tr><td>${r.platz}</td><td>${esc(r.name)} <small style="color:var(--text-3)">${esc(r.ticker)}</small>${r.ucits ? `<br><small class="mut">${esc(r.ucits.xetra)} · ${esc(r.ucits.isin)}</small>` : '<br><small class="mut">kein UCITS-Gegenstück</small>'}</td>
     <td class="${r.mom12 >= 0 ? "pos" : "neg"}">${pct(r.mom12, 0)}</td><td>${r.mom6 == null ? "–" : pct(r.mom6, 0)}</td><td>${r.ueber_ma200 ? "ja" : "nein"}</td>
     <td>${r.im_modell ? status("im Modell", "green") : ""}</td></tr>`).join("");
-  const ch = (er.changes || []).slice().reverse().map((c) => `${esc(c.date)}: ${c.rein.length ? "rein " + esc(c.rein.join(", ")) : ""}${c.rein.length && c.raus.length ? ", " : ""}${c.raus.length ? "raus " + esc(c.raus.join(", ")) : ""}`).join(" · ");
-  return `<article class="card" style="grid-column:1/-1">${head}
-    <p class="reason" style="padding:0">Modell heute (${esc(er.date)}): ${er.held.length ? er.held.map((t) => `<b>${esc((er.ranking.find((r) => r.ticker === t) || {}).name || t)}</b>`).join(", ") : "kein Sektor mit positivem Momentum, alles Bargeld"}. Nächste Prüfung: erster Handelstag ab ${esc(er.next_decision || "")}.</p>
-    <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>#</th><th>Sektor · bei TR kaufbar als</th><th>12-1 Mon.</th><th>6 Mon.</th><th>über MA200</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-    ${ch ? `<p class="foot-note" style="margin:10px 0 0">Letzte Wechsel: ${ch}</p>` : ""}
-    <p class="foot-note" style="margin:6px 0 0">Regel: ${esc(er.regel)}. Kurse der US-ETFs in Euro; kaufen würde man den UCITS-ETF mit demselben Index (Kürzel und ISIN unter dem Namen).</p>
-    ${btTable}</article>`;
+  const ch = (er.changes || []).slice().reverse().map((c) => `${tagDe(c.date)}: ${c.rein.length ? "rein " + esc(c.rein.join(", ")) : ""}${c.rein.length && c.raus.length ? ", " : ""}${c.raus.length ? "raus " + esc(c.raus.join(", ")) : ""}`).join(" · ");
+  return `<details class="card fold"><summary>${head}</summary><div class="in">
+    <p class="reason">Modell heute (${tagDe(er.date)}): ${er.held.length ? er.held.map((t) => `<b>${esc((er.ranking.find((r) => r.ticker === t) || {}).name || t)}</b>`).join(", ") : "kein Sektor mit positivem Momentum, alles Bargeld"}. Nächste Prüfung: erster Handelstag ab ${tagDe(er.next_decision)}.</p>
+    <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>#</th><th>Sektor · bei TR kaufbar als</th><th>12-1 Mon.</th><th>6 Mon.</th><th>über 200-Tage-Linie</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${ch ? `<p class="foot-note">Letzte Wechsel: ${ch}</p>` : ""}
+    <p class="foot-note">Regel: ${esc(er.regel)}. Kurse der US-ETFs in Euro; kaufen würde man den UCITS-ETF mit demselben Index (Kürzel und ISIN unter dem Namen).</p>
+    ${btTable}</div></details>`;
 }
 
 /* ---------- Gewinnwachstum (Kandidat aus Runde 6, nur Beobachtung) ---------- */
@@ -2460,8 +2503,8 @@ function etfRotationCard(er) {
 const deDate = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
 
 function gewinnwachstumCard(gw) {
-  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Gewinnwachstum</h3><div class="card-sub">${esc(gw.version)} · Momentum plus Gewinnwachstum aus SEC-Zahlen, nur US-Aktien · läuft seit ${esc(deDate(gw.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
-  if (gw.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem ersten Tageslauf ab ${esc(deDate(gw.start))}. Erste Auswertung am ${esc(deDate(gw.pruefung))}.</div></article>`;
+  const head = foldHead("Gewinnwachstum", `Momentum plus Gewinnwachstum aus SEC-Zahlen, nur US-Aktien · Läuft mit seit ${esc(deDate(gw.start))}, Version ${esc(gw.version)}`);
+  if (gw.leer) return `<details class="card fold"><summary>${head}</summary><div class="in"><div class="empty">Startet mit dem ersten Tageslauf ab ${esc(deDate(gw.start))}. Erste Auswertung am ${esc(deDate(gw.pruefung))}.</div></div></details>`;
   const v = gw.varianten || {}, f = v.F3 || {}, b = v.basis || {};
   const tf = f.je_trade || {}, tb = b.je_trade || {}, df = f.depot || {}, db = b.depot || {};
   const u = gw.urteil || {};
@@ -2472,8 +2515,8 @@ function gewinnwachstumCard(gw) {
   const hits = (gw.treffer || {}).liste || [];
   const hitRows = hits.slice(0, 12).map((h) => `<tr><td>${esc(h.ticker)}</td><td>${h.art === "nur Gewinnwachstum" ? status("nur Gewinnwachstum", "green") : h.art === "nur Basis" ? status("nur Basis", "grey") : "beide"}</td>
     <td>${h.wachstum == null ? "–" : pct(h.wachstum * 100, 1)}</td><td>${h.gemeldet ? esc(deDate(h.gemeldet)) : "–"}</td></tr>`).join("");
-  return `<article class="card" style="grid-column:1/-1">${head}
-    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+  return `<details class="card fold"><summary>${head}</summary><div class="in">
+    <p class="reason">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
     <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>seit Start</th><th>Gewinnwachstum</th><th>Basis</th></tr></thead><tbody>
       ${row("Trades (beendet)", `${tf.trades || 0} (${tf.beendet || 0})`, `${tb.trades || 0} (${tb.beendet || 0})`)}
       ${row("Ø je Trade in Euro", `<span class="${cls(tf.avg_netto_pct)}">${p(tf.avg_netto_pct)}</span>`, `<span class="${cls(tb.avg_netto_pct)}">${p(tb.avg_netto_pct)}</span>`)}
@@ -2484,8 +2527,8 @@ function gewinnwachstumCard(gw) {
     </tbody></table></div>
     ${hits.length ? `<p class="reason" style="padding:0;margin-top:10px">Neue Treffer am ${esc(deDate(gw.treffer.datum))} (würden am nächsten Handelstag gekauft, wenn die Regel gälte):</p>
       <div class="scroll-x"><table class="bt"><thead><tr><th>Aktie</th><th>Regel</th><th>Gewinnwachstum je Bilanzsumme</th><th>Zahlen vom</th></tr></thead><tbody>${hitRows}</tbody></table></div>` : `<p class="reason" style="padding:0;margin-top:10px">Heute keine neuen Treffer. Offene Trades der Regel: ${(gw.im_modell || []).length}.</p>`}
-    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(gw.regel || "")}. Im Backtest 2012–2026 (Runde 6, ${SURV}) nach Steuern 14,1 % pro Jahr gegen 12,0 % beim Welt-ETF, in beiden Zeithälften vorn, je Trade aber nur t ≈ 1. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(gw.pruefung))}, zweite am ${esc(deDate(gw.pruefung_2))}.${gw.sec_hinweis ? " " + esc(gw.sec_hinweis) + "." : ""}</p>
-  </article>`;
+    <p class="foot-note">Regel: ${esc(gw.regel || "")}. Im Backtest 2012–2026 (Runde 6, ${SURV}) nach Steuern 14,1 % pro Jahr gegen 12,0 % beim Welt-ETF, in beiden Zeithälften vorn, je Trade aber nur t ≈ 1. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(gw.pruefung))}, zweite am ${esc(deDate(gw.pruefung_2))}.${gw.sec_hinweis ? " " + esc(gw.sec_hinweis) + "." : ""}</p>
+  </div></details>`;
 }
 
 /* ---------- Faktor-Rotation (Kandidat aus Runde 25, nur Beobachtung) ---------- */
@@ -2494,10 +2537,10 @@ const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "A
 const monatName = (ym) => (ym ? `${MONATE[Number(String(ym).slice(5, 7)) - 1] || ""} ${String(ym).slice(0, 4)}` : "");
 
 function faktorRotationCard(fr) {
-  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Faktor-Rotation</h3><div class="card-sub">${esc(fr.version)} · 20 % im Faktor-ETF mit der besten 12-Monats-Rendite, monatlich prüfen · ab ${esc(monatName(fr.start))} · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
-  const foot = `<p class="foot-note" style="margin:10px 0 0">Im Backtest 1991–2026 (Runde 25) Sparplan nach Steuern 8,7 % statt 8,1 % beim Welt-ETF, mit den echten ETFs seit 2016 11,5 % statt 10,7 %. Aber nicht robust: Mit einem Monat älterem Signal bleibt seit 2008 nichts, seit 2017 t 1,0. Deshalb nur Beobachtung, keine Regel. Erste Auswertung am ${esc(deDate(fr.pruefung))}, entschieden wird am ${esc(deDate(fr.pruefung_2))}.</p>`;
-  if (fr.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf.</div>${foot}</article>`;
-  if (fr.fehlt && fr.fehlt.length) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc(fr.fehlt.join(", "))}. Der nächste Tageslauf lädt sie.</div>${foot}</article>`;
+  const head = foldHead("Faktor-Rotation", `20 % im Faktor-ETF mit der besten 12-Monats-Rendite, einmal im Monat geprüft · Läuft mit ab ${esc(monatName(fr.start))}, Version ${esc(fr.version)}`);
+  const foot = `<p class="foot-note">Im Backtest 1991–2026 (Runde 25) Sparplan nach Steuern 8,7 % statt 8,1 % beim Welt-ETF, mit den echten ETFs seit 2016 11,5 % statt 10,7 %. Aber nicht robust: Mit einem Monat älterem Signal bleibt seit 2008 nichts, seit 2017 t 1,0. Deshalb nur Beobachtung, keine Regel. Erste Auswertung am ${esc(deDate(fr.pruefung))}, entschieden wird am ${esc(deDate(fr.pruefung_2))}.</p>`;
+  if (fr.leer) return `<details class="card fold"><summary>${head}</summary><div class="in"><div class="empty">Startet mit dem nächsten Tageslauf.</div>${foot}</div></details>`;
+  if (fr.fehlt && fr.fehlt.length) return `<details class="card fold"><summary>${head}</summary><div class="in"><div class="empty">Noch keine Kurse für ${esc(fr.fehlt.join(", "))}. Der nächste Tageslauf lädt sie.</div>${foot}</div></details>`;
   const fk = fr.faktoren || {}, a = fr.aktuell || {}, z = a.zwoelf_monate || {};
   const u = fr.urteil || {}, ss = fr.seit_start || {};
   const col = { "hält": "green", "hält nicht": "red", "Zwischenstand": "grey" };
@@ -2507,52 +2550,52 @@ function faktorRotationCard(fr) {
     <td class="${cls(z[k])}">${p(z[k])}</td><td>${a.wahl === k ? status("gewählt", "green") : ""}</td></tr>`).join("");
   const welt = z.w == null ? "" : `<tr><td>Welt-ETF zum Vergleich</td><td class="${cls(z.w)}">${p(z.w)}</td><td></td></tr>`;
   const n = fr.n_monate || 0;
-  return `<article class="card" style="grid-column:1/-1">${head}
-    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+  return `<details class="card fold"><summary>${head}</summary><div class="in">
+    <p class="reason">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
     ${a.wahl ? `<p class="reason" style="padding:0;margin-top:8px">Wahl der Regel für ${esc(monatName(a.monat))}: <b>${esc((fk[a.wahl] || {}).name || a.wahl)}</b> (${esc((fk[a.wahl] || {}).etf || "")}).</p>` : ""}
     <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Faktor · ETF bei TR</th><th>12 Monate</th><th></th></tr></thead><tbody>${rows}${welt}</tbody></table></div>
     ${n ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>seit Start (${n} Monate, ${fr.wechsel || 0} Wechsel)</th><th>Rendite</th></tr></thead><tbody>
       <tr><td>Rotationsteil (nach Spread)</td><td class="${cls(ss.rotation)}">${p(ss.rotation)}</td></tr>
       <tr><td>Welt-ETF</td><td class="${cls(ss.welt)}">${p(ss.welt)}</td></tr>
       <tr><td>feste Mischung der vier Faktoren</td><td class="${cls(ss.fest)}">${p(ss.fest)}</td></tr></tbody></table></div>` : ""}
-    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(fr.regel || "")}.</p>${foot}</article>`;
+    <p class="foot-note">Regel: ${esc(fr.regel || "")}.</p>${foot}</div></details>`;
 }
 
 /* ---------- Hebel-Trend-Mix (Kandidat aus Runde 32c, nur Beobachtung) ---------- */
 
 function hebelTrendCard(ht) {
-  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Hebel-Trend-Mix</h3><div class="card-sub">${esc(ht.version)} · Papierdepot: Anteil im 2x-Welt-ETF nach vier Trendlinien, Rest Staatsanleihen · ab ${esc(monatName(ht.start))} · keine Order, kein Kaufsignal</div></div>${ICON.arrow}</div>`;
-  const foot = `<p class="foot-note" style="margin:10px 0 0">Im Nachbau (USA ab 1926, SPY seit 1993, Developed World ab 1990) nach Steuern deutlich vor dem Welt-ETF, aber mit Rückgängen von rund −46 % im Median und −63 % im schlimmsten Fall. Nachgebildet, nicht handelbar so wie hier. 2x-ETF aus Tagesrenditen gerechnet, Anleihen in Dollar, vor Steuern. Erste Auswertung am ${esc(deDate(ht.pruefung))}, entschieden wird am ${esc(deDate(ht.pruefung_2))}.</p>`;
-  if (ht.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf.</div>${foot}</article>`;
-  if (ht.fehlt && ht.fehlt.length) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Noch keine Kurse für ${esc(ht.fehlt.join(", "))}. Der nächste Tageslauf lädt sie.</div>${foot}</article>`;
+  const head = foldHead("Hebel-Trend-Mix", `Papierdepot: Anteil im 2x-Welt-ETF nach vier Trendlinien, Rest Staatsanleihen · Läuft mit ab ${esc(monatName(ht.start))}, Version ${esc(ht.version)}`);
+  const foot = `<p class="foot-note">Im Nachbau (USA ab 1926, SPY seit 1993, Developed World ab 1990) nach Steuern deutlich vor dem Welt-ETF, aber mit Rückgängen von rund −46 % im Median und −63 % im schlimmsten Fall. Nachgebildet, nicht handelbar so wie hier. 2x-ETF aus Tagesrenditen gerechnet, Anleihen in Dollar, vor Steuern. Erste Auswertung am ${esc(deDate(ht.pruefung))}, entschieden wird am ${esc(deDate(ht.pruefung_2))}.</p>`;
+  if (ht.leer) return `<details class="card fold"><summary>${head}</summary><div class="in"><div class="empty">Startet mit dem nächsten Tageslauf.</div>${foot}</div></details>`;
+  if (ht.fehlt && ht.fehlt.length) return `<details class="card fold"><summary>${head}</summary><div class="in"><div class="empty">Noch keine Kurse für ${esc(ht.fehlt.join(", "))}. Der nächste Tageslauf lädt sie.</div>${foot}</div></details>`;
   const a = ht.aktuell || {}, u = ht.urteil || {}, ss = ht.seit_start || {};
   const col = { "hält": "green", "hält nicht": "red", "Zwischenstand": "grey" };
   const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
   const p = (x) => (x == null ? "–" : pct(x));
   const n = ht.n_monate || 0;
-  return `<article class="card" style="grid-column:1/-1">${head}
-    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+  return `<details class="card fold"><summary>${head}</summary><div class="in">
+    <p class="reason">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
     ${a.anteil != null ? `<p class="reason" style="padding:0;margin-top:8px">Wahl der Regel für ${esc(monatName(a.monat))}: <b>${Math.round(a.anteil * 100)} % im 2x-ETF</b>, ${Math.round((1 - a.anteil) * 100)} % in Anleihen.</p>` : ""}
     ${n ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>seit Start (${n} Monate)</th><th>Rendite</th></tr></thead><tbody>
       <tr><td>Hebel-Trend-Mix</td><td class="${cls(ss.mix)}">${p(ss.mix)}</td></tr>
       <tr><td>Welt-ETF</td><td class="${cls(ss.welt)}">${p(ss.welt)}</td></tr>
       <tr><td>2x-ETF ohne Filter</td><td class="${cls(ss.x2)}">${p(ss.x2)}</td></tr></tbody></table></div>` : ""}
-    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(ht.regel || "")}.</p>${foot}</article>`;
+    <p class="foot-note">Regel: ${esc(ht.regel || "")}.</p>${foot}</div></details>`;
 }
 
 /* ---------- Trendfolge am 52-Wochen-Hoch (Kandidat aus Runde 9, nur Beobachtung) ---------- */
 
 function trendfolgeCard(tf) {
-  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Trendfolge</h3><div class="card-sub">${esc(tf.version)} · Kauf am neuen 52-Wochen-Hoch, Verkauf rund 20 % unter dem Hoch, alle Märkte · läuft seit ${esc(deDate(tf.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
-  if (tf.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf. Erste Auswertung am ${esc(deDate(tf.pruefung))}.</div></article>`;
+  const head = foldHead("Trendfolge am 52-Wochen-Hoch", `Kauf am neuen 52-Wochen-Hoch, Verkauf rund 20 % unter dem Hoch, alle Märkte · Läuft mit seit ${esc(deDate(tf.start))}, Version ${esc(tf.version)}`);
+  if (tf.leer) return `<details class="card fold"><summary>${head}</summary><div class="in"><div class="empty">Startet mit dem nächsten Tageslauf. Erste Auswertung am ${esc(deDate(tf.pruefung))}.</div></div></details>`;
   const t = tf.je_trade || {}, d = tf.depot || {}, u = tf.urteil || {};
   const col = { "hält": "green", "hält nicht": "red" };
   const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
   const p = (x) => (x == null ? "–" : pct(x));
   const hits = (tf.treffer || {}).liste || [];
   const mk = Object.entries(tf.je_markt || {}).map(([m, v]) => `${esc(m.toUpperCase())} ${v.trades}${v.avg_vorsprung_pct == null ? "" : ` (${pct(v.avg_vorsprung_pct)})`}`).join(" · ");
-  return `<article class="card" style="grid-column:1/-1">${head}
-    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+  return `<details class="card fold"><summary>${head}</summary><div class="in">
+    <p class="reason">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
     <div class="rows">
       <div class="row"><span class="k">Trades (beendet / offen)</span><span class="v">${t.trades || 0} (${t.beendet || 0} / ${t.offen || 0})</span></div>
       <div class="row"><span class="k">Ø je Trade in Euro</span><span class="v ${cls(t.avg_netto_pct)}">${p(t.avg_netto_pct)}</span></div>
@@ -2561,24 +2604,24 @@ function trendfolgeCard(tf) {
       <div class="row"><span class="k">Depot 1.600 €, 3 Plätze, nach Steuern</span><span class="v ${cls(d.rendite_pct)}">${p(d.rendite_pct)}</span></div>
       <div class="row"><span class="k">Welt-ETF nach Steuern</span><span class="v">${p(d.etf_rendite_pct)}</span></div>
     </div>
-    ${mk ? `<p class="foot-note" style="margin:10px 0 0">Je Markt (Trades, Ø Vorsprung): ${mk}</p>` : ""}
+    ${mk ? `<p class="foot-note">Je Markt (Trades, Ø Vorsprung): ${mk}</p>` : ""}
     <p class="reason" style="padding:0;margin-top:10px">${hits.length ? `Neue Hochs am ${esc(deDate(tf.treffer.datum))} (würden morgen gekauft, wenn die Regel gälte): ${hits.map((h) => esc(h.ticker)).join(", ")}` : "Heute keine neuen Hochs."} Offene Trades der Regel: ${(tf.offen || []).length}.</p>
-    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(tf.regel || "")}. Im Backtest 2012–2026 (Runde 9, ${SURV}) je Trade in allen 11 Märkten vor dem eigenen Index, im Depot mit 3 Plätzen aber nicht vor dem Welt-ETF (11,0 % gegen 11,5 % pro Jahr): Wenige große Gewinner tragen den Schnitt, der typische Trade verdient wenig. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(tf.pruefung))}, zweite am ${esc(deDate(tf.pruefung_2))}.</p>
-  </article>`;
+    <p class="foot-note">Regel: ${esc(tf.regel || "")}. Im Backtest 2012–2026 (Runde 9, ${SURV}) je Trade in allen 11 Märkten vor dem eigenen Index, im Depot mit 3 Plätzen aber nicht vor dem Welt-ETF (11,0 % gegen 11,5 % pro Jahr): Wenige große Gewinner tragen den Schnitt, der typische Trade verdient wenig. Deshalb nur beobachten. Erste Auswertung am ${esc(deDate(tf.pruefung))}, zweite am ${esc(deDate(tf.pruefung_2))}.</p>
+  </div></details>`;
 }
 
 /* ---------- Analysten-Score-Depot S&P 400 (Kandidat aus Runde 17, nur Beobachtung) ---------- */
 
 function analystenDepotCard(ad) {
-  const head = `<div class="card-head"><div><h3 class="card-title">Beobachtung Analysten-Score Mittelwerte</h3><div class="card-sub">${esc(ad.version)} · S&amp;P 400, oberstes Zehntel des Scores, Wechsel am Monatsende · läuft seit ${esc(deDate(ad.start))} mit · kein Kaufsignal</div></div>${ICON.arrow}</div>`;
-  if (ad.leer) return `<article class="card" style="grid-column:1/-1">${head}<div class="empty">Startet mit dem nächsten Tageslauf. Erste Auswertung am ${esc(deDate(ad.pruefung))}.</div></article>`;
+  const head = foldHead("Analysten-Score Mittelwerte", `S&amp;P 400, oberstes Zehntel des Scores, Wechsel am Monatsende · Läuft mit seit ${esc(deDate(ad.start))}, Version ${esc(ad.version)}`);
+  if (ad.leer) return `<details class="card fold"><summary>${head}</summary><div class="in"><div class="empty">Startet mit dem nächsten Tageslauf. Erste Auswertung am ${esc(deDate(ad.pruefung))}.</div></div></details>`;
   const t = ad.je_trade || {}, d = ad.depot || {}, u = ad.urteil || {}, a = ad.alpha_markt || {};
   const col = { "hält": "green", "hält nicht": "red" };
   const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
   const p = (x) => (x == null ? "–" : pct(x));
   const rl = (ad.rangliste || {}).monatsende;
-  return `<article class="card" style="grid-column:1/-1">${head}
-    <p class="reason" style="padding:0">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
+  return `<details class="card fold"><summary>${head}</summary><div class="in">
+    <p class="reason">${status(u.stufe || "zu früh", col[u.stufe] || "grey")} ${esc(u.text || "")}</p>
     <div class="rows">
       <div class="row"><span class="k">Trades (beendet / offen)</span><span class="v">${t.trades || 0} (${t.beendet || 0} / ${t.offen || 0})</span></div>
       <div class="row"><span class="k">Ø je Trade in Euro</span><span class="v ${cls(t.avg_netto_pct)}">${p(t.avg_netto_pct)}</span></div>
@@ -2589,40 +2632,44 @@ function analystenDepotCard(ad) {
       <div class="row"><span class="k">Größter Rückgang (ETF)</span><span class="v">${d.rueckgang_pct == null ? "–" : pct(d.rueckgang_pct, 0)} (${d.etf_rueckgang_pct == null ? "–" : pct(d.etf_rueckgang_pct, 0)})</span></div>
     </div>
     ${rl ? `<p class="reason" style="padding:0;margin-top:10px">Oberstes Zehntel am ${esc(deDate(rl.datum))} (${rl.anzahl_oberstes_zehntel} von ${rl.aktien}, würden gehalten, wenn die Regel gälte): ${rl.oberstes_zehntel.map((h) => esc(h.ticker)).join(", ")}</p>` : ""}
-    <p class="foot-note" style="margin:10px 0 0">Regel: ${esc(ad.regel || "")}. Im Backtest (Runde 17, S&amp;P 400 zeitpunktgenau 2012–2026) je Trade rund 3 Prozentpunkte vor der Basisregel, im Depot nach Steuern aber nicht verlässlich vor dem Welt-ETF. Deshalb nur beobachten, unverändert. Erste Auswertung am ${esc(deDate(ad.pruefung))}, zweite am ${esc(deDate(ad.pruefung_2))}.</p>
-  </article>`;
+    <p class="foot-note">Regel: ${esc(ad.regel || "")}. Im Backtest (Runde 17, S&amp;P 400 zeitpunktgenau 2012–2026) je Trade rund 3 Prozentpunkte vor der Basisregel, im Depot nach Steuern aber nicht verlässlich vor dem Welt-ETF. Deshalb nur beobachten, unverändert. Erste Auswertung am ${esc(deDate(ad.pruefung))}, zweite am ${esc(deDate(ad.pruefung_2))}.</p>
+  </div></details>`;
 }
 
 /* ---------- Screener gegen Welt-ETF (Vorwärtstest und Depot-Backtest) ---------- */
 
-function vergleichCards(vg) {
-  const d = vg.depot || {}, t = d.total, v = d.verdict, w = d.whole;
-  const col = { "grün": "green", rot: "red", orange: "orange", grau: "grey" };
-  const live = `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Einzelaktien gegen ETF</h3><div class="card-sub">jeder echte Trade gegen denselben Betrag in ${esc(d.etf_name || "ETF")} am selben Tag · vor Steuer · Entscheidung nach 12–18 Monaten</div></div>${ICON.arrow}</div>
-    ${t ? `<p class="reason" style="padding:0">${status(v.level === "grün" ? "Einzelaktien vorne" : v.level === "rot" ? "ETF vorne" : "abwarten", col[v.level] || "grey")} ${esc(v.text)}</p>
-      <div class="rows"><div class="row"><span class="k">Einzelaktien (${t.trades} Trades, ${t.closed} beendet)</span><span class="v ${t.pnl >= 0 ? "pos" : "neg"}">${eur(t.pnl)} · ${pct(t.pnl_pct)}</span></div>
-      <div class="row"><span class="k">Gleicher Betrag im ETF</span><span class="v">${eur(t.etf_pnl)} · ${pct(t.etf_pct)}</span></div>
-      <div class="row"><span class="k">Differenz<br><small class="mut">${num(t.beat_rate, 0)} % der Trades vor dem ETF · seit ${esc(t.first_date)}, ${num(t.months, 0)} Monate</small></span><span class="v ${t.diff >= 0 ? "pos" : "neg"}">${eur(t.diff)}</span></div>
-      <div class="row"><span class="k">Steuer bisher (Einzelaktien)</span><span class="v">${eur(t.tax)}</span></div></div>
-      <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Aktie</th><th>Kauf</th><th>Verkauf</th><th>Einsatz</th><th>Ergebnis</th><th>ETF</th><th>Differenz</th></tr></thead><tbody>
-      ${d.trades.map((r) => `<tr><td>${esc(r.ticker)}</td><td>${esc(r.entry_date)}</td><td>${r.exit_date ? esc(r.exit_date) : "offen"}</td><td>${eur(r.invested)}</td>
-        <td class="${r.pnl >= 0 ? "pos" : "neg"}">${pct(r.pnl_pct)}</td><td>${pct(r.etf_pct)}</td><td class="${(r.diff || 0) >= 0 ? "pos" : "neg"}">${eur(r.diff)}</td></tr>`).join("")}
-      </tbody></table></div>` : `<div class="empty">Noch keine Einzelaktien-Trades in diesem Profil. ETF-Käufe und importierte Sparpläne zählen hier nicht.</div>`}
-    ${w ? `<p class="reason" style="padding:0;margin-top:10px">Ganzes Profil mit Cash seit ${esc(w.start)}: ${eur(w.equity)} (${pct(w.pct)}) gegen ${eur(w.etf_value)} (${pct(w.etf_pct)}), wenn Startkapital und spätere Einzahlungen jeweils am Tag der Einzahlung in den ETF gegangen wären.</p>` : ""}
+// Deine eigenen Käufe gegen denselben Betrag im Welt-ETF (Depot › Rendite)
+function vergleichLive(vg) {
+  const d = vg.depot || {}, t = d.total, w = d.whole;
+  const vorn = t ? Math.round(t.beat_rate * t.trades / 100) : 0;
+  return `<article class="card">${kopf("Einzelaktien gegen Welt-ETF", t ? `${t.trades} ${t.trades === 1 ? "Kauf" : "Käufe"} seit ${tagDe(t.first_date)}, davon ${t.closed} verkauft` : "Jeder echte Kauf gegen denselben Betrag im ETF")}
+    ${t ? `<div class="facts">${fact("Einzelaktien", `${signEur(t.pnl)}<small>${pct(t.pnl_pct)}</small>`, vz(t.pnl))}${fact("Dasselbe Geld im ETF", `${signEur(t.etf_pnl)}<small>${pct(t.etf_pct)}</small>`, vz(t.etf_pnl))}</div>
+      <p class="reason">${esc(d.verdict.text)}</p>
+      <p class="reason">${vorn} von ${t.trades} Käufen ${vorn === 1 ? "lag" : "lagen"} vor dem ETF.</p>
+      <details class="more-alerts"><summary>Jeder Kauf einzeln</summary><table class="t lead"><thead><tr><th>Aktie</th><th>Ergebnis</th><th>ETF</th><th>Unterschied</th></tr></thead><tbody>
+        ${d.trades.map((r) => `<tr><td>${nameCell(esc(nameOf(r)), `${tagDe(r.entry_date)} bis ${r.exit_date ? tagDe(r.exit_date) : "heute"}`)}</td><td class="${vz(r.pnl_pct)}">${pct(r.pnl_pct)}</td><td class="${vz(r.etf_pct)}">${pct(r.etf_pct)}</td><td class="${vz(r.diff)}">${signEur(r.diff)}</td></tr>`).join("")}</tbody></table></details>
+      <p class="foot-note">Vor Steuer${t.tax > 0.005 ? `, bisher gezahlt ${eur(t.tax)}` : ""}. Vergleich mit ${esc(d.etf_name || "dem Welt-ETF")} am selben Tag. ETF-Käufe und importierte Sparpläne zählen hier nicht.</p>`
+    : '<div class="empty">Noch keine Einzelaktien gekauft. ETF-Käufe und importierte Sparpläne zählen hier nicht.</div>'}
+    ${w ? `<p class="reason">Ganzes Profil mit Cash seit ${tagDe(w.start)}: ${eur(w.equity)} (${pct(w.pct)}) gegen ${eur(w.etf_value)} (${pct(w.etf_pct)}), wenn Startkapital und spätere Einzahlungen jeweils am selben Tag in den ETF gegangen wären.</p>` : ""}
     ${d.etf_available === false ? `<div class="warn-line">Keine Kurse für ${esc(d.etf)}. Der nächste Tageslauf lädt sie.</div>` : ""}
   </article>`;
-  const bts = vg.backtest || {};
-  const keys = Object.keys(bts).sort();
-  const sim = keys.length ? `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Depot-Backtest nach Steuern</h3><div class="card-sub">echtes kleines Depot: ganze Stücke, 1 € je Order, Spread, Euro-Kurs, Abgeltungsteuer mit Soli und Freibetrag, gegen ${esc((bts[keys[0]] || {}).etf_name || "ETF")}</div></div>${ICON.arrow}</div>
-    <div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Variante</th><th>Zeitraum</th><th>Start</th><th>Einzelaktien pro Jahr<br><small>Median (10–90 %)</small></th><th>ETF pro Jahr</th><th>besser als ETF</th><th>größter Rückgang</th><th>Steuer</th></tr></thead><tbody>
-    ${keys.map((k) => { const b = bts[k], sp = b.streuung || {}; const med = sp.cagr_median ?? b.cagr_after_tax; return `<tr><td>${esc(k.replace("_", " "))}</td><td>${esc(b.start.slice(0, 4))}–${esc(b.end.slice(0, 4))}</td><td>${eur(b.capital)}</td>
-      <td class="${med >= b.etf_cagr_after_tax ? "pos" : "neg"}">${pct(med)}${sp.runs ? ` <small class="mut">(${pct(sp.cagr_p10, 0)} bis ${pct(sp.cagr_p90, 0)})</small>` : ""}</td><td>${pct(b.etf_cagr_after_tax)}</td>
-      <td>${sp.runs ? num(sp.beat_etf_pct, 0) + " % der Läufe" : "–"}</td>
-      <td>${pct(sp.dd_median ?? b.max_drawdown_pct, 0)} / ETF ${pct(b.etf_max_drawdown_pct, 0)}</td><td>${eur(b.tax_total)}</td></tr>`; }).join("")}
-    </tbody></table></div>
-    <p class="foot-note" style="margin:10px 0 0">Mit nur 3 Plätzen entscheiden wenige Trades über ein Jahr, deshalb ${esc(String((bts.standard || bts[keys[0]]).streuung?.runs || ""))} Läufe mit zufälliger Auswahl unter den Signalen eines Tages. Ohne Steuern hätten die Einzelaktien (Standard) ${eur((bts.standard || bts[keys[0]]).ohne_steuer_final)} erreicht, ohne Steuern, Gebühren und Spread ${eur((bts.standard || bts[keys[0]]).ideal_final)}. Der ETF zahlt bis zum Verkauf kaum Steuer und nur auf 70 % des Gewinns. Indexlisten enthalten nur heutige Mitglieder (Variante „zeitpunktgenau“ korrigiert das teilweise). Neu rechnen: Knopf „Backtest neu rechnen“ unten unter Tests.</p></article>` : "";
-  return live + sim;
 }
+
+// Simulation eines kleinen Depots mit den Signal-Regeln (Aktien-Ideen › Regeltests)
+function vergleichSim(vg) {
+  const bts = vg.backtest || {}, keys = Object.keys(bts).sort();
+  if (!keys.length) return "";
+  const std = bts.standard || bts[keys[0]];
+  return `<article class="card">${kopf("Depot-Backtest nach Steuern", `Ein kleines Depot nach den Signal-Regeln: ganze Stücke, 1 € je Order, Spread, Abgeltungsteuer mit Freibetrag, gegen ${esc(bts[keys[0]].etf_name || "Welt-ETF")}`)}
+    <div class="scroll-x"><table class="t lead"><thead><tr><th>Variante</th><th>Einzelaktien pro Jahr</th><th>Welt-ETF pro Jahr</th><th class="opt">Besser als ETF</th><th class="opt">Größter Rückgang</th><th class="opt">Steuer</th></tr></thead><tbody>
+    ${keys.map((k) => { const b = bts[k], sp = b.streuung || {}, med = sp.cagr_median ?? b.cagr_after_tax; return `<tr><td>${nameCell(esc(variante(k)), `${esc(b.start.slice(0, 4))} bis ${esc(b.end.slice(0, 4))}, Start ${eur(b.capital)}`)}</td>
+      <td class="${vz(med)}">${pct(med)}${sp.runs ? `<small class="ns">${pct(sp.cagr_p10, 0)} bis ${pct(sp.cagr_p90, 0)}</small>` : ""}</td><td class="${vz(b.etf_cagr_after_tax)}">${pct(b.etf_cagr_after_tax)}</td>
+      <td class="opt">${sp.runs ? num(sp.beat_etf_pct, 0) + " % der Läufe" : "–"}</td>
+      <td class="opt">${pct(sp.dd_median ?? b.max_drawdown_pct, 0)}<small class="ns">ETF ${pct(b.etf_max_drawdown_pct, 0)}</small></td><td class="opt">${eur(b.tax_total)}</td></tr>`; }).join("")}
+    </tbody></table></div>
+    <p class="foot-note">Mitte der Läufe, darunter die Spanne von 8 aus 10. Mit nur 3 Plätzen entscheiden wenige Trades über ein Jahr, deshalb ${esc(String(std.streuung?.runs || ""))} Läufe mit zufälliger Auswahl unter den Signalen eines Tages. Ohne Steuern hätten die Einzelaktien (Standard) ${eur(std.ohne_steuer_final)} erreicht, ohne Steuern, Gebühren und Spread ${eur(std.ideal_final)}. Der ETF zahlt bis zum Verkauf kaum Steuer und nur auf 70 % des Gewinns. Indexlisten enthalten nur heutige Mitglieder (Variante „zeitpunktgenau“ korrigiert das teilweise). Neu rechnen mit „Backtest neu rechnen“ weiter oben.</p></article>`;
+}
+const variante = (k) => { const t = String(k).replace(/_/g, ", ").replace("marktampel", "Index-Ampel"); return t.charAt(0).toUpperCase() + t.slice(1); };
 
 async function toggleMarketLight(on) {
   await api("/api/marktampel", { body: { profil: S.profile, on } });
@@ -2631,17 +2678,22 @@ async function toggleMarketLight(on) {
   renderProfil();
 }
 
-/* ---------- Profil ---------- */
+/* ---------- Einstellungen: Profil, Kauf- und Verkaufsregeln, Benachrichtigungen, App ---------- */
+
+// Schalter mit Erklärung: links was er tut, rechts an oder aus
+const schalter = (id, title, text, an, zusatz = "", attr = "") => `<div class="opt-row"><div><b>${title}</b><small>${text}</small>${zusatz}</div>
+  <button class="sw${an ? " on" : ""}" id="${id}" type="button" role="switch" aria-checked="${an ? "true" : "false"}" aria-label="${esc(title)}" ${attr}>${an ? "an" : "aus"}</button></div>`;
 
 function profileForm() {
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Neues Profil</h3><div class="card-sub">Startkapital, Broker und Tarif</div></div></div>
+  return `<article class="card">${kopf("Neues Profil anlegen", "Ein eigenes Depot mit eigenem Startkapital und eigenen Regeln")}
     <div class="form">
-      <div class="field"><label>Name</label><input id="p-name" placeholder="Haupt"></div>
-      <div class="field"><label>Startkapital (€)</label><input id="p-cap" inputmode="decimal" placeholder="1000"></div>
-      <div class="field"><label>Broker / Tarif</label><select id="p-tar"></select></div>
-      <div class="field"><label>Risiko je Trade</label><select id="p-risk"><option value="" disabled selected>selbst wählen</option><option value="0.5">0,5 %</option><option value="1">1 %</option><option value="2">2 %</option></select></div>
+      <div class="field"><label for="p-name">Name</label><input id="p-name" placeholder="Haupt"></div>
+      <div class="field"><label for="p-cap">Startkapital (€)</label><input id="p-cap" inputmode="decimal" placeholder="1000"></div>
+      <div class="field full"><label for="p-tar">Broker und Tarif</label><select id="p-tar"></select></div>
+      <div class="field full"><label for="p-risk">Risiko je Kauf</label><select id="p-risk"><option value="" disabled selected>selbst wählen</option><option value="0.5">0,5 %</option><option value="1">1 %</option><option value="2">2 %</option></select></div>
     </div>
-    <div class="btn-row"><button class="btn" id="p-go">Profil anlegen</button></div></article>`;
+    <div class="btn-row"><button class="btn" id="p-go">Profil anlegen</button></div>
+    <p class="foot-note">Risiko je Kauf: So viel vom Depot kostet es höchstens, wenn der Stop erreicht wird.</p></article>`;
 }
 async function bindProfileForm() {
   const sel = $("#p-tar"); if (!sel) return;
@@ -2649,7 +2701,7 @@ async function bindProfileForm() {
   sel.innerHTML = tars.map((t) => `<option value="${esc(t.broker)}|${esc(t.tariff)}">${esc(t.name)}</option>`).join("");
   $("#p-go").addEventListener("click", async () => {
     const [broker, tariff] = sel.value.split("|");
-    if (!$("#p-risk").value) return toast("Bitte Risiko je Trade selbst wählen");
+    if (!$("#p-risk").value) return toast("Bitte Risiko je Kauf selbst wählen");
     try {
       const p = await api("/api/profile", { body: { name: $("#p-name").value.trim(), capital: parseEur($("#p-cap").value), broker, tariff, risk: $("#p-risk").value } });
       S.profile = p.name; save(); toast("Profil angelegt"); await refreshOverview(); go("heute");
@@ -2661,74 +2713,79 @@ async function bindProfileForm() {
 const RISK_STEPS = ["auto", "0.5", "1", "1.5", "2", "3"];
 const HORIZON_OPTS = [["auto", "automatisch"], ["kurz", "kurz (Tage)"], ["swing", "Swing (Wochen)"], ["mittel", "mittel (Monate)"]];
 const RISK_CLASSES = ["niedrig", "mittel", "hoch", "sehr hoch"];
-function profileSettingsForm(p) {
+const psOpt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
+function profileCard(p) {
+  return `<article class="card">${kopf(`Profil ${esc(p.name)}`, "Startkapital und Broker")}
+    <div class="form">
+      <div class="field full"><label for="ps-cap">Startkapital (€)</label><input id="ps-cap" inputmode="decimal" value="${deIn(p.capital, 2)}"></div>
+      <div class="field full"><label for="ps-tar">Broker und Tarif</label><select id="ps-tar"><option value="${esc(p.broker)}|${esc(p.tariff)}">wird geladen …</option></select></div>
+    </div>
+    <div class="btn-row"><button class="btn" id="ps-go">Speichern</button></div>
+    <p class="foot-note">Das Startkapital zu ändern korrigiert nur den Startwert: Cash steigt oder sinkt um denselben Betrag. Spätere Ein- und Auszahlungen buchst du unter Depot › Buchungen.</p></article>`;
+}
+function riskCard(p) {
   const risk = p.risk === "auto" ? "auto" : String(+p.risk);
   const risks = RISK_STEPS.includes(risk) ? RISK_STEPS : [...RISK_STEPS, risk];
-  const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
-  const ct = String(Math.round((p.church_tax || 0) * 100));
-  return `<div class="form" id="ps-form">
-      <div class="field"><label for="ps-cap">Startkapital (€)</label><input id="ps-cap" inputmode="decimal" value="${deIn(p.capital, 2)}"></div>
-      <div class="field"><label for="ps-tar">Broker / Tarif</label><select id="ps-tar"><option value="${esc(p.broker)}|${esc(p.tariff)}">wird geladen …</option></select></div>
-      <div class="field"><label for="ps-risk">Risiko je Trade</label><select id="ps-risk">${risks.map((r) => opt(r, r === "auto" ? "automatisch (nach Risikoklasse)" : num(+r, 1) + " %", risk)).join("")}</select></div>
-      <div class="field"><label for="ps-max">Max. Risikoklasse</label><select id="ps-max">${RISK_CLASSES.map((c) => opt(c, c, p.max_risk_class)).join("")}</select></div>
-      <div class="field"><label for="ps-hz">Horizont</label><select id="ps-hz">${HORIZON_OPTS.map(([v, l]) => opt(v, l, p.horizon || "auto")).join("")}</select></div>
-      <div class="field"><label for="ps-short">Short-Signale</label><select id="ps-short">${opt("1", "erlaubt (nur über Knock-outs)", p.allow_short ? "1" : "0")}${opt("0", "aus", p.allow_short ? "1" : "0")}</select></div>
-      <div class="field"><label for="ps-ct">Kirchensteuer (alle Depots)</label><select id="ps-ct">${[["0", "keine"], ["8", "8 %"], ["9", "9 %"]].map(([v, l]) => opt(v, l, ct)).join("")}</select></div>
+  return `<article class="card">${kopf("Wie viel du riskierst", "Gilt ab dem nächsten Scan")}
+    <div class="form">
+      <div class="field full"><label for="ps-risk">Risiko je Kauf</label><select id="ps-risk">${risks.map((r) => psOpt(r, r === "auto" ? "automatisch (nach Risikoklasse)" : num(+r, 1) + " %", risk)).join("")}</select><span class="ns">Anteil am Depot, den ein erreichter Stop kosten darf</span></div>
+      <div class="field full"><label for="ps-max">Höchste Risikoklasse</label><select id="ps-max">${RISK_CLASSES.map((c) => psOpt(c, c, p.max_risk_class)).join("")}</select></div>
+      <div class="field full"><label for="ps-hz">Horizont</label><select id="ps-hz">${HORIZON_OPTS.map(([v, l]) => psOpt(v, l, p.horizon || "auto")).join("")}</select></div>
+      <div class="field full"><label for="ps-short">Short-Signale</label><select id="ps-short">${psOpt("0", "aus", p.allow_short ? "1" : "0")}${psOpt("1", "erlaubt, nur über Knock-outs", p.allow_short ? "1" : "0")}</select><span class="ns">Knock-outs können wertlos verfallen</span></div>
     </div>
-    <p class="foot-note" style="margin:10px 0 0">Startkapital ändern korrigiert nur den Startwert: Cash steigt oder sinkt um denselben Betrag. Spätere Einzahlungen unter Depot bei der Rendite als Ein- oder Auszahlung buchen. Neue Werte gelten ab dem nächsten Scan.</p>
-    <div class="btn-row"><button class="btn" id="ps-go">Einstellungen speichern</button></div>`;
+    <div class="btn-row"><button class="btn" id="ps-risk-go">Speichern</button></div></article>`;
 }
-async function bindProfileSettings(p) {
-  const go = $("#ps-go"); if (!p || !go) return;
-  const sel = $("#ps-tar");
-  api("/api/tariffs").then((tars) => {
-    const cur = `${p.broker}|${p.tariff}`;
-    sel.innerHTML = tars.map((t) => { const v = `${t.broker}|${t.tariff}`; return `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(t.name)}</option>`; }).join("");
-  }).catch(() => {});
-  go.addEventListener("click", async () => {
-    const cap = parseEur($("#ps-cap").value);
-    if (!Number.isFinite(cap) || cap <= 0) return toast("Startkapital: bitte eine Zahl größer als 0");
-    const [broker, tariff] = sel.value.split("|");
-    const body = { profil: p.name, capital: cap, broker, tariff, risk: $("#ps-risk").value, max_risk_class: $("#ps-max").value,
-      horizon: $("#ps-hz").value, allow_short: $("#ps-short").value === "1", church_tax: +$("#ps-ct").value / 100 };
-    if (Math.abs(cap - p.capital) < 0.005) delete body.capital;
+function bindProfileSettings(p) {
+  if (!p) return;
+  const speichern = async (body) => {
     try {
-      await api("/api/profile/settings", { body });
+      await api("/api/profile/settings", { body: { profil: p.name, ...body } });
       S.scan = null; S.hscan = null; S.positions = null;
       S.overview = await api(`/api/overview?${q()}`);
-      toast("Einstellungen gespeichert"); renderProfil();
+      toast("Gespeichert"); renderProfil();
     } catch (e) { toast(e.message); }
+  };
+  const sel = $("#ps-tar");
+  if (sel) api("/api/tariffs").then((tars) => {
+    const cur = `${p.broker}|${p.tariff}`;
+    sel.innerHTML = tars.map((t) => psOpt(`${t.broker}|${t.tariff}`, t.name, cur)).join("");
+  }).catch(() => {});
+  $("#ps-go")?.addEventListener("click", () => {
+    const cap = parseEur($("#ps-cap").value);
+    if (!Number.isFinite(cap) || cap <= 0) return toast("Startkapital: bitte eine Zahl größer als 0");
+    const [broker, tariff] = sel.value.split("|"), body = { capital: cap, broker, tariff };
+    if (Math.abs(cap - p.capital) < 0.005) delete body.capital;
+    speichern(body);
   });
+  $("#ps-risk-go")?.addEventListener("click", () => speichern({ risk: $("#ps-risk").value, max_risk_class: $("#ps-max").value,
+    horizon: $("#ps-hz").value, allow_short: $("#ps-short").value === "1" }));
 }
 
-/* ---------- Push-Alarme (ntfy) ---------- */
+/* ---------- Benachrichtigungen (Web-Push und ntfy) ---------- */
 
-function pushCard(ps) {
-  if (!ps) return "";
-  const kinds = Object.entries(ps.labels || {});
-  const status = !ps.topic && !ps.devices ? "nicht eingerichtet" : ps.on ? "an" : "aus";
+function pushCards(ps) {
+  if (!ps) return `<article class="card"><div class="empty">Gerade nicht verfügbar.</div></article>`;
+  const ziel = ps.topic || ps.devices;
   const webOk = !!(ps.vapid_public && "serviceWorker" in navigator && "PushManager" in window && window.isSecureContext);
-  const webRow = `<div class="rows" style="margin-top:12px"><div class="row"><span class="k">Auf diesem Gerät, ohne Zusatz-App<br><small class="mut">${webOk
-      ? `Benachrichtigung direkt von der App${ps.devices ? ` · ${ps.devices} ${ps.devices === 1 ? "Gerät" : "Geräte"} angemeldet` : ""}. Am iPhone zuerst zum Home-Bildschirm hinzufügen.`
-      : "geht nur über HTTPS (z. B. Tailscale-Adresse) und am iPhone als Home-Bildschirm-App"}</small></span>
-      <span class="v">${webOk ? `<button class="btn ghost" id="push-web" style="height:36px;padding:0 14px">einschalten</button>` : ""}</span></div></div>`;
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Push-Alarme</h3><div class="card-sub">direkt aufs Gerät oder über die App ntfy · ${status}</div></div>${ICON.arrow}</div>
-    ${webRow}
-    ${!ps.topic && !ps.devices ? `<p class="foot-note" style="margin:12px 0">1. App „ntfy“ aus dem App Store laden. 2. Hier ein Thema erzeugen. 3. In ntfy auf + tippen und das Thema abonnieren (Server ntfy.sh). Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit.</p>
-      <div class="btn-row"><button class="btn" id="push-gen">Thema erzeugen</button></div>` : `
-    <div class="rows">
-      ${ps.topic ? `<div class="row"><span class="k">Thema<br><small class="mut">in der ntfy-App abonnieren</small></span><span class="v" style="font-family:ui-monospace,monospace;font-size:13px;user-select:all;word-break:break-all">${esc(ps.topic)}</span></div>` : ""}
-      <div class="row"><span class="k">Push</span><span class="v"><button class="btn ghost" id="push-on" style="height:36px;padding:0 14px">${ps.on ? "an" : "aus"}</button></span></div>
-      <div class="row"><span class="k">Zugangsschlüssel<br><small class="mut">schützt das Thema zusätzlich</small></span><span class="v">${ps.token ? "hinterlegt" : "keiner (Datei ntfy_token)"}</span></div>
-      ${ps.last_sent ? `<div class="row"><span class="k">Zuletzt gesendet</span><span class="v">${esc(ps.last_sent.replace("T", " ").slice(0, 16))}</span></div>` : ""}
-    </div>
+  const was = `<article class="card">${kopf("Was gemeldet wird", ziel ? "Eine Art antippen schaltet sie an oder aus" : "Gilt, sobald ein Gerät eingerichtet ist")}
+    ${ziel ? schalter("push-on", "Benachrichtigungen", "Schaltet alles auf einmal an oder aus", ps.on) : ""}
+    <div class="btn-row chips-row">${Object.entries(ps.labels || {}).map(([k, l]) => `<button class="fchip${ps.kinds.includes(k) ? " on" : ""}" data-push-kind="${esc(k)}" aria-pressed="${ps.kinds.includes(k)}" type="button">${esc(l)}</button>`).join("")}</div>
+    <p class="foot-note">Aufs Handy kommt nur, was etwas zu tun verlangt. Sofort gemeldet werden Stop erreicht, Kurs nahe am Stop und Ziel erreicht: alle 10 Minuten geprüft, Xetra 9 bis 17:45 Uhr, USA 15:30 bis 22:15 Uhr, solange die App läuft. Das ersetzt keine Stop-Order beim Broker.</p>
+    <p class="foot-note">Alles aus dem Tageslauf kommt als eine Nachricht „Heute zu tun“${ps.morning ? `, nach 21 Uhr erst um ${esc(ps.morning)} Uhr am Morgen` : ""}. Kaufsignale nur, solange die Einzelaktien unter deiner Obergrenze liegen. Nicht gewählte Arten stehen nur in der App und werden freitags in der Wochenzusammenfassung gezählt.</p></article>`;
+  const geraet = `<article class="card">${kopf("Auf diesem Gerät", ps.devices ? `${ps.devices} ${ps.devices === 1 ? "Gerät" : "Geräte"} angemeldet` : "Ohne Zusatz-App")}
+    ${webOk ? schalter("push-web", "Mitteilungen dieser App", "Am iPhone die App zuerst zum Home-Bildschirm hinzufügen", false)
+      : `<p class="reason">Geht nur über eine sichere Adresse (HTTPS) und am iPhone als App auf dem Home-Bildschirm.</p>`}</article>`;
+  const ntfy = `<article class="card">${kopf("Über die App ntfy", ps.topic ? "Eingerichtet" : "Kostenlose App für iPhone und Android")}
+    ${ps.topic ? `<div class="rows"><div class="row"><span class="k">Thema, in ntfy abonnieren</span><span class="v kennung">${esc(ps.topic)}</span></div>
+      ${ps.token ? `<div class="row"><span class="k">Zugangsschlüssel</span><span class="v">hinterlegt</span></div>` : ""}</div>`
+      : `<ol class="reason schritte"><li>App „ntfy“ aus dem App Store laden</li><li>Hier ein Thema erzeugen</li><li>In ntfy auf + tippen und das Thema abonnieren, Server ntfy.sh</li></ol>`}
+    <div class="btn-row"><button class="btn${ps.topic ? " ghost" : ""}" id="push-gen">${ps.topic ? "Neues Thema" : "Thema erzeugen"}</button></div>
+    <p class="foot-note">Das Thema ist geheim wie ein Passwort: Wer es kennt, liest mit.</p></article>`;
+  const test = ziel ? `<article class="card">${kopf("Test und Adresse", ps.last_sent ? `Zuletzt gesendet ${esc(dateDe(ps.last_sent))}` : "")}
     ${ps.last_error ? `<div class="warn-line">Letzter Fehler: ${esc(ps.last_error)}</div>` : ""}
-    <div style="margin-top:12px"><div class="card-sub" style="margin-bottom:8px">Was soll kommen?</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${kinds.map(([k, l]) => `<button class="fchip${ps.kinds.includes(k) ? " on" : ""}" data-push-kind="${esc(k)}">${esc(l)}</button>`).join("")}</div></div>
-    <div class="form" style="margin-top:12px"><div class="field"><label>App-Adresse zum Antippen (optional)</label><input id="push-url" placeholder="http://192.168.178.20:8765" value="${esc(ps.app_url || "")}"></div></div>
-    <div class="btn-row"><button class="btn" id="push-test">Test senden</button><button class="btn ghost" id="push-url-save">Adresse speichern</button><button class="btn ghost" id="push-gen">Neues Thema</button></div>
-    <p class="foot-note" style="margin:10px 0 0">Ruhe-Modus: Aufs Handy kommt nur, was etwas zu tun verlangt. Sofort im Handel: Stop erreicht, Kurs nahe am Stop, Ziel erreicht (Prüfung alle 10 Minuten, Xetra 9–17:45, USA 15:30–22:15 Uhr, solange der Server läuft; ersetzt keine Stop-Order beim Broker). Alles aus dem Tageslauf kommt als eine Nachricht „Heute zu tun“${ps.morning ? `, nach 21 Uhr erst um ${esc(ps.morning)} Uhr am Morgen` : ""}. Kaufsignale nur, solange der Screener unter deiner Obergrenze liegt. Nicht gewählte Arten stehen nur in der App und werden freitags in der Wochenzusammenfassung gezählt.</p>`}
-  </article>`;
+    <div class="form"><div class="field full"><label for="push-url">Adresse der App, die beim Antippen aufgeht (freiwillig)</label><input id="push-url" placeholder="http://192.168.178.20:8765" value="${esc(ps.app_url || "")}"></div></div>
+    <div class="btn-row"><button class="btn" id="push-test">Test senden</button><button class="btn ghost" id="push-url-save">Adresse speichern</button></div></article>` : "";
+  return cols(was, geraet + ntfy + test);
 }
 
 // Web-Push (webpush.py): Service Worker anmelden, Gerät beim Server eintragen oder austragen
@@ -2773,7 +2830,7 @@ function bindPushCard(ps) {
     const b = ev.currentTarget;
     try { await webPushToggle(ps, b); } catch (e) { toast(e.name === "NotAllowedError" ? "Mitteilungen sind für diese App nicht erlaubt (Einstellungen › Mitteilungen)." : e.message); }
   });
-  webPushState().then((on) => { const b = $("#push-web"); if (b && on) { b.textContent = "ausschalten"; b.dataset.on = "1"; } });
+  webPushState().then((on) => { const b = $("#push-web"); if (b && on) { b.textContent = "an"; b.classList.add("on"); b.setAttribute("aria-checked", "true"); b.dataset.on = "1"; } });
   $("#push-test")?.addEventListener("click", async () => {
     try { await api("/api/push/test", { body: {} }); toast("Test gesendet, kommt er auf dem iPhone an?"); } catch (e) { toast(e.message); }
   });
@@ -2802,7 +2859,7 @@ const deviceName = (ua) => {
 function accountCard(acc) {
   if (!acc) return "";
   const { me, sessions, passkeys } = acc;
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Konto</h3><div class="card-sub">${esc(me.email)} · ${esc(me.plan)}</div></div>${ICON.arrow}</div>
+  return `<article class="card">${kopf("Konto", `${esc(me.email)} · ${esc(me.plan)}`)}
     <div class="rows">
       ${sessions.map((x) => `<div class="row"><span class="k">${esc(deviceName(x.user_agent))}${x.current ? " (dieses Gerät)" : ""}<br><small class="mut">zuletzt ${esc(dateDe(x.last_seen))}</small></span><span class="v">${x.current ? "" : `<button class="btn ghost" data-end-session="${esc(x.id)}" style="height:36px;padding:0 14px">abmelden</button>`}</span></div>`).join("")}
       ${passkeys.map((k) => `<div class="row"><span class="k">Passkey: ${esc(k.name || "Passkey")}<br><small class="mut">zuletzt ${esc(dateDe(k.last_used || k.created))}</small></span><span class="v"><button class="btn ghost" data-del-passkey="${esc(k.id)}" style="height:36px;padding:0 14px">entfernen</button></span></div>`).join("")}
@@ -2868,8 +2925,8 @@ function trailingCard(p) {
   const ab = (r) => (r == null ? "0" : r === 0 ? "kauf" : String(r));
   const ks = TRAIL_K.map((k) => [k, `${num(+k, +k % 1 ? 1 : 0)} × ATR`]);
   const f = (id, label, list, now) => `<div class="field"><label for="${id}">${label}</label><select id="${id}">${opts(list, now)}</select></div>`;
-  return `<article class="card" id="trailing"><div class="card-head"><div><h3 class="card-title">Trailing-Stop und Take-Profit</h3><div class="card-sub">Abstand in ATR, der typischen Tagesschwankung der Aktie</div></div></div>
-    <p class="reason" style="padding:0">Der Stop folgt dem Hoch der letzten Wochen und sinkt nie. Ab dem Start des Take-Profit folgt er enger, der Gewinn läuft dabei weiter. 1 R ist der Abstand vom Einstieg zum ersten Stop. Abstand „je Aktie“ nimmt den Faktor, mit dem auch der erste Stop gesetzt wurde.</p>
+  return `<article class="card" id="trailing">${kopf("Trailing-Stop und Take-Profit", "Abstand in ATR, der typischen Tagesschwankung der Aktie")}
+    <p class="reason">Der Stop folgt dem Hoch der letzten Wochen und sinkt nie. Ab dem Start des Take-Profit folgt er enger, der Gewinn läuft dabei weiter. 1 R ist der Abstand vom Einstieg zum ersten Stop. Abstand „je Aktie“ nimmt den Faktor, mit dem auch der erste Stop gesetzt wurde.</p>
     <div class="form">
       ${f("tr-ab", "Trailing-Stop", TRAIL_AB, ab(p.trail_from_r))}
       ${f("tr-k", "Abstand", [["auto", "je Aktie"], ...ks], p.trail_k ? String(p.trail_k) : "auto")}
@@ -2889,39 +2946,67 @@ function bindTrailing(ausstieg) {
     tp_trail_r: $("#tt-ab").value, tp_trail_k: $("#tt-k").value }, "Trailing gespeichert")());
 }
 
+const EINST = [["profil", "Profil"], ["regeln", "Kauf- und Verkaufsregeln"], ["push", "Benachrichtigungen"], ["app", "App"]];
 async function renderProfil() {
   const o = S.overview, p = o?.profile;
-  const ps = await api("/api/push").catch(() => null);
-  const ap = p?.autopilot ? await api(`/api/autopilot?${q()}`).catch(() => null) : null;
-  const rg = p ? await api(`/api/regeln?${q()}`).catch(() => null) : null;
-  const acc = await loadAccount();
-  view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">Profil, Push-Alarme und Tageslauf. Steuer steht unter Depot, alle Trades unter Depot › Aktivität.</p><div class="grid">
-    ${p ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${esc(p.name)}</h3><div class="card-sub">${esc(o.tariff)}</div></div>${ICON.arrow}</div>
-      <div class="rows">
-        <div class="row"><span class="k">Index-Ampel<br><small class="mut">keine neuen Käufe, solange der Index unter seiner 200-Tage-Linie liegt${Object.keys(o.markets || {}).length ? " · jetzt rot: " + (Object.keys(o.markets).filter((m) => marketKnown(o.markets[m]) && !o.markets[m].bull).map((m) => esc(marketName(m))).join(", ") || "kein Markt") : ""}</small></span><span class="v"><button class="btn ghost" id="ml-go" style="height:36px;padding:0 14px">${p.market_light ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Verkaufsziel +3 R<br><small class="mut">Positionen ohne eigenes Ziel: „Regel ausgelöst“, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht. Schaltet den Trailing-Take-Profit aus. Im Test (Runde 8) je Trade −1,8 % gegenüber Halten über das Halteband</small></span><span class="v"><button class="btn ghost" id="vz-go" style="height:36px;padding:0 14px">${p.sell_target_r ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Teilverkauf +3 R<br><small class="mut">Hälfte verkaufen, sobald der Kurs Einstieg + 3 × Abstand zum Anfangs-Stop erreicht, der Rest läuft weiter. Nicht als Standard getestet: ein festes Ziel kostete je Trade (Runde 8)</small></span><span class="v"><button class="btn ghost" id="tp1-go" style="height:36px;padding:0 14px">${p.tp1_r ? "an" : "aus"}</button></span></div>
-        <div class="row"><span class="k">Von der App verwaltet<br><small class="mut">Papier-Profil: Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln: Großteil im Welt-ETF (ETF-Basis), Einzelaktien nur bis zur eigenen Grenze, Signale und Regeln wie in der App. Kein echtes Geld, keine Push-Nachrichten</small></span><span class="v"><button class="btn ghost" id="ap-go" style="height:36px;padding:0 14px">${p.autopilot ? "an" : "aus"}</button></span></div>
-      </div>${profileSettingsForm(p)}</article>
-    ${p.autopilot ? "" : trailingCard(p)}
-    ${p.autopilot ? autopilotCard(ap) : rulesCard(rg)}
-    ${pushCard(ps)}
-    ${tageslaufCard(o)}` : ""}
-    ${profileForm()}
-    <article class="card keys-card"><div class="card-head"><div><h3 class="card-title">Tastenkürzel</h3><div class="card-sub">am Mac und am PC mit Tastatur</div></div>${ICON.arrow}</div>
-      <div class="rows">${SHORTCUTS.slice(0, 4).map(([k, t]) => `<div class="row"><span class="k">${esc(t)}</span><span class="v"><kbd>${esc(k)}</kbd></span></div>`).join("")}</div>
-      <button class="btn ghost" id="keys-go" style="margin-top:12px">Alle Kürzel zeigen</button></article>
-    ${p ? deleteProfileCard(p) : ""}</div>
-    ${accountCard(acc)}
+  const teil = p ? (S.einst || "profil") : "profil";
+  const auto = !!p?.autopilot, holen = (pfad) => api(pfad).catch(() => null);
+  const [ps, ap, rg, acc] = await Promise.all([teil === "push" ? holen("/api/push") : null, teil === "profil" && auto ? holen(`/api/autopilot?${q()}`) : null,
+    teil === "regeln" && !auto ? holen(`/api/regeln?${q()}`) : null, teil === "app" ? loadAccount() : null]);
+  if (S.tab !== "profil") return;   // inzwischen woanders
+  const inhalt = !p ? profileForm()
+    : teil === "profil" ? cols(profileCard(p) + `<article class="card">${kopf("Papier-Profil")}${schalter("ap-go", "Von der App verwaltet",
+        "Der Tageslauf kauft und verkauft hier selbst, streng nach den Regeln der App: Großteil im Welt-ETF, Einzelaktien nur bis zur eigenen Grenze. Kein echtes Geld, keine Benachrichtigungen", auto)}</article>`
+        + (auto ? autopilotCard(ap) : ""), profileForm() + deleteProfileCard(p))
+    : teil === "regeln" ? regelnSeite(p, rg, o)
+    : teil === "push" ? pushCards(ps)
+    : cols(tageslaufCard(o) + infoCard(o), `<article class="card keys-card">${kopf("Tastenkürzel", "Mit Tastatur am Mac und am PC")}
+        <div class="rows">${SHORTCUTS.slice(0, 4).map(([k, t]) => `<div class="row"><span class="k">${esc(t)}</span><span class="v"><kbd>${esc(k)}</kbd></span></div>`).join("")}</div>
+        <div class="btn-row"><button class="btn ghost" id="keys-go">Alle Kürzel zeigen</button></div></article>` + accountCard(acc));
+  view.innerHTML = `<h1 class="page">Einstellungen</h1><p class="page-sub">${p ? `Für das Profil ${esc(p.name)}. Freibetrag und Kirchensteuer stehen unter <button class="link-btn" data-go="steuer" type="button">Depot › Steuer</button>.` : "Lege zuerst ein Profil an."}</p>
+    ${p ? `<div class="toolbar subnav-bar"><div class="segmented subnav" id="einst">${EINST.map(([k, l]) => `<button data-einst="${k}" class="${k === teil ? "on" : ""}" type="button">${l}</button>`).join("")}</div></div>` : ""}
+    ${inhalt}
     <p class="foot-note">${esc(o?.disclaimer || "")}</p>`;
+  $("#einst")?.addEventListener("click", (e) => { const b = e.target.closest("[data-einst]"); if (b) { S.einst = b.dataset.einst; renderProfil(); } });
+  $("#einst .on")?.scrollIntoView({ block: "nearest", inline: "center" });
   bindAccount(acc);
   $("#keys-go")?.addEventListener("click", showShortcuts);
   bindTageslauf();
-  bindRules(rg);
-  const ml = $("#ml-go");
-  if (ml) ml.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
-  const vz = $("#vz-go");
-  if (vz) vz.addEventListener("click", async () => {
+  if (p) bindRegeln(p, rg);
+  $("#ap-go")?.addEventListener("click", async () => {
+    try {
+      await api("/api/autopilot", { body: { profil: S.profile, on: !p.autopilot } });
+      S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
+    } catch (e) { toast(e.message); }
+  });
+  bindProfileSettings(p);
+  if (ps) bindPushCard(ps);
+  bindProfileForm();
+  bindDeleteProfile(p);
+}
+const infoCard = (o) => `<article class="card">${kopf("Über diese App")}<div class="rows"><div class="row"><span class="k">Kurse vom</span><span class="v">${o.last_price_date ? dmy(o.last_price_date) : "–"}</span></div>
+  <div class="row"><span class="k">Gebühren und Steuern gerechnet für</span><span class="v">${esc(o.tariff || "–")}</span></div></div></article>`;
+
+// Eigene Regeln je Profil: die App prüft nur, was hier selbst eingeschaltet ist (rechtlicher Umbau).
+// Bewusst kein Knopf „alle übernehmen“: jede Regel wird einzeln gewählt.
+function regelnSeite(p, rg, o) {
+  const r = rg?.rules || {}, kat = Object.fromEntries((rg?.catalog || []).map((x) => [x.key, x]));
+  const regel = (key, zusatz = "") => (kat[key] ? schalter(`rg-${key}`, esc(kat[key].title), esc(kat[key].text), !!r[key], zusatz, `data-rule="${key}"`) : "");
+  const rot = Object.keys(o.markets || {}).filter((m) => marketKnown(o.markets[m]) && !o.markets[m].bull).map((m) => esc(marketName(m)));
+  const kaufen = `<article class="card">${kopf("Wann die App Käufe sperrt")}
+    ${schalter("ml-go", "Index-Ampel", `Keine neuen Käufe, solange der Index des Landes unter seiner 200-Tage-Linie liegt.${Object.keys(o.markets || {}).length ? ` Gerade darunter: ${rot.join(", ") || "kein Markt"}.` : ""}`, p.market_light)}
+    ${regel("depotlimits")}</article>`;
+  const band = r.halteband ? `<div class="grenze"><label for="rg-band">Grenze in %, leer für den Wert der Vorlage</label><input class="mini" id="rg-band" inputmode="decimal" value="${r.halteband_grenze != null ? deIn(r.halteband_grenze, 0) : ""}"></div>` : "";
+  const verkauf = `<article class="card">${kopf("Wann die App einen Verkauf meldet", p.autopilot ? "Dieses Papier-Profil handelt nach der Vorlage der App" : "Deinen Stop prüft sie immer, alles andere nur, wenn du es hier einschaltest")}
+    ${schalter("vz-go", "Verkaufsziel +3 R", "Meldung, sobald der Kurs dreimal so weit gestiegen ist, wie der erste Stop entfernt war. Gilt für Positionen ohne eigenes Ziel und schaltet den Trailing-Take-Profit aus. Im Test 1,8 % je Trade schlechter als Halten über das Halteband (Runde 8).", p.sell_target_r)}
+    ${schalter("tp1-go", "Teilverkauf +3 R", "Am selben Punkt die Hälfte verkaufen, der Rest läuft weiter. Nicht als Standard getestet, ein festes Ziel kostete je Trade (Runde 8).", p.tp1_r)}
+    ${regel("ziel")}${regel("nachziehen")}${regel("halteband", band)}${regel("trendbruch")}${regel("zeitstop")}
+    <p class="foot-note">Bei jeder Regel steht, was sie im Test gebracht hat, oder dass sie nicht getestet ist.</p></article>`;
+  return cols(riskCard(p) + kaufen + (p.autopilot ? "" : trailingCard(p)), verkauf);
+}
+function bindRegeln(p, rg) {
+  $("#ml-go")?.addEventListener("click", () => toggleMarketLight(!p.market_light).catch((e) => toast(e.message)));
+  $("#vz-go")?.addEventListener("click", async () => {
     try {
       await api("/api/verkaufsziel", { body: { profil: S.profile, on: !p.sell_target_r } });
       S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
@@ -2936,54 +3021,30 @@ async function renderProfil() {
   };
   $("#tp1-go")?.addEventListener("click", ausstieg({ tp1_r: p.tp1_r ? 0 : 3 }));
   bindTrailing(ausstieg);
-  $("#ap-go")?.addEventListener("click", async () => {
+  // Der Server speichert immer den ganzen Satz: die übrigen Regeln unverändert mitschicken
+  const regeln = async (neu) => {
     try {
-      await api("/api/autopilot", { body: { profil: S.profile, on: !p.autopilot } });
-      S.positions = null; S.overview = await api(`/api/overview?${q()}`); renderProfil();
+      await api("/api/regeln", { body: { profil: S.profile, rules: { ...rg.rules, ...neu } } });
+      S.positions = null; toast("Gespeichert"); renderProfil();
     } catch (e) { toast(e.message); }
-  });
-  bindProfileSettings(p);
-  bindPushCard(ps);
-  bindProfileForm();
-  bindDeleteProfile(p);
+  };
+  document.querySelectorAll("[data-rule]").forEach((b) => b.addEventListener("click", () => regeln({ [b.dataset.rule]: !rg.rules[b.dataset.rule] })));
+  $("#rg-band")?.addEventListener("change", (e) => regeln({ halteband_grenze: e.target.value.trim() }));
 }
 
 /* Verwaltetes Papier-Profil: letzte Aufträge des Tageslaufs */
 const AP_STATUS = { offen: "offen", ausgefuehrt: "ausgeführt", nicht_ausgefuehrt: "nicht ausgeführt", verfallen: "verfallen" };
-// Eigene Regeln je Profil: die App prüft nur, was hier selbst eingeschaltet ist (rechtlicher Umbau).
-// Bewusst kein Knopf „alle übernehmen“: jede Regel wird einzeln gewählt.
-function rulesCard(rg) {
-  if (!rg) return "";
-  const r = rg.rules;
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Deine Regeln</h3><div class="card-sub">Was die App bei deinen Positionen prüft und meldet</div></div></div>
-    <p class="reason" style="padding:0">Deinen Stop prüft die App immer. Alles andere nur, wenn du es hier einschaltest. Die Texte nennen, was die Regel im Test gebracht hat, oder dass sie nicht getestet ist.</p>
-    <div class="rows">${rg.catalog.map((x) => `<label class="row" style="align-items:flex-start;gap:12px"><span class="k">${esc(x.title)}<br><small class="mut">${esc(x.text)}</small></span>
-      <span class="v"><input type="checkbox" data-rule="${esc(x.key)}" ${r[x.key] ? "checked" : ""}></span></label>`).join("")}</div>
-    <div class="form"><div class="field"><label>Halteband-Grenze (%, leer = Wert der Vorlage)</label><input id="rg-band" inputmode="decimal" value="${r.halteband_grenze != null ? deIn(r.halteband_grenze, 0) : ""}"></div></div>
-    <div class="btn-row"><button class="btn" id="rg-go">Regeln speichern</button></div></article>`;
-}
-function bindRules(rg) {
-  $("#rg-go")?.addEventListener("click", async () => {
-    const rules = { halteband_grenze: $("#rg-band").value.trim() };
-    document.querySelectorAll("[data-rule]").forEach((el) => { rules[el.dataset.rule] = el.checked; });
-    try {
-      await api("/api/regeln", { body: { profil: S.profile, rules } });
-      S.positions = null; toast("Regeln gespeichert");
-    } catch (e) { toast(e.message); }
-  });
-}
-
 function autopilotCard(ap) {
   const rows = (ap?.orders || []).slice(0, 12);
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Aufträge der Verwaltung</h3><div class="card-sub">Großteil im Welt-ETF, Einzelaktien bis zur eigenen Grenze. Kauf und Verkauf zur nächsten Eröffnung, Stops sofort</div></div></div>
-    <div class="rows">${rows.length ? rows.map((r) => `<div class="row"><span class="k">${esc(r.ticker)} · ${r.action === "kauf" ? "Kauf" : r.action === "kern" ? "ETF-Basis" : "Verkauf"}<br><small class="mut">${esc(r.reason || "")}${r.result ? " · " + esc(r.result) : ""}</small></span><span class="v">${esc(AP_STATUS[r.status] || r.status)}</span></div>`).join("")
-      : `<p class="mut">Noch keine Aufträge. Der Tageslauf legt sie nach dem Scan an.</p>`}</div>
-    <p class="foot-note" style="margin:14px 0 0">Gründe stehen auch im Trade-Journal unter Depot › Aktivität. Musterdepot nach festen Regeln mit Spielgeld, für alle gleich: kein Vorschlag für dein Depot, seine Trades werden in kein anderes Depot übernommen.</p></article>`;
+  return `<article class="card">${kopf("Aufträge der Verwaltung", "Kauf und Verkauf zur nächsten Eröffnung, Stops sofort")}
+    ${rows.length ? rows.map((r) => `<div class="li"><span>${nameCell(`${esc(r.ticker)}, ${r.action === "kauf" ? "Kauf" : r.action === "kern" ? "ETF-Basis" : "Verkauf"}`, [esc(r.reason || ""), esc(r.result || "")].filter(Boolean).join(" · "))}</span><span class="r">${esc(AP_STATUS[r.status] || r.status)}</span></div>`).join("")
+      : `<p class="reason">Noch keine Aufträge. Der Tageslauf legt sie nach dem Scan an.</p>`}
+    <p class="foot-note">Die Gründe stehen auch im Trade-Journal unter Depot › Buchungen. Musterdepot nach festen Regeln mit Spielgeld, für alle gleich: kein Vorschlag für dein Depot, seine Trades werden in kein anderes Depot übernommen.</p></article>`;
 }
 
 /* Profil löschen: erst zeigen, was wegfällt, dann den Namen eintippen lassen */
 function deleteProfileCard(p) {
-  return `<article class="card"><div class="card-head"><div><h3 class="card-title">Profil löschen</h3><div class="card-sub">${esc(p.name)} mit Depot, Trades, Watchlist und Sparplänen</div></div></div>
+  return `<article class="card">${kopf("Profil löschen", `${esc(p.name)} mit Depot, Trades, Watchlist und Sparplänen`)}
     <div id="pd-box"><div class="btn-row"><button class="btn ghost" id="pd-open">Profil löschen …</button></div></div></article>`;
 }
 function bindDeleteProfile(p) {
@@ -2999,7 +3060,7 @@ function bindDeleteProfile(p) {
         <div class="row"><span class="k">Sparpläne</span><span class="v">${u.savings_plans}</span></div>
       </div>
       ${u.open_positions ? `<div class="warn-line">Das Profil hat noch offene Positionen. Beim Broker bleiben sie bestehen, nur die App vergisst sie.</div>` : ""}
-      <p class="foot-note" style="margin:12px 0">Das lässt sich in der App nicht rückgängig machen. Eine Sicherungskopie landet im Datenordner unter geloeschte_profile.${others.length ? ` Danach zeigt die App ${esc(others[0])}.` : " Danach gibt es kein Profil mehr, du legst oben ein neues an."}</p>
+      <p class="foot-note" style="margin:12px 0">Das lässt sich in der App nicht rückgängig machen. Eine Sicherungskopie landet im Datenordner unter geloeschte_profile.${others.length ? ` Danach zeigt die App ${esc(others[0])}.` : " Danach gibt es kein Profil mehr, du legst dann ein neues an."}</p>
       <div class="form"><div class="field"><label>Zum Bestätigen „${esc(p.name)}“ eintippen</label><input id="pd-name" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
       <div class="btn-row"><button class="btn ghost" id="pd-cancel">Abbrechen</button><button class="btn danger" id="pd-go" disabled>Endgültig löschen</button></div>`;
     const inp = $("#pd-name"), go_ = $("#pd-go");
@@ -3044,7 +3105,7 @@ function ratingsRow(p, c) {
 const REC = { strong_buy: "Starker Kauf", buy: "Kaufen", hold: "Halten", underperform: "Untergewichten", sell: "Verkaufen" };
 
 function stockBlock(ticker) {
-  return `<div class="sub" data-einstieg="${esc(ticker)}"></div><div class="sub" data-ampel="${esc(ticker)}"></div><div class="sub" data-einordnung="${esc(ticker)}"></div><div class="sub" data-buffett="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div><div class="skeleton" style="height:120px"></div></div></div>`;
+  return `<div class="sub" data-einstieg="${esc(ticker)}"></div><div class="sub" data-ampel="${esc(ticker)}"></div><div class="sub" data-einordnung="${esc(ticker)}"></div><div class="sub" data-buffett="${esc(ticker)}"></div><div data-stock="${esc(ticker)}"><div class="sub"><div class="sub-title">Statistiken</div><div class="skeleton" style="height:120px"></div></div></div>`;
 }
 
 /* Einstiegs-Check: Kurs jetzt gegen Signal (Limit, Grenze, Stop) oder, ohne Signal, gegen die Bedingungen der Regel */
@@ -3061,7 +3122,7 @@ async function renderEinstieg(box) {
     ? `<div class="row"><span class="k">Limit (Schluss + 0,5 ATR) · Stop</span><span class="v">${num(d.limit)} · ${num(d.stop)} ${cu}</span></div>`
     : `<div class="row"><span class="k">Limit · Grenze · Stop</span><span class="v">${num(d.limit)} · ${num(d.max)} · ${num(d.stop)} ${cu}</span></div>`);
   (d.checks || []).forEach((c) => rows.push(`<div class="row"><span class="k"><i class="amp ${c.ok ? "green" : "red"}"></i>${esc(c.label)}</span><span class="v">${esc(c.value)}</span></div>`));
-  box.innerHTML = `<div class="sub-title">Einstiegs-Check ${ICON.arrow}</div>
+  box.innerHTML = `<div class="sub-title">Einstiegs-Check</div>
     <div class="ampel-sum">${status(d.title, d.color)}</div>
     <p class="reason" style="padding:0">${esc(d.text)}</p>
     ${rows.length ? `<div class="rows ampel-rows">${rows.join("")}</div>` : ""}
@@ -3076,7 +3137,7 @@ async function renderAmpel(box) {
   if (!d.lights || !d.lights.length) { box.remove(); return; }
   const word = { green: "grün", orange: "gelb", red: "rot" };
   const n = d.count || {};
-  box.innerHTML = `<div class="sub-title">Technik-Ampel ${ICON.arrow}</div>
+  box.innerHTML = `<div class="sub-title">Technik-Ampel</div>
     <div class="ampel-sum">${status(`${n.green || 0} grün · ${n.orange || 0} gelb · ${n.red || 0} rot`, d.overall)}</div>
     <div class="rows ampel-rows">${d.lights.map((l) => `<div class="row"><span class="k"><i class="amp ${l.color}" aria-label="${word[l.color]}"></i>${esc(l.label)}<br><small class="mut">${esc(l.text)}</small></span><span class="v">${esc(l.value)}</span></div>`).join("")}</div>
     <p class="foot-note" style="margin:8px 0 0">Beschreibt nur den Kurszustand am ${esc((d.date || "").split("-").reverse().join("."))}, keine Kaufempfehlung. Gesamtmarkt und Stärke gegen ${esc(d.benchmark === "^GDAXI" ? "DAX" : d.benchmark === "SPY" ? "S&P 500" : d.benchmark || "Index")}.</p>`;
@@ -3093,7 +3154,7 @@ async function renderEinordnung(box) {
   const list = (a) => (a && a.length ? a.map(esc).join(", ") : "–");
   const rows = d.themen.map((t) => `<details class="row einordnung-row"><summary><span class="k"><i class="amp ${col[t.urteil]}" aria-label="${esc(t.urteil)}"></i>${esc(t.name)}<br><small class="mut">${esc(t.was)}</small></span><span class="v">${esc(lage[t.urteil] || t.urteil)}<br><small class="mut">Rang ${t.rang} von 100</small></span></summary>
       <div class="einordnung-detail">${t.kennzahlen.map((k) => `<div><span>${esc(k.label)}</span><span>${esc(k.wert)} <small class="mut">· ${esc(d.vergleich)} ${esc(k.sektor)} · Rang ${k.rang}</small></span></div>`).join("")}</div></details>`).join("");
-  box.innerHTML = `<div class="sub-title">Analysten-Einordnung ${ICON.arrow}</div>
+  box.innerHTML = `<div class="sub-title">Analysten-Einordnung</div>
     <div class="ampel-sum">${status("nicht belegt · kein Kaufsignal", "grey")}</div>
     <div class="rows"><div class="row"><span class="k">Rang ab 70</span><span class="v">${list(d.dafuer)}</span></div><div class="row"><span class="k">Rang bis 30</span><span class="v">${list(d.dagegen)}</span></div></div>
     <div class="rows ampel-rows">${rows}</div>
@@ -3106,7 +3167,7 @@ async function renderBuffett(box) {
   try { d = await api(`/api/buffett?ticker=${encodeURIComponent(box.dataset.buffett)}`); } catch (e) { box.remove(); return; }
   if (!box.isConnected) return;
   if (d.status === "keine_daten") { box.remove(); return; }
-  const title = `<div class="sub-title">Buffett-Check ${ICON.arrow}</div>`;
+  const title = `<div class="sub-title">Buffett-Check</div>`;
   const foot = `<p class="foot-note" style="margin:8px 0 0">Faustregeln aus ${esc(d.quelle)}. ${esc(d.hinweis)}</p>`;
   if (d.status === "nicht_geprueft") {
     box.innerHTML = `${title}<div class="ampel-sum">${status("nicht geprüft", "grey")}</div><p class="foot-note" style="margin:6px 0 0">${esc(d.grund)}</p>${foot}`;
@@ -3127,7 +3188,7 @@ function verlaufBlock(v) {
   if (!v || !Object.values(v).some((x) => x != null)) return "";
   const cls = (x) => (x == null ? "" : x >= 0 ? "pos" : "neg");
   const cell = (k, x, txt) => `<div class="stat"><span class="k">${k}</span><span class="v ${cls(x)}">${txt ?? pct(x)}</span></div>`;
-  return `<div class="sub"><div class="sub-title">Kursentwicklung ${ICON.arrow}</div>
+  return `<div class="sub"><div class="sub-title">Kursentwicklung</div>
       <div class="stats">
         ${cell("1 Monat", v.m1)}${cell("Seit 1.1.", v.ytd)}${cell("1 Jahr", v.y1)}
         ${cell("3 Jahre", v.y3)}${cell("5 Jahre", v.y5)}
@@ -3143,7 +3204,7 @@ function verlaufBlock(v) {
 function szenarioBlock(t) {
   let m = {}; try { m = JSON.parse(localStorage.getItem("fs.szen") || "{}"); } catch (e) { /* privat */ }
   const mon = [1, 3, 6, 12].includes(+m.monate) ? +m.monate : 3;
-  return `<div class="sub" data-szenario="${esc(t)}"><div class="sub-title">Was wäre gewesen? ${ICON.arrow}</div>
+  return `<div class="sub" data-szenario="${esc(t)}"><div class="sub-title">Was wäre gewesen?</div>
     <p class="reason" style="padding:0">Deine Stückzahl in jedem bisherigen Zeitraum gleicher Länge, mit deinem Stop, Gebühren und Steuer. Vergangenheit, keine Vorhersage.</p>
     <div class="toolbar" style="margin:10px 0 0"><div class="segmented sz-mon">${[1, 3, 6, 12].map((x) => `<button data-m="${x}" class="${x === mon ? "on" : ""}">${x === 12 ? "1 J" : x + " M"}</button>`).join("")}</div></div>
     <div class="form"><div class="field"><label>Betrag (€)</label><input class="sz-amt" inputmode="decimal" placeholder="z. B. 1000" value="${esc(m.betrag || "")}"></div>
@@ -3210,7 +3271,7 @@ async function renderStock(wrap) {
   const cell = (k, v) => `<div class="stat"><span class="k">${k}</span><span class="v">${v}</span></div>`;
   const id = (k, v) => (v ? `<div class="row"><span class="k">${k}</span><span class="v">${esc(v)} <button class="ic" data-copy="${esc(v)}" aria-label="${k} kopieren">${ICON.copy}</button></span></div>` : "");
   wrap.innerHTML = `
-    <div class="sub"><div class="sub-title">Statistiken ${ICON.arrow}</div>
+    <div class="sub"><div class="sub-title">Statistiken</div>
       <div class="stats">
         ${cell("Eröffnung", num(p.open))}${cell("Vortag", num(p.previousClose))}
         ${cell("Tageshoch", num(p.dayHigh))}${cell("Tagestief", num(p.dayLow))}
@@ -3224,7 +3285,7 @@ async function renderStock(wrap) {
     </div>
     ${verlaufBlock(p.verlauf)}
     ${szenarioBlock(t)}
-    <div class="sub"><div class="sub-title">Info ${ICON.arrow}</div>
+    <div class="sub"><div class="sub-title">Info</div>
       <div class="rows">${id("ISIN", p.isin)}${id("WKN", p.wkn)}${id("Ticker", p.symbol)}
         ${p.sector ? `<div class="row"><span class="k">Sektor</span><span class="v">${esc(p.sector)}${p.industry ? " · " + esc(p.industry) : ""}</span></div>` : ""}
         ${p.country ? `<div class="row"><span class="k">Land</span><span class="v">${esc(p.country)}</span></div>` : ""}
@@ -3238,10 +3299,10 @@ async function renderStock(wrap) {
       ${p.isin ? "" : '<p class="foot-note" style="margin:6px 0 0">ISIN/WKN liefert Yahoo für diesen Wert nicht.</p>'}
     </div>
     <div class="sub" data-peers="${esc(t)}"></div>
-    <div class="sub" data-fin="${esc(t)}"><div class="sub-title">Finanzen ${ICON.arrow}</div>
+    <div class="sub" data-fin="${esc(t)}"><div class="sub-title">Finanzen</div>
       <div class="toolbar" style="margin:10px 0 0"><div class="segmented fin-seg"><button data-per="year" class="on">Jährlich</button><button data-per="quarter">Quartal</button></div></div>
       <div class="fin-body"><div class="skeleton" style="height:140px"></div></div></div>
-    <div class="sub" data-tnews="${esc(t)}"><div class="sub-title">News ${ICON.arrow}</div><div class="tn-body"><div class="skeleton" style="height:80px"></div></div></div>`;
+    <div class="sub" data-tnews="${esc(t)}"><div class="sub-title">News</div><div class="tn-body"><div class="skeleton" style="height:80px"></div></div></div>`;
   wrap.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => { navigator.clipboard?.writeText(b.dataset.copy); toast("kopiert"); }));
   hydrateSzenario(wrap.querySelector("[data-szenario]"));
   const fin = wrap.querySelector("[data-fin]");
@@ -3282,7 +3343,7 @@ async function renderFin(box, per) {
 }
 
 function newsRow(n, showTicker = true) {
-  const tag = { depot: status("Depot", "orange"), watch: status("Watchlist", "green"), signal: status("Signal", "grey") }[n.group] || "";
+  const tag = { depot: status("Depot", "grey"), watch: status("Watchlist", "grey"), signal: status("Signal", "grey") }[n.group] || "";
   const tone = n.strength >= 2 ? (n.direction > 0 ? "var(--green)" : n.direction < 0 ? "var(--red)" : "rgba(255,255,255,.35)") : "rgba(255,255,255,.2)";
   return `<a class="news${n.fresh ? " fresh" : ""}" href="${/^https?:\/\//i.test(n.link || "") ? esc(n.link) : "#"}" target="_blank" rel="noopener noreferrer">
     <span class="dot" style="background:${tone}"></span>
@@ -3309,9 +3370,9 @@ const NEWS_F = [["alle", "Alle"], ["depot", "Depot"], ["watch", "Watchlist"], ["
 async function renderNews() {
   S.news = S.news || { f: "alle", source: "", topic: "", ticker: "" };
   const n = S.news;
-  view.innerHTML = `${head("news")}<p class="page-sub">Schlagzeilen zu deinen Werten und zum Markt. Tippen öffnet den Artikel beim Verlag. <span class="live" id="nlive"></span></p>
+  view.innerHTML = `${head("news")}
     <div class="toolbar"><div class="segmented" id="nseg">${NEWS_F.map(([k, l]) => `<button data-f="${k}" class="${n.f === k && !n.ticker ? "on" : ""}">${l}</button>`).join("")}</div>
-      <button class="pill-btn icon-btn" id="nref" aria-label="Neu laden" title="Neu laden">${ICON.refresh}</button></div>
+      <span class="live" id="nlive"></span><button class="pill-btn" id="nref" type="button">Neu laden</button></div>
     <div class="nfilter" id="nfil"></div>
     <div id="nl">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
   $("#nseg").addEventListener("click", (e) => { const f = e.target.dataset.f; if (f) { n.f = f; n.ticker = ""; n.source = ""; n.topic = ""; renderNews(); } });
@@ -3341,12 +3402,12 @@ async function loadNews(force, live = false) {
       renderNews();
     }));
     const y = window.scrollY, h0 = box.offsetHeight;
-    box.innerHTML = r.items.length ? `<article class="card"><div class="news-list">${r.items.map((x) => newsRow(x, !n.ticker)).join("")}</div></article>`
-      : `<div class="empty">Keine Schlagzeilen für diesen Filter.${n.f !== "alle" && n.f !== "markt" ? "<br>Ist die Liste leer (kein Depot, keine Watchlist)?" : ""}</div>`;
-    if (r.errors?.length) box.insertAdjacentHTML("beforeend", `<p class="foot-note">${r.errors.length} Quelle(n) gerade nicht erreichbar.</p>`);
+    box.innerHTML = r.items.length ? `<article class="card">${kopf("Schlagzeilen", "Zu deinen Werten und zum Markt, antippen öffnet den Artikel beim Verlag")}<div class="news-list">${r.items.map((x) => newsRow(x, !n.ticker)).join("")}</div></article>`
+      : `<article class="card"><div class="empty">Keine Schlagzeilen für diesen Filter.${{ depot: "<br>Hier erscheinen Meldungen zu deinen Positionen.", watch: "<br>Hier erscheinen Meldungen zu deiner Watchlist.", signal: "<br>Hier erscheinen Meldungen zu aktuellen Signalen." }[n.f] || ""}</div></article>`;
+    if (r.errors?.length) box.insertAdjacentHTML("beforeend", `<p class="foot-note">${r.errors.length} ${r.errors.length === 1 ? "Quelle ist" : "Quellen sind"} gerade nicht erreichbar.</p>`);
     if (live && y > 120) window.scrollTo(0, y + box.offsetHeight - h0);   // beim Lesen nicht springen
     liveStamp();
-    box.insertAdjacentHTML("beforeend", '<p class="foot-note">Quellen: Google News (u. a. Reuters, Bloomberg, CNN, Handelsblatt), Yahoo Finance, CNBC, MarketWatch, Tagesschau. Nur Überschriften, die Einordnung grün/rot ist eine grobe Stichwort-Auswertung.</p>');
+    box.insertAdjacentHTML("beforeend", '<p class="foot-note">Quellen: Google News (u. a. Reuters, Bloomberg, CNN, Handelsblatt), Yahoo Finance, CNBC, MarketWatch, Tagesschau. Nur Überschriften. Der Punkt davor (grün, rot) ist eine grobe Stichwort-Auswertung.</p>');
   } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -3364,36 +3425,34 @@ async function loadPlans() {
   let r, etfs;
   try { [r, etfs] = await Promise.all([api(`/api/plans?${q()}`), api("/api/etfs")]); }
   catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  const day = (d) => new Date(d).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
   const pr = r.projection;
-  box.innerHTML = `<div class="grid">
-    ${r.plans.length ? `<article class="card"><div class="card-head"><div><h3 class="card-title">${eur(r.value)}</h3>
-      <div class="card-sub">${eur(r.paid)} eingezahlt · ${r.gain_pct != null ? pct(r.gain_pct) : "–"} · ${eur(r.monthly)} im Monat</div></div>${ICON.arrow}</div>
-      <div class="rows">${r.plans.map((p) => `<div class="plan"><div><div class="t">${esc(p.name)}</div>
-          <div class="d">${eur(p.amount)} ${esc(p.rhythm_label)}${p.rhythm === "monatlich" || p.rhythm === "vierteljaehrlich" ? ` am ${p.day}.` : ""} · ${p.executions} Ausführungen · ${eur(p.paid)} → ${eur(p.value)}</div>
-          <div class="d">Nächste Ausführung: <b>${p.next ? day(p.next) : "–"}</b></div></div>
-        <button class="pill-btn" data-pdel="${p.id}" aria-label="Sparplan löschen">✕</button></div>`).join("")}</div>
-      <p class="foot-note" style="margin:10px 0 0">${esc(r.note)}</p></article>` : ""}
-    <article class="card"><div class="card-head"><div><h3 class="card-title">Sparplan anlegen</h3><div class="card-sub">Den Plan beim Broker einrichten, hier zum Mitverfolgen eintragen</div></div></div>
+  const tag = (p) => (p.rhythm === "monatlich" || p.rhythm === "vierteljaehrlich" ? ` am ${p.day}.` : "");
+  const weg = (p) => `<button class="link-btn" data-pdel="${p.id}" type="button">Löschen</button>`;
+  const liste = r.plans.length ? `<article class="card">${kopf("Deine Sparpläne", `${eur(r.monthly)} im Monat`)}
+      <div class="facts">${fact("Wert", eur(r.value))}${fact("Eingezahlt", eur(r.paid))}${fact("Gewinn", r.gain_pct != null ? pct(r.gain_pct) : "–", vz(r.gain_pct))}</div>
+      ${r.plans.map((p) => `<div class="li oben"><span>${nameCell(esc(p.name), `${eur(p.amount)} ${esc(p.rhythm_label)}${tag(p)}${p.next ? `, nächste Ausführung ${tagDe(p.next)}` : ""}<br>${p.executions} ${p.executions === 1 ? "Ausführung" : "Ausführungen"}, ${eur(p.paid)} eingezahlt · ${weg(p)}`)}</span>
+        <span class="r">${eur(p.value)}<small class="ns ${vz(p.gain_pct)}">${p.gain_pct != null ? pct(p.gain_pct) : ""}</small></span></div>`).join("")}
+      <p class="foot-note">${esc(r.note)}</p></article>`
+    : `<article class="card">${kopf("Deine Sparpläne")}<div class="empty">Noch kein Sparplan eingetragen.</div></article>`;
+  const form = `<article class="card">${kopf("Sparplan anlegen", "Erst beim Broker einrichten, dann hier zum Mitverfolgen eintragen")}
       <div class="form">
-        <div class="field full"><label>ETF</label><select id="sp-etf">${etfs.map((e) => `<option value="${esc(e.ticker)}">${esc(e.name)} · TER ${num(e.ter, 2)} %</option>`).join("")}<option value="">anderer (Yahoo-Kürzel) …</option></select></div>
-        <div class="field full" id="sp-own" hidden><label>Yahoo-Kürzel, z. B. EUNL.DE</label><input id="sp-tk" autocapitalize="characters"></div>
-        <div class="field"><label>Betrag (€)</label><input id="sp-amt" inputmode="decimal" placeholder="50"></div>
-        <div class="field"><label>Rhythmus</label><select id="sp-rh">${RHY.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
-        <div class="field"><label>Erste Ausführung</label><input id="sp-start" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
-        <div class="field"><label>Tag im Monat</label><select id="sp-day">${Array.from({ length: 28 }, (_, i) => `<option ${i === 1 ? "selected" : ""}>${i + 1}</option>`).join("")}</select></div>
+        <div class="field full"><label for="sp-etf">ETF</label><select id="sp-etf">${etfs.map((e) => `<option value="${esc(e.ticker)}">${esc(e.name)}, Kosten ${num(e.ter, 2)} % im Jahr</option>`).join("")}<option value="">anderer ETF …</option></select></div>
+        <div class="field full" id="sp-own" hidden><label for="sp-tk">Kürzel bei Yahoo Finance, z. B. EUNL.DE</label><input id="sp-tk" autocapitalize="characters"></div>
+        <div class="field"><label for="sp-amt">Betrag (€)</label><input id="sp-amt" inputmode="decimal" placeholder="50"></div>
+        <div class="field"><label for="sp-rh">Rhythmus</label><select id="sp-rh">${RHY.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+        <div class="field"><label for="sp-start">Erste Ausführung</label><input id="sp-start" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+        <div class="field"><label for="sp-day">Tag im Monat</label><select id="sp-day">${Array.from({ length: 28 }, (_, i) => `<option ${i === 1 ? "selected" : ""}>${i + 1}</option>`).join("")}</select></div>
       </div>
       <div class="btn-row"><button class="btn" id="sp-go">Sparplan speichern</button></div>
-      <p class="foot-note" style="margin:10px 0 0">Wähle denselben Tag wie beim Broker. Fällt er auf ein Wochenende oder einen Feiertag, rechnet die App mit dem nächsten Handelstag. Bei wöchentlich und alle 2 Wochen zählt der Wochentag der ersten Ausführung.</p>
-    </article>
-    ${pr ? `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Hochrechnung 10 Jahre</h3>
-      <div class="card-sub">${eur(r.monthly)} im Monat · Annahme 6,5 % Rendite p. a. nach Steuern (wie unter Planen › Aufteilung), Schwankung wie ein Welt-Aktien-ETF</div></div>${ICON.arrow}</div>
+      <p class="foot-note">Wähle denselben Tag wie beim Broker. Fällt er auf ein Wochenende oder einen Feiertag, rechnet die App mit dem nächsten Handelstag. Bei wöchentlich und alle 2 Wochen zählt der Wochentag der ersten Ausführung.</p>
+    </article>`;
+  box.innerHTML = `${cols(liste, form, true)}
+    ${pr ? `<article class="card">${kopf("Hochrechnung über 10 Jahre", `${eur(r.monthly)} im Monat bei angenommenen 6,5 % im Jahr nach Steuern`)}
       <div class="proj" id="proj"></div>
-      <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.5)"></i>Eingezahlt ${eur(pr.paid.at(-1))}</span><span><i style="background:var(--green)"></i>Mittel ${eur(pr.p50.at(-1))}</span>
-        <span><i style="background:rgba(134,211,166,.35)"></i>Spanne ${eur(pr.p10.at(-1))} bis ${eur(pr.p90.at(-1))}</span></div>
-      <p class="reason" style="padding:0">In 8 von 10 simulierten Verläufen landet der Wert in der Spanne. Keine Garantie: echte Märkte können auch außerhalb liegen.</p>
-      <p class="reason" style="padding:0">Steuer: Für thesaurierende ETFs fällt jedes Jahr im Januar die Vorabpauschale an (Basiszins ${num(r.basiszins_pct, 2)} %). Bei deinem heutigen Wert grob ${eur(r.vorabpauschale_taxable)} steuerpflichtig, meist durch den Freibetrag gedeckt. Grobe Schätzung, keine Steuerberatung.</p>
-    </article>` : ""}</div>`;
+      <div class="cmp-legend dots"><span><i style="background:${C_CORE}"></i>In der Mitte ${eur(pr.p50.at(-1))}</span><span><i style="background:rgba(255,255,255,.4)"></i>Eingezahlt, gestrichelt ${eur(pr.paid.at(-1))}</span></div>
+      <p class="foot-note">8 von 10 simulierten Verläufen landen zwischen ${eur(pr.p10.at(-1))} und ${eur(pr.p90.at(-1))} (graue Fläche). Die Schwankung ist die eines Welt-Aktien-ETF. Keine Garantie, echte Märkte können auch außerhalb liegen.</p>
+      <p class="foot-note">Steuer: Für thesaurierende ETFs fällt jedes Jahr im Januar die Vorabpauschale an (Basiszins ${num(r.basiszins_pct, 2)} %). Bei deinem heutigen Wert sind das grob ${eur(r.vorabpauschale_taxable)} steuerpflichtig, meist durch den Freibetrag gedeckt. Grobe Schätzung, keine Steuerberatung.</p>
+    </article>` : ""}`;
   const etf = $("#sp-etf"), rh = $("#sp-rh");
   etf.addEventListener("change", () => { $("#sp-own").hidden = !!etf.value; });
   const dayVis = () => { $("#sp-day").parentElement.hidden = !["monatlich", "vierteljaehrlich"].includes(rh.value); };
@@ -3408,32 +3467,15 @@ async function loadPlans() {
     } catch (e) { toast(e.message); b.disabled = false; }
   });
   box.querySelectorAll("[data-pdel]").forEach((b) => b.addEventListener("click", async () => {
-    await api("/api/plan/remove", { body: { profil: S.profile, id: b.dataset.pdel } }); toast("Sparplan gelöscht"); loadPlans();
+    if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Wirklich löschen?"; return; }   // zweiter Klick bestätigt
+    try { await api("/api/plan/remove", { body: { profil: S.profile, id: b.dataset.pdel } }); toast("Sparplan gelöscht"); loadPlans(); }
+    catch (e) { toast(e.message); }
   }));
-  if (pr) drawProjection($("#proj"), pr);
+  if (pr) drawLines($("#proj"), jahreLbl(pr.years), [{ v: pr.paid, c: "rgba(255,255,255,.4)", dash: true }, { v: pr.p50, c: C_CORE }], { band: [pr.p10, pr.p90] });
 }
-
-function drawProjection(el, pr) {
-  const W = Math.max(320, Math.min(900, el.clientWidth || 600)), H = 200, n = pr.years.length - 1, mx = Math.max(...pr.p90) * 1.05;
-  const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - (v / mx) * (H - 34);
-  const line = (a) => a.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
-  const band = line(pr.p90) + pr.p10.map((v, i) => [i, v]).reverse().map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") + "Z";
-  const ticks = [0, 0.5, 1].map((f) => mx * f / 1.05);
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
-    ${ticks.map((t) => `<line x1="0" x2="${W - 46}" y1="${y(t)}" y2="${y(t)}" stroke="rgba(255,255,255,.06)"/><text x="${W - 42}" y="${y(t) + 4}" fill="rgba(255,255,255,.45)" font-size="11">${big(t)}</text>`).join("")}
-    <path d="${band}" fill="rgba(134,211,166,.16)"/>
-    <path d="${line(pr.paid)}" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5" stroke-dasharray="4 4"/>
-    <path d="${line(pr.p50)}" fill="none" stroke="var(--green)" stroke-width="2.2"/>
-    ${pr.years.filter((v) => v % 2 === 0).map((v) => `<text x="${x(v)}" y="${H - 4}" fill="rgba(255,255,255,.45)" font-size="11" text-anchor="${v ? "middle" : "start"}">${v ? v + " J" : "heute"}</text>`).join("")}
-  </svg>`;
-}
+const jahreLbl = (years) => years.map((v) => (v ? `${v} ${v === 1 ? "Jahr" : "Jahre"}` : "heute"));
 
 /* ---------- Kern und Screener ---------- */
-// Seite eines Bereichs zeigt nur Karten, deren data-part zur offenen Seite passt (Karten ohne data-part immer)
-function showParts(box) {
-  box.querySelectorAll("[data-part]").forEach((el) => { el.hidden = !el.dataset.part.split(" ").includes(S.tab); });
-}
-
 /* ---------- Rechner: Immobilie gegen ETF-Sparplan (Finanz-Kern, nur Rechnung, keine Empfehlung) ----------
    Alle Werte gibst du selbst ein und sie bleiben im Browser (localStorage fs.rechner). Der Server rechnet
    (/api/rechner/*). Prozentfelder in Prozent, Beträge in Euro. */
@@ -3547,11 +3589,10 @@ async function renderRechner() {
   };
   const modi = modus ? `<div class="toolbar"><div class="segmented" id="r-modus">${modiListe.map(([k, l]) => `<button data-modus="${k}" class="${k === modus ? "on" : ""}">${l}</button>`).join("")}</div></div>` : "";
   view.innerHTML = `${head(page)}${modi}
-    <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Deine Annahmen</h3>
-      <div class="card-sub">Alles ist frei gewählt. Die Werte bleiben nur in diesem Browser.</div></div></div>
+    <div class="cols rechner"><div class="col"><article class="card">${kopf("Deine Annahmen", "Alles ist frei gewählt. Die Werte bleiben nur in diesem Browser.")}
       <div class="form" id="r-form">${cfg.felder.map(feld).join("")}</div>
-      <div class="btn-row r-jump"><button class="btn ghost" type="button" id="r-jump">Zum Ergebnis</button></div></article>
-    <div id="r-out"></div>`;
+      <div class="btn-row r-jump"><button class="btn ghost" type="button" id="r-jump">Zum Ergebnis</button></div></article></div>
+    <div class="col" id="r-out"></div></div>`;
   $("#r-jump").addEventListener("click", () => $("#r-out").scrollIntoView({ behavior: "smooth", block: "start" }));
   let timer = null, seq = 0;
   const euro = new Set(cfg.felder.filter(([, label]) => label.includes("€")).map(([k]) => k));
@@ -3579,6 +3620,7 @@ async function renderRechner() {
       if (mine === seq && out) out.innerHTML = `<article class="card"><div class="warn-line">${esc(e.message)}</div></article>`;
     }
   };
+  $$(".subnav button.on, #r-modus button.on").forEach((b) => b.scrollIntoView({ inline: "center", block: "nearest" }));
   if (modus) $("#r-modus").addEventListener("click", (e) => {
     const b = e.target.closest("[data-modus]");
     if (b) { rechnerSpeichern(page, { modus: b.dataset.modus }); renderRechner(); }
@@ -3586,112 +3628,75 @@ async function renderRechner() {
   $("#r-form").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(rechne, 350); });
   rechne();
 }
+// Bausteine der Ergebnisse: Karte mit Titel, Zeilen Name/Wert, Tabelle
+const rZeilen = (items) => `<div class="rows fest">${items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("")}</div>`;
+const rKarte = (titel, sub, body) => `<article class="card">${kopf(esc(titel), esc(sub || ""))}${body}</article>`;
+const rTabelle = (kopfzeile, zeilen) => `<div class="weit"><table class="t lead rechner-t"><thead><tr>${kopfzeile.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${
+  zeilen.map((z) => `<tr>${z.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+const rFuss = (r) => `<p class="foot-note">${esc(r.haftung)}</p>`;
+const nachJahren = (n) => `${n} ${n === 1 ? "Jahr" : "Jahren"}`;
+const schwelle = (v) => (v == null ? "nicht zwischen 0 und 30 %" : `${num(v)} % im Jahr`);
 function zielErgebnis(page, cfg, r) {
-  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
-  const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
-  let out;
-  if (cfg.modus === "rate") {
-    out = karte(`${eur(r.rate)} im Monat`, `Anfangsrate, um in ${r.jahre} Jahren ${eur(r.ziel)} (heutige Kaufkraft) zu haben`,
-      `<div class="rows">${rows([["Ziel in dann nötigem Geldwert", eur(r.ziel_nominal)], ["Davon eingezahlt", eur(r.eingezahlt)], ["Davon Ertrag nach Steuern", eur(r.ertrag)]])}</div>`)
-      + karte("Wenn die Rendite niedriger ausfällt", "", `<table class="div-t rechner-t"><thead><tr><th>Rendite</th><th>Sparrate</th><th>Eingezahlt</th></tr></thead><tbody>${
-        r.szenarien.map((x) => `<tr><td>${num(x.rendite_pct)} %</td><td>${eur(x.rate)}</td><td>${eur(x.eingezahlt)}</td></tr>`).join("")}</tbody></table>`);
-  } else {
-    out = karte(r.monate == null ? "In 60 Jahren nicht erreicht" : dauer(r.monate), `Bis ${eur(r.ziel)} (heutige Kaufkraft) bei ${eur(r.rate)} im Monat`,
-      r.monate == null ? `<div class="card-sub">Mit dieser Rate und Rendite wächst das Vermögen langsamer als das Ziel durch die Inflation.</div>` : `<div class="rows">${rows([["Davon eingezahlt", eur(r.eingezahlt)]])}</div>`)
-      + karte("Wenn die Rendite niedriger ausfällt", "", `<table class="div-t rechner-t"><thead><tr><th>Rendite</th><th>Dauer</th><th>Eingezahlt</th></tr></thead><tbody>${
-        r.szenarien.map((x) => `<tr><td>${num(x.rendite_pct)} %</td><td>${x.monate == null ? "nie" : dauer(x.monate)}</td><td>${x.eingezahlt == null ? "–" : eur(x.eingezahlt)}</td></tr>`).join("")}</tbody></table>`);
-  }
-  return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
+  const niedriger = "Wenn die Rendite niedriger ausfällt";
+  if (cfg.modus === "rate") return rKarte(`${eur(r.rate)} im Monat`, `Anfangsrate, um in ${nachJahren(r.jahre)} ${eur(r.ziel)} in heutiger Kaufkraft zu haben`,
+      rZeilen([["Ziel in dann nötigem Geldwert", eur(r.ziel_nominal)], ["Davon eingezahlt", eur(r.eingezahlt)], ["Davon Ertrag nach Steuern", eur(r.ertrag)]]))
+    + rKarte(niedriger, "", rTabelle(["Rendite", "Sparrate", "Eingezahlt"], r.szenarien.map((x) => [`${num(x.rendite_pct)} %`, eur(x.rate), eur(x.eingezahlt)]))) + rFuss(r);
+  return rKarte(r.monate == null ? "In 60 Jahren nicht erreicht" : dauer(r.monate), `Bis ${eur(r.ziel)} in heutiger Kaufkraft bei ${eur(r.rate)} im Monat`,
+      r.monate == null ? `<p class="reason">Mit dieser Rate und Rendite wächst das Vermögen langsamer als das Ziel durch die Inflation.</p>` : rZeilen([["Davon eingezahlt", eur(r.eingezahlt)]]))
+    + rKarte(niedriger, "", rTabelle(["Rendite", "Dauer", "Eingezahlt"], r.szenarien.map((x) => [`${num(x.rendite_pct)} %`, x.monate == null ? "nie" : dauer(x.monate), x.eingezahlt == null ? "–" : eur(x.eingezahlt)]))) + rFuss(r);
 }
 function budgetErgebnis(page, cfg, r) {
-  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
-  const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
-  const a = r.anteile_pct, f = r.faustregel_pct;
-  const verlauf = (liste) => `<table class="div-t rechner-t"><thead><tr><th>Nach</th><th>Eingezahlt</th><th>Wert nach Steuern</th></tr></thead><tbody>${
-    liste.map((x) => `<tr><td>${x.jahre} Jahren</td><td>${eur(x.eingezahlt)}</td><td>${eur(x.wert)}</td></tr>`).join("")}</tbody></table>`;
-  let out = karte(r.frei >= 0 ? `${eur(r.frei)} bleiben frei` : `${eur(-r.frei)} fehlen im Monat`, "Einnahmen minus Ausgaben minus dein Sparen",
-    `<div class="rows">${rows([["Einnahmen", eur(r.einnahmen)], ["Ausgaben", eur(r.ausgaben)], ["Du sparst jetzt", eur(r.sparrate)],
-      ["Sparquote jetzt", `${num(r.sparquote_pct, 1)} %`], ["Sparquote mit dem freien Betrag", `${num(r.moegliche_sparquote_pct, 1)} %`]])}</div>`);
-  out += karte("Verteilung deiner Einnahmen", "Die Faustregel 50/30/20 zum Vergleichen, kein Maßstab für dich",
-    `<table class="div-t rechner-t"><thead><tr><th></th><th>Bei dir</th><th>Faustregel</th></tr></thead><tbody>
-      <tr><td>Notwendiges</td><td>${num(a.notwendig, 1)} %</td><td>${f.notwendig} %</td></tr>
-      <tr><td>Wünsche</td><td>${num(a.wuensche, 1)} %</td><td>${f.wuensche} %</td></tr>
-      <tr><td>Sparen</td><td>${num(a.sparen, 1)} %</td><td>${f.sparen} %</td></tr>
-      <tr><td>Frei</td><td>${num(a.frei, 1)} %</td><td>–</td></tr></tbody></table>`);
-  if (r.freier_betrag_etf.length) out += karte("Wenn der freie Betrag in den ETF geht", "Jeden Monat gespart, Wert nach Steuern bei der angenommenen Rendite", verlauf(r.freier_betrag_etf));
+  const a = r.anteile_pct, f = r.faustregel_pct, anteil = (v) => `${num(v, 1)} %`;
+  let out = rKarte(r.frei >= 0 ? `${eur(r.frei)} bleiben frei` : `${eur(-r.frei)} fehlen im Monat`, "Einnahmen minus Ausgaben minus dein Sparen",
+    rZeilen([["Einnahmen", eur(r.einnahmen)], ["Ausgaben", eur(r.ausgaben)], ["Du sparst jetzt", eur(r.sparrate)],
+      ["Sparquote jetzt", anteil(r.sparquote_pct)], ["Sparquote mit dem freien Betrag", anteil(r.moegliche_sparquote_pct)]]));
+  out += rKarte("Verteilung deiner Einnahmen", "Die Faustregel 50/30/20 zum Vergleichen, kein Maßstab für dich",
+    rTabelle(["Bereich", "Bei dir", "Faustregel"], [["Notwendiges", anteil(a.notwendig), `${f.notwendig} %`], ["Wünsche", anteil(a.wuensche), `${f.wuensche} %`],
+      ["Sparen", anteil(a.sparen), `${f.sparen} %`], ["Frei", anteil(a.frei), "–"]]));
+  if (r.freier_betrag_etf.length) out += rKarte("Wenn der freie Betrag in den ETF geht", "Jeden Monat gespart, Wert nach Steuern bei der angenommenen Rendite",
+    rTabelle(["Nach", "Eingezahlt", "Wert nach Steuern"], r.freier_betrag_etf.map((x) => [nachJahren(x.jahre), eur(x.eingezahlt), eur(x.wert)])));
   if (r.tilgung_oder_etf) {
-    const t = r.tilgung_oder_etf;
-    out += karte(t.unterschied >= 0 ? "Als Sondertilgung liegt vorn" : "Im ETF liegt vorn", `Vermögen nach Steuern nach ${dauer(t.horizont_monate)}, der Laufzeit ohne Sondertilgung`,
-      `<div class="rows">${rows([["Freier Betrag in den ETF", eur(t.etf)], ["Freier Betrag als Sondertilgung", eur(t.tilgung)],
-        ["Unterschied", `${t.unterschied >= 0 ? "+" : ""}${eur(t.unterschied)} für die Tilgung`], ["Schuldenfrei mit Tilgung nach", dauer(t.monate_schuldenfrei_mit)],
-        ["Gleichstand bei ETF-Rendite", t.etf_rendite_schwelle == null ? "nicht im Bereich 0 bis 30 %" : `${num(t.etf_rendite_schwelle)} % p. a.`]])}</div>`);
+    const t = r.tilgung_oder_etf, vorn = t.unterschied >= 0;
+    out += rKarte(vorn ? "Freier Betrag: Sondertilgung liegt vorn" : "Freier Betrag: ETF liegt vorn", `${eur(Math.abs(t.unterschied))} mehr Vermögen nach Steuern, gerechnet über ${dauer(t.horizont_monate)}, die Laufzeit ohne Sondertilgung`,
+      rZeilen([["Freier Betrag in den ETF", eur(t.etf)], ["Freier Betrag als Sondertilgung", eur(t.tilgung)],
+        ["Schuldenfrei mit Tilgung nach", dauer(t.monate_schuldenfrei_mit)], ["Gleichstand bei ETF-Rendite", schwelle(t.etf_rendite_schwelle)]]));
   }
-  return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
+  return out + rFuss(r);
 }
 function vorsorgeErgebnis(page, cfg, r) {
-  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
-  const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
-  let out;
-  if (cfg.modus === "luecke") {
-    out = karte(r.luecke_heute > 0 ? `${eur(r.luecke_heute)} im Monat fehlen` : "Keine Lücke", `In ${r.jahre_bis_rente} Jahren, gerechnet in heutiger Kaufkraft`,
-      `<div class="rows">${rows([["Gesetzliche Rente netto", eur(r.gesetzlich_netto_heute)], ["Deckung des Wunsches", `${num(r.deckung_pct, 0)} %`],
-        ["Lücke in dann nötigem Geldwert", eur(r.luecke_nominal)], ["Nötiges Kapital (heutige Kaufkraft)", eur(r.kapital_heute)],
-        ["Nötiges Kapital (nominal)", eur(r.kapital_nominal)], ["Dafür anfängliche Sparrate", `${eur(r.sparrate)} im Monat`]])}</div>`);
-  } else {
-    const p = r.produkte, kurz = ["ETF", "Altersvorsorgedepot", "bAV", "Basisrente"];
-    out = karte("Netto-Rente je Produkt", `Gleicher Netto-Aufwand, Rente nach Abzügen in heutiger Kaufkraft, Rentenbeginn ${r.rentenbeginn_jahr}`,
-      `<div style="overflow-x:auto"><table class="div-t rechner-t"><thead><tr><th></th><th>Beitrag</th><th>Kapital</th><th>Rente netto</th><th>heute</th></tr></thead><tbody>${
-        p.map((x, i) => `<tr><td>${kurz[i]}</td><td>${eur(x.beitrag)}</td><td>${eur(x.kapital)}</td><td>${eur(x.rente_netto)}</td><td>${eur(x.rente_netto_heute)}</td></tr>`).join("")}</tbody></table></div>`);
-    const namen = ["ETF", "Altersvorsorgedepot", "bAV", "Basisrente"];
-    out += karte("Wenn der Steuersatz im Alter anders ausfällt", "Netto-Rente in heutiger Kaufkraft",
-      `<div style="overflow-x:auto"><table class="div-t rechner-t"><thead><tr><th>Steuersatz</th>${namen.map((n) => `<th>${n}</th>`).join("")}</tr></thead><tbody>${
-        r.szenarien.map((s) => `<tr><td>${num(s.t_alter_pct, 0)} %</td><td>${eur(s.netto_heute.etf)}</td><td>${eur(s.netto_heute.altersvorsorgedepot)}</td><td>${eur(s.netto_heute.bav)}</td><td>${eur(s.netto_heute.basisrente)}</td></tr>`).join("")}</tbody></table></div>`);
-    out += `<p class="card-sub">Annahmen: Regeln Stand 12/2026. Altersvorsorgedepot mit Zulage (50 Cent je Euro bis 360 Euro, 25 Cent bis 1.800 Euro) und Sonderausgabenabzug bis 2.100 Euro; bAV steuerfrei bis 8 %, sozialabgabenfrei bis 4 % der Beitragsbemessungsgrenze, volle Kranken- und Pflegeabgabe auf die Rente; Basisrente mit Besteuerungsanteil des Rentenbeginns. Nicht gerechnet: Kinderzulage, Lebenserwartung, Freibeträge im Alter, Garantien, Vertragsabschlusskosten.</p>`;
-  }
-  return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
+  if (cfg.modus === "luecke") return rKarte(r.luecke_heute > 0 ? `${eur(r.luecke_heute)} im Monat fehlen` : "Keine Lücke", `In ${nachJahren(r.jahre_bis_rente)}, gerechnet in heutiger Kaufkraft`,
+      rZeilen([["Gesetzliche Rente netto", eur(r.gesetzlich_netto_heute)], ["Deckung des Wunsches", `${num(r.deckung_pct, 0)} %`],
+        ["Lücke in dann nötigem Geldwert", eur(r.luecke_nominal)], ["Nötiges Kapital in heutiger Kaufkraft", eur(r.kapital_heute)],
+        ["Nötiges Kapital in dann nötigem Geldwert", eur(r.kapital_nominal)], ["Dafür anfängliche Sparrate", `${eur(r.sparrate)} im Monat`]])) + rFuss(r);
+  const namen = ["ETF", "Altersvorsorgedepot", "Betriebsrente (bAV)", "Basisrente"], keys = ["etf", "altersvorsorgedepot", "bav", "basisrente"];
+  return rKarte("Netto-Rente je Produkt", `Gleicher Netto-Aufwand, Rente im Monat nach Abzügen, Rentenbeginn ${r.rentenbeginn_jahr}`,
+      rTabelle(["Produkt", "Heutige Kaufkraft", "Dann ausgezahlt"], r.produkte.map((x, i) => [nameCell(namen[i], `${eur(x.beitrag)} Beitrag im Monat<br>${eur(x.kapital)} Kapital`), eur(x.rente_netto_heute), eur(x.rente_netto)])))
+    + rKarte("Wenn der Steuersatz im Alter anders ausfällt", "Netto-Rente im Monat in heutiger Kaufkraft",
+      rTabelle(["Steuersatz", ...r.szenarien.map((s) => `${num(s.t_alter_pct, 0)} %`)], keys.map((k, i) => [namen[i], ...r.szenarien.map((s) => eur(s.netto_heute[k]))])))
+    + `<p class="foot-note">Annahmen: Regeln Stand 12/2026. Altersvorsorgedepot mit Zulage (50 Cent je Euro bis 360 Euro, 25 Cent bis 1.800 Euro) und Sonderausgabenabzug bis 2.100 Euro; bAV steuerfrei bis 8 %, sozialabgabenfrei bis 4 % der Beitragsbemessungsgrenze, volle Kranken- und Pflegeabgabe auf die Rente; Basisrente mit Besteuerungsanteil des Rentenbeginns. Nicht gerechnet: Kinderzulage, Lebenserwartung, Freibeträge im Alter, Garantien, Vertragsabschlusskosten.</p>` + rFuss(r);
 }
 function absicherungErgebnis(page, cfg, r) {
-  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
-  const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
-  let out;
-  if (cfg.modus === "notgroschen") {
-    out = karte(r.fehlt > 0 ? `${eur(r.fehlt)} fehlen noch` : "Rücklage erreicht", `Ziel ${eur(r.soll)}, vorhanden ${eur(r.vorhanden)}`,
-      `<div class="rows">${rows([["Reichweite jetzt", `${num(r.reichweite_monate, 1)} Monate`],
-        ["Zeit bis zum Ziel", r.monate_bis_ziel == null ? "mit diesen Angaben nie" : r.monate_bis_ziel === 0 ? "schon erreicht" : dauer(r.monate_bis_ziel)]])}</div>`);
-  } else if (cfg.modus === "ausfall") {
-    out = karte(r.luecke > 0 ? `${eur(r.luecke)} im Monat fehlen` : "Bedarf gedeckt", "Bei dauerhaftem Wegfall des Einkommens",
-      `<div class="rows">${rows([["Monatlicher Bedarf", eur(r.bedarf)], ["Abgesichert", eur(r.abgesichert)], ["Deckung", `${num(r.deckung_pct, 0)} %`],
-        ["Rücklage reicht für", r.monate_aus_ruecklage == null ? "–" : `${num(r.monate_aus_ruecklage, 1)} Monate`]])}</div>`);
-  } else {
-    out = karte(r.fehlt > 0 ? `${eur(r.fehlt)} fehlen` : "Bedarf gedeckt", "Kapital für die Hinterbliebenen, über den gewählten Zeitraum aufgezehrt",
-      `<div class="rows">${rows([["Fehlbetrag im Monat", eur(r.luecke_monat)], ["Kapital dafür", eur(r.kapital_bedarf)], ["Schulden", eur(r.schulden)],
-        ["Gesamtbedarf", eur(r.gesamt)], ["Schon vorhanden", eur(r.vorhanden)]])}</div>`);
-  }
-  return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
+  if (cfg.modus === "notgroschen") return rKarte(r.fehlt > 0 ? `${eur(r.fehlt)} fehlen noch` : "Rücklage erreicht", `Ziel ${eur(r.soll)}, vorhanden ${eur(r.vorhanden)}`,
+      rZeilen([["Reichweite jetzt", `${num(r.reichweite_monate, 1)} Monate`],
+        ["Zeit bis zum Ziel", r.monate_bis_ziel == null ? "mit diesen Angaben nie" : r.monate_bis_ziel === 0 ? "schon erreicht" : dauer(r.monate_bis_ziel)]])) + rFuss(r);
+  if (cfg.modus === "ausfall") return rKarte(r.luecke > 0 ? `${eur(r.luecke)} im Monat fehlen` : "Bedarf gedeckt", "Bei dauerhaftem Wegfall des Einkommens",
+      rZeilen([["Monatlicher Bedarf", eur(r.bedarf)], ["Abgesichert", eur(r.abgesichert)], ["Deckung", `${num(r.deckung_pct, 0)} %`],
+        ["Rücklage reicht für", r.monate_aus_ruecklage == null ? "–" : `${num(r.monate_aus_ruecklage, 1)} Monate`]])) + rFuss(r);
+  return rKarte(r.fehlt > 0 ? `${eur(r.fehlt)} fehlen` : "Bedarf gedeckt", "Kapital für die Hinterbliebenen, über den gewählten Zeitraum aufgezehrt",
+      rZeilen([["Fehlbetrag im Monat", eur(r.luecke_monat)], ["Kapital dafür", eur(r.kapital_bedarf)], ["Schulden", eur(r.schulden)],
+        ["Gesamtbedarf", eur(r.gesamt)], ["Schon vorhanden", eur(r.vorhanden)]])) + rFuss(r);
 }
 function kreditErgebnis(page, cfg, r) {
-  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
-  const karte = (titel, sub, body) => `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">${esc(titel)}</h3>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div></div>${body}</article>`;
-  let out = "";
-  if (cfg.modus === "sondertilgung") {
-    out = karte("Mit Sondertilgung", "Gleiche Rate, einmal pro Jahr zusätzlich getilgt",
-      `<div class="rows">${rows([["Zinsersparnis", eur(r.zinsersparnis)], ["Schuldenfrei früher", dauer(r.monate_kuerzer)],
-        ["Laufzeit ohne", dauer(r.ohne.monate)], ["Laufzeit mit", dauer(r.mit.monate)], ["Zinsen ohne", eur(r.ohne.zinsen)], ["Zinsen mit", eur(r.mit.zinsen)],
-        ["Zusätzlich gezahlt", eur(r.eingesetzt)], ["Monatsrate", eur(r.rate)]])}</div>`)
-      + karte("Restschuld", "", `<table class="div-t rechner-t"><thead><tr><th>Nach</th><th>Ohne</th><th>Mit</th></tr></thead><tbody>${
-        r.restschuld_ohne.map((p) => `<tr><td>${p.jahr} Jahren</td><td>${eur(p.wert)}</td><td>${eur((r.restschuld_mit.find((x) => x.jahr === p.jahr) || { wert: 0 }).wert)}</td></tr>`).join("")}</tbody></table>`);
-  } else if (cfg.modus === "umschuldung") {
-    out = karte(r.ersparnis >= 0 ? "Wechsel spart Geld" : "Wechsel kostet mehr, als er spart", "Gleiche Monatsrate, Kosten eingerechnet",
-      `<div class="rows">${rows([["Ersparnis nach Kosten", eur(r.ersparnis)], ["Schuldenfrei früher", dauer(Math.max(r.monate_kuerzer, 0))],
-        ["Zinsen weiter so", eur(r.alt.zinsen)], ["Zinsen nach Wechsel", eur(r.neu.zinsen)], ["Einmalige Kosten", eur(r.kosten)],
-        ["Gewinnschwelle", r.gewinnschwelle_monate ? `nach ${dauer(r.gewinnschwelle_monate)}` : "nie"]])}</div>`);
-  } else {
-    out = karte(r.unterschied >= 0 ? "Kredit liegt vorn" : "Bar aus dem ETF liegt vorn", "Vermögen nach Steuern am Ende der Laufzeit",
-      `<div class="rows">${rows([["Mit Ratenkredit, ETF bleibt", eur(r.kredit)], ["Bar aus dem ETF, Rate wird gespart", eur(r.bar)],
-        ["Unterschied", `${r.unterschied >= 0 ? "+" : ""}${eur(r.unterschied)} für den Kredit`], ["Monatsrate", eur(r.rate)], ["Kreditkosten gesamt", eur(r.kreditkosten)],
-        ["Gleichstand bei ETF-Rendite", r.etf_rendite_schwelle == null ? "nicht im Bereich 0 bis 30 %" : `${num(r.etf_rendite_schwelle)} % p. a.`]])}</div>`);
-  }
-  return `${out}<p class="card-sub">${esc(r.haftung)}</p>`;
+  if (cfg.modus === "sondertilgung") return rKarte(`${eur(r.zinsersparnis)} weniger Zinsen`, `Mit Sondertilgung ${dauer(r.monate_kuerzer)} früher schuldenfrei, bei gleicher Rate von ${eur(r.rate)}`,
+      rTabelle(["Vergleich", "Ohne", "Mit Sondertilgung"], [["Laufzeit", dauer(r.ohne.monate), dauer(r.mit.monate)], ["Zinsen", eur(r.ohne.zinsen), eur(r.mit.zinsen)], ["Zusätzlich gezahlt", "–", eur(r.eingesetzt)]]))
+    + rKarte("Restschuld", "", rTabelle(["Nach", "Ohne", "Mit Sondertilgung"],
+      r.restschuld_ohne.map((p) => [nachJahren(p.jahr), eur(p.wert), eur((r.restschuld_mit.find((x) => x.jahr === p.jahr) || { wert: 0 }).wert)]))) + rFuss(r);
+  if (cfg.modus === "umschuldung") return rKarte(r.ersparnis >= 0 ? `Wechsel spart ${eur(r.ersparnis)}` : `Wechsel kostet ${eur(-r.ersparnis)} mehr, als er spart`, "Gleiche Monatsrate, Kosten eingerechnet",
+      rZeilen([["Zinsen weiter so", eur(r.alt.zinsen)], ["Zinsen nach dem Wechsel", eur(r.neu.zinsen)], ["Einmalige Kosten", eur(r.kosten)],
+        ["Schuldenfrei früher", dauer(Math.max(r.monate_kuerzer, 0))], ["Kosten wieder eingespielt", r.gewinnschwelle_monate ? `nach ${dauer(r.gewinnschwelle_monate)}` : "nie"]])) + rFuss(r);
+  return rKarte(r.unterschied >= 0 ? "Kredit liegt vorn" : "Bar aus dem ETF liegt vorn", `${eur(Math.abs(r.unterschied))} mehr Vermögen nach Steuern am Ende der Laufzeit`,
+      rZeilen([["Mit Ratenkredit, ETF bleibt", eur(r.kredit)], ["Bar aus dem ETF, Rate wird gespart", eur(r.bar)],
+        ["Monatsrate", eur(r.rate)], ["Kreditkosten gesamt", eur(r.kreditkosten)], ["Gleichstand bei ETF-Rendite", schwelle(r.etf_rendite_schwelle)]])) + rFuss(r);
 }
 function rechnerErgebnis(page, cfg, r) {
   if (page === "ziel") return zielErgebnis(page, cfg, r);
@@ -3699,33 +3704,23 @@ function rechnerErgebnis(page, cfg, r) {
   if (page === "budget") return budgetErgebnis(page, cfg, r);
   if (page === "vorsorge") return vorsorgeErgebnis(page, cfg, r);
   if (page === "absicherung") return absicherungErgebnis(page, cfg, r);
-  const rows = (items) => items.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("");
-  const a = r[cfg.ak], b = r[cfg.bk], ende = r.ende;
-  const diff = ende[cfg.ak] - ende[cfg.bk];
-  const verlauf = `<table class="div-t rechner-t"><thead><tr><th>Nach</th><th>${esc(cfg.a)}</th><th>${esc(cfg.b)}</th></tr></thead><tbody>${
-    a.map((p, i) => `<tr><td>${p.jahr} Jahren</td><td>${eur(p.wert)}</td><td>${eur(b[i].wert)}</td></tr>`).join("")}</tbody></table>`;
+  const a = r[cfg.ak], b = r[cfg.bk], ende = r.ende, diff = ende[cfg.ak] - ende[cfg.bk];
   const kenn = cfg.modus === "vermietung"
-    ? rows([["Kaufpreisfaktor", `${num(r.kaufpreisfaktor, 1)}-fache Jahresmiete`], ["Mietrendite brutto", `${num(r.mietrendite_brutto)} %`],
-        ["Mietrendite netto vor Zins und Steuer", `${num(r.mietrendite_netto)} %`], ["Cashflow nach Steuer, 1. Monat", eur(r.cashflow_monat1)],
-        ["Nachschüsse aus eigener Tasche gesamt", eur(r.nachschuss_gesamt)]])
-    : rows([["Zinsen über den Zeitraum", eur(r.zinsen_gesamt)]]);
-  const stufen = r.zinsszenarien.length
-    ? `<table class="div-t rechner-t"><thead><tr><th>Zins nach der Bindung</th><th>${esc(cfg.a)}</th><th>${esc(cfg.b)}</th></tr></thead><tbody>${
-        r.zinsszenarien.map((z) => `<tr><td>${num(z.anschlusszins_pct)} %${z.plus_punkte ? ` (+${num(z.plus_punkte, 0)} Punkte)` : ""}</td><td>${eur(z.a)}</td><td>${eur(z.b)}</td></tr>`).join("")}</tbody></table>`
-    : `<div class="card-sub">Gib oben eine Zinsbindung an, dann siehst du hier, was ein höherer Zins danach ausmacht.</div>`;
-  return `<article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Nach ${r.jahre} Jahren</h3>
-      <div class="card-sub">Vermögen nach Steuern, gleiches Eigenkapital und gleiches Monatsbudget</div></div></div>
-    <div class="rows">${rows([[cfg.a, eur(ende[cfg.ak])], [cfg.b, eur(ende[cfg.bk])], ["Unterschied", `${diff >= 0 ? "+" : ""}${eur(diff)} für ${esc(cfg.a)}`]])}</div>
-    ${r.hinweise.map((h) => `<div class="warn-line">${esc(h)}</div>`).join("")}</article>
-    <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Verlauf</h3></div></div>${verlauf}</article>
-    <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Kredit und Kennzahlen</h3></div></div>
-      <div class="rows">${rows([["Kaufnebenkosten", eur(r.kaufnebenkosten)], ["Darlehen", eur(r.darlehen)], ["Monatsrate", eur(r.rate)]])}${kenn}</div></article>
-    <article class="card" data-part="${page}"><div class="card-head"><div><h3 class="card-title">Wenn der Zins steigt</h3>
-      <div class="card-sub">Vermögen am Ende bei höherem Anschlusszins</div></div></div>${stufen}</article>
-    <p class="card-sub">${esc(r.haftung)}</p>`;
+    ? [["Kaufpreisfaktor", `${num(r.kaufpreisfaktor, 1)}-fache Jahresmiete`], ["Mietrendite brutto", `${num(r.mietrendite_brutto)} %`],
+        ["Mietrendite netto vor Zins und Steuer", `${num(r.mietrendite_netto)} %`], ["Überschuss nach Steuer im 1. Monat", eur(r.cashflow_monat1)],
+        ["Zuschüsse aus eigener Tasche gesamt", eur(r.nachschuss_gesamt)]]
+    : [["Zinsen über den Zeitraum", eur(r.zinsen_gesamt)]];
+  return rKarte(`${diff >= 0 ? cfg.a : cfg.b} liegt nach ${nachJahren(r.jahre)} vorn`, `${eur(Math.abs(diff))} mehr Vermögen nach Steuern, bei gleichem Eigenkapital und Monatsbudget`,
+      `<div class="facts">${fact(esc(cfg.a), eur(ende[cfg.ak]))}${fact(esc(cfg.b), eur(ende[cfg.bk]))}</div>${r.hinweise.map((h) => `<div class="warn-line">${esc(h)}</div>`).join("")}`)
+    + rKarte("Verlauf", "Vermögen nach Steuern", rTabelle(["Nach", cfg.a, cfg.b], a.map((p, i) => [nachJahren(p.jahr), eur(p.wert), eur(b[i].wert)])))
+    + rKarte("Kredit und Kennzahlen", "", rZeilen([["Kaufnebenkosten", eur(r.kaufnebenkosten)], ["Darlehen", eur(r.darlehen)], ["Monatsrate", eur(r.rate)], ...kenn]))
+    + rKarte("Wenn der Zins steigt", "Vermögen am Ende bei höherem Anschlusszins", r.zinsszenarien.length
+      ? rTabelle(["Zins nach der Bindung", cfg.a, cfg.b], r.zinsszenarien.map((z) => [`${num(z.anschlusszins_pct)} %${z.plus_punkte ? `<small class="ns">${num(z.plus_punkte, 0)} Punkte mehr</small>` : ""}`, eur(z.a), eur(z.b)]))
+      : `<p class="reason">Mit einer Zinsbindung in den Annahmen siehst du hier, was ein höherer Zins danach ausmacht.</p>`)
+    + rFuss(r);
 }
 
-// Planen › Aufteilung (Stand, Plan, Hochrechnung, Entwicklung), Einzahlung, Kosten-Check. Sparpläne stehen unter Depot.
+// Planen › Aufteilung (Stand, Plan, Hochrechnung), Einzahlung, Kosten-Check. Sparpläne stehen unter Depot.
 function renderKernPage() {
   const page = S.tab;
   if (page === "sparplaene") { view.innerHTML = `${head(page)}<div id="plans"><div class="skeleton"></div></div>`; return loadPlans(); }
@@ -3734,36 +3729,37 @@ function renderKernPage() {
 }
 // ETF-Kern (Großteil) und Screener-Teil (klein, Lernprojekt): Aufteilung planen, Ist-Stand und Entwicklung beider.
 
-const C_CORE = "var(--green)", C_SCR = "var(--orange)", C_ALL = "rgba(255,255,255,.55)";
+const C_CORE = "var(--etf)", C_SCR = "var(--akt)", C_ALL = "rgba(255,255,255,.55)";
 
 function depositPlanner(positions) {
   const total = positions.every((p) => p.value != null) ? positions.reduce((sum, p) => sum + p.value, 0) : 0;
-  return `<article class="card" data-part="einzahlung" style="grid-column:1/-1">
-    <div class="card-head"><div><h3 class="card-title">Einmalige Einzahlung planen</h3>
-      <div class="card-sub">Zielgewichte für gebuchte Aktien und ETFs im Profil</div></div></div>
-    ${positions.length ? `<form id="k-deposit">
-      <div class="form"><div class="field full"><label for="k-budget">Neues Geld (€)</label>
-      <input id="k-budget" name="amount" inputmode="decimal" required></div>
-      ${positions.map((p, i) => `<div class="field"><label for="k-target-${i}">${esc(p.ticker)} · Zielgewicht (%)</label>
-        <input id="k-target-${i}" data-ticker="${esc(p.ticker)}" name="target-${i}" inputmode="decimal"
-          placeholder="0" value="${positions.length === 1 ? "100" : ""}">
-        <span class="foot-note">${p.value == null ? esc(p.issue || "Bestand oder Kurs fehlt") :
-          `${eur(p.value)} Bestand${total > 0 ? ` · ${num(p.value / total * 100, 1)} % Ist` : ""} · Kurs vom ${esc(p.date)}`}</span></div>`).join("")}</div>
-      <p class="foot-note">Die Ziele müssen zusammen 100 % ergeben. Die Vorschau plant Käufe in ganzen Stücken mit Ordergebühr auf Basis der gespeicherten Kurse.
-        Cash, Shorts und separat modellierte Sparpläne fließen hier nicht ein.</p>
+  const tage = new Set(positions.map((p) => p.date)), gleich = tage.size === 1;
+  if (!positions.length) return `<article class="card">${kopf("Einzahlung aufteilen")}<div class="empty">Sobald Aktien oder ETFs eingebucht sind, kannst du hier eine Einzahlung aufteilen.</div></article>`;
+  return `<article class="card">${kopf("Einzahlung aufteilen", "Gib an, wie viel neues Geld kommt und welchen Anteil jede Position danach haben soll")}
+    <form id="k-deposit">
+      <div class="form"><div class="field"><label for="k-budget">Neues Geld (€)</label><input id="k-budget" name="amount" inputmode="decimal" placeholder="500" required></div></div>
+      <table class="t lead"><thead><tr><th>Position</th><th class="opt">Wert</th><th>Anteil heute</th><th>Ziel in %</th></tr></thead><tbody>
+      ${positions.map((p, i) => `<tr><td>${nameCell(esc(nameOf(p)), [tk(p), p.value == null ? `<span class="warn">${esc(p.issue || "Bestand oder Kurs fehlt")}</span>` : gleich ? "" : `Kurs vom ${tagDe(p.date)}`].filter(Boolean).join(" · "))}</td>
+        <td class="opt">${p.value == null ? "–" : eur(p.value)}</td><td>${p.value != null && total > 0 ? num(p.value / total * 100, 1) + " %" : "–"}</td>
+        <td><input class="mini" data-ticker="${esc(p.ticker)}" name="target-${i}" inputmode="decimal" aria-label="Ziel für ${esc(nameOf(p))} in Prozent" placeholder="0" value="${positions.length === 1 ? "100" : ""}"></td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>Summe der Ziele</td><td class="opt"></td><td></td><td id="k-sum"></td></tr></tfoot></table>
       <div class="btn-row"><button class="btn" type="submit">Vorschau berechnen</button></div>
-      <div id="k-deposit-result" role="status" aria-live="polite"></div></form>`
-      : '<p class="reason">Sobald Aktien oder ETFs eingebucht sind, kannst du hier eine Einzahlung aufteilen.</p>'}
-  </article>`;
+      <p class="foot-note">Die Vorschau plant Käufe in ganzen Stücken mit Ordergebühr zu den gespeicherten Kursen${gleich ? ` vom ${tagDe(positions[0].date)}` : ""}. Cash, Shorts und Sparpläne sind nicht enthalten.</p>
+      <div id="k-deposit-result" role="status" aria-live="polite"></div></form></article>`;
 }
 
-function bindDepositPlanner(profile) {
+function bindDepositPlanner(profile, positions) {
   const form = $("#k-deposit");
   if (!form) return;
-  const result = $("#k-deposit-result");
-  const button = form.querySelector("button");
+  const result = $("#k-deposit-result"), button = form.querySelector("button");
+  const namen = Object.fromEntries(positions.map((p) => [p.ticker, p]));
   let version = 0;
-  form.addEventListener("input", () => { version += 1; result.textContent = ""; });
+  const summe = () => {
+    const s = [...form.querySelectorAll("[data-ticker]")].reduce((a, f) => a + (parseDe(f.value.trim() || "0") || 0), 0);
+    $("#k-sum").innerHTML = Math.abs(s - 100) < 0.005 ? "100 %" : `<span class="warn">${num(s, s % 1 ? 1 : 0)} von 100 %</span>`;
+  };
+  summe();
+  form.addEventListener("input", () => { version += 1; result.textContent = ""; summe(); });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const request = ++version;
@@ -3774,112 +3770,100 @@ function bindDepositPlanner(profile) {
     try {
       const plan = await api("/api/kernplan/einzahlung", { body: { profil: profile, amount: parseEur(form.elements.amount.value), targets } });
       if (request !== version) return;
-      result.innerHTML = `<p><b>${eur(plan.invested)}</b> für Wertpapiere · ${eur(plan.fees)} Gebühren · <b>${eur(plan.remaining)}</b> übrig</p>
-        <ul>${plan.rows.map((row) => `<li><b>${esc(row.ticker)}</b> · ${row.buy_shares ? `${num(row.buy_shares, 0)} Stück für ${eur(row.cost)} inkl. Gebühr` : "Kein Kauf"}
-          · ${num(row.actual_pct, 1)} % Ist → ${num(row.after_pct, 1)} % nach Vorschau · Ziel ${num(row.target, 2)} %</li>`).join("")}</ul>`;
+      result.innerHTML = `<div class="sub"><h4 class="sub-title">Vorschau</h4>
+        <div class="facts">${fact("Für Wertpapiere", eur(plan.invested))}${fact("Gebühren", eur(plan.fees))}${fact("Bleibt übrig", eur(plan.remaining))}</div>
+        <table class="t lead"><thead><tr><th>Position</th><th>Kauf</th><th class="opt">Anteil heute</th><th>Anteil danach</th><th class="opt">Ziel</th></tr></thead><tbody>
+        ${plan.rows.map((row) => `<tr><td>${nameCell(esc(nameOf(namen[row.ticker] || row)), tk(namen[row.ticker] || row))}</td>
+          <td>${row.buy_shares ? `${num(row.buy_shares, 0)} Stück<small class="ns">${eur(row.cost)} mit Gebühr</small>` : "kein Kauf"}</td>
+          <td class="opt">${num(row.actual_pct, 1)} %</td><td>${num(row.after_pct, 1)} %</td><td class="opt">${num(row.target, row.target % 1 ? 2 : 0)} %</td></tr>`).join("")}</tbody></table></div>`;
     } catch (e) {
-      if (request === version) result.textContent = e.message;
+      if (request === version) result.innerHTML = `<div class="warn-line">${esc(e.message)}</div>`;
     } finally { button.disabled = false; }
   });
 }
 
 // Kosten-Check: belegte Stellschrauben (Kosten, Rhythmus, Freibetrag, Vorabpauschale), keine Kaufempfehlung.
 function kernCheck(items) {
-  if (!items || !items.length) return `<article class="card" data-part="check" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Kosten-Check</h3>
-      <div class="card-sub">Kosten, Rhythmus, Steuern</div></div></div>
-    <div class="empty">Noch nichts zu prüfen.<br>Der Check braucht ETF-Käufe oder einen Sparplan und geladene ETF-Kurse. Lege unter Depot › Sparpläne einen Plan an oder lies Abrechnungen unter Depot › Buchungen ein.</div></article>`;
-  const col = { ok: "green", tipp: "orange", achtung: "red" }, lbl = { ok: "im Rahmen", tipp: "Hinweis", achtung: "kostet Geld" };
+  if (!items || !items.length) return `<article class="card">${kopf("Kosten-Check")}
+    <div class="empty">Noch nichts zu prüfen. Der Check braucht ETF-Käufe oder einen Sparplan und geladene Kurse.<br>Beides trägst du unter Depot › Sparpläne oder Depot › Buchungen ein.</div></article>`;
+  const col = { ok: "", tipp: "orange", achtung: "orange" }, lbl = { ok: "im Rahmen", tipp: "Hinweis", achtung: "kostet Geld" };
   const n = items.filter((x) => x.status !== "ok").length;
-  return `<article class="card" data-part="check" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Kosten-Check</h3>
-      <div class="card-sub">${n ? `${n} ${n === 1 ? "Stellschraube" : "Stellschrauben"} mit sicherem Effekt` : "Alles eingestellt"} · Kosten, Rhythmus, Steuern</div></div></div>
-    ${items.map((x) => `<div class="row" style="align-items:flex-start;gap:12px;padding:12px 0"><span class="k" style="min-width:0;color:inherit"><b>${esc(x.title)}</b>
-      <span class="reason" style="display:block;padding:4px 0 0">${esc(x.text)}</span></span><span class="v">${status(lbl[x.status] || x.status, col[x.status] || "orange")}</span></div>`).join("")}
-    <p class="foot-note" style="margin:10px 0 0">Rechnungen mit deinen Buchungen, Backtests mit dem Welt-ETF in Euro 2004 bis 2026 (Details: docs/kern-optimierung.md). Schätzung, keine Steuerberatung.</p>
+  return `<article class="card">${kopf("Kosten-Check", `${n ? `${n} von ${items.length} Punkten mit Hinweis` : "Alles im Rahmen"}: Gebühren, Rhythmus und Steuern deiner ETFs`)}
+    ${items.map((x) => `<div class="li oben"><span><span class="nm">${esc(x.title)}</span><span class="ns">${esc(x.text)}</span></span><span class="r">${status(lbl[x.status] || x.status, col[x.status] ?? "orange")}</span></div>`).join("")}
+    <p class="foot-note">Gerechnet mit deinen Buchungen und Backtests mit dem Welt-ETF in Euro von 2004 bis 2026. Schätzung, keine Steuerberatung.</p>
   </article>`;
 }
 
+// Jede Seite zeigt nur ihre eigenen Karten
 async function loadKern() {
   const box = $("#kern"); if (!box) return;
-  const profile = S.profile;
+  const profile = S.profile, page = S.tab;
   let r;
   try { r = await api(`/api/kernplan?${q()}`); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if ($("#kern") !== box || S.profile !== profile) return;
-  const n = r.now, a = r.assumptions, m = r.monthly, st = r.settings, pr = r.projection, h = r.history;
-  const sp = n.screener_pct, over = st.max_pct_own && sp != null && sp > st.max_pct + 0.05;
-  const src = a.source === "backtest"
-    ? `aus deinem Depot-Backtest nach Steuern (${esc(a.variant.replace("_", ", ").replace("standard", "Standard").replace("marktampel", "Index-Ampel"))}, ${esc(a.period)}${a.screener_p10 != null ? `, Einzelaktien ${pct(a.screener_p10)} bis ${pct(a.screener_p90)} je nach Lauf` : ""})`
-    : "Standardwerte, weil noch kein Depot-Backtest gespeichert ist (find-stocks backtest --depot)";
-  const srcSurv = a.source === "backtest" && !String(a.variant || "").includes("zeitpunktgenau")
-    ? `. Achtung: ${SURV} (Depot-Backtest 2007–2026: Standard 9,4 %, nur S&P 500 zeitpunktgenau 6,9 %, Welt-ETF 8,8 % pro Jahr nach Steuern)` : "";
-  const own = st.mu_core != null || st.mu_screener != null;
-  box.innerHTML = `<div class="grid">
-    <article class="card" data-part="planen"><div class="card-head"><div><h3 class="card-title">${eur(n.total)}</h3>
-      <div class="card-sub">ETF-Basis ${eur(n.core)} · Einzelaktien ${eur(n.screener)}</div></div>${ICON.arrow}</div>
-      <div class="kbar" role="img" aria-label="Aufteilung"><i style="width:${n.total > 0 ? 100 - (sp || 0) : 100}%;background:${C_CORE}"></i><i style="width:${sp || 0}%;background:${C_SCR}"></i>
-        <b class="kmark" style="left:${100 - st.max_pct}%" title="Grenze ${num(st.max_pct, 0)} %"></b></div>
-      <div class="cmp-legend"><span><i style="background:${C_CORE}"></i>ETF-Basis ${sp != null ? num(100 - sp, 1) + " %" : "–"}</span>
-        <span><i style="background:${C_SCR}"></i>Einzelaktien ${sp != null ? num(sp, 1) + " %" : "–"}</span><span>Grenze Einzelaktien ${num(st.max_pct, 0)} %</span></div>
-      ${r.hints.map((x) => `<p class="${x.level === "gelb" ? "warn-line" : "reason"}" style="padding:0;margin-top:10px">${esc(x.text)}</p>`).join("")}
-      <p class="foot-note" style="margin:10px 0 0">ETF-Basis: deine Sparpläne plus ETF-Käufe in diesem Profil. Einzelaktien: Cash des Profils plus Aktien und Knock-outs.</p>
-    </article>
-    <article class="card" data-part="planen"><div class="card-head"><div><h3 class="card-title">Aufteilung planen</h3>
-      <div class="card-sub">${eur(m.total)} im Monat · ${eur(m.core)} ETF-Basis · ${eur(m.screener)} Einzelaktien</div></div></div>
+  if (page === "einzahlung") { box.innerHTML = depositPlanner(r.deposit_positions); bindDepositPlanner(profile, r.deposit_positions); }
+  else if (page === "check") box.innerHTML = kernCheck(r.check);
+  else drawKernPlan(box, r);
+}
+
+function drawKernPlan(box, r) {
+  const n = r.now, a = r.assumptions, m = r.monthly, st = r.settings, pr = r.projection;
+  const own = st.mu_core != null || st.mu_screener != null, bt = a.source === "backtest";
+  const jahre = (String(a.period || "").match(/\d{4}/g) || []).map(Number), spanne = jahre.length === 2 ? jahre[1] - jahre[0] : null;
+  const regel = String(a.variant || "").replaceAll("_", ", ").replace("standard", "Standard").replace("marktampel", "Index-Ampel");
+  // Woher die Renditen kommen: kurz im Text, Einzelheiten zum Aufklappen
+  const quelle = own ? "Die Renditen hast du selbst eingetragen. Leere Felder nehmen den Wert aus dem Backtest."
+    : bt ? `Leere Felder nehmen die Renditen nach Steuern aus deinem Depot-Backtest ${esc(a.period)}.${spanne != null && spanne < 10 ? " Das sind nur wenige Jahre, die Hochrechnung fällt damit eher zu hoch aus." : ""}`
+      : "Leere Felder nehmen Standardwerte, weil noch kein Depot-Backtest gespeichert ist.";
+  const genau = `${bt ? `Backtest mit der Regel „${esc(regel)}“${a.screener_p10 != null ? `, Einzelaktien je nach Lauf ${pct(a.screener_p10)} bis ${pct(a.screener_p90)} im Jahr` : ""}. ` : ""}${bt && !String(a.variant || "").includes("zeitpunktgenau")
+    ? `Achtung: ${SURV}. Im Depot-Backtest 2007 bis 2026 kam der Standard auf 9,4 % im Jahr, nur mit dem S&amp;P 500 in der damaligen Zusammensetzung auf 6,9 %, der Welt-ETF auf 8,8 % (nach Steuern).` : ""}`;
+  const feld = (id, label, val, ph = "", cls = "") => `<div class="field ${cls}"><label for="${id}">${label}</label><input id="${id}" inputmode="decimal"${ph ? ` placeholder="${ph}"` : ""} value="${val}"></div>`;
+  box.innerHTML = `${cols(`<article class="card">${kopf("Aufteilung heute", `${eur(n.total)} in Depot und Sparplänen`)}
+      ${splitBar(n.screener_pct, n.total, st.max_pct, st.max_pct_own)}
+      <div class="facts">${fact("ETF-Basis", eur(n.core))}${fact("Einzelaktien mit Cash", eur(n.screener))}</div>
+      ${r.hints.map((x) => `<p class="${x.level === "gelb" ? "warn-line" : "reason"}" style="padding:0">${esc(x.text)}</p>`).join("")}
+      <p class="foot-note">ETF-Basis: deine Sparpläne und ETF-Käufe in diesem Profil. Einzelaktien: Aktien, Knock-outs und das Cash des Profils.</p></article>
+    <article class="card"><button class="li tap" data-go="rendite" type="button"><span>${nameCell("Bisherige Entwicklung", "ETF-Basis und Einzelaktien im Verlauf")}</span><span class="go">Depot › Rendite${CHEV}</span></button></article>`,
+    `<article class="card">${kopf("Dein Plan", `${eur(m.total)} im Monat, davon ${eur(m.screener)} für Einzelaktien`)}
       <div class="form">
-        <div class="field"><label>Monatlich gesamt (€)</label><input id="k-tot" inputmode="decimal" value="${deIn(m.total)}"></div>
-        <div class="field"><label>davon Einzelaktien (€)</label><input id="k-scr" inputmode="decimal" value="${deIn(m.screener)}"></div>
-        <div class="field full"><label>Einzelaktien höchstens <b id="k-maxv">${num(st.max_pct, 0)} %</b> vom Ganzen${st.max_pct_own ? "" : " (Startwert, selbst festlegen)"}</label>
-          <input id="k-max" type="range" min="0" max="30" step="1" value="${st.max_pct}"></div>
-        <div class="field"><label>Rendite ETF-Basis p. a. (%)</label><input id="k-mc" inputmode="decimal" placeholder="${deIn(a.core, 1)}" value="${st.mu_core != null ? deIn(st.mu_core, 1) : ""}"></div>
-        <div class="field"><label>Rendite Einzelaktien p. a. (%)</label><input id="k-ms" inputmode="decimal" placeholder="${deIn(a.screener, 1)}" value="${st.mu_screener != null ? deIn(st.mu_screener, 1) : ""}"></div>
+        ${feld("k-tot", "Monatlich gesamt (€)", deIn(m.total))}${feld("k-scr", "Davon Einzelaktien (€)", deIn(m.screener))}
+        ${feld("k-max", `Einzelaktien höchstens (% vom Ganzen)${st.max_pct_own ? "" : ", noch der Startwert"}`, deIn(st.max_pct, 0), "", "full")}
+        ${feld("k-mc", "Rendite ETF-Basis (% im Jahr)", st.mu_core != null ? deIn(st.mu_core, 1) : "", deIn(a.core, 1))}${feld("k-ms", "Rendite Einzelaktien (% im Jahr)", st.mu_screener != null ? deIn(st.mu_screener, 1) : "", deIn(a.screener, 1))}
       </div>
       <div class="btn-row"><button class="btn" id="k-go">Plan speichern</button></div>
-      <p class="foot-note" style="margin:10px 0 0">Renditen nach Steuern ${own ? "von dir gesetzt (leer lassen für die Werte aus dem Backtest)" : src + srcSurv}. Die Grenze ist ein Schutz: Wachsen die Einzelaktien darüber, geht neues Geld in die ETF-Basis und im Dezember wird der Überschuss umgeschichtet, soweit der Freibetrag reicht (ab 5 Punkten drüber auch mit Steuer). Die Einzelaktien brauchen kein Monatsgeld, 0 € heißt: nur das Startkapital.</p>
-    </article>
-    ${kernCheck(r.check)}
-    ${depositPlanner(r.deposit_positions)}
-    <article class="card" data-part="planen" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Hochrechnung 10 Jahre</h3>
-      <div class="card-sub">ETF-Basis ${num(a.mu_core, 1)} %, Einzelaktien ${num(a.mu_screener, 1)} % im Jahr nach Steuern · Schwankung ${num(a.sigma_core, 0)} % und ${num(a.sigma_screener, 0)} %</div></div>${ICON.arrow}</div>
+      <p class="foot-note">${quelle}</p>
+      <details class="more-alerts"><summary>Wie die Grenze wirkt und woher die Renditen kommen</summary>
+        <p class="foot-note">Wachsen die Einzelaktien über die Grenze, geht neues Geld in die ETF-Basis. Im Dezember wird der Überschuss umgeschichtet, soweit der Freibetrag reicht, ab 5 Punkten darüber auch mit Steuer. Einzelaktien brauchen kein Monatsgeld, 0 € heißt: nur das Startkapital.</p>
+        ${genau.trim() ? `<p class="foot-note">${genau}</p>` : ""}</details></article>`)}
+    <article class="card">${kopf("Hochrechnung über 10 Jahre", `ETF-Basis ${num(a.mu_core, 1)} % und Einzelaktien ${num(a.mu_screener, 1)} % im Jahr nach Steuern, Schwankung ${num(a.sigma_core, 0)} % und ${num(a.sigma_screener, 0)} %`)}
       <div class="proj" id="kproj"></div>
-      <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.8)"></i>Gesamt (Spanne schattiert)</span><span><i style="background:${C_CORE}"></i>ETF-Basis ${eur(pr.core_p50.at(-1))}</span><span><i style="background:${C_SCR}"></i>Einzelaktien ${eur(pr.screener_p50.at(-1))}</span>
-        <span><i style="background:${C_ALL}"></i>Alles in den ETF ${eur(pr.all_etf_p50.at(-1))}</span><span><i style="background:rgba(255,255,255,.25)"></i>Eingezahlt ${eur(pr.paid.at(-1))}</span></div>
-      <p class="reason" style="padding:0">Gesamt im Mittel <b>${eur(pr.total_p50.at(-1))}</b>, in 8 von 10 Verläufen zwischen ${eur(pr.total_p10.at(-1))} und ${eur(pr.total_p90.at(-1))}.
-        ${pr.cost_p50 >= 1 ? `Gegenüber „alles in den ETF“ im Mittel ${eur(pr.cost_p50)} weniger: das Lehrgeld für die Einzelaktien.` : `Gegenüber „alles in den ETF“ im Mittel ${eur(-pr.cost_p50)} mehr.`}
-        Die Mischung liegt in ${num(pr.beat_pct, 0)} % der Verläufe vorn.${pr.moved.at(-1) >= 1 ? ` Durch die Grenze wandern im Mittel ${eur(pr.moved.at(-1))} von den Einzelaktien in die ETF-Basis.` : ""}</p>
-      <p class="reason" style="padding:0">Grobe Simulation, keine Garantie. Steuern beim Umschichten sind nicht eingerechnet.</p>
-    </article>
-    ${h && h.dates.length > 1 ? `<article class="card" data-part="planen" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Entwicklung bisher</h3>
-      <div class="card-sub">Monatsende seit ${new Date(h.dates[0]).toLocaleDateString("de-DE", { month: "long", year: "numeric" })} · ${eur(h.paid.at(-1))} eingesetzt</div></div>${ICON.arrow}</div>
-      <div class="proj" id="khist"></div>
-      <div class="cmp-legend"><span><i style="background:rgba(255,255,255,.8)"></i>Gesamt ${eur(h.core.at(-1) + h.screener.at(-1))}</span><span><i style="background:${C_CORE}"></i>ETF-Basis ${eur(h.core.at(-1))}</span><span><i style="background:${C_SCR}"></i>Einzelaktien ${eur(h.screener.at(-1))}</span>
-        ${h.all_etf ? `<span><i style="background:${C_ALL}"></i>Alles im ETF ${eur(h.all_etf.at(-1))}</span>` : ""}<span><i style="background:rgba(255,255,255,.25)"></i>Eingesetzt</span></div>
-      <p class="reason" style="padding:0">„Alles im ETF“ legt Startkapital, gebuchte Einzahlungen und Sparraten frühestens am jeweiligen Tag zum ersten verfügbaren Schlusskurs im Welt-ETF an. Der Teil der Einzelaktien ist aus deinen Buchungen nachgerechnet (Short vereinfacht zum Einstand).</p>
-    </article>` : ""}</div>`;
-  showParts(box);
-  $("#k-max").addEventListener("input", (e) => { $("#k-maxv").textContent = num(+e.target.value, 0) + " %"; });
-  bindDepositPlanner(profile);
+      <div class="cmp-legend dots"><span><i style="background:rgba(255,255,255,.8)"></i>Gesamt, in der Mitte ${eur(pr.total_p50.at(-1))}</span><span><i style="background:${C_CORE}"></i>ETF-Basis ${eur(pr.core_p50.at(-1))}</span><span><i style="background:${C_SCR}"></i>Einzelaktien ${eur(pr.screener_p50.at(-1))}</span>
+        <span><i style="background:${C_ALL}"></i>Alles im Welt-ETF, gestrichelt ${eur(pr.all_etf_p50.at(-1))}</span><span><i style="background:rgba(255,255,255,.25)"></i>Eingezahlt ${eur(pr.paid.at(-1))}</span></div>
+      <p class="foot-note">8 von 10 Verläufen landen zwischen ${eur(pr.total_p10.at(-1))} und ${eur(pr.total_p90.at(-1))} (graue Fläche). ${pr.cost_p50 >= 1 ? `Gegenüber „alles im Welt-ETF“ sind es in der Mitte ${eur(pr.cost_p50)} weniger: das Lehrgeld für die Einzelaktien.` : `Gegenüber „alles im Welt-ETF“ sind es in der Mitte ${eur(-pr.cost_p50)} mehr.`}
+        Die Mischung liegt in ${num(pr.beat_pct, 0)} % der Verläufe vorn.${pr.moved.at(-1) >= 1 ? ` Durch die Grenze wandern in der Mitte ${eur(pr.moved.at(-1))} von den Einzelaktien in die ETF-Basis.` : ""} Grobe Simulation, keine Garantie. Steuern beim Umschichten sind nicht eingerechnet.</p>
+    </article>`;
   $("#k-go").addEventListener("click", async () => {
     const b = $("#k-go"); b.disabled = true;
     const opt = (id, parse = parseDe) => { const v = $(id).value.trim(); return v === "" ? "" : parse(v); };
     try {
       await api("/api/kernplan/save", { body: { profil: S.profile, monthly_total: opt("#k-tot", parseEur), screener_monthly: parseEur($("#k-scr").value || "0"),
-        max_pct: +$("#k-max").value || 1, mu_core: opt("#k-mc"), mu_screener: opt("#k-ms") } });
+        max_pct: opt("#k-max") || 1, mu_core: opt("#k-mc"), mu_screener: opt("#k-ms") } });
       toast("Plan gespeichert"); loadKern();
     } catch (e) { toast(e.message); b.disabled = false; }
   });
-  const yearsLbl = pr.years.map((v) => (v ? v + " J" : "heute"));
-  drawLines($("#kproj"), yearsLbl, [
+  drawLines($("#kproj"), jahreLbl(pr.years), [
     { v: pr.paid, c: "rgba(255,255,255,.25)", dash: true },
     { v: pr.all_etf_p50, c: C_ALL, dash: true },
     { v: pr.core_p50, c: C_CORE }, { v: pr.screener_p50, c: C_SCR }], { band: [pr.total_p10, pr.total_p90], total: pr.total_p50 });
-  if (h && h.dates.length > 1) {
-    const lbl = h.dates.map((d) => new Date(d).toLocaleDateString("de-DE", { month: "short", year: "2-digit" }));
-    drawLines($("#khist"), lbl, [
-      { v: h.paid, c: "rgba(255,255,255,.25)", dash: true },
-      ...(h.all_etf ? [{ v: h.all_etf, c: C_ALL, dash: true }] : []),
-      { v: h.core, c: C_CORE }, { v: h.screener, c: C_SCR }], { total: h.core.map((v, i) => v + h.screener[i]) });
-  }
 }
 
+// Zwei bis fünf runde Werte für die Achse (1, 2, 2,5 oder 5 mal eine Zehnerpotenz)
+function rundeTeilung(lo, hi) {
+  const roh = (hi - lo || Math.abs(hi) || 1) / 3, zehner = 10 ** Math.floor(Math.log10(roh)), schritt = [1, 2, 2.5, 5, 10].find((f) => f * zehner >= roh * 0.8) * zehner;
+  const out = [];
+  for (let v = Math.ceil(lo / schritt - 1e-9) * schritt + 0; v <= hi * (1 + 1e-9); v += schritt) out.push(v);
+  return out.length > 1 ? out : [lo, hi];
+}
 // Mehrere Linien auf einer Achse; band = Spanne (10./90. Perzentil) der Summe, total = Summe als dünne Linie.
 function drawLines(el, labels, series, o = {}) {
   if (!el) return;
@@ -3891,7 +3875,7 @@ function drawLines(el, labels, series, o = {}) {
   const x = (i) => (i / n) * (W - 50) + 4, y = (v) => H - 22 - ((v - mn) / (mx - mn)) * (H - 34);
   const line = (a) => a.map((v, i) => (v == null ? "" : `${i && a[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)).join("");
   const band = o.band ? line(o.band[1]) + o.band[0].map((v, i) => [i, v]).reverse().map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("") + "Z" : "";
-  const ticks = o.fit ? [0, 0.5, 1].map((f) => lo + (hi - lo) * f) : [0, 0.5, 1].map((f) => mx * f / 1.05);
+  const ticks = rundeTeilung(o.fit ? lo : 0, hi);
   const every = Math.max(1, Math.ceil(labels.length / (W < 500 ? 4 : 6)));
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
     ${ticks.map((t) => `<line x1="0" x2="${W - 46}" y1="${y(t)}" y2="${y(t)}" stroke="rgba(255,255,255,.06)"/><text x="${W - 42}" y="${y(t) + 4}" fill="rgba(255,255,255,.45)" font-size="11">${big(t)}</text>`).join("")}
@@ -3943,19 +3927,15 @@ async function loadHeatmap() {
   let d;
   try { d = await api(`/api/heatmap?${q(`&period=${encodeURIComponent(h.period)}&group=${encodeURIComponent(h.group)}&market=${encodeURIComponent(h.market)}&size=${encodeURIComponent(h.size)}`)}`); }
   catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  const seg = (key, opts) => `<div class="segmented hm-seg" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${h[key] === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
-  box.innerHTML = `<article class="card"><div class="card-head"><div><h3 class="card-title">Heatmap · ${esc(d.period_label)}</h3>
-      <div class="card-sub">${d.n} Aktien · ${d.up} im Plus, ${d.down} im Minus · Median ${pct(d.median)}${d.has_cap && h.size === "cap" ? " · Größe nach Marktwert" : ""}</div></div></div>
-    <div class="hm-tools">
-      ${seg("period", Object.keys(d.periods).map((k) => [k, k]))}
-      ${seg("group", Object.entries(d.group_names))}
-      <select class="hm-sel" data-k="market">${[["alle", "Alle Märkte"], ...MARKETS].map(([v, l]) => `<option value="${v}" ${h.market === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-      ${seg("size", [["cap", "Marktwert"], ["gleich", "Gleich"]])}
-    </div>
+  const wahl = (key, label, opts) => `<label>${label} <select class="pill-btn hm-sel" data-k="${key}">${opts.map(([v, l]) => `<option value="${v}" ${h[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+  const zeit = (l) => l.charAt(0).toUpperCase() + l.slice(1);
+  box.innerHTML = `<article class="card">${kopf(`Kursentwicklung ${h.period === "YTD" || h.period === "12-1" ? esc(d.period_label) : `über ${esc(d.period_label)}`}`, `${d.n} Aktien, ${d.up} im Plus, ${d.down} im Minus, in der Mitte ${pct(d.median)}`)}
+    <div class="btn-row chips-row hm-seg" data-k="period">${Object.entries(d.periods).map(([v, l]) => `<button class="fchip${h.period === v ? " on" : ""}" data-v="${v}" aria-pressed="${h.period === v}" type="button">${esc(zeit(l))}</button>`).join("")}</div>
+    <div class="bar" style="margin:14px 0">${wahl("group", "Gruppiert nach", Object.entries(d.group_names))}${wahl("market", "Markt", [["alle", "Alle Märkte"], ...MARKETS])}${wahl("size", "Größe der Felder", [["cap", "Marktwert"], ["gleich", "Alle gleich"]])}</div>
     <div class="hm" id="hm"></div>
     <div class="hm-legend"><span>${pct(-HEAT_SCALE[h.period], 0)}</span><i></i><span>${pct(HEAT_SCALE[h.period], 0)}</span>
-      <span class="mut" style="margin-left:auto">umrandet = in deinem Depot</span></div>
-    ${!d.has_industry && h.group === "branche" ? '<p class="foot-note" style="margin:8px 0 0">Branchen fehlen noch. Sie kommen mit „find-stocks daten fundamentals“ bzw. dem nächsten Tageslauf.</p>' : ""}
+      <span class="mut" style="margin-left:auto">umrandet: in deinem Depot</span></div>
+    ${!d.has_industry && h.group === "branche" ? '<p class="foot-note">Branchen fehlen noch. Sie kommen mit dem nächsten Tageslauf.</p>' : ""}
     <div class="hm-list">${d.groups.slice(0, 40).map((g) => {
       const w = Math.min(50, (Math.abs(g.ret || 0) / HEAT_SCALE[h.period]) * 50);
       return `<div class="bar-row" data-g="${esc(g.name)}"><span class="name">${esc(g.name)}<small>${g.n} Aktien</small></span>
@@ -4009,7 +3989,7 @@ async function renderPeers(box) {
   if (!d.rows || d.rows.length < 2) { box.remove(); return; }
   const fr = (v) => (v == null ? "–" : pct((Math.abs(v) <= 1.5 ? v * 100 : v), 0).replace("+", ""));
   const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
-  box.innerHTML = `<div class="sub-title">Konkurrenten · ${esc(d.basis)} ${esc(d.group || "")} ${ICON.arrow}</div>
+  box.innerHTML = `<div class="sub-title">Konkurrenten · ${esc(d.basis)} ${esc(d.group || "")}</div>
     <div class="scroll-x"><table class="t peer-t"><thead><tr><th>Firma</th><th>Marktwert</th><th>KGV erw.</th><th>Bruttomarge</th><th>EK-Rendite</th><th>1 M</th><th>seit 1.1.</th><th>1 J</th></tr></thead><tbody>
     ${d.rows.map((r) => `<tr class="${r.self ? "me" : "tap"}" data-peer="${esc(r.ticker)}"><td>${esc(String(r.name).slice(0, 26))}<small>${esc(r.ticker)}</small></td>
       <td>${big(r.cap, cur(r.currency))}</td><td>${num(r.pe, 1)}</td><td>${fr(r.margin)}</td><td>${fr(r.roe)}</td>
@@ -4033,15 +4013,15 @@ const SCR_PRESETS = [
   ["Qualität günstig", { roe_min: 15, pe_max: 20, margin_min: 10 }],
   ["Dividende", { div_min: 3, cap: 1e9 }],
   ["Momentum", { r1y_min: 20, near_high: 90, sort: "mom" }],
-  ["Nahe 52W-Hoch", { near_high: 95, sort: "near_high" }],
-  ["Large Caps", { cap: 1e10 }],
+  ["Nahe am Hoch", { near_high: 95, sort: "near_high" }],
+  ["Große Firmen", { cap: 1e10 }],
   ["Wenig Risiko", { risk_max: "mittel", cap: 1e10, sort: "atr_pct", dir: 1 }],
   ["Passt zu meinem Profil", { risk_max: "profil" }],
 ];
 const SCR_COLS = [
   ["name", "Firma"], ["price_eur", "Kurs €"], ["cap_eur", "Marktwert €"], ["trailing_pe", "KGV"], ["forward_pe", "KGV erw."],
-  ["revenue_growth", "Umsatz +"], ["profit_margin", "Nettomarge"], ["roe", "EK-Rendite"], ["dividend_yield", "Div.-Rendite"],
-  ["r1m", "1 M"], ["ytd", "seit 1.1."], ["r1y", "1 J"], ["near_high", "vom 52W-Hoch"],
+  ["revenue_growth", "Umsatzwachstum"], ["profit_margin", "Nettomarge"], ["roe", "EK-Rendite"], ["dividend_yield", "Div.-Rendite"],
+  ["r1m", "1 Monat"], ["ytd", "seit 1.1."], ["r1y", "1 Jahr"], ["near_high", "% vom 52W-Hoch"],
   ["risk_idx", "Risiko"], ["atr_pct", "Schwankung/Tag"],
 ];
 
@@ -4061,25 +4041,25 @@ async function renderScreener(box) {
   const inp = (k, label, ph) => `<div class="field"><label>${label}</label><input data-f="${k}" inputmode="decimal" placeholder="${ph}" value="${f[k] === "" || f[k] == null ? "" : String(f[k]).replace(".", ",")}"></div>`;
   if (S.kiStatus == null) { try { S.kiStatus = await api("/api/ki/status"); } catch (e) { S.kiStatus = { available: false }; } }
   box.innerHTML = `
-    <article class="card ki-card"><div class="card-head"><div><h3 class="card-title">Frag den Screener</h3>
-      <div class="card-sub">${S.kiStatus.available ? "Claude übersetzt deine Frage in Filter, gefiltert wird mit den echten Kennzahlen" : "braucht einen eigenen Claude-API-Schlüssel"}</div></div></div>
-      ${S.kiStatus.available ? `<div class="ki-row"><input id="ki-q" placeholder="z. B. Günstige US-Techwerte mit über 20 % Umsatzwachstum nahe am Hoch" value="${esc(S.ki?.question || "")}" enterkeyhint="search"><button class="btn" id="ki-go">Suchen</button></div>
-      <div id="ki-info"></div>`
-      : `<p class="foot-note" style="margin:10px 0 0">Schlüssel bei console.anthropic.com anlegen und als eine Zeile in die Datei <b>${esc(S.kiStatus.key_file || "anthropic_api_key")}</b> legen (auf dem Mac: ~/.find_stocks/anthropic_api_key). Danach die App neu laden. Jede Frage kostet ein paar Cent.</p>`}
-    </article>
-    <div class="nfilter">${SCR_PRESETS.map(([l], i) => `<button class="fchip" data-preset="${i}">${l}</button>`).join("")}</div>
-    <article class="card"><div class="form scr-form">
+    ${S.kiStatus.available ? `<article class="card ki-card">${kopf("Frag den Screener", "Claude übersetzt deine Frage in Filter, gefiltert wird mit den echten Kennzahlen")}
+      <div class="ki-row"><input id="ki-q" placeholder="z. B. Günstige US-Techwerte mit über 20 % Umsatzwachstum nahe am Hoch" value="${esc(S.ki?.question || "")}" enterkeyhint="search"><button class="btn" id="ki-go">Suchen</button></div>
+      <div id="ki-info"></div></article>` : ""}
+    <article class="card">${kopf("Filter", "Vorlage wählen oder eigene Grenzen eintragen")}
+      <div class="btn-row chips-row">${SCR_PRESETS.map(([l], i) => `<button class="fchip" data-preset="${i}" type="button">${l}</button>`).join("")}</div>
+      <div class="form scr-form">
       <div class="field"><label>Markt</label><select data-f="market">${opt("alle", "Alle", f.market)}${MARKETS.map(([v, l]) => opt(v, l, f.market)).join("")}</select></div>
       <div class="field"><label>Sektor</label><select data-f="sector">${opt("", "Alle", f.sector)}${d.sectors.map((x) => opt(x, x, f.sector)).join("")}</select></div>
       <div class="field"><label>Land (Firmensitz)</label><select data-f="country">${opt("", "Alle", f.country)}${d.countries.map((x) => opt(x, x, f.country)).join("")}</select></div>
-      <div class="field"><label>Marktwert ab</label><select data-f="cap">${[[0, "egal"], [1e9, "1 Mrd."], [1e10, "10 Mrd."], [1e11, "100 Mrd."]].map(([v, l]) => opt(v, l, f.cap)).join("")}</select></div>
+      <div class="field"><label>Marktwert ab</label><select data-f="cap">${[[0, "egal"], [1e9, "1 Mrd. €"], [1e10, "10 Mrd. €"], [1e11, "100 Mrd. €"]].map(([v, l]) => opt(v, l, f.cap)).join("")}</select></div>
       ${inp("pe_max", "KGV höchstens", "z. B. 20")}${inp("rev_min", "Umsatzwachstum ab %", "z. B. 20")}
-      ${inp("margin_min", "Nettomarge ab %", "z. B. 10")}${inp("roe_min", "EK-Rendite ab %", "z. B. 15")}
+      ${inp("margin_min", "Nettomarge ab %", "z. B. 10")}${inp("roe_min", "Eigenkapitalrendite ab %", "z. B. 15")}
       ${inp("div_min", "Dividendenrendite ab %", "z. B. 3")}${inp("r1y_min", "Kurs 1 Jahr ab %", "z. B. 0")}
-      ${inp("near_high", "Abstand 52W-Hoch: ab % vom Hoch", "z. B. 90")}
+      ${inp("near_high", "% vom 52-Wochen-Hoch ab", "z. B. 90")}
       <div class="field"><label>Risikoklasse höchstens</label><select data-f="risk_max">${opt("", "egal", f.risk_max)}${opt("profil", `wie mein Profil (${riskLimit("profil")})`, f.risk_max)}${RISK.slice(0, 3).map((x) => opt(x, x, f.risk_max)).join("")}</select></div>
       <div class="field"><label>Nur mit Signal</label><select data-f="signal">${opt("false", "nein", f.signal)}${opt("true", "ja", f.signal)}</select></div>
     </div><div class="btn-row"><button class="btn ghost" id="scr-reset">Filter zurücksetzen</button></div></article>
+    ${S.kiStatus.available ? "" : `<details class="card fold"><summary>${foldHead("Frag den Screener", "Filtern in eigenen Worten, braucht einen Claude-API-Schlüssel")}</summary><div class="in">
+      <p class="reason">Schlüssel bei console.anthropic.com anlegen und als eine Zeile in die Datei <b class="pfad">${esc(S.kiStatus.key_file || "anthropic_api_key")}</b> legen, dann die App neu laden. Jede Frage kostet ein paar Cent.</p></div></details>`}
     <div id="scr-res"></div>`;
   box.querySelectorAll("[data-f]").forEach((el) => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
     const k = el.dataset.f; let v = el.value;
@@ -4126,7 +4106,7 @@ function kiInfo() {
   box.innerHTML = !k ? "" : `<p class="reason" style="padding:10px 0 0">${esc(k.explanation || "")}</p>
     ${k.not_possible ? `<div class="warn-line">${esc(k.not_possible)}</div>` : ""}
     <div class="nfilter" style="margin-top:8px">${(k.filters || []).map((x) => `<span class="fchip on">${esc(x)}</span>`).join("")}${k.sort ? `<span class="fchip">sortiert: ${esc(k.sort)} ${k.sort_desc ? "↓" : "↑"}</span>` : ""}</div>
-    <div class="btn-row"><button class="btn ghost" id="ki-clear">KI-Filter aufheben</button></div>`;
+    <div class="btn-row"><button class="btn ghost" id="ki-clear">Filter aus der Frage aufheben</button></div>`;
   $("#ki-clear")?.addEventListener("click", () => { S.ki = null; kiInfo(); drawScreener(); });
 }
 
@@ -4139,13 +4119,13 @@ function drawScreener() {
     if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
     return (typeof x === "string" ? x.localeCompare(y) : x - y) * f.dir;
   });
-  const p0 = (v) => (v == null ? "–" : nf(1).format(v * 100) + " %");
+  const p0 = (v) => (v == null ? "–" : num(v * 100, 1) + " %");
   const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
   const cell = {
-    name: (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`,
+    name: (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b>Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`,
     price_eur: (r) => num(r.price_eur), cap_eur: (r) => big(r.cap_eur, "€"),
     trailing_pe: (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–"), forward_pe: (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–"),
-    revenue_growth: (r) => `<span class="${cl(r.revenue_growth)}">${p0(r.revenue_growth)}</span>`,
+    revenue_growth: (r) => p0(r.revenue_growth),
     profit_margin: (r) => p0(r.profit_margin), roe: (r) => p0(r.roe), dividend_yield: (r) => (r.dividend_yield == null ? "–" : nf(2).format(r.dividend_yield * 100) + " %"),
     r1m: (r) => `<span class="${cl(r.r1m)}">${pct(r.r1m, 0)}</span>`, ytd: (r) => `<span class="${cl(r.ytd)}">${pct(r.ytd, 0)}</span>`,
     risk_idx: (r) => riskBadge(r.risk), atr_pct: (r) => (r.atr_pct == null ? "–" : num(r.atr_pct, 1) + " %"),
@@ -4172,23 +4152,23 @@ function drawScreener() {
 // Ergebnis des KI-Screeners: dieselbe Tabelle, Spalten der gewählten Filter zuerst
 function drawKi(box) {
   const k = S.ki, d = S.scrData;
-  const p0 = (v) => (v == null ? "–" : nf(1).format(v * 100) + " %");
+  const p0 = (v) => (v == null ? "–" : num(v * 100, 1) + " %");
   const cl = (v) => (v == null ? "" : v >= 0 ? "pos" : "neg");
   const pc = (v) => `<span class="${cl(v)}">${pct(v, 0)}</span>`;
   const COLS = {
-    name: ["Firma", (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b class="pos">Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`],
+    name: ["Firma", (r) => `${esc(String(r.name).slice(0, 28))}<small>${esc(r.ticker)} · ${esc(r.country || "")}${r.signal ? ` · <b>Signal ${r.signal === "long" ? "Long" : "Short"}</b>` : ""}${r.own ? " · im Depot" : ""}${r.watch ? " · ★" : ""}</small>`],
     price_eur: ["Kurs €", (r) => num(r.price_eur)], cap_eur: ["Marktwert €", (r) => big(r.cap_eur, "€")],
     trailing_pe: ["KGV", (r) => (r.trailing_pe > 0 ? num(r.trailing_pe, 1) : "–")], forward_pe: ["KGV erw.", (r) => (r.forward_pe > 0 ? num(r.forward_pe, 1) : "–")],
-    revenue_growth: ["Umsatz +", (r) => `<span class="${cl(r.revenue_growth)}">${p0(r.revenue_growth)}</span>`],
-    earnings_growth: ["Gewinn +", (r) => `<span class="${cl(r.earnings_growth)}">${p0(r.earnings_growth)}</span>`],
+    revenue_growth: ["Umsatzwachstum", (r) => p0(r.revenue_growth)],
+    earnings_growth: ["Gewinnwachstum", (r) => p0(r.earnings_growth)],
     gross_margin: ["Bruttomarge", (r) => p0(r.gross_margin)], profit_margin: ["Nettomarge", (r) => p0(r.profit_margin)],
     operating_margin: ["Op. Marge", (r) => p0(r.operating_margin)], roe: ["EK-Rendite", (r) => p0(r.roe)],
     dividend_yield: ["Div.-Rendite", (r) => (r.dividend_yield == null ? "–" : nf(2).format(r.dividend_yield * 100) + " %")],
     payout_ratio: ["Ausschüttung", (r) => p0(r.payout_ratio)], debt_to_equity: ["Schulden/EK", (r) => num(r.debt_to_equity, 0)],
     ev_to_ebitda: ["EV/EBITDA", (r) => num(r.ev_to_ebitda, 1)], price_to_book: ["KBV", (r) => num(r.price_to_book, 1)], beta: ["Beta", (r) => num(r.beta, 2)],
-    r1d: ["1 T", (r) => pc(r.r1d)], r1w: ["1 W", (r) => pc(r.r1w)], r1m: ["1 M", (r) => pc(r.r1m)], r3m: ["3 M", (r) => pc(r.r3m)],
-    ytd: ["seit 1.1.", (r) => pc(r.ytd)], r1y: ["1 J", (r) => pc(r.r1y)], mom: ["Mom. 12-1", (r) => pc(r.mom)],
-    near_high: ["vom 52W-Hoch", (r) => (r.near_high == null ? "–" : num(r.near_high, 0) + " %")],
+    r1d: ["1 Tag", (r) => pc(r.r1d)], r1w: ["1 Woche", (r) => pc(r.r1w)], r1m: ["1 Monat", (r) => pc(r.r1m)], r3m: ["3 Monate", (r) => pc(r.r3m)],
+    ytd: ["seit 1.1.", (r) => pc(r.ytd)], r1y: ["1 Jahr", (r) => pc(r.r1y)], mom: ["Mom. 12-1", (r) => pc(r.mom)],
+    near_high: ["% vom 52W-Hoch", (r) => (r.near_high == null ? "–" : num(r.near_high, 0) + " %")],
     atr_pct: ["Schwankung/Tag", (r) => (r.atr_pct == null ? "–" : num(r.atr_pct, 1) + " %")], risk_idx: ["Risiko", (r) => riskBadge(r.risk)],
     sector: ["Sektor", (r) => esc(r.sector || "–")], industry: ["Branche", (r) => esc(r.industry || "–")],
   };
@@ -4208,12 +4188,11 @@ const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const FILTER_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg>';
 const CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6"/></svg>';
 
-// Eigenes Kürzel-Symbol statt Firmenlogo: Initialen auf einer Farbe, die fest am Ticker hängt
+// Eigenes Kürzel-Symbol statt Firmenlogo: Initialen auf neutralem Grund (Grün und Rot stehen nur für Gewinn und Verlust)
 function mono(ticker, name) {
-  let h = 0; for (const ch of String(ticker)) h = (h * 31 + ch.charCodeAt(0)) % 360;
   const words = String(shortName(name) || ticker).replace(/[^\p{L}\p{N}& ]/gu, " ").split(/\s+/).filter((w) => w && !/^(inc|corp|ag|se|the|co|plc|n\.?v|class)$/i.test(w));
   const ini = (words.length > 1 && words[1].length > 1 && /^\p{Lu}/u.test(words[1]) ? words[0][0] + words[1][0] : (words[0] || ticker).slice(0, 2)).toUpperCase();
-  return `<span class="mono" style="--h:${h}" aria-hidden="true">${esc(ini)}</span>`;
+  return `<span class="mono" aria-hidden="true">${esc(ini)}</span>`;
 }
 const shortName = (n) => String(n || "").replace(/,?\s+(Inc\.?|Corporation|Corp\.?|Incorporated|AG|SE|plc|N\.V\.|Co\.|Holdings?|Ltd\.?|& Co\.? KGaA|KGaA)(\s|$).*$/i, "").replace(/\s*\(Class [A-Z]\)$/i, "").trim() || n;
 const tickShort = (t) => String(t).replace(/\.DE$/, "");
@@ -4229,13 +4208,13 @@ async function renderSuche() {
   if (S.srisk == null) { try { S.srisk = localStorage.getItem("fs.srisk") || ""; } catch (e) { S.srisk = ""; } }
   view.innerHTML = `<div class="suche">
     <h1 class="page">Suche</h1><p class="page-sub" id="sq-sub">Aktien aus S&amp;P 500, Nasdaq 100 und den DAX-Indizes, dazu deine Sparplan-ETFs</p>
-    <div class="nfilter s-risk" id="sq-risk"></div>
-    <div id="sq-body">${'<div class="skeleton" style="height:150px"></div>'.repeat(3)}</div>
     <div class="sbar">
       <label class="sfield">${SEARCH_ICON}<input id="sq" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"
         placeholder="Name, Ticker, ISIN oder Sektor" value="${esc(S.sq)}"><button class="sclear" id="sq-x" aria-label="Suche leeren" ${S.sq ? "" : "hidden"}>${ICON.close}</button></label>
-      <button class="sfilter" id="sq-f" aria-label="Filter-Screener öffnen" title="Filter-Screener">${FILTER_ICON}</button>
-    </div></div>`;
+      <button class="sfilter" id="sq-f" aria-label="Aktien nach Kennzahlen filtern" title="Aktien nach Kennzahlen filtern">${FILTER_ICON}</button>
+    </div>
+    <div class="nfilter s-risk" id="sq-risk"></div>
+    <div id="sq-body">${'<div class="skeleton" style="height:150px"></div>'.repeat(3)}</div></div>`;
   const inp = $("#sq");
   let t;
   inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { S.sq = inp.value; $("#sq-x").hidden = !S.sq; drawSuche(); }, 90); });
@@ -4258,8 +4237,8 @@ async function renderSuche() {
 
 function drawRiskChips() {
   const box = $("#sq-risk"); if (!box) return;
-  const opts = [["", "Jedes Risiko"], ["niedrig", "Risiko niedrig"], ["mittel", "bis mittel"], ["hoch", "bis hoch"], ["profil", `Mein Profil · bis ${riskLimit("profil")}`]];
-  box.innerHTML = opts.map(([v, l]) => `<button class="fchip ${(S.srisk || "") === v ? "on" : ""}" data-r="${v}">${esc(l)}</button>`).join("");
+  const opts = [["", "alle"], ["niedrig", "niedrig"], ["mittel", "bis mittel"], ["hoch", "bis hoch"], ["profil", `wie mein Profil (bis ${riskLimit("profil")})`]];
+  box.innerHTML = '<span class="s-lab">Risiko</span>' + opts.map(([v, l]) => `<button class="fchip ${(S.srisk || "") === v ? "on" : ""}" data-r="${v}">${esc(l)}</button>`).join("");
   box.querySelectorAll("[data-r]").forEach((b) => b.addEventListener("click", () => {
     S.srisk = b.dataset.r; try { localStorage.setItem("fs.srisk", S.srisk); } catch (e) {}
     drawRiskChips(); drawSuche();
@@ -4314,7 +4293,6 @@ function sucheHome() {
   // Bereiche hier aus allen Aktien gerechnet, damit der Risikofilter überall greift
   const rows = d.rows.filter((r) => riskOk(r, S.srisk));
   const top = (key, n, dir = -1, pred = () => true) => rows.filter((r) => r[key] != null && pred(r)).sort((a, b) => (a[key] - b[key]) * dir).slice(0, n).map((r) => r.ticker);
-  d.movers = rows.filter((r) => r.r1d != null).sort((a, b) => Math.abs(b.r1d) - Math.abs(a.r1d)).slice(0, 12).map((r) => r.ticker);
   d.gainers = top("r1d", 8).filter((t) => by.get(t).r1d > 0); d.losers = top("r1d", 8, 1).filter((t) => by.get(t).r1d < 0);
   d.popular = top("turnover_eur", 12);
   d.largest_us = top("cap_eur", 5, -1, (r) => r.market === "us"); d.largest_de = top("cap_eur", 5, -1, (r) => r.market === "de");
@@ -4326,19 +4304,18 @@ function sucheHome() {
   };
   let h = "";
   if (recent.length) h += sHead("Zuletzt angesehen", null, '<button class="s-mini" data-clear-recent>Leeren</button>') + `<div class="s-chips"><div>${recent.map((r) => sChip(r)).join("")}</div></div>`;
-  h += sHead("Top-Bewegungen heute", "markt") + `<div class="s-movers">${get(d.movers).map((r) => `<button class="s-mover" data-t="${esc(r.ticker)}">
-      ${mono(r.ticker, r.name)}<span class="s-mname">${esc(shortName(r.name))}</span>${chg(r.r1d)}</button>`).join("") || `<div class="empty">${S.srisk ? "Keine Aktie in dieser Risikoklasse." : "Noch keine Kurse. Tipp: Tageslauf starten."}</div>`}</div>`;
-  if (mine.length) h += sHead("Depot &amp; Watchlist", "watch") + chipRows(mine, true);
+  if (!rows.length) h += `<div class="empty">${S.srisk ? "Keine Aktie in dieser Risikoklasse." : "Noch keine Kurse. Sie kommen mit dem ersten Tageslauf."}</div>`;
+  if (mine.length) h += sHead("Depot und Watchlist", "watch") + chipRows(mine, true);
   if (sig.length) h += sHead("Aktuelle Signale", "signale") + chipRows(sig.slice(0, 12), true);
-  if (d.popular.length) h += sHead("Meistgehandelt", "screener", '<small class="s-note">Ø Börsenumsatz 30 Tage</small>') + chipRows(get(d.popular), false);
   const gl = (title, list) => `<div class="s-col"><div class="s-sub">${title}</div>${get(list).slice(0, 5).map((r) => sRow(r)).join("")}</div>`;
-  if (d.gainers.length || d.losers.length) h += sHead("Gewinner und Verlierer", "markt") + `<div class="s-cols">${gl("Gewinner", d.gainers)}${gl("Verlierer", d.losers)}</div>`;
+  if (d.gainers.length || d.losers.length) h += sHead("Gewinner und Verlierer", "heatmap", '<small class="s-note">heute</small>') + `<div class="s-cols">${gl("Gewinner", d.gainers)}${gl("Verlierer", d.losers)}</div>`;
+  if (d.popular.length) h += sHead("Meistgehandelt", null, '<small class="s-note">nach Börsenumsatz der letzten 30 Tage</small>') + chipRows(get(d.popular), false);
   if (S.srisk) h = `<p class="foot-note" style="margin:0 4px 4px">Gefiltert auf Risikoklasse bis ${esc(riskLimit(S.srisk))}. ETFs und „Zuletzt angesehen“ sind ausgenommen.</p>` + h;
-  if (d.largest_us.length || d.largest_de.length) h += sHead("Aktien", "screener") + `<div class="s-cols"><div class="s-col"><div class="s-sub">Größte in den USA</div>${get(d.largest_us).map((r) => sRow(r)).join("")}</div>
-    <div class="s-col"><div class="s-sub">Größte in Deutschland</div>${get(d.largest_de).map((r) => sRow(r)).join("")}</div></div>`;
-  if (d.etfs.length) h += sHead("ETFs", "depot", '<small class="s-note">aus deiner Sparplan-Liste</small>') + `<div class="s-list">${d.etfs.map((e) =>
-      sRow({ ...e, price_eur: e.price }, `${esc(tickShort(e.ticker))}${e.ter != null ? ` · TER ${num(e.ter, 2)} %` : ""}`)).join("")}</div>`;
-  h += sHead("Sektoren", "markt") + `<div class="s-cats">${d.sectors.filter((s) => s && s !== "Unbekannt").map((s) => `<button class="fchip" data-cat="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
+  if (d.largest_us.length || d.largest_de.length) h += sHead("Größte Aktien", "filter") + `<div class="s-cols"><div class="s-col"><div class="s-sub">USA</div>${get(d.largest_us).map((r) => sRow(r)).join("")}</div>
+    <div class="s-col"><div class="s-sub">Deutschland</div>${get(d.largest_de).map((r) => sRow(r)).join("")}</div></div>`;
+  if (d.etfs.length) h += sHead("ETFs für Sparpläne", "sparplaene") + `<div class="s-list">${d.etfs.map((e) =>
+      sRow({ ...e, price_eur: e.price }, `${esc(tickShort(e.ticker))}${e.ter != null ? ` · Kosten ${num(e.ter, 2)} % im Jahr` : ""}`)).join("")}</div>`;
+  h += sHead("Sektoren", "zinsen") + `<div class="s-cats">${d.sectors.filter((s) => s && s !== "Unbekannt").map((s) => `<button class="fchip" data-cat="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
   return h;
 }
 
@@ -4428,10 +4405,10 @@ function sortBy(arr, get, dir) {
   }).map((t) => t[0]);
 }
 // Auswahl + Richtungsknopf für Kartenlisten (auf dem iPhone öffnet die Auswahl das native Menü)
-function sortBar(id, opts, pref) {
-  return `<div class="sortbar" id="${id}"><label class="mut" for="${id}-k">Sortieren</label>
-    <select class="pill-btn" id="${id}-k">${opts.map(([k, l]) => `<option value="${k}" ${pref.k === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-    <button class="pill-btn" id="${id}-d" aria-label="Richtung umkehren" title="Richtung umkehren">${pref.dir < 0 ? "↓ absteigend" : "↑ aufsteigend"}</button></div>`;
+function sortBar(id, opts, pref, vor = "", nach = "") {
+  const auf = pref.dir >= 0;
+  return `<div class="bar" id="${id}">${vor}<div class="lab"><label for="${id}-k">Sortieren</label><span class="sort2"><select class="pill-btn" id="${id}-k">${opts.map(([k, l]) => `<option value="${k}" ${pref.k === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+    <button class="pill-btn" id="${id}-d" type="button" aria-label="Richtung umkehren, jetzt ${auf ? "aufsteigend" : "absteigend"}" title="${auf ? "aufsteigend" : "absteigend"}, umkehren">${auf ? "↑" : "↓"}</button></span></div>${nach}</div>`;
 }
 function bindSortBar(id, pref, defDir, redraw) {
   $(`#${id}-k`)?.addEventListener("change", (e) => { pref.k = e.target.value; pref.dir = defDir(pref.k); sortSave(); redraw(); });
@@ -4508,8 +4485,10 @@ function patchHtml(box, html) {
     if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName || a.childNodes.length !== b.childNodes.length) return false;
     if (a.nodeType === Node.TEXT_NODE) { if (a.data !== b.data) a.data = b.data; return true; }
     if (a.nodeType === Node.ELEMENT_NODE) {
-      const st = b.getAttribute("style");
-      if (st !== a.getAttribute("style")) { if (st == null) a.removeAttribute("style"); else a.setAttribute("style", st); }
+      for (const k of ["style", "class"]) {
+        const v = b.getAttribute(k);
+        if (v !== a.getAttribute(k)) { if (v == null) a.removeAttribute(k); else a.setAttribute(k, v); }
+      }
     }
     return [...a.childNodes].every((c, i) => walk(c, b.childNodes[i]));
   };
@@ -4546,14 +4525,18 @@ function applyLiveQuotes(tab, quotes) {
       p.price = q.price; p.price_eur = q.price * fx;
       p.pnl_pct = (p.price_eur / (p.entry * (p.fx_entry || 1)) - 1) * 100;
       p.value_eur = p.shares * p.price_eur;
-      const g = p.value_eur - p.shares * p.entry * (p.fx_entry || 1), color = `var(${p.pnl_pct < 0 ? "--red" : "--green"})`;
-      const set = (sel, text) => setText(card.querySelector(sel), text);
-      set("[data-live-pnl]", pct(p.pnl_pct));
+      const set = (sel, text, wert) => {
+        const el = setText(card.querySelector(sel), text);
+        if (el && wert != null) for (const x of [el, el.parentElement]) if (x.matches("td, .ns")) { x.classList.toggle("up", wert >= 0); x.classList.toggle("dn", wert < 0); }
+      };
+      set("[data-live-pnl]", pct(p.pnl_pct), p.pnl_pct);
       set("[data-live-value]", eur(p.value_eur));
-      const gain = set("[data-live-gain]", `${g >= 0 ? "+" : "−"}${eur(Math.abs(g))}`);
-      if (gain && gain.style.color !== color) gain.style.color = color;
+      set("[data-live-gain]", signEur(gainEur(p)), gainEur(p));
+      card.querySelectorAll("[data-live-stop]").forEach((stop) => patchHtml(stop, stopLage(p)));
     });
     patchHtml($("#psum"), depotSummary(S.positions));
+    document.querySelectorAll("[data-live-gruppe]").forEach((el) =>
+      setText(el, gruppenWert((S.positions || []).filter((p) => isCore(p) === (el.dataset.liveGruppe === "basis")))));
   }
   const label = $("#view-price-status");
   const last = new Date(times[times.length - 1]);
@@ -4563,7 +4546,7 @@ function applyLiveQuotes(tab, quotes) {
 const PAGES = {
   heute: renderHeute,
   sparplaene: renderKernPage, planen: renderKernPage, einzahlung: renderKernPage, check: renderKernPage,
-  depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot, vermoegen: renderDepot,
+  depot: renderDepot, rendite: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot, vermoegen: renderDepot,
   signale: () => renderSignale(), pruefung: renderPruefung, watch: renderWatch, lernen: renderLernen,
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
   immobilie: renderRechner, kredit: renderRechner, ziel: renderRechner, budget: renderRechner, vorsorge: renderRechner, absicherung: renderRechner,
@@ -4584,6 +4567,7 @@ function go(tab) {
   S.tab = tab; save();
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === top));
   $("#searchbtn").classList.toggle("active", tab === "suche" || tab === "filter");
+  document.body.classList.toggle("on-suche", tab === "suche");
   window.scrollTo({ top: 0, behavior: "smooth" });
   PAGES[tab]();
   // Aktiven Unterteil sichtbar machen (am Handy ist die Leiste breiter als der Bildschirm)
@@ -4601,7 +4585,7 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
   const k = t.dataset.tab;
   goArea(k);
 }));
-$("#searchbtn").addEventListener("click", () => { S.sqFocus = true; go("suche"); });
+for (const id of ["#searchbtn", "#topsearch"]) $(id).addEventListener("click", () => { S.sqFocus = true; go("suche"); });
 // Unterteile (subnav) und Kacheln mit data-go wechseln die Seite
 view.addEventListener("click", (e) => {
   const b = e.target.closest("[data-page], [data-go]");
@@ -4635,7 +4619,7 @@ document.addEventListener("visibilitychange", async () => {
 const AREAS = ["heute", "depot", "screener", "markt", "planen"];
 const SHORTCUTS = [
   ["⌘ 1 bis 5", "Heute, Depot, Aktien-Ideen, Markt, Planen"],
-  ["⌥ ⌘ → / ←", "nächster / voriger Unterteil, z. B. Übersicht → Sparpläne"],
+  ["⌥ ⌘ → / ←", "nächste oder vorige Seite im Bereich"],
   ["⌘ K  oder  /", "Suche"],
   ["⌘ ,", "Einstellungen"],
   ["↑ / ↓", "durch die Zeilen einer Liste gehen"],

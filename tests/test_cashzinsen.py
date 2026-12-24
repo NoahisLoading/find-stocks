@@ -33,7 +33,7 @@ eval(src + "; openCashInterest(z)");
 def _form(z: dict, *steps) -> dict:
     js = APP.read_text(encoding="utf-8")
     parse = js[js.index("const parseDe = "):js.index("/* ---------- Depot ---------- */")]
-    form = js[js.index("function openCashInterest("):js.index("function positionCard(")]
+    form = js[js.index("function openCashInterest("):js.index("// Eine Zeile der Depot-Tabellen")]
     r = subprocess.run(["node", "-e", FORM_JS], input=json.dumps([parse + form, z, steps]), text=True,
                        capture_output=True, check=True, timeout=30)
     return json.loads(r.stdout)

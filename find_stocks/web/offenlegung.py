@@ -16,7 +16,7 @@ METHODE = ("Jedes Signal ist das Ergebnis fester, offengelegter Regeln (Composit
            "getestet, weil die Fundamentaldaten nicht zeitpunktgenau vorliegen. Die Signalregeln wurden an Kursdaten "
            "ab 12/2006 getestet, die Bewertung gegen den Welt-ETF ab 2012 (nur der ETF-Kern ab 2004), überwiegend "
            "mit heutigen Indexlisten, das macht das Ergebnis zu gut. Ergebnisse und Grenzen stehen unter "
-           "Screener › Lernen. Die Liste ist für alle Nutzer gleich und berücksichtigt weder Depot noch Vermögen. "
+           "Aktien-Ideen › Regeltests. Die Liste ist für alle Nutzer gleich und berücksichtigt weder Depot noch Vermögen. "
            "Sie ist keine persönliche Empfehlung. Vergangene Ergebnisse sagen nichts Sicheres über die Zukunft.")
 
 

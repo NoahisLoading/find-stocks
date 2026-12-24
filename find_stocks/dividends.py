@@ -148,7 +148,7 @@ def net_dividend(st: dict, gross: float, ticker: str, instrument: str, allowance
     if tax.FUND_EXEMPTION.get(instrument):
         notes.append(f"{tax.FUND_EXEMPTION[instrument] * 100:.0f} % Teilfreistellung")
     if res.allowance_used:
-        notes.append(f"{tax._de(res.allowance_used)} € über Freibetrag")
+        notes.append(f"{tax._de(res.allowance_used)} € vom Freibetrag gedeckt")
     g, q, t = round(gross, 2), round(qst, 2), round(de_tax, 2)
     return {"gross": g, "withholding": q, "tax": t, "net": round(g - q - t, 2), "reclaimable": round(gross * max(0.0, w - creditable), 2),
             "qst_pot_in": round(to_pot, 2), "qst_pot_used": round(from_pot * 0.25 / rate, 2) if rate else 0.0,
