@@ -3255,75 +3255,116 @@ wurde nichts.
 | Schätzungsrevision 90 Tage | nur heute, 7, 30, 60, 90 Tage zurück | nein: keine Historie, morgen ist der heutige Stand weg |
 | Free Cashflow 12 Monate | wenige Stichtage ohne Meldedatum | nein für Yahoo. Für US-Aktien zeitpunktgenau über die SEC, das war Runde 6 und 15 |
 
-Verwandtes ist schon gemessen: SEC-Gewinnüberraschung (E) und Bewertung (V) hatten in Runde 15 eine Rang-Korrelation
-(IC) mit dem Folgemonat von 0,002 und 0,000. Analystenschätzungen sind damit nicht widerlegt, aber ohne Beleg.
+Verwandtes ist schon gemessen: SEC-Gewinnüberraschung (E) und Bewertung (V) hatten in Runde 15 im S&P 500 eine
+Rang-Korrelation (IC) mit dem Folgemonat von 0,002 und 0,000 (heutige Listen), zeitpunktgenau −0,004 und 0,008. Im
+S&P 400 zeitpunktgenau trugen in Runde 17 dagegen Bewertung (0,018, t 2,1) und Kapitalrückfluss (0,020, t 2,9).
+Analystenschätzungen sind damit weder belegt noch widerlegt.
 
 ## Entscheid 2: Machine Learning jetzt nein
 
 Das ist kein Vorurteil, sondern das Ergebnis von Runde 14 (45 Modelle, bis 1,4 Mio. Trainingszeilen):
 
-- **Verzerrung:** Mit heutigen Indexlisten +2,8 % Alpha je Trade (M1, t 14,2), zeitpunktgenau −0,39 % (t −2,5). Das
-  Modell hat vor allem gelernt, wer überlebt hat. Von 346 ausgeschiedenen Firmen haben nur 10 bis 84 brauchbare Kurse.
-- **Rauschen:** IC 0,012 bis 0,020, in 6 bis 7 von 15 Jahren negativ. Ein Trade streut um rund 13 bis 18 Prozentpunkte
-  (aus Alpha, t und Zahl der Trades in Runde 14 zurückgerechnet).
+- **Verzerrung:** M1 in den USA mit heutigen Indexlisten +3,0 % Alpha je Trade (alle Märkte +2,81 %, t 14,2),
+  zeitpunktgenau im S&P 500 −0,39 % (t −2,5; beide t je Trade, also zu groß). Das Modell hat vor allem gelernt, wer
+  überlebt hat. Je nach Datenkopie haben nur 10 bis 84 der ausgeschiedenen Firmen brauchbare Kurse.
+- **Was dagegen spricht:** M1 lag zeitpunktgenau im Depot bei 15,1 % im Jahr, 80 % der Läufe über dem Welt-ETF (Regel
+  10,3 %, 32 %). Das zählt hier nicht als Beleg: Alpha je Trade in beiden Hälften negativ, eine einzige Geschichte mit
+  US-Vorsprung, 200 Läufe daraus sind keine 200 unabhängigen Proben.
+- **Rauschen:** IC 0,012 bis 0,020, in 6 bis 7 von 15 Jahren negativ. Ein Trade streut im S&P 500 um rund 13 bis 18
+  Prozentpunkte, über 11 Märkte um 25 bis 28 (aus Alpha, t und Zahl der Trades in Runde 14 zurückgerechnet).
 - **Stichprobe:** 1,4 Mio. Zeilen klingen viel. 2012 bis 2026 sind aber nur rund 60 überschneidungsfreie Fenster von
   63 Handelstagen, und Aktien eines Tages fallen gemeinsam. Bei den neuen Kennzahlen ist die Stichprobe heute null.
-- **Einfacher Vergleich:** Auch der feste Analysten-Score (Runde 15) und die Regel selbst liegen zeitpunktgenau unter dem
-  Welt-ETF. Es gibt keine funktionierende einfache Regel, die ein Modell verfeinern könnte.
+- **Einfacher Vergleich:** Der feste Analysten-Score (Runde 15) liegt zeitpunktgenau unter dem Welt-ETF, die Regel in
+  den meisten Läufen auch (Runden 3, 14, 15, 20, 21, 23: 8,9 bis 11,1 %). Ausnahme sind die Runden 8b und 29 mit 13,3
+  gegen 11,7 %. Es gibt keine verlässliche einfache Regel, die ein Modell verfeinern könnte.
 - **Hilfsaufgaben:** Auch dafür nein. Die Datenfehler aus dem Audit (Kurs in Pence geteilt durch Gewinn in Dollar,
   halbe Antworten, alte Stichtage) findet eine feste Prüfregel sicher und erklärbar. Für Marktphasen gibt es seit 2007
-  nur eine Handvoll Bärenmärkte, und die einfachen Ampeln (Runden 4, 11, 13, 29) haben schon nicht bestanden.
+  nur eine Handvoll Bärenmärkte. Die einfachen Ampeln vor Aktienkäufen (Runden 4, 11 Teil B, 13, 29) haben nicht
+  bestanden; bestanden hat nur die Makro-Ampel M5 für den Index (Runde 11 Teil A), und die ist eine feste Regel.
 
-**Wiedervorlage ML** erst, wenn alles gilt: mindestens 24 Monate Schattenprotokoll, mindestens 1.500 Beobachtungen ohne
-Überschneidung je Aktie, mindestens eine der Hypothesen unten bestätigt. Dann zuerst Ridge oder logistische Regression
-mit höchstens 6 Merkmalen gegen die feste Regel. Verworfen wird ML, wenn dieses Basismodell in der letzten,
-unberührten Hälfte nach Kosten nicht vor der Regel und dem Welt-ETF liegt (t ≥ 2 über Einstiegsmonate).
+**Wiedervorlage ML** erst, wenn beides gilt: mindestens 24 Einstiegsmonate im Schattenprotokoll und H1 unten bestätigt.
+Dann zuerst Ridge oder logistische Regression mit höchstens 6 Merkmalen gegen die feste Regel. Verworfen wird ML, wenn
+dieses Basismodell in der letzten, unberührten Hälfte nach Kosten nicht vor der Regel und dem Welt-ETF liegt (t ≥ 2 über
+Einstiegsmonate, Fenster überlappungsfrei oder mit Newey-West). Bei 24 Monaten sind das nur 12 Prüfmonate; realistisch
+wird das erst später.
 
 ## Was realistisch mehr bringt (Rangliste)
 
 | Rang | Ansatz | Beleg aus diesem Protokoll | Urteil |
 |---|---|---|---|
-| 1 | Datenqualität und zeitpunktgenaue Daten | Überlebens-Verzerrung kostet rund 2 Punkte im Jahr und dreht das Vorzeichen (Runde 3, 14); eine halbe Yahoo-Antwort löschte Qualität und Sektor einer Aktie im Bestand (im Audit nachgestellt, Häufigkeit unbekannt), an Qualität und Bewertung hängt rund ein Drittel des Composite | zuerst |
+| 1 | Datenqualität und zeitpunktgenaue Daten | Überlebens-Verzerrung kostet rund 2 Punkte im Jahr (realistischer Backtest 4. 12.; Runde 3: 0,6) und dreht das Vorzeichen des Alphas (Runde 3, 14); eine halbe Yahoo-Antwort löschte Qualität und Sektor einer Aktie im Bestand (im Audit nachgestellt, Häufigkeit unbekannt), an Qualität und Bewertung hängt rund ein Drittel des Composite | zuerst |
 | 2 | Schattenprotokoll und Vorwärtstest | einziger Weg zu Revisionen und Überraschungen; jeder nicht gespeicherte Tag ist verloren | jetzt gestartet |
-| 3 | Mehr Plätze statt 1 bis 3 | 10- bis 90-%-Band der Läufe +3,8 bis +10,8 % im Jahr; Ø-Trade +10 %, Median +1,6 % (Runde 9b); 17 Aktien mehr verschieben das Depot um 1,4 Punkte (Runde 13) | lohnt eine eigene Runde: senkt den Zufall, macht aus negativem Alpha kein positives. Bei 1.600 € kosten 10 Plätze 1,25 % statt 0,38 % Ordergebühr je Kauf und Verkauf |
-| 4 | Feste Regeln aus Revision und Free Cashflow | V, Q, R, E einzeln ohne Wirkung (Runde 15); Revisionen ungetestet | erst nach dem Vorwärtstest |
-| 5 | Volatilitäts-Ziel, Sektor-Deckel | Vola-Ziel, Vola-Deckel und VIX-Skala nicht bestanden (13, 20, 29); ein Titel je Sektor knapp nicht (29), das Limit gibt es schon | nichts Neues bauen |
+| 3 | Mehr Plätze statt 1 bis 3 | 10- bis 90-%-Band der Läufe +3,8 bis +10,8 % im Jahr (realistischer Backtest, S&P 500 zeitpunktgenau); bei der Trendfolge TF10 Ø-Trade +10 %, Median +1,6 % (Runde 9b); 17 Aktien mehr verschieben das Depot um 1,4 Punkte (Runde 13) | lohnt eine eigene Runde: senkt den Zufall, macht aus negativem Alpha kein positives. Bei 1.600 € kosten 10 Plätze 1,25 % statt 0,38 % Ordergebühr je Kauf und Verkauf |
+| 4 | Feste Regeln aus Revision und Free Cashflow | V, Q, R, E einzeln ohne Wirkung im S&P 500 (Runde 15), V und R schwach im S&P 400 (Runde 17); Revisionen ungetestet | erst nach dem Vorwärtstest |
+| 5 | Volatilitäts-Ziel, Sektor-Deckel | Vola-Ziel, Vola-Deckel und VIX-Skala nicht bestanden (13, 20, 29); ein Titel je Sektor auch nicht (29: −0,9 statt höchstens −0,5 Punkte Rendite, 3 statt 5 Punkte weniger Rückgang), das Limit gibt es schon | nichts Neues bauen |
 | 6 | Machine Learning | siehe oben | nein |
 
-## Vorwärtstest der drei Ebenen (Regelversion KP-1/E1)
+## Vorwärtstest (Regelversion KP-1/E1)
 
-- **Was gespeichert wird:** `kandidatenpruefung.tageslauf` hält jeden Tag alle Long-Signale der App fest (Tabelle
-  `pruef_protokoll`): Stichtag, Erfassungszeit in UTC, Kursdatum, Kurs, Scanner-Stop, Rohwerte mit Berichts- und
-  Abrufdatum, Status der drei Ebenen, Lücken mit Grund, Regelversion. Der erste Eintrag des Tages gilt, nichts wird
-  geändert oder nachgetragen. Scheitert Yahoo, steht genau das im Protokoll.
-- **Anlageuniversum:** Long-Signale des Scans, wie die App sie zeigt (höchstens 25 je Profil, also nach Score
-  vorausgewählt). Aussagen gelten nur dafür, nicht für alle Aktien.
-- **Beginn:** Montag, 4. 1. 2027. Einträge davor sind Probelauf und zählen nicht.
-- **Beobachtung:** erster Eintrag je Aktie, danach dieselbe Aktie erst wieder nach 63 Handelstagen. Einstieg zur ersten
-  Eröffnung nach der Erfassungszeit, Ausstieg nach 63 Handelstagen zum Schluss, ohne Stop (gemessen wird die
-  Kennzahl, nicht der Ausstieg). Spread und 2 € Ordergebühr auf 530 €.
-- **Maß:** Rendite in Euro minus Welt-ETF im selben Zeitraum. Verglichen werden zwei Gruppen im selben Einstiegsmonat,
-  t über die Monatsdifferenzen mit Newey-West (2 Monate, die Fenster überlappen). „Keine Daten“ wird getrennt
-  ausgewiesen und keiner Gruppe zugeschlagen.
+- **Was gespeichert wird:** `kandidatenpruefung.tageslauf` führt drei Tabellen. `pruef_querschnitt`: jeden Handelstag
+  24 Aktien des S&P 500, reihum in fester Zufallsreihenfolge, ohne Bezug zu Scan, Kapital oder Depot. `pruef_protokoll`:
+  alle geprüften Long-Signale der App. `pruef_laeufe`: jeder Lauf mit Abbruchgrund, ausgelassenen und gesperrten
+  Signalen, auch wenn kein Eintrag entstand. Je Eintrag: Stichtag, Erfassungszeit in UTC, Kursdatum, Kurs, die
+  Kennzahlen mit Berichts- und Abrufdatum, Lücken mit Grund, Regelversion und die Rohwerte, die Yahoo morgen
+  überschreibt (Schätzungen aller vier Perioden, Bilanz-Eckwerte, Marktwert). Der erste Eintrag des Tages gilt, nichts
+  wird geändert oder nachgetragen. Einmal im Monat das Protokoll über die App herunterladen, das ist die Sicherung.
+- **Warum ein Querschnitt:** Die Signalliste hat höchstens 25 Aktien je Profil, sortiert erst nach „fürs Depot
+  umsetzbar“, dann nach Etikett, dann nach Score. Sie hängt also an Kapital, Depot, Limits und Broker, und sie ist zu
+  klein: Bei einer realistischen Rangkorrelation von 0,03 fände sie einen echten Zusammenhang in 13 % der Fälle, der
+  Querschnitt in 34 bis 60 % (Simulation unten). Kosten: 48 Abrufe je Handelstag. Drosselt Yahoo, bleiben die
+  übrigen Aktien vorn in der Reihe und zählen nicht als „keine Daten“.
+- **Kennzahl:** Schätzungsrevision 90 Tage für das am Stichtag laufende Geschäftsjahr. Ist das von Yahoo als „laufend“
+  geführte Jahr schon zu Ende, aber noch nicht gemeldet, zählt das Folgejahr. Bis 100 Tage nach einem Aktiensplit gibt
+  es keinen Wert, weil Yahoo alte und neue Stückzahl mischen kann.
+- **Beginn:** Montag, 4. 1. 2027, letzter gezählter Einstiegsmonat Dezember 2028 (24 Monate). Einträge davor sind
+  Probelauf und zählen nicht. Ändern sich die Regeln des Loaders, beginnt eine neue Regelversion; beide werden getrennt
+  ausgewiesen.
+- **Beobachtung:** jeder Eintrag des Querschnitts mit gültigem Wert. Einträge ohne Wert werden getrennt gezählt und
+  keiner Gruppe zugeschlagen. Einstieg zur ersten Eröffnung in New York nach der Erfassungszeit, Ausstieg nach 63
+  Handelstagen zum Schluss, ohne Stop (gemessen wird die Kennzahl, nicht der Ausstieg).
+- **Kurse:** Einstieg und Ausstieg aus demselben, für die Auswertung vollständig neu geladenen Abruf. Das tägliche
+  Nachladen lässt Dividenden unter 2 % weg (`data.py`). Der Kurs im Protokoll dient nur der Kontrolle, die gespeicherte
+  Reihe nur für Aktien, die Yahoo inzwischen nicht mehr führt.
+- **Aktien ohne Kurs am Ausstiegstag** (Übernahme, Pleite, Umbenennung) bleiben drin: letzter Kurs, danach Rendite 0. Ihre
+  Zahl wird genannt. Kippt das Urteil, wenn sie mit −100 % zählen, gilt „unentschieden“.
+- **Maß:** Rangkorrelation (Spearman) je Einstiegsmonat zwischen Kennzahl und Rendite in Dollar minus S&P-500-ETF mit
+  Dividenden (SPY) im selben Zeitraum, dann t über die Monatswerte mit Newey-West (2 Monate, die Fenster überlappen).
+  Das braucht keine Schwelle. Der Unterschied zwischen besserer und schlechterer Hälfte in Prozentpunkten wird
+  zusätzlich berichtet.
 
-| | Gruppe A gegen B | Nullhypothese |
+| | Kennzahl | Nullhypothese |
 |---|---|---|
-| H1 (Hauptfrage) | Schätzungsrevision 90 Tage ≥ +1 % gegen < +1 % | A läuft nicht besser als B |
-| H2 | Gewinnüberraschung > 0 gegen ≤ 0 | A läuft nicht besser als B |
-| H3 | Free Cashflow > 0 gegen ≤ 0 | A läuft nicht besser als B |
+| H1 (einzige Prüffrage) | Schätzungsrevision 90 Tage im Querschnitt | Rangkorrelation ≤ 0 |
+| B1 (nur Bericht) | dieselbe Kennzahl nur auf den Long-Signalen der App: erster Eintrag je Aktie mit gültigem Wert, dann 63 Handelstage Pause | – |
+| B2 (nur Bericht) | Gewinnüberraschung im Querschnitt | – |
+| B3 (nur Bericht) | Free Cashflow durch Marktwert im Querschnitt, ohne Finanzwerte und Aktien ohne bekannten Sektor | – |
 
-- **Versuchszähler:** 3. Deshalb gilt t ≥ 2,4 statt 2 (Bonferroni: 5 % geteilt durch 3).
-- **Zwischenprüfung nur der Daten, 5. 4. 2027:** Hat weniger als 60 % der Einträge bei H1 und H2 einen gültigen Wert,
-  taugt Yahoo dafür nicht und der Test endet. Renditen werden an diesem Tag nicht angesehen.
-- **Auswertung 3. 4. 2028:** erst ab 150 Beobachtungen je Gruppe und 10 Einstiegsmonaten, sonst einmal verlängern bis
-  2. 4. 2029. **Verworfen** ist eine Hypothese bei Differenz ≤ 0 oder t < 2,4. Dann bleibt die Ebene reine Anzeige und
-  wird nicht mit anderen Schwellen neu versucht. **Bestätigt** heißt: Gruppe A liegt zusätzlich nach Kosten vor dem
-  Welt-ETF. Auch dann erst Vorschlag an Noah, kein Automatismus.
-- **Ehrliche Erwartung:** Bei 15 Prozentpunkten Streuung, 15 neuen Beobachtungen je Gruppe und Monat (Annahme) und 12
-  Monaten wird erst ein Unterschied von rund 5 Prozentpunkten in 63 Tagen verlässlich sichtbar. Kleinere, realistischere
-  Effekte bleiben wahrscheinlich unentschieden. Der sichere Ertrag ist das zeitpunktgenaue Archiv.
-- **Bekannte Grenze:** Die Trend-Ebene ist bei `momentum_trend` durch die Auswahl fast immer erfüllt und wird deshalb
-  nicht als Hypothese geprüft. Bei Banken sagt der Free Cashflow wenig aus, H3 wird ohne Finanzwerte gerechnet.
+- **Versuchszähler:** 1 Prüffrage, 3 Beschreibungen ohne Urteil. Drei gleichrangige Fragen hätten eine höhere Hürde und
+  damit noch weniger Aussicht auf eine Antwort bedeutet.
+- **Kritischer Wert:** t ≥ 2,3, nicht 1,7. Newey-West ist bei 24 überlappenden Monaten zu großzügig; mit 2,3 liegt der
+  Fehlalarm in der Simulation bei 4 bis 5 %.
+- **Zwischenprüfungen nur der Daten, 5. 4. 2027 und 3. 4. 2028:** Haben weniger als 60 % der Einträge einen gültigen Wert
+  für H1, taugt Yahoo dafür nicht und der Test endet. Renditen werden an diesen Tagen nicht angesehen.
+- **Auswertung einmal, 16. 4. 2029:** mindestens 20 Einstiegsmonate mit je 300 gültigen Werten, sonst „unentschieden“.
+  **Bestätigt** bei t ≥ 2,3. Ein Vorschlag an Noah braucht zusätzlich, dass die bessere Hälfte nach Spread und 2 €
+  Ordergebühr auf 530 € in Euro vor dem Welt-ETF liegt; auch dann kein Automatismus. **Widerlegt**, wenn die
+  Rangkorrelation plus 2,3 Standardfehler unter 0,03 bleibt (bei 15 Prozentpunkten Streuung rund 0,7 Punkte zwischen
+  besserer und schlechterer Hälfte in 63 Tagen, kaum mehr als Gebühr und Spread). **Unentschieden** sonst. Außer bei
+  „bestätigt“ bleibt die Ebene reine Anzeige und wird nicht mit anderen Schwellen neu versucht.
+- **Ehrliche Erwartung** (Simulation mit Zufallszahlen: 500 Aktien je Monat, 24 Monate, dazu ein gemeinsamer Stil-Effekt,
+  der die Rangkorrelation je Fenster um 0,03 oder 0,06 streuen lässt):
+
+| wahre Rangkorrelation | bestätigt | widerlegt | unentschieden |
+|---|---|---|---|
+| 0 | 4 bis 5 % | 34 bis 60 % | 36 bis 61 % |
+| 0,03 | 34 bis 60 % | 4 bis 5 % | 36 bis 61 % |
+| 0,05 | 65 bis 94 % | 0 bis 1 % | 5 bis 34 % |
+
+  „Unentschieden“ ist also gut möglich und kein Urteil gegen die Kennzahl. Der sichere Ertrag ist das zeitpunktgenaue
+  Archiv.
+- **Bekannte Grenzen:** H1 gilt für große US-Aktien, nicht für die übrigen Märkte der App. Yahoo rundet Gewinne je Aktie auf
+  Cent, eine Überraschung nahe 0 ist deshalb Rundung. Viele europäische Firmen melden halbjährlich und haben dort keine
+  Überraschung. Die Trend-Ebene ist bei `momentum_trend` durch die Auswahl fast immer erfüllt und wird nicht geprüft.
 
 ```
 python -m find_stocks.ertragsdaten lade SAP.DE NVDA     # Rohwerte holen und Bewertung zeigen (läuft sonst im Tageslauf)
@@ -3336,3 +3377,5 @@ python -m find_stocks.ertragsdaten stand SAP.DE         # nur gespeicherter Stan
 |---|---|---|---|
 | Lücken in den Fundamentaldaten | fehlende Qualitätswerte ändern kein Kaufsignal | Aktien, die mit vollständigen Werten die Schwelle 0,90 über- oder unterschreiten, heutiger Stand, ohne Renditen | keine Aktie wechselt (dann reiner Anzeigefehler) |
 | 10 statt 3 Plätze (nur Kurse nötig, zeitpunktgenau rückrechenbar) | gleicher Rückgang, gleiche Streuung | Median, 10-%-Quantil und Rückgang aus 200 Läufen nach Kosten und Steuern, Kapital 1.600 und 5.000 € | Rückgang weniger als 5 Punkte kleiner oder Median mehr als 0,5 Punkte schlechter |
+| Vergleichsindex mit Dividenden | das Alpha je Trade der Etiketten „schwach“ und „belastbar“ bleibt mit Total-Return-Index in beiden Hälften > 0 bei t ≥ 2 | Runde 9 und 12 unverändert, nur Vergleich je Markt mit thesaurierender Reihe (Yahoo-Kursindex plus Dividendenrendite), t mit Newey-West über die Haltedauer | Etikett des Markts wird auf „nicht belegt“ gesetzt, wenn t < 2 oder eine Hälfte ≤ 0 |
+| „Robust“ am Alpha statt am Netto (`backtest.robust`) | das Urteil trennt Können vom steigenden Markt, Zufallskäufe derselben Aktien und Haltedauer bekommen es selten | Anteil „robust“ bei 200 Zufallsauswahlen je Setup, alte Prüfung gegen Prüfung mit t des Alphas ≥ 3 | höchstens 5 % der Zufallsauswahlen sind mit der alten Prüfung robust (dann bleibt sie) |
