@@ -2878,6 +2878,60 @@ python -m find_stocks.runde35 --db KOPIE.db --aus runde35                       
 python -m find_stocks.runde35 --db KOPIE.db --markt eu uk ch_nord ca au --aus runde35   # Gegenprobe
 ```
 
+**Lauf Runde 35, 24. 12. 2026.** Kurse aus der DB-Kopie runde8c/slim (bis 4. 12. 2026), für den zeitpunktgenauen Lauf
+ergänzt um 82 ausgeschiedene S&P-500-Firmen mit brauchbaren Kursen (von 346; Yahoo, Sektoren aus der Kopie runde21).
+758 Aktien, 4.523 Trades. Gegenprobe: 792 Aktien, 4.815 Trades, frisch von Yahoo. 200 Läufe, 5.000 €, nach Kosten und
+Steuern. **Von 10 Prüfungen besteht eine: P5_frei (5 statt 3 Plätze, ohne Sektor-Grenze).**
+
+Teil A, Median % pro Jahr / größter Rückgang 2012–2026 (Welt-ETF 12,1 % / −18):
+
+| Variante | USA + DE zeitpunktgenau (zählt) | 2012–2018 | 2019–2026 | Urteil | Gegenprobe andere Länder | heutige Listen USA + DE |
+|---|---|---|---|---|---|---|
+| P3_frei (Basis) | 12,1 / −25 | 13,1 / −14 | 12,7 / −26 | | 9,8 / −37 | 13,3 / −30 |
+| P3_app | 11,3 / −25 | 13,2 / −14 | 11,0 / −24 | nein | 10,1 / −36 | 14,2 / −30 |
+| P3_max1 | 11,8 / −23 | 12,3 / −14 | 12,2 / −23 | nein (Rückgang) | 10,6 / −35 | 14,4 / −28 |
+| **P5_frei** | **12,9 / −20** | **13,5 / −13** | **13,3 / −22** | **bestanden** | 10,7 / −32 | 13,7 / −23 |
+| P5_app | 11,1 / −22 | 12,7 / −12 | 9,9 / −26 | nein | 13,3 / −31 | 13,4 / −23 |
+| P5_max1 | 10,8 / −21 | 11,0 / −13 | 10,5 / −24 | nein | 12,7 / −32 | 12,8 / −21 |
+| P10_frei | 12,2 / −19 | 13,2 / −13 | 10,4 / −24 | nein (2. Hälfte −2,3 statt −2,0) | 11,7 / −29 | 13,5 / −18 |
+| P10_app | 9,7 / −18 | 9,9 / −12 | 9,9 / −19 | nein (Rendite) | 10,1 / −27 | 12,9 / −17 |
+| P10_max1 | 9,4 / −17 | 11,5 / −10 | 8,2 / −19 | nein (Rendite) | 9,6 / −25 | 13,7 / −16 |
+
+Pech bei der Auswahl (10-%-Quantil der Läufe, zeitpunktgenau): 3 Plätze 9,4 %, 5 Plätze 10,9 %, 10 Plätze 10,7 %.
+Mit 1.600 € Start P3_frei 12,9 / −26 und P5_frei 13,5 / −21, mit 1.000 € 12,8 / −26 und 12,7 / −21. 10 Plätze
+kaufen unter 2.000 € gar nichts, weil jede Position unter der Mindestgröße von 200 € läge.
+
+Teil B (gegen P5_max1, zeitpunktgenau):
+
+| Variante | % pro Jahr | Rückgang | nach 12 Monaten: Median | 10-%-Quantil | Starts mit Verlust | Urteil |
+|---|---|---|---|---|---|---|
+| P5_max1 | 10,8 | −21 | +9,7 % | −4,5 % | 20 % | |
+| E1_staffel | 9,4 | −21 | +10,5 % | −4,8 % | 20 % | nein |
+| E2_schwacher_tag | 11,8 | −24 | +9,8 % | −6,8 % | 24 % | nein |
+
+**Einordnung:**
+- **Mehr Plätze** ist der einzige Hebel, der in allen drei Datensätzen in dieselbe Richtung zeigt: Rückgang 5,7 / 4,9 /
+  7,3 Punkte kleiner, Rendite 0,8 / 0,9 / 0,4 Punkte höher (die beiden USA-Datensätze überschneiden sich). Die Rendite selbst ist nicht belegbar besser (Differenz je
+  Kalenderjahr t 0,6 und −0,1), „gleich“ ist die richtige Lesart. Die Gegenprobe verfehlt die 5 Punkte um 0,1.
+- **Sektor-Grenze:** kein verlässliches Ergebnis. Bei 5 Plätzen kostet max1 zeitpunktgenau 2,1 Punkte im Jahr, bringt in
+  den anderen Ländern 2,0 und kostet mit heutigen Listen 0,9; der Rückgang ändert sich um höchstens 2 Punkte in beide
+  Richtungen. In den USA verdrängt sie Technologie und Industrie (Ø +6,5 bis +6,8 % je Trade) zugunsten von Basiskonsum
+  und Immobilien (+0,9 bis +2,0 %). Das passt zu Runde 29. Die Grenze der App bleibt damit ein unbelegtes Sicherheitsnetz.
+- **Staffeln und schwache Tage meiden** verhindern schlechte Starts nicht und bestehen nicht.
+- **Gegen den Welt-ETF:** P5_frei liegt 0,8 Punkte darüber (67 % der Läufe), in den anderen Ländern 1,4 darunter. Von 264
+  ausgeschiedenen Firmen fehlen die Kurse, die echten Zahlen sind also eher schlechter. Der ETF bleibt mit −18 % ruhiger.
+
+**Nachgerechnet, nicht Teil des Kriteriums:** So wie die App kleine Depots führt (Positionen zu 20 %, Rest Bargeld ohne
+Zinsen), zeitpunktgenau / andere Länder: 3 Positionen 8,5 / −16 und 7,3 / −26, 4 Positionen 11,2 / −18 und 9,7 / −29,
+5 Positionen 12,9 / −20 und 10,7 / −32. Wer von 3 × 20 % auf 5 × 20 % geht, holt also Rendite, trägt aber auch etwas mehr
+Rückgang, weil mehr Geld investiert ist.
+
+**Grenzen:** ein einziger Kursverlauf, Rückgang mit Monatsschlüssen, `app` ohne Marktbreite, Zins-Vorsicht und
+Länderlimit, 28 Trades (Gegenprobe 216) ohne Sektor-Angabe laufen ungebremst.
+
+**Folge:** In der App ändert sich ohne Noahs Entscheid nichts. Vorgeschlagen wird: 5 Plätze statt 2 bis 3 für Depots ab
+etwa 1.100 €. Heute lässt `limits.py` dort bei einem Stop-Abstand von 14 % nur 2 bis 3 Positionen zu (Gesamtrisiko).
+
 # Runde 24: Oliver Kells Regeln und „Bad stocks“-Warnzeichen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah schickte Infografiken (Oliver Kell „983 % in einem Jahr“, „How to spot bad stocks“) und sagte
