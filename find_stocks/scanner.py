@@ -462,8 +462,8 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                 cand.sizing_ok = False
                 cand.sizing_note = "Datenproblem"
             if prof.get("market_light") and sig.side == "long" and not bull:
-                cand.warnings.insert(0, "Marktampel rot: der Index liegt unter seiner 200-Tage-Linie, keine neuen Käufe "
-                                        "(Schalter im Profil).")
+                cand.warnings.insert(0, "Index-Ampel rot: Der Index liegt unter seiner 200-Tage-Linie, keine neuen Käufe "
+                                        "(Einstellungen › Kauf- und Verkaufsregeln).")
                 cand.sizing_ok = False
                 cand.sizing_note = MARKET_LIGHT_NOTE
                 info["dropped_market_light"] = info.get("dropped_market_light", 0) + 1
@@ -780,7 +780,7 @@ def journal(conn: sqlite3.Connection, cands: list[Candidate], broker_key: str | 
     conn.commit()
 
 
-MARKET_LIGHT_NOTE = "Marktampel rot"
+MARKET_LIGHT_NOTE = "Index-Ampel rot"
 JOURNAL_FALLBACK_POSITION_EUR = 1000.0   # alte Einträge ohne gespeicherte Größe: wie der Backtest-Standard
 
 

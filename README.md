@@ -4,7 +4,7 @@ Konsolen-Screener, der Aktien aus 15 Märkten (USA mit S&P 500/400/600, Deutschl
 
 - **Horizont**: Kurz (3–10 Tage), Swing (2–6 Wochen) oder Mittel (2–6 Monate), einstellbar oder automatisch nach Backtest
 - **Stop-Loss, Ziele und Trailing ATR Stop (Chandelier)**, der ATR-Multiplikator wird **pro Aktie kalibriert**
-- **Trailing-Stop und Trailing-Take-Profit in ATR** je Profil einschaltbar (Einstellungen › Trailing-Stop und Take-Profit), Start in R und Abstand wählbar, Standard aus: Im Test kosteten sie Rendite (`docs/experimente.md`, Runde 8d)
+- **Trailing-Stop und Trailing-Take-Profit in ATR** je Profil einschaltbar (Einstellungen › Kauf- und Verkaufsregeln), Start in R und Abstand wählbar, Standard aus: Im Test kosteten sie Rendite (`docs/experimente.md`, Runde 8d)
 - **Ordergröße** aus dem Profil (Startkapital, freies Cash, Risiko pro Trade oder `auto` nach Risikoklasse)
 - **Gebühren** von Trade Republic (Bestpreis 1 €, Direktpreis 2 €) und Scalable Capital (FREE, PRIME+, gettex/Xetra) plus geschätzter Spread
 - **Steuern** (Abgeltungssteuer, Soli, Kirchensteuer, Sparer-Pauschbetrag, Aktien- und allgemeiner Verlusttopf). In der App unter Depot → Steuer: Freibetrag und Verlusttöpfe, was jede Position heute nach Gebühren und Steuer netto bringt (ETFs mit 30 % Teilfreistellung), Live-Vorschau im Verkaufsformular, Hinweise zum Jahresende und „Steuerstand anpassen“ für Werte aus der Broker-Abrechnung
@@ -40,7 +40,7 @@ find-stocks daten historie               # einmalig 20 Jahre Kurse für Backtest
 find-stocks daten info                   # Sektor, Land, Qualität, Value, Days-to-Cover (monatlich reicht)
 
 # 3. Setups einmal historisch testen (liefert Trefferquoten für den Scan)
-#    In der App: Aktien-Ideen › Auswertung › „Backtest neu rechnen“ (gleicher Standardlauf, eigener Prozess)
+#    In der App: Aktien-Ideen › Regeltests › „Backtest neu rechnen“ (gleicher Standardlauf, eigener Prozess)
 find-stocks backtest --profil Haupt
 #    Ohne lange Kurshistorie (z. B. Cloud): Trefferquoten aus einem Datenstand übernehmen
 find-stocks backtest --profil Haupt --aus-datei snapshot.json
@@ -88,7 +88,7 @@ die Reihen der jeweiligen Ansicht. Erfolgreich geprüfte Reihen werden 15 Minute
 Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntfy.sh), ohne Konto und ohne Kosten.
 
 1. App **ntfy** aus dem App Store laden.
-2. In find-stocks unter **Einstellungen (Zahnrad) › Push-Alarme** auf „Thema erzeugen“ tippen.
+2. In find-stocks unter **Einstellungen (Zahnrad) › Benachrichtigungen** auf „Thema erzeugen“ tippen.
 3. In ntfy auf + tippen, das angezeigte Thema eintragen (Server ntfy.sh) und abonnieren. Dann „Test senden“.
 
 **Ruhe-Modus:** Aufs Handy kommt nur, was etwas zu tun verlangt. Jede Meldung höchstens einmal am Tag.
@@ -107,7 +107,7 @@ Zusätzlicher Schutz: Wer das Thema kennt, kann mitlesen. Mit einem reservierten
 
 ## Abrechnungen von Trade Republic einlesen
 
-Depot › Aktivität › „Abrechnungen oder CSV einlesen“: PDFs oder den CSV-Transaktionsexport auswählen, Vorschau prüfen, „Ausgewählte buchen“.
+Depot › Buchungen › „Abrechnungen oder CSV einlesen“: PDFs oder den CSV-Transaktionsexport auswählen, Vorschau prüfen, „Ausgewählte buchen“.
 Im Terminal: `find-stocks import ~/Downloads/TR --profil Haupt` (Vorschau), mit `--buchen` buchen.
 
 - Erkannt werden Käufe, Verkäufe, Sparplan-/Saveback-Ausführungen und Dividenden, im alten Layout und im Layout seit 2026.
@@ -196,13 +196,13 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** besch
 
 **Datenprüfung (fail closed)**: Jede Kursreihe wird gegen den Handelskalender ihres Index geprüft. Hängt sie mehr als 2 Handelstage hinterher, fehlen in den letzten 60 Handelstagen mehr als 3 Tage oder steht der Kurs 5 Tage ohne Umsatz still, meldet der Scan die Aktie nicht (mit `--alle` sichtbar, aber ohne Größe). Bei offenen Positionen erscheint eine Warnung, weil der Stop-Check sonst auf alten Kursen beruht. Sind die Indexkurse selbst älter als 2 Werktage, warnt der Scan vor dem Ergebnis.
 
-**Screener gegen Welt-ETF (`find-stocks vergleich --profil …`)**: Jeder echte Screener-Trade wird mit einem Schatten-Trade verglichen: derselbe Euro-Betrag am selben Tag in den Vanguard FTSE All-World (`vergleich.etf` in settings.yaml), beim Verkauf derselbe Anteil wieder raus. Dazu das ganze Profil mit Cash gegen „Startkapital am ersten Tag in den ETF“ und ein Urteil (vor 12 Monaten „noch zu früh“). Die App zeigt das unter Screener › Lernen (Karte „Screener gegen ETF“), auch für die Signale des Vorwärtstests. ETF-Käufe und importierte Sparpläne zählen nicht als Screener-Trade.
+**Screener gegen Welt-ETF (`find-stocks vergleich --profil …`)**: Jeder echte Screener-Trade wird mit einem Schatten-Trade verglichen: derselbe Euro-Betrag am selben Tag in den Vanguard FTSE All-World (`vergleich.etf` in settings.yaml), beim Verkauf derselbe Anteil wieder raus. Dazu das ganze Profil mit Cash gegen „Startkapital am ersten Tag in den ETF“ und ein Urteil (vor 12 Monaten „noch zu früh“). Die App zeigt das unter Depot › Rendite, für die Signale des Vorwärtstests unter Aktien-Ideen › Regeltests. ETF-Käufe und importierte Sparpläne zählen nicht als Screener-Trade.
 
-**Wochenbericht (`find-stocks wochenbericht`)**: Alle Profile (Testprofile und echtes Depot) gegen den Welt-ETF über denselben Zeitraum: Startkapital am Tag, an dem das Profil angelegt wurde, gegen denselben Betrag an diesem Tag im ETF. Tabelle mit Wert, Ergebnis, ETF, Differenz, Veränderung zur Vorwoche sowie bester und schlechtester Position im Zeitraum. Läuft im Tageslauf mit, speichert einen Stand pro Tag (für die Wochenveränderung), schreibt `~/.find_stocks/berichte/wochenbericht-JJJJ-KWnn.md` und steht im Datenstand für den Chat. Ein- und Auszahlungen (Depot › Bestand › „Ein- oder Auszahlung eintragen“, `/api/cashflow`, oder aus dem PDF-Import, Tabelle `deposits`) zählen nicht als Gewinn. Von Hand geändertes Startkapital ohne Eintrag dort erkennt der Bericht nicht.
+**Wochenbericht (`find-stocks wochenbericht`)**: Alle Profile (Testprofile und echtes Depot) gegen den Welt-ETF über denselben Zeitraum: Startkapital am Tag, an dem das Profil angelegt wurde, gegen denselben Betrag an diesem Tag im ETF. Tabelle mit Wert, Ergebnis, ETF, Differenz, Veränderung zur Vorwoche sowie bester und schlechtester Position im Zeitraum. Läuft im Tageslauf mit, speichert einen Stand pro Tag (für die Wochenveränderung), schreibt `~/.find_stocks/berichte/wochenbericht-JJJJ-KWnn.md` und steht im Datenstand für den Chat. Ein- und Auszahlungen (Depot › Buchungen › „Ein- oder Auszahlung eintragen“, `/api/cashflow`, oder aus dem PDF-Import, Tabelle `deposits`) zählen nicht als Gewinn. Von Hand geändertes Startkapital ohne Eintrag dort erkennt der Bericht nicht.
 
 **Depot-Backtest nach Steuern**: `find-stocks backtest` spielt die Trades zusätzlich mit einem kleinen Depot nach (`--kapital`, Standard Profil-Kapital, `--plaetze 3`): ganze Stücke, Gebühr je Order, Spread, Euro-Dollar-Kurs, Abgeltungsteuer mit Soli, Freibetrag und Aktien-Verlusttopf, am Ende alles verkauft und versteuert. Maßstab ist dasselbe Kapital im Welt-ETF mit Vorabpauschale. Weil mit 3 Plätzen wenige Trades entscheiden, laufen 200 Varianten mit zufälliger Auswahl unter den Signalen eines Tages (`--laeufe`). `--marktampel` rechnet mit Marktampel, `--zeitpunktgenau` nur mit den Tagen, an denen eine US-Aktie wirklich im S&P 500 war, plus ausgeschiedenen Firmen (vorher einmal `find-stocks daten ausgeschiedene`). Ergebnisse: docs/experimente.md. Ohne `--zeitpunktgenau` wird mit heutigen Indexlisten gerechnet, das macht das Ergebnis zu gut (Überlebens-Verzerrung).
 
-**Marktampel** (Profil, Standard aus): keine neuen Käufe, solange der Index des Markts unter seiner 200-Tage-Linie liegt. Signale erscheinen dann gesperrt und zählen nicht im Vorwärtstest. Schalter in der App unter Einstellungen oder `find-stocks profil aendern NAME --marktampel an`.
+**Index-Ampel** (im Terminal `--marktampel`, Standard aus): keine neuen Käufe, solange der Index des Markts unter seiner 200-Tage-Linie liegt. Signale erscheinen dann gesperrt und zählen nicht im Vorwärtstest. Schalter in der App unter Einstellungen › Kauf- und Verkaufsregeln oder `find-stocks profil aendern NAME --marktampel an`.
 
 **Einstieg**: Kauf zur Eröffnung des nächsten Handelstags, solange sie höchstens 0,5 ATR (ATR des Horizonts am Signaltag) über dem Signal-Schluss liegt, wie im Backtest (`entry.max_gap_atr`). Die App nennt dafür ein Limit = Signal-Schluss + 0,5 ATR (`entry.limit_atr`); öffnet die Aktie darüber, gab es im Backtest keinen Kauf.
 

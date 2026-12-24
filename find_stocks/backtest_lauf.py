@@ -1,4 +1,4 @@
-"""Backtest aus der App neu rechnen (Knopf unter Aktien-Ideen › Auswertung).
+"""Backtest aus der App neu rechnen (Knopf unter Aktien-Ideen › Regeltests).
 
 Läuft als eigener Prozess: `python -m find_stocks.backtest_lauf --profil NAME`. Ein voller Backtest braucht viel
 Speicher. Reicht er im Docker-Container nicht, beendet das System nur diesen Prozess, die App läuft weiter und

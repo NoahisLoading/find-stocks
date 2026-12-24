@@ -1,6 +1,7 @@
 """Zusatzansichten der App: Depot-Risiko, Watchlist mit Alarmen, Termin-Kalender, Vergleich gegen Index/Sektor."""
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from collections import Counter
 from datetime import date, timedelta
@@ -193,15 +194,15 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
     lights = [
         {"label": "Größte Position", "value": f"{biggest:.0f} %",
          "color": light(biggest <= max_w, biggest <= max_w * 1.5), "hint": f"Richtwert bis {max_w:.0f} %"},
-        {"label": "Trading-Positionen", "value": f"{len(tpos)} von max. {lctx.max_positions}",
+        {"label": "Einzelaktien", "value": f"{len(tpos)} von max. {lctx.max_positions}",
          "color": light(len(tpos) <= lctx.max_positions, False),
          "hint": f"bei {lctx.plan.get('equity', equity):,.0f} € Depot, {limits.LEVEL_TEXT[lctx.level]}".replace(",", ".")},
         *_klumpen_lights([r for p, r in zip(pos, rows) if p in tpos and r["asset_class"] == "Aktien"], lctx),
-        {"label": "Korrelation max.", "value": f"{max_corr:.2f}".replace(".", ",") if max_corr is not None else "–",
+        {"label": "Höchste Korrelation", "value": f"{max_corr:.2f}".replace(".", ",") if max_corr is not None else "–",
          "color": light(max_corr is None or max_corr <= lctx.max_corr, max_corr is not None and max_corr <= lctx.max_corr + .1),
          "hint": f"Limit {lctx.max_corr:.2f}".replace(".", ",")},
         {"label": "Offenes Risiko", "value": f"{open_risk / equity * 100:.1f} % von {lctx.open_risk_cap_pct:.1f} %".replace(".", ",") if equity else "–",
-         "color": light(open_risk <= lctx.open_risk_cap_eur, open_risk <= lctx.open_risk_cap_eur * 1.2), "hint": ""},
+         "color": light(open_risk <= lctx.open_risk_cap_eur, open_risk <= lctx.open_risk_cap_eur * 1.2), "hint": "Verlust, wenn alle Stops greifen"},
     ]
     return {"equity": equity, "cash": prof["cash"], "cash_pct": prof["cash"] / equity * 100 if equity else 100.0,
             "positions": [{k: v for k, v in r.items() if k != "sign"} for r in rows],
@@ -209,7 +210,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
             "countries": _shares(rows, "country"), "asset_classes": _shares(rows, "asset_class"),
             "usd_pct": usd / equity * 100 if equity else 0.0,
             "fx_pct": foreign / equity * 100 if equity else 0.0, "stress": stress, "lights": lights,
-            "limits": lctx.summary(), "plan": lctx.plan,
+            "limits": lctx.summary(), "limits_detail": dataclasses.asdict(lctx), "plan": lctx.plan,
             "depot": {"core_eur": dsplit.core_eur, "dust_eur": dsplit.dust_eur,
                       "core_hint": rules.core_hint(dsplit.core_eur, equity)}}
 

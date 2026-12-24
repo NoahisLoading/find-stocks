@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-from .. import data, portfolio, risk, sectors
+from .. import config, data, portfolio, risk, sectors
 from .. import markets as markets_mod
 
 PERIODS = {"1T": "1 Tag", "1W": "1 Woche", "1M": "1 Monat", "3M": "3 Monate", "YTD": "seit Jahresanfang",
@@ -49,6 +49,13 @@ SUFFIX_COUNTRY = {".HK": "Hongkong", ".SI": "Singapur", ".T": "Japan", ".AX": "A
                   ".PA": "Frankreich", ".AS": "Niederlande", ".MI": "Italien", ".MC": "Spanien", ".HE": "Finnland",
                   ".LS": "Portugal", ".BR": "Belgien", ".DE": "Deutschland", ".NS": "Indien", ".BO": "Indien",
                   ".KS": "Südkorea", ".KQ": "Südkorea", ".TW": "Taiwan", ".TWO": "Taiwan"}
+
+
+def anzeige_name(name: str | None, ticker: str) -> str:
+    """Name für die Oberfläche; ist nur das Kürzel gespeichert, der Name aus der Sparplan-Liste (settings.yaml)."""
+    if name and name != ticker:
+        return name
+    return next((e["name"] for e in config.settings().get("savings", {}).get("etfs", []) if e["ticker"] == ticker), ticker)
 
 
 def _country_fallback(ticker: str, market: str) -> str:
@@ -354,7 +361,7 @@ def screener_payload(conn: sqlite3.Connection, profile: str | None, scan: dict |
         else:
             rcls = None
         rows.append({
-            "ticker": tk, "name": x["name"] or tk, "market": x["market"], "currency": x["currency"],
+            "ticker": tk, "name": anzeige_name(x["name"], tk), "market": x["market"], "currency": x["currency"],
             "sector": x["sector"], "industry": x["industry"], "country": x["country"],
             "price": price, "price_eur": price * fx if price and fx else None,
             "cap_eur": f("market_cap") * _cap_fx(x["currency"], fx) if f("market_cap") and fx else None,

@@ -429,7 +429,17 @@ def depot_day_payload(conn, profile: str) -> dict:
         rows.append({"ticker": ticker, "date": last_day, "change_pct": change,
                      "news": {k: headline[k] for k in ("title", "source", "link")} if headline else None,
                      "dividend": {k: event[k] for k in ("pay_date", "status")} if event else None})
-    return {"rows": rows}
+    return {"rows": mit_namen(conn, rows)}
+
+
+def mit_namen(conn, rows: list[dict]) -> list[dict]:
+    """Ergänzt Zeilen mit Kürzel um den Namen aus der Datenbank, damit die App nirgends nur Kürzel zeigt."""
+    tickers = sorted({r["ticker"] for r in rows if r.get("ticker")})
+    names = {r["ticker"]: r["name"] for r in conn.execute(
+        f"SELECT ticker, name FROM securities WHERE ticker IN ({','.join('?' * len(tickers))})", tickers)} if tickers else {}
+    for r in rows:
+        r["name"] = market.anzeige_name(names.get(r.get("ticker")) or r.get("name"), r.get("ticker"))
+    return rows
 
 
 def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dict]:
@@ -450,10 +460,10 @@ def positions_payload(conn, profile: str, apply_stops: bool = False) -> list[dic
         fx = data.fx_rate(conn, p["currency"])
         warnings = list(c.warnings)
         if p["currency"] != "EUR" and p.get("fx_entry") and abs(fx / p["fx_entry"] - 1) > 0.02 and p["stop"]:
-            warnings.append(f"Der Dollar hat sich seit dem Kauf um {abs(fx / p['fx_entry'] - 1) * 100:.1f} % bewegt: "
+            warnings.append(f"Der Wechselkurs hat sich seit dem Kauf um {abs(fx / p['fx_entry'] - 1) * 100:.1f} % bewegt: "
                             f"Stop beim Broker auf {p['stop'] * fx:.2f} € anpassen".replace(".", ","))
         out.append(clean({
-            "id": p["id"], "ticker": p["ticker"], "name": sec.get("name"), "side": p["side"], "shares": p["shares"],
+            "id": p["id"], "ticker": p["ticker"], "name": market.anzeige_name(sec.get("name"), p["ticker"]), "side": p["side"], "shares": p["shares"],
             "entry": p["entry_price"], "entry_date": p["entry_date"], "price": c.price, "price_eur": c.price_eur,
             "pnl_pct": c.pnl_pct, "stop": p["stop"], "initial_stop": p["initial_stop"], "tp1": p["tp1"],
             "tp2": p["tp2"], "tp2_from_profile": bool(p.get("tp2_from_profile")),
@@ -485,7 +495,7 @@ def tax_payload(conn, profile: str) -> dict:
         px = data.last_close(conn, p["ticker"]) or p["entry_price"]
         pv = portfolio.preview_sell(conn, p, px, data.fx_rate(conn, p["currency"]))
         sec = universe.ensure_security(conn, p["ticker"])
-        items.append({"ticker": p["ticker"], "name": sec.get("name"), "instrument": p["instrument"],
+        items.append({"ticker": p["ticker"], "name": market.anzeige_name(sec.get("name"), p["ticker"]), "instrument": p["instrument"],
                       "pnl": pv["net_before_tax"], "value": pv["value"], "fee": pv["fee"],
                       "vap": pv.get("vorabpauschale") or 0.0})
     summ = tax.summary(conn, prof, year)
@@ -1730,7 +1740,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/backtest":
                 return self._json(backtest_payload(conn, prof))
             if u.path == "/api/risk":
-                return self._json(extras.risk_payload(conn, prof))
+                risiko = extras.risk_payload(conn, prof)
+                mit_namen(conn, risiko["positions"])
+                return self._json(clean(risiko))
             if u.path in ("/api/watchlist", "/api/calendar"):
                 with STATE.lock:
                     scan = STATE.scans.get(prof)
@@ -1820,7 +1832,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(stock.plans_payload(conn, prof))
             if u.path == "/api/kernplan":   # ETF-Kern und Screener-Teil gemeinsam planen
                 from . import kernplan
-                return self._json(kernplan.payload(conn, prof))
+                plan = kernplan.payload(conn, prof)
+                plan["deposit_positions"] = mit_namen(conn, plan["deposit_positions"])
+                return self._json(plan)
             if u.path == "/api/etfs":
                 return self._json(stock.etf_list())
             if u.path == "/api/compare":
@@ -1847,7 +1861,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Stückzahl muss größer als 0 sein")
                 return self._json(clean(portfolio.preview_sell(conn, pos, price, fx, sh)))
             if u.path == "/api/tradejournal":   # Trade-Journal: Notizen je Trade und Auswertung
-                return self._json(clean(tradejournal.payload(conn, prof)))
+                journal = tradejournal.payload(conn, prof)
+                mit_namen(conn, journal["entries"])
+                return self._json(clean(journal))
             if u.path == "/api/trimport":   # bisher eingelesene TR-Abrechnungen
                 from .. import trimport
                 return self._json(trimport.history(conn, prof))
@@ -1855,7 +1871,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(portfolio.trades(conn, prof, 50))
             if u.path == "/api/vergleich":   # Screener gegen Welt-ETF: echte Trades, Signale, Depot-Backtest
                 from .. import vergleich
-                return self._json(clean(vergleich.payload(conn, prof)))
+                gegen = vergleich.payload(conn, prof)
+                mit_namen(conn, (gegen.get("depot") or {}).get("trades") or [])
+                return self._json(clean(gegen))
             if u.path == "/api/job":
                 return self._json(job_view())
             if u.path == "/api/push":
@@ -2176,7 +2194,9 @@ class Handler(BaseHTTPRequestHandler):
                 dividends.refresh(conn, dividends.held_tickers(conn, b["profil"]), max_age_days=0)
                 return self._json({"ok": True})
             if u.path == "/api/alerts/seen":   # nur die Hinweise des offenen Profils (und allgemeine)
-                if b.get("profil"):
+                if b.get("id") is not None:   # nur dieser eine Hinweis
+                    conn.execute("UPDATE alerts SET seen=1 WHERE id=? AND (profile IS NULL OR profile=?)", (int(b["id"]), b.get("profil")))
+                elif b.get("profil"):
                     conn.execute("UPDATE alerts SET seen=1 WHERE profile IS NULL OR profile=?", (b["profil"],))
                 else:
                     conn.execute("UPDATE alerts SET seen=1")
