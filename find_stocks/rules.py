@@ -63,6 +63,12 @@ def is_fund_instrument(instrument: str | None) -> bool:
     return instrument in FUND_INSTRUMENTS
 
 
+def zur_basis(instrument: str | None, ticker: str, name: str | None = None) -> bool:
+    """Zählt eine Position in der Aufteilung zur ETF-Basis? Fonds und ETFs ja, Gold und andere ETCs auch, solange sie
+    nicht gehebelt sind. Für die Steuer bleibt ein ETC kein Fonds (is_fund_instrument)."""
+    return is_fund_instrument(instrument) or (instrument == "etc" and not is_leveraged(ticker, name))
+
+
 def is_bond_fund(name: str | None) -> bool:
     """Renten-/Geldmarktfonds laut Name (nur sinnvoll, wenn der Wert ein Fonds ist)."""
     return bool(_BOND.search(name or ""))
@@ -74,7 +80,8 @@ def is_leveraged(ticker: str, name: str | None) -> bool:
         return True
     # "3GOL", "3LUS", "2NVD": Kürzel mit führender Hebelzahl (WisdomTree/GraniteShares/Leverage Shares). Nur ohne
     # Namen oder bei einem ETP-Emittenten, sonst trifft es Aktien wie 8TRA.DE (Traton) oder 3IN.L (3i Infrastructure).
-    lead = bool(re.match(r"^[2-9][A-Z]{2,5}(\.[A-Z]{1,3})?$", ticker))
+    # Xetra-Gold heißt 4GLD.DE: Die 4 gehört zum Kürzel und ist kein Hebel.
+    lead = bool(re.match(r"^[2-9][A-Z]{2,5}(\.[A-Z]{1,3})?$", ticker)) and ticker.split(".")[0] != "4GLD"
     return lead and (not txt.strip() or bool(_LEV_ISSUER.search(txt)))
 
 

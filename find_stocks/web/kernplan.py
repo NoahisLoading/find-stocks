@@ -151,6 +151,7 @@ def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Times
     trs = corporate.split_adjust(conn, [dict(r) for r in conn.execute(
         "SELECT * FROM trades WHERE profile=? ORDER BY date, id", (prof["name"],))])
     pos = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM positions WHERE profile=?", (prof["name"],))}
+    namen = _namen(conn)
     closes: dict[str, pd.Series] = {}
     scr, etf = [], []
     for t in points:
@@ -188,7 +189,7 @@ def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Times
             c = closes[p["ticker"]]
             px = c.asof(t) if len(c) else np.nan
             v = rules.position_value_eur(p["side"], sh, p["entry_price"] * p["fx_entry"], px)
-            if rules.is_fund(p["instrument"]):   # Aktien- und Renten-ETFs zählen zum Kern
+            if rules.zur_basis(p["instrument"], p["ticker"], namen.get(p["ticker"])):   # ETFs, Fonds und Gold
                 e_val += v
             else:
                 s_val += v
@@ -197,8 +198,15 @@ def _profile_history(conn: sqlite3.Connection, prof: dict, points: list[pd.Times
     return scr, etf
 
 
+def _namen(conn: sqlite3.Connection) -> dict[str, str | None]:
+    """Namen aller je gehaltenen ETCs, nur um gehebelte Produkte von Gold zu unterscheiden."""
+    return {r["ticker"]: r["name"] for r in conn.execute(
+        "SELECT DISTINCT p.ticker, s.name FROM positions p JOIN securities s ON s.ticker=p.ticker WHERE p.instrument='etc'")}
+
+
 def current_state(conn: sqlite3.Connection, prof: dict, plans: dict) -> dict:
-    """Heutiger Wert: Kern = Sparpläne + ETF-Positionen im Profil, Screener = Cash + übrige offene Positionen."""
+    """Heutiger Wert: Kern = Sparpläne + ETFs und Gold im Profil, Screener = Cash + übrige offene Positionen."""
+    namen = _namen(conn)
     core = float(plans["value"])
     screener = float(prof["cash"])
     for p in portfolio.open_positions(conn, prof["name"]):
@@ -209,7 +217,7 @@ def current_state(conn: sqlite3.Connection, prof: dict, plans: dict) -> dict:
         except RuntimeError:
             fx = float(p["fx_entry"])
         v = rules.position_value_eur(p["side"], p["shares"], p["entry_price"] * p["fx_entry"], px * fx)
-        if rules.is_fund(p["instrument"]):
+        if rules.zur_basis(p["instrument"], p["ticker"], namen.get(p["ticker"])):
             core += v
         else:
             screener += v
