@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from datetime import date, timedelta
 
 import numpy as np
@@ -94,6 +95,30 @@ def _beta(stock: pd.Series, bench: pd.Series) -> float | None:
 
 # ------------------------------------------------------------------ Depot-Risiko
 
+UNBEKANNT = "unbekannt"
+
+
+def _klumpen_lights(aktien: list[dict], lctx) -> list[dict]:
+    """Größter Sektor, größtes Land und größte Fremdwährung der Trading-Aktien (Long) als „n von m“. Der Sektor läuft
+    gegen dasselbe Limit wie beim Kauf. Land und Währung wie auf der Seite „Prüfung“: Klumpen heißt mehr als die
+    Hälfte und mindestens zwei. Aktien ohne Angabe gelten nie als gestreut, sie stehen als Hinweis daneben."""
+    out, n = [], len(aktien)
+    for key, label in (("sector", "Größter Sektor"), ("country", "Größtes Land"), ("currency", "Größte Fremdwährung")):
+        werte = [r[key].upper() if key == "currency" else r[key] for r in aktien]   # GBp (Pence) zählt als GBP
+        leer = werte.count(UNBEKANNT)
+        name, k = next(iter(Counter(w for w in werte if w not in (UNBEKANNT, "EUR")).most_common(1)), ("", 0))
+        if key == "sector":
+            limit = lctx.sector_limits.get(name, lctx.sector_base)
+            color, hint = "green" if k <= limit else "red", f"beim Kauf höchstens {limit}"
+        else:
+            color, hint = "orange" if k >= 2 and k * 2 > n else "green", "Klumpen ab mehr als der Hälfte der Aktien"
+        if leer:
+            color, hint = "orange" if color == "green" else color, f"{hint} · {leer} ohne Angabe"
+        value = f"{name}: {k} von {n}" if k else "keine Daten" if leer else "keine" if n else "–"
+        out.append({"label": label, "value": value, "color": color, "hint": hint})
+    return out
+
+
 def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
     """Verteilung, Stresstests und Klumpen-Ampel (angelehnt an Bloomberg PORT)."""
     s = config.settings()
@@ -116,8 +141,8 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
         klass = asset_class(p["ticker"], sec.get("name"), p.get("instrument") or "aktie", p["side"])
         rows.append({"ticker": p["ticker"], "name": sec.get("name") or p["ticker"], "market": sec["market"],
                      "asset_class": klass, "country": country_of(fund, sec, klass),
-                     # ohne Sektor ist es im Depot fast immer ein Fonds (ETF/ETP wie MSCI World oder Gold)
-                     "sector": _sector(fund, sec).replace("?", "ETF/ETP"),
+                     "sector": _sector(fund, sec).replace("?", "ETF/ETP" if rules.is_fund(
+                         p["ticker"], sec.get("name"), p.get("instrument") or "aktie") else UNBEKANNT),
                      "currency": p["currency"], "side": p["side"], "value_eur": value, "beta": round(float(beta), 2),
                      "stop_loss_eur": stop_loss, "sign": sign})
         if len(cl) > 60:
@@ -171,8 +196,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
         {"label": "Trading-Positionen", "value": f"{len(tpos)} von max. {lctx.max_positions}",
          "color": light(len(tpos) <= lctx.max_positions, False),
          "hint": f"bei {lctx.plan.get('equity', equity):,.0f} € Depot, {limits.LEVEL_TEXT[lctx.level]}".replace(",", ".")},
-        {"label": "Sektoren", "value": f"{len(by_sector)} verschieden" if rows else "–",
-         "color": light(len(by_sector) >= min(len(rows), 2) or len(rows) <= 1, True), "hint": ""},
+        *_klumpen_lights([r for p, r in zip(pos, rows) if p in tpos and r["asset_class"] == "Aktien"], lctx),
         {"label": "Korrelation max.", "value": f"{max_corr:.2f}".replace(".", ",") if max_corr is not None else "–",
          "color": light(max_corr is None or max_corr <= lctx.max_corr, max_corr is not None and max_corr <= lctx.max_corr + .1),
          "hint": f"Limit {lctx.max_corr:.2f}".replace(".", ",")},
@@ -195,6 +219,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
 def watch_add(conn: sqlite3.Connection, profile: str, ticker: str, above=None, below=None, note=None) -> dict:
     ensure_schema(conn)
     portfolio.get_profile(conn, profile)
+    above, below = _f(above), _f(below)
     sec = universe.ensure_security(conn, ticker.upper())
     if data.load_prices(conn, sec["ticker"]).empty:
         data.update(conn, [sec["ticker"]], log=lambda *_: None)
@@ -207,7 +232,7 @@ def watch_add(conn: sqlite3.Connection, profile: str, ticker: str, above=None, b
                  "ON CONFLICT(profile, ticker) DO UPDATE SET above=excluded.above, below=excluded.below, "
                  "note=COALESCE(excluded.note, watchlist.note), last_alert=NULL, "
                  "added_price=COALESCE(watchlist.added_price, excluded.added_price)",
-                 (profile, sec["ticker"], date.today().isoformat(), _f(above), _f(below), note, px0))
+                 (profile, sec["ticker"], date.today().isoformat(), above, below, note, px0))
     conn.commit()
     return {"ok": True, "ticker": sec["ticker"]}
 
@@ -222,7 +247,7 @@ def watch_remove(conn: sqlite3.Connection, profile: str, ticker: str) -> dict:
 def _f(v):
     if v in (None, ""):
         return None
-    return float(str(v).replace(",", "."))
+    return portfolio.parse_amount(v, "Alarm")
 
 
 def _added_price(conn: sqlite3.Connection, w: dict, df: pd.DataFrame) -> float | None:
@@ -259,16 +284,19 @@ def watch_payload(conn: sqlite3.Connection, profile: str, scan: dict | None, *, 
         w = dict(w)
         sec = universe.ensure_security(conn, w["ticker"])
         df = data.load_prices(conn, w["ticker"], (date.today() - timedelta(days=420)).isoformat())
-        px = chg = rsi = None
+        px = chg = rsi = last = None
         if len(df) > 2:
-            px = float(df["Close"].iloc[-1])
-            chg = (px / float(df["Close"].iloc[-2]) - 1) * 100
+            px, last = float(df["Close"].iloc[-1]), df.index[-1].date()
+            if not data.quote_is_stale(last, date.today()):   # sonst stünde eine alte Bewegung unter „Heute“
+                chg = (px / float(df["Close"].iloc[-2]) - 1) * 100
             f = features(df)
             r = f["rsi14"].iloc[-1]
             rsi = float(r) if np.isfinite(r) else None
         c = sig_by.get(w["ticker"])
         px0 = _added_price(conn, w, df)
         out.append({**w, "name": sec.get("name") or w["ticker"], "currency": sec["currency"], "price": px,
+                    "price_date": last.isoformat() if last else None,
+                    "price_stale": bool(last and data.quote_is_stale(last, date.today())),
                     "change_pct": chg, "added_price": px0,
                     "since_pct": (px / px0 - 1) * 100 if px is not None and px0 else None, "rsi14": rsi, "comp_rank": ranks.get(w["ticker"]),
                     "signal": c["setup_text"] if c else None, "signal_setup": c["setup"] if c else None,

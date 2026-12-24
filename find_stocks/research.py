@@ -367,12 +367,12 @@ def run_variant(p: Prepared, v: Variant, fm: fees.FeeModel, position_eur: float,
                 else:
                     score = round(100 * (0.6 * cr + 0.4 * mr), 1)
                 x_i = min(n - 1, sim_i + 1 + days)
-                bench_ret = backtest.bench_return(bclose, bopen, idx[sim_i + 1], idx[x_i], "long",
-                                                  exit_at_open=reason not in backtest.INTRADAY_EXITS
-                                                  and sim_i + 1 + days < n - 1)
+                at_open = reason not in backtest.INTRADAY_EXITS and sim_i + 1 + days < n - 1
+                bench_ret = backtest.bench_return(bclose, bopen, idx[sim_i + 1], idx[x_i], "long", exit_at_open=at_open)
                 out.append(TradeResult(tk, "momentum_trend", "long", "mittel", idx[sim_i], days, gross * 100,
                                        gross * 100 - c, reason, c, bench_ret, score, mkt, sp, idx[sim_i + 1],
-                                       idx[min(n - 1, sim_i + 1 + days)], float(d0["Open"].iat[sim_i + 1]), "mittel"))
+                                       idx[min(n - 1, sim_i + 1 + days)], float(d0["Open"].iat[sim_i + 1]), "mittel",
+                                       exit_at_open=at_open))
     finally:
         s["horizons"]["mittel"] = hz_backup
     return out

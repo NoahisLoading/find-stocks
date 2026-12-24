@@ -146,7 +146,7 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
                   # Quellensteuertopf (nicht angerechnete ausländische Quellensteuer, verfällt am Jahresende)
                   ("tax_state", "qst_pot", "REAL NOT NULL DEFAULT 0")] + [
     ("backtest_stats", c, "REAL") for c in ("alpha_pct", "dsr", "n_min", "avg_win_pct", "avg_loss_pct",
-                                            "net_2x_pct", "sharpe")
+                                            "net_2x_pct", "sharpe", "alpha_div_pct", "t_alpha", "alpha_trades")
 ] + [
     # "positive Jahre/alle Jahre" als Text (z. B. "7/9"); SQLite nahm das auch in einer REAL-Spalte, Postgres nicht
     ("backtest_stats", "pos_years", "TEXT"),
@@ -170,6 +170,14 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
     # tp1_r: Teilverkauf der Hälfte bei +x R (Ziel 1), der Rest läuft weiter (Halteband, Stop).
     ("profiles", "trail_from_r", "REAL"),
     ("profiles", "tp1_r", "REAL"),
+    # Trailing in ATR (Noahs Wunsch 24. 12. 2026, Runde 8d). NULL = aus. trail_from_r = 0 heißt seitdem: ab Kauf.
+    #   trail_k: Abstand des Trailing-Stops, NULL = Faktor der Position (je Aktie kalibriert).
+    #   tp_trail_r / tp_trail_k: Trailing-Take-Profit ab +x R mit engerem Abstand (NULL = exits.TP_TRAIL_K).
+    ("profiles", "trail_k", "REAL"),
+    ("profiles", "tp_trail_r", "REAL"),
+    ("profiles", "tp_trail_k", "REAL"),
+    # Tag, seit dem der heutige Stop gilt (exits.verpasster_stop); NULL = vor Einführung der Spalte gekauft
+    ("positions", "stop_since", "TEXT"),
 ] + [
     # Trade-Journal: Grund, Gefühl, Notiz, eigene Angabe "nach Plan", Empfehlung der App, erkannte Abweichungen
     ("trades", c, t) for c, t in (

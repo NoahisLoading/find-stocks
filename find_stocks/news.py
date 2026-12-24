@@ -79,7 +79,7 @@ def classify_llm(titles: list[str], model: str | None = None) -> list[tuple[str,
         return None
     import requests
 
-    model = model or os.environ.get("FIND_STOCKS_LLM_MODEL", "claude-haiku-5-5")
+    model = model or os.environ.get("FIND_STOCKS_LLM_MODEL") or "claude-haiku-5-5"
     events = ", ".join(e for e, *_ in EVENT_RULES) + ", sonstiges"
     prompt = (
         "Ordne jede Finanz-Schlagzeile ein. Antworte nur mit einer JSON-Liste, ein Objekt pro Zeile, "

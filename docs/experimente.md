@@ -548,6 +548,9 @@ pro Woche neu geladen (Kontakt-Adresse nur lokal: `sec_user_agent` im Datenordne
 und zählen ab dem Tag nach ihrer Veröffentlichung. Jeder Trade landet in der Tabelle `gw_trades`; Signaltag,
 Kauftag und Kaufkurs bleiben nach dem ersten Eintrag eingefroren, beendete Trades werden nicht mehr verändert.
 Die Treffer des Tages stehen in `gw_hits`. **Kein Kaufsignal**: Scan, Composite und Alarme bleiben unverändert.
+Korrektur der Messung (24. 12. 2026): Das Depot bewertet Positionen nach einem Aktiensplit auf der Kursbasis des Kaufs
+(`depotsim.kurse_zum_kaufkurs`). Vorher zählten sie zwischen Kauf und Verkauf z. B. nur ein Zehntel. Regel und
+Kriterien unverändert.
 
 **Messung:** je Trade in Euro gegen den Welt-ETF im selben Zeitraum, gepaart F3 gegen Basis je Einstiegsmonat,
 und als Depot (1.600 €, 3 Plätze, TR 1 € je Order, Spread, Abgeltungsteuer) gegen den Welt-ETF nach Steuern.
@@ -930,6 +933,66 @@ unter dem ETF). Die App behält den kalibrierten Stop (live seit jeher so); Lüc
 mit 4 × ATR22 und bilden den Live-Stop damit nicht genau ab. Versuchszähler jetzt 15.
 Logs: .find_stocks_demo/runde8c/ (lauf-heute.log, lauf-pit.log), DB slim.db.gz (nur us/de-Kurse).
 
+# Runde 8d: Trailing-Stop und Trailing-Take-Profit zusammen (festgelegt 24. 12. 2026, vor dem Lauf)
+
+**Anlass:** Noah möchte beides in der App haben, in ATR. Das ist sein Entscheid und hängt nicht am Ergebnis. Der Lauf
+liefert nur die Zahlen, die neben den Schaltern stehen. Standard für alle Profile bleibt „aus“, das Papier-Profil und
+die laufenden Vorwärtstests bleiben unberührt.
+
+**Neu gegenüber Runde 8 bis 8c:** beide Regeln gleichzeitig, und die Basis ist die Regel, wie sie live läuft
+(Notfall-Stop mit Faktor je Aktie, calibrate_k nur mit Daten bis zum Signaltag). 1 R ist damit der echte Abstand zum
+Anfangs-Stop, nicht fest 4 × ATR22.
+
+**Regel:** Der Trailing-Stop zieht ab seinem Start mit dem Faktor der Aktie unter dem höchsten Hoch der letzten 22
+Handelstage nach. Der Trailing-Take-Profit übernimmt ab seinem Start mit engerem Abstand. Es gibt immer nur einen Stop,
+den höheren von beiden, und er sinkt nie. Er gilt ab dem Folgetag.
+
+**Varianten** (Versuchszähler +5, mit Runde 8 bis 8c zusammen 20; Halteband und Zeitstop laufen überall weiter):
+
+| Variante | Trailing-Stop | Trailing-Take-Profit |
+|---|---|---|
+| basis | aus (Notfall-Stop je Aktie, wie live) | aus |
+| D1_sl2_tp3 (Voreinstellung in der App) | ab +2 R, Faktor je Aktie | ab +3 R, 2 × ATR22 |
+| D2_sl0_tp3 | ab Kauf, Faktor je Aktie | ab +3 R, 2 × ATR22 |
+| D3_sl2 | ab +2 R, Faktor je Aktie | aus |
+| D4_tp3 | aus | ab +3 R, 2 × ATR22 |
+| D5_sl0 | ab Kauf, Faktor je Aktie | aus |
+
+Die Voreinstellung D1 steht vor dem Lauf fest (T4 und A1 waren je Trade die am wenigsten schlechten Fassungen) und wird
+nicht nach dem Ergebnis ausgetauscht.
+
+**Rahmen und Erfolgskriterium:** wie Runde 8c (US + Deutschland, momentum_trend long Mittel, 3 Plätze, 1.600 €,
+Position 530 €, TR Bestpreis, Spread, Abgeltungsteuer, 200 Läufe, Test ab 2012, Hälften 2012–2018 und 2019–2026).
+Kurse am 24. 12. 2026 neu von Yahoo geladen (heutige Indexlisten), daher nicht zahlengleich mit Runde 8c.
+
+```
+python -m find_stocks.runde8 --teil d --testjahre-ab 2012
+```
+
+**Lauf Runde 8d, 24. 12. 2026, 667 Aktien us + de, Kurse bis 24. 12. 2026, Test ab 2012.** Je Trade gepaart gegen die
+Basis (t in Klammern), Depot nach Kosten und Steuern % p. a., Median aus 200 Läufen (Anteil der Läufe über dem ETF):
+
+| Variante | Trades | Ø netto je Trade | Ø Tage | Diff. 2012–2026 | 2012–2018 | 2019–2026 | Depot 2012–2026 (ETF 12,5) | 2012–2018 (10,6) | 2019–2026 (14,2) | Rückgang |
+|---|---|---|---|---|---|---|---|---|---|---|
+| basis (wie live) | 3.736 | 6,75 % | 115 | – | – | – | 16,8 (87 %) | 15,8 | 21,0 | −28 % |
+| D1_sl2_tp3 | 4.871 | 4,31 % | 84 | −2,06 (−4,4) | −2,51 (−4,2) | −1,66 (−2,4) | 12,3 (45 %) | 10,5 | 13,7 | −26 % |
+| D2_sl0_tp3 | 7.270 | 2,16 % | 46 | −4,03 (−7,0) | −4,69 (−6,4) | −3,45 (−4,0) | 12,5 (50 %) | 13,3 | 11,9 | −30 % |
+| D3_sl2 | 4.614 | 4,71 % | 89 | −1,77 (−4,2) | −2,13 (−3,6) | −1,45 (−2,4) | 13,8 (65 %) | 14,6 | 13,3 | −26 % |
+| D4_tp3 | 4.435 | 5,00 % | 94 | −1,39 (−3,3) | −1,64 (−3,3) | −1,16 (−1,8) | 12,2 (46 %) | 11,9 | 9,9 | −26 % |
+| D5_sl0 | 6.947 | 2,33 % | 49 | −3,91 (−7,0) | −4,55 (−6,2) | −3,35 (−4,0) | 13,0 (57 %) | 12,4 | 15,6 | −30 % |
+
+**Urteil:** Keine Variante besteht. Jede ist je Trade in beiden Hälften schlechter als die Live-Regel ohne Nachziehen und
+im Depot im Median 3 bis 5 Punkte pro Jahr schlechter. Die Voreinstellung D1 liegt damit auf Höhe des Welt-ETF, der
+größte Rückgang im Depot sinkt kaum (−26 statt −28 %). Der frühere Vorteil beim Rückgang (Runde 8: −39 auf rund −30 %)
+kam gegen den festen Stop von 4 × ATR22; der Stop je Aktie, der live gilt, leistet das schon allein. Ab dem Kauf
+nachgezogen bleibt am teuersten je Trade. Das Trailing ist deshalb ein Schalter mit genannten Kosten, kein Standard.
+Versuchszähler jetzt 20.
+
+Grenzen: heutige Indexlisten (Überlebens-Verzerrung, alle Varianten gleich, die absoluten Renditen sind zu hoch). Die
+Listen von Nasdaq 100 und TecDAX waren beim Laden nicht erreichbar, Aktien nur aus diesen beiden fehlen. Verkäufe durch
+Halteband und Zeitstop rechnet simulate seit dem 13. 12. zur nächsten Eröffnung, auch deshalb nicht mit 8c vergleichbar.
+Dass Tagesprüfung, Chart-Linie und Backtest dieselbe Regel rechnen, prüft tests/test_trailing.py.
+
 # Runde 9: Neue Regel „Trendfolge am 52-Wochen-Hoch“ und Belastbarkeit je Markt (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah möchte Kaufsignale für alle Aktien der App (rund 1.830 in Screener und Suche), nicht nur für die
@@ -1097,6 +1160,24 @@ zweiten Auswertung Kaufsignal.
 python -m find_stocks.trendfolge lauf        # nachspielen und auswerten (läuft sonst im Tageslauf)
 python -m find_stocks.trendfolge             # nur Auswertung anzeigen
 ```
+
+**Korrektur der Messung (24. 12. 2026, Noahs Entscheid, vor der ersten Auswertung).** Regel, Kriterien und Termine
+oben gelten unverändert. Korrigiert ist nur die Rechnung:
+
+1. **Aktiensplit:** Yahoo rechnet nach einem Split die ganze Kursreihe um, der eingefrorene Kaufkurs blieb auf dem alten
+   Stand. Aus +341 % wurden im Test nach einem 10:1-Split −56 %. Weicht die gespeicherte Eröffnung des Kauftags jetzt
+   mehr als 2 % vom notierten Kaufkurs ab (Split, Sonderdividende), zählt die Rendite innerhalb der neuen Reihe.
+   Kleinere Korrekturen der Eröffnung ändern weiter nichts. Betroffene Aktien nennt jeder Lauf (`kursbasis_geaendert`).
+2. **Signal nach dem Split verschwunden** (z. B. Kurs jetzt unter dem Mindestkurs von 2): Der gekaufte Trade läuft nach
+   der Regel weiter. Vorher blieb er mit altem Ergebnis offen.
+3. **Offene Trades** zählen im Depot (Punkt 1 des Kriteriums) mit dem letzten Kurs. Vorher fehlten sie dort ganz. Bei rund
+   230 Handelstagen Laufzeit hätte das Depot zur ersten Auswertung vor allem die ausgestoppten Verlierer gesehen.
+4. **Laufzeit im Depot** auf den Tag genau statt auf 0,1 Jahre gerundet.
+
+Das Protokoll wird bei jedem Lauf neu durchgerechnet, frühere Zwischenstände korrigieren sich damit von selbst.
+Bekannt und bewusst **nicht** geändert: Kriterium (3) nimmt das t je Trade. Trades überlappen sich stark, deshalb
+erreicht t ≥ 2 auch der Zufall deutlich öfter als in 5 % der Fälle. Das Urteil „hält“ steht darum nie allein auf
+diesem Punkt.
 
 # Runde 11: Bullen-/Bärenfilter je Sektor und Land, Makrodaten als Risiko-Ampel (festgelegt 8. 12. 2026, vor dem ersten Lauf)
 
@@ -1918,6 +1999,9 @@ V, Q, I, R, E, M, L mit gleichem Gewicht, am Monatsende oberstes Zehntel kaufen,
 Monatsende verkaufen, jeweils zur Eröffnung am nächsten Handelstag; wer aus dem Index fällt, wird am nächsten
 Monatsende verkauft. SEC-Zahlen der Mittelwerte lädt der Tageslauf höchstens wöchentlich. Einstieg wird beim ersten
 Eintrag eingefroren (Tabelle `ad_trades`).
+Korrektur der Messung (24. 12. 2026): Das Depot bewertet Positionen nach einem Aktiensplit auf der Kursbasis des Kaufs
+(`depotsim.kurse_zum_kaufkurs`). Vorher konnte ein Split allein den Rückgang aus Punkt 4 erzeugen. Regel und Kriterien
+unverändert.
 
 **Prüfung (vorab):** erste Auswertung 7. 12. 2027, zweite 5. 12. 2028, jeweils ab 30 Trades (offene zum Tageskurs).
 Der Vorsprung **hält**, wenn alle vier Punkte erfüllt sind:
@@ -3361,3 +3445,268 @@ heutigen Indexlisten, also eher zu gut) und der realistische Depot-Backtest (zei
   (momentum_trend, breakout, pullback) im Vorwärtstest. Weiter nur, wenn der Screener-Teil nach Kosten und Steuern
   vor dem Schatten-ETF liegt. Sonst geht der Topf in den ETF.
 - Ein positives Zwischenergebnis ändert nichts am Deckel; erst der Entscheid und danach Noah.
+
+# Runde 33: Taugt die Kandidaten-Prüfung etwas? Schattenprotokoll statt Backtest oder ML (festgelegt 24. 12. 2026, vor dem ersten gezählten Tag)
+
+**Anlass:** Die Kandidaten-Prüfung (`candidate_review.py`) bekommt Gewinnüberraschung, Schätzungsrevision und Free
+Cashflow von Yahoo (`ertragsdaten.py`). Zu entscheiden war: Backtest, Machine Learning oder etwas Einfacheres?
+Grundlage sind die in dieser Datei protokollierten Läufe. Kurse und Trades selbst liegen nicht im Repo, neu gerechnet
+wurde nichts.
+
+## Entscheid 1: kein Backtest
+
+| Kennzahl | Was Yahoo liefert | Rückwirkend prüfbar? |
+|---|---|---|
+| Gewinnüberraschung | letzte 4 Quartale mit heutigem Stand | nein: Schätzung vor der Meldung nicht zeitpunktgenau belegt, 4 Punkte je Aktie |
+| Schätzungsrevision 90 Tage | nur heute, 7, 30, 60, 90 Tage zurück | nein: keine Historie, morgen ist der heutige Stand weg |
+| Free Cashflow 12 Monate | wenige Stichtage ohne Meldedatum | nein für Yahoo. Für US-Aktien zeitpunktgenau über die SEC, das war Runde 6 und 15 |
+
+Verwandtes ist schon gemessen: SEC-Gewinnüberraschung (E) und Bewertung (V) hatten in Runde 15 im S&P 500 eine
+Rang-Korrelation (IC) mit dem Folgemonat von 0,002 und 0,000 (heutige Listen), zeitpunktgenau −0,004 und 0,008. Im
+S&P 400 zeitpunktgenau trugen in Runde 17 dagegen Bewertung (0,018, t 2,1) und Kapitalrückfluss (0,020, t 2,9).
+Analystenschätzungen sind damit weder belegt noch widerlegt.
+
+## Entscheid 2: Machine Learning jetzt nein
+
+Das ist kein Vorurteil, sondern das Ergebnis von Runde 14 (45 Modelle, bis 1,4 Mio. Trainingszeilen):
+
+- **Verzerrung:** M1 in den USA mit heutigen Indexlisten +3,0 % Alpha je Trade (alle Märkte +2,81 %, t 14,2),
+  zeitpunktgenau im S&P 500 −0,39 % (t −2,5; beide t je Trade, also zu groß). Das Modell hat vor allem gelernt, wer
+  überlebt hat. Je nach Datenkopie haben nur 10 bis 84 der ausgeschiedenen Firmen brauchbare Kurse.
+- **Was dagegen spricht:** M1 lag zeitpunktgenau im Depot bei 15,1 % im Jahr, 80 % der Läufe über dem Welt-ETF (Regel
+  10,3 %, 32 %). Das zählt hier nicht als Beleg: Alpha je Trade in beiden Hälften negativ, eine einzige Geschichte mit
+  US-Vorsprung, 200 Läufe daraus sind keine 200 unabhängigen Proben.
+- **Rauschen:** IC 0,012 bis 0,020, in 6 bis 7 von 15 Jahren negativ. Ein Trade streut im S&P 500 um rund 13 bis 18
+  Prozentpunkte, über 11 Märkte um 25 bis 28 (aus Alpha, t und Zahl der Trades in Runde 14 zurückgerechnet).
+- **Stichprobe:** 1,4 Mio. Zeilen klingen viel. 2012 bis 2026 sind aber nur rund 60 überschneidungsfreie Fenster von
+  63 Handelstagen, und Aktien eines Tages fallen gemeinsam. Bei den neuen Kennzahlen ist die Stichprobe heute null.
+- **Einfacher Vergleich:** Der feste Analysten-Score (Runde 15) liegt zeitpunktgenau unter dem Welt-ETF, die Regel in
+  den meisten Läufen auch (Runden 3, 14, 15, 20, 21, 23: 8,9 bis 11,1 %). Ausnahme sind die Runden 8b und 29 mit 13,3
+  gegen 11,7 %. Es gibt keine verlässliche einfache Regel, die ein Modell verfeinern könnte.
+- **Hilfsaufgaben:** Auch dafür nein. Die Datenfehler aus dem Audit (Kurs in Pence geteilt durch Gewinn in Dollar,
+  halbe Antworten, alte Stichtage) findet eine feste Prüfregel sicher und erklärbar. Für Marktphasen gibt es seit 2007
+  nur eine Handvoll Bärenmärkte. Die einfachen Ampeln vor Aktienkäufen (Runden 4, 11 Teil B, 13, 29) haben nicht
+  bestanden; bestanden hat nur die Makro-Ampel M5 für den Index (Runde 11 Teil A), und die ist eine feste Regel.
+
+**Wiedervorlage ML** erst, wenn beides gilt: mindestens 24 Einstiegsmonate im Schattenprotokoll und H1 unten bestätigt.
+Dann zuerst Ridge oder logistische Regression mit höchstens 6 Merkmalen gegen die feste Regel. Verworfen wird ML, wenn
+dieses Basismodell in der letzten, unberührten Hälfte nach Kosten nicht vor der Regel und dem Welt-ETF liegt (t ≥ 2 über
+Einstiegsmonate, Fenster überlappungsfrei oder mit Newey-West). Bei 24 Monaten sind das nur 12 Prüfmonate; realistisch
+wird das erst später.
+
+## Was realistisch mehr bringt (Rangliste)
+
+| Rang | Ansatz | Beleg aus diesem Protokoll | Urteil |
+|---|---|---|---|
+| 1 | Datenqualität und zeitpunktgenaue Daten | Überlebens-Verzerrung kostet rund 2 Punkte im Jahr (realistischer Backtest 4. 12.; Runde 3: 0,6) und dreht das Vorzeichen des Alphas (Runde 3, 14); eine halbe Yahoo-Antwort löschte Qualität und Sektor einer Aktie im Bestand (im Audit nachgestellt, Häufigkeit unbekannt), an Qualität und Bewertung hängt rund ein Drittel des Composite | zuerst |
+| 2 | Schattenprotokoll und Vorwärtstest | einziger Weg zu Revisionen und Überraschungen; jeder nicht gespeicherte Tag ist verloren | jetzt gestartet |
+| 3 | Mehr Plätze statt 1 bis 3 | 10- bis 90-%-Band der Läufe +3,8 bis +10,8 % im Jahr (realistischer Backtest, S&P 500 zeitpunktgenau); bei der Trendfolge TF10 Ø-Trade +10 %, Median +1,6 % (Runde 9b); 17 Aktien mehr verschieben das Depot um 1,4 Punkte (Runde 13) | lohnt eine eigene Runde: senkt den Zufall, macht aus negativem Alpha kein positives. Bei 1.600 € kosten 10 Plätze 1,25 % statt 0,38 % Ordergebühr je Kauf und Verkauf |
+| 4 | Feste Regeln aus Revision und Free Cashflow | V, Q, R, E einzeln ohne Wirkung im S&P 500 (Runde 15), V und R schwach im S&P 400 (Runde 17); Revisionen ungetestet | erst nach dem Vorwärtstest |
+| 5 | Volatilitäts-Ziel, Sektor-Deckel | Vola-Ziel, Vola-Deckel und VIX-Skala nicht bestanden (13, 20, 29); ein Titel je Sektor auch nicht (29: −0,9 statt höchstens −0,5 Punkte Rendite, 3 statt 5 Punkte weniger Rückgang), das Limit gibt es schon | nichts Neues bauen |
+| 6 | Machine Learning | siehe oben | nein |
+
+## Vorwärtstest (Regelversion KP-1/E1)
+
+- **Was gespeichert wird:** `kandidatenpruefung.tageslauf` führt drei Tabellen. `pruef_querschnitt`: jeden Handelstag
+  24 Aktien des S&P 500, reihum in fester Zufallsreihenfolge, ohne Bezug zu Scan, Kapital oder Depot. `pruef_protokoll`:
+  alle geprüften Long-Signale der App. `pruef_laeufe`: jeder Lauf mit Abbruchgrund, ausgelassenen und gesperrten
+  Signalen, auch wenn kein Eintrag entstand. Je Eintrag: Stichtag, Erfassungszeit in UTC, Kursdatum, Kurs, die
+  Kennzahlen mit Berichts- und Abrufdatum, Lücken mit Grund, Regelversion und die Rohwerte, die Yahoo morgen
+  überschreibt (Schätzungen aller vier Perioden, Bilanz-Eckwerte, Marktwert). Der erste Eintrag des Tages gilt, nichts
+  wird geändert oder nachgetragen. Einmal im Monat das Protokoll über die App herunterladen, das ist die Sicherung.
+- **Warum ein Querschnitt:** Die Signalliste hat höchstens 25 Aktien je Profil, sortiert erst nach „fürs Depot
+  umsetzbar“, dann nach Etikett, dann nach Score. Sie hängt also an Kapital, Depot, Limits und Broker, und sie ist zu
+  klein: Bei einer realistischen Rangkorrelation von 0,03 fände sie einen echten Zusammenhang in 13 % der Fälle, der
+  Querschnitt in 34 bis 60 % (Simulation unten). Kosten: 48 Abrufe je Handelstag. Drosselt Yahoo, bleiben die
+  übrigen Aktien vorn in der Reihe und zählen nicht als „keine Daten“.
+- **Kennzahl:** Schätzungsrevision 90 Tage für das am Stichtag laufende Geschäftsjahr. Ist das von Yahoo als „laufend“
+  geführte Jahr schon zu Ende, aber noch nicht gemeldet, zählt das Folgejahr. Bis 100 Tage nach einem Aktiensplit gibt
+  es keinen Wert, weil Yahoo alte und neue Stückzahl mischen kann.
+- **Beginn:** Montag, 4. 1. 2027, letzter gezählter Einstiegsmonat Dezember 2028 (24 Monate). Einträge davor sind
+  Probelauf und zählen nicht. Ändern sich die Regeln des Loaders, beginnt eine neue Regelversion; beide werden getrennt
+  ausgewiesen.
+- **Beobachtung:** jeder Eintrag des Querschnitts mit gültigem Wert. Einträge ohne Wert werden getrennt gezählt und
+  keiner Gruppe zugeschlagen. Einstieg zur ersten Eröffnung in New York nach der Erfassungszeit, Ausstieg nach 63
+  Handelstagen zum Schluss, ohne Stop (gemessen wird die Kennzahl, nicht der Ausstieg).
+- **Kurse:** Einstieg und Ausstieg aus demselben, für die Auswertung vollständig neu geladenen Abruf. Das tägliche
+  Nachladen lässt Dividenden unter 2 % weg (`data.py`). Der Kurs im Protokoll dient nur der Kontrolle, die gespeicherte
+  Reihe nur für Aktien, die Yahoo inzwischen nicht mehr führt.
+- **Aktien ohne Kurs am Ausstiegstag** (Übernahme, Pleite, Umbenennung) bleiben drin: letzter Kurs, danach Rendite 0. Ihre
+  Zahl wird genannt. Kippt das Urteil, wenn sie mit −100 % zählen, gilt „unentschieden“.
+- **Maß:** Rangkorrelation (Spearman) je Einstiegsmonat zwischen Kennzahl und Rendite in Dollar minus S&P-500-ETF mit
+  Dividenden (SPY) im selben Zeitraum, dann t über die Monatswerte mit Newey-West (2 Monate, die Fenster überlappen).
+  Das braucht keine Schwelle. Der Unterschied zwischen besserer und schlechterer Hälfte in Prozentpunkten wird
+  zusätzlich berichtet.
+
+| | Kennzahl | Nullhypothese |
+|---|---|---|
+| H1 (einzige Prüffrage) | Schätzungsrevision 90 Tage im Querschnitt | Rangkorrelation ≤ 0 |
+| B1 (nur Bericht) | dieselbe Kennzahl nur auf den Long-Signalen der App: erster Eintrag je Aktie mit gültigem Wert, dann 63 Handelstage Pause | – |
+| B2 (nur Bericht) | Gewinnüberraschung im Querschnitt | – |
+| B3 (nur Bericht) | Free Cashflow durch Marktwert im Querschnitt, ohne Finanzwerte und Aktien ohne bekannten Sektor | – |
+
+- **Versuchszähler:** 1 Prüffrage, 3 Beschreibungen ohne Urteil. Drei gleichrangige Fragen hätten eine höhere Hürde und
+  damit noch weniger Aussicht auf eine Antwort bedeutet.
+- **Kritischer Wert:** t ≥ 2,3, nicht 1,7. Newey-West ist bei 24 überlappenden Monaten zu großzügig; mit 2,3 liegt der
+  Fehlalarm in der Simulation bei 4 bis 5 %.
+- **Zwischenprüfungen nur der Daten, 5. 4. 2027 und 3. 4. 2028:** Haben weniger als 60 % der Einträge einen gültigen Wert
+  für H1, taugt Yahoo dafür nicht und der Test endet. Renditen werden an diesen Tagen nicht angesehen.
+- **Auswertung einmal, 16. 4. 2029:** mindestens 20 Einstiegsmonate mit je 300 gültigen Werten, sonst „unentschieden“.
+  **Bestätigt** bei t ≥ 2,3. Ein Vorschlag an Noah braucht zusätzlich, dass die bessere Hälfte nach Spread und 2 €
+  Ordergebühr auf 530 € in Euro vor dem Welt-ETF liegt; auch dann kein Automatismus. **Widerlegt**, wenn die
+  Rangkorrelation plus 2,3 Standardfehler unter 0,03 bleibt (bei 15 Prozentpunkten Streuung rund 0,7 Punkte zwischen
+  besserer und schlechterer Hälfte in 63 Tagen, kaum mehr als Gebühr und Spread). **Unentschieden** sonst. Außer bei
+  „bestätigt“ bleibt die Ebene reine Anzeige und wird nicht mit anderen Schwellen neu versucht.
+- **Ehrliche Erwartung** (Simulation mit Zufallszahlen: 500 Aktien je Monat, 24 Monate, dazu ein gemeinsamer Stil-Effekt,
+  der die Rangkorrelation je Fenster um 0,03 oder 0,06 streuen lässt):
+
+| wahre Rangkorrelation | bestätigt | widerlegt | unentschieden |
+|---|---|---|---|
+| 0 | 4 bis 5 % | 34 bis 60 % | 36 bis 61 % |
+| 0,03 | 34 bis 60 % | 4 bis 5 % | 36 bis 61 % |
+| 0,05 | 65 bis 94 % | 0 bis 1 % | 5 bis 34 % |
+
+  „Unentschieden“ ist also gut möglich und kein Urteil gegen die Kennzahl. Der sichere Ertrag ist das zeitpunktgenaue
+  Archiv.
+- **Bekannte Grenzen:** H1 gilt für große US-Aktien, nicht für die übrigen Märkte der App. Yahoo rundet Gewinne je Aktie auf
+  Cent, eine Überraschung nahe 0 ist deshalb Rundung. Viele europäische Firmen melden halbjährlich und haben dort keine
+  Überraschung. Die Trend-Ebene ist bei `momentum_trend` durch die Auswahl fast immer erfüllt und wird nicht geprüft.
+
+```
+python -m find_stocks.ertragsdaten lade SAP.DE NVDA     # Rohwerte holen und Bewertung zeigen (läuft sonst im Tageslauf)
+python -m find_stocks.ertragsdaten stand SAP.DE         # nur gespeicherter Stand
+```
+
+## Ideen für eigene Runden (noch nicht festgelegt, Karte vor dem Lauf)
+
+| Idee | Nullhypothese | Maß | Verworfen, wenn |
+|---|---|---|---|
+| Lücken in den Fundamentaldaten | fehlende Qualitätswerte ändern kein Kaufsignal | Aktien, die mit vollständigen Werten die Schwelle 0,90 über- oder unterschreiten, heutiger Stand, ohne Renditen | keine Aktie wechselt (dann reiner Anzeigefehler) |
+| 10 statt 3 Plätze (nur Kurse nötig, zeitpunktgenau rückrechenbar) | gleicher Rückgang, gleiche Streuung | Median, 10-%-Quantil und Rückgang aus 200 Läufen nach Kosten und Steuern, Kapital 1.600 und 5.000 € | Rückgang weniger als 5 Punkte kleiner oder Median mehr als 0,5 Punkte schlechter |
+| „Robust“ am Alpha statt am Netto (`backtest.robust`) | das Urteil trennt Können vom steigenden Markt, Zufallskäufe derselben Aktien und Haltedauer bekommen es selten | Anteil „robust“ bei 200 Zufallsauswahlen je Setup, alte Prüfung gegen Prüfung mit t des Alphas ≥ 3 | höchstens 5 % der Zufallsauswahlen sind mit der alten Prüfung robust (dann bleibt sie) |
+
+
+# Runde 34: Etiketten je Markt gegen einen Index mit Dividenden (festgelegt 24. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Prüfung vom 24. 12. 2026. Aktienkurse sind um Dividenden bereinigt, 12 der 14 Vergleichsindizes aus
+`markets.py` sind aber reine Kursindizes (13 von 15 Märkten, STOXX 600 zählt doppelt). Jede Aktie „schlägt“ sie schon
+durch die Dividende: bei 3 % im Jahr um 1,25 Punkte je 100 Handelstage. Dazu kommt ein zu großer t-Wert:
+Monats-Cluster behandeln Einstiegsmonate als unabhängig, die Trades laufen aber über viele Monate. Noah hat die
+Neurechnung am 24. 12. 2026 beauftragt.
+
+**Frage:** Welche Märkte behalten ihr Etikett „schwach“ oder „belastbar“, wenn der Vergleich Dividenden enthält und der
+t-Wert die Überlappung berücksichtigt? **Nullhypothese:** kein Alpha gegen einen Index-ETF.
+
+**Unverändert wie Runde 9 und 12:** Regel (momentum_trend long, Mittel-Horizont), heutige Indexlisten, Kurse ab 12/2006,
+Test ab 2012, Hälften 2012–2018 und 2019–2026, Kosten TR Bestpreis, 530 € je Trade, Mindestzahl 100 Trades, Schwelle
+t ≥ 2. Kein Handelssignal und keine Regel ändert sich.
+
+**Neu 1, die Vergleichsreihe.** Je Markt ein handelbarer Index-ETF, Kurse um Ausschüttungen bereinigt (`auto_adjust`),
+also „Ausschüttung sofort wieder angelegt“. Der ETF enthält seine laufenden Kosten und Quellensteuern, er ist damit
+etwas leichter zu schlagen als der reine Index, aber genau das, was man statt der Aktien kaufen könnte. Ausgesucht nur
+nach Länge, Lücken und Gleichlauf mit dem Index (tägliche und wöchentliche Korrelation), ohne eine Trade-Rendite zu
+rechnen:
+
+| Markt | bisher (ohne Dividenden) | jetzt (mit Dividenden) | Abstand im Jahr seit 11/2011 |
+|---|---|---|---|
+| us | SPY (mit) | SPY, unverändert | 0,0 |
+| de | ^GDAXI (mit) | ^GDAXI, unverändert | 0,0 |
+| us_mid | ^SP400 | IJH | +1,6 |
+| us_small | ^SP600 | IJR | +1,6 |
+| eu, ch_nord | ^STOXX | EXSA.DE | +2,8 |
+| uk | ^FTSE | CUKX.L (thesaurierend) | +3,8 |
+| jp | ^N225 | 1330.T | +1,8 |
+| au | ^AXJO | STW.AX | +3,7 |
+| ca | ^GSPTSE | XIC.TO | +3,0 |
+| cn | ^HSCE | FXI (FTSE China 50, in Dollar; der Hongkong-Dollar hängt fest am Dollar) | +3,6 |
+| asien | ^HSI | 2800.HK | +3,2 |
+| in | ^NSEI | NIFTYBEES.NS (thesaurierend) | +0,9 |
+| kr | ^KS11 | 069500.KS (KOSPI 200) | +3,0 |
+| tw | ^TWII | 006208.TW (ab 22. 6. 2012) | +5,2 |
+
+Verworfen, weil die Reihe bei Yahoo kaputt oder zu kurz ist: ISF.L (keine einzige Ausschüttung), 1321.T und 1306.T
+(Sprünge um Faktor 10 bis 100), 1329.T, 0050.TW (Sprung +75 % am 2. 1. 2014), 2828.HK (erst ab 4/2024), ^SP400TR, ^SP600TR,
+^AXJT (leer oder zu kurz). Für China gibt es keine Reihe auf denselben Index; der Abstand enthält dort auch den
+Unterschied der Indizes. Bei Taiwan gilt das ebenso (Taiwan 50 gegen breiten TAIEX).
+
+Schutz gegen Datenfehler (`vergleichsindex.bereinigen`): Tage, an denen das Verhältnis ETF zu Kursindex um mehr als 5 %
+vom Mittel (Median) der Tage davor und danach abweicht, fallen weg; springt das Verhältnis dauerhaft um mehr als 10 %,
+zählt nur die Zeit nach dem Sprung. Hat ein Trade keine Vergleichsreihe, zählt er nicht mit (bisher zählte er still mit
+Index = 0 %) und wird ausgewiesen. Fehlt sie bei mehr als 10 % der Trades eines Markts, gibt es für ihn kein Urteil.
+
+**Neu 2, der t-Wert.** Weiter Mittel je Einstiegsmonat, Standardfehler aber nach Newey-West (1987, Bartlett-Gewichte) mit
+mittlerer Haltedauer in Monaten (Handelstage / 21, aufgerundet) + 1 Verzögerungen. Simulation ohne echten Effekt (180
+Monate, gemeinsamer Faktor 10 % Schwankung im Jahr, 100 Tage Haltedauer, 5 bis 20 Trades im Monat, je 4.000 Läufe):
+|t| > 2 in 10 bis 12 % statt 14 bis 24 % der Läufe, |t| > 3 in 1 bis 2 % statt 3 bis 8 %. Sollwert wären 5 % und 0,3 %. Der
+neue t-Wert ist also ehrlicher, aber weiter etwas zu groß.
+
+**Urteil (vorab):** Für jeden Markt mit „schwach“ oder „belastbar“ (us, us_mid, eu, ch_nord, au, ca, cn, asien, in, tw):
+- Alpha je Trade netto in **beiden** Hälften > 0 **und** neuer t-Wert 2012–2026 ≥ 2: Etikett bleibt.
+- sonst: „nicht belegt“.
+- Kein Markt wird in dieser Runde hochgestuft; „nicht belegt“ bleibt „nicht belegt“ und wird nicht nachgerechnet.
+- Bei China muss das auch gegen 2800.HK gelten (Hang Seng), weil FXI einem anderen Index folgt. Es zählt das strengere.
+- Der Depot-Teil der Skala vergleicht mit dem Welt-ETF, enthält Dividenden und wird nicht neu gerechnet.
+
+**Kontrolle:** derselbe Lauf zusätzlich mit altem Index und altem t-Wert. Er soll die Größenordnung aus Runde 9 und 12
+treffen und zeigt, ob ein Etikett wegen der Rechnung fällt oder wegen neuer Daten. Am Urteil ändert er nichts.
+
+**Daten:** neu von Yahoo geladen am 24. 12. 2026 (`runde7 laden`). Abweichungen, weil Quellen in der Rechenumgebung gesperrt
+sind: us ohne die rund 15 Nasdaq-100-Werte außerhalb des S&P 500; tw mit den 50 heute größten Firmen Taiwans nach
+Börsenwert (Yahoo) statt der Taiwan-50-Liste.
+
+**Folge (vorab):** Etiketten in `signal_evidence.yaml`. „Nicht belegt“ heißt in der App Warnung und Rang hinter belegten
+Märkten. Das Papier-Profil (`autopilot.py`) kauft nur Signale ohne Warnhinweis, also keine mehr aus solchen Märkten; seine
+Regeln ändern sich nicht, der Tag der Umstellung steht unten beim Ergebnis. Die laufenden Vorwärtstests (6b, 9b, 17b, 33)
+behalten Vergleichsindex, Kriterien und Termine.
+
+**Versuchszähler:** 10 Einstufungen, keine neue Regel. **Grenzen:** heutige Indexlisten (Überlebens-Verzerrung, macht das
+Alpha zu groß), Schweiz/Skandinavien und Singapur gegen einen Index in anderer Währung (wie bisher). Ein Etikett, das
+bleibt, ist deshalb eine Obergrenze und kein Beweis.
+
+**Lauf 24. 12. 2026** (`python -m find_stocks.runde34 --db KOPIE.db`, rund 1.770 Kursreihen von Yahoo). Alpha je Trade netto in
+Prozentpunkten, t in Klammern. „Bisher“ ist die Kontrolle mit altem Index und Monats-Clustern auf denselben Trades:
+
+| Markt | Trades | bisher 2012–2026 | neu 2012–2026 | neu 2012–2018 | neu 2019–2026 | Etikett |
+|---|---|---|---|---|---|---|
+| us | 3.293 | +0,68 (1,6) | +0,68 (1,2) | +1,43 | +0,05 | schwach → nicht belegt |
+| us_mid | 2.321 | +1,65 (2,3) | +0,93 (0,9) | +0,75 | +1,04 | schwach → nicht belegt |
+| eu | 863 | +2,07 (1,9) | +0,92 (0,4) | +0,79 | +1,02 | schwach → nicht belegt |
+| ch_nord | 788 | +2,69 (3,1) | +1,55 (1,8) | +1,82 | +1,34 | schwach → nicht belegt |
+| au | 785 | +3,39 (4,5) | +1,53 (2,5) | +1,82 | +1,38 | **schwach bleibt** |
+| ca | 438 | +2,47 (2,9) | +1,28 (1,9) | +1,20 | +1,36 | schwach → nicht belegt |
+| cn gegen FXI | 284 | +8,21 (3,2) | +6,95 (2,9) | +8,31 | +5,95 | **schwach bleibt** |
+| cn gegen 2800.HK | 284 | +8,21 (3,2) | +5,50 (2,3) | +6,70 | +4,62 | **schwach bleibt** |
+| asien | 361 | +4,83 (3,4) | +3,39 (1,8) | −0,65 | +6,39 | schwach → nicht belegt |
+| in | 607 | +4,45 (1,9) | +4,22 (1,9) | +0,29 | +6,63 | schwach → nicht belegt |
+| tw | 303 | +6,12 (2,2) | +2,71 (1,0) | +3,04 | +2,49 | belastbar → nicht belegt |
+
+**Datenlage:** Vergleichsreihe für alle Trades, nur in Taiwan für 293 von 303 (Reihe ab 22. 6. 2012). Verworfen seit 2012: vier
+Tage bei FXI, drei bei NIFTYBEES.NS, einer bei 006208.TW. Die Nasdaq-100-Liste fand sich nach dem ersten Lauf doch noch
+(en.wikipedia); mit den 15 fehlenden Werten steigt us von +0,60 (1,1) auf +0,68 (1,2), das Urteil ist in beiden Läufen
+gleich, die Tabelle zeigt den vollständigen Lauf. Gegenprobe: eigene Rechnung für au, ca, eu und asien mit direkt
+geladenen ETF-Kursen und einer zweiten Newey-West-Formel, auf zwei Stellen gleich.
+
+**Urteil:** Acht von zehn Märkten verlieren ihr Etikett, auch der einzige „belastbare“. Woran es liegt:
+- Der neue Vergleich kostet 0,2 (Indien) bis 3,4 Punkte Alpha je Trade (Taiwan; dort auch, weil der Taiwan 50 besser
+  lief als der breite TAIEX), in den USA nichts, weil SPY die Dividenden schon enthielt. Den Rest macht der ehrlichere
+  t-Wert.
+- us und eu lagen auf den neuen Daten schon mit der alten Rechnung unter t = 2 (Runde 9 und 13. 12. 2026: darüber). Ihr
+  Etikett hing also zusätzlich an Datenstand und Indexliste. Für Indien ist es der erste Lauf mit Monats-Clustern, je
+  Trade gerechnet ist t wie in Runde 12 gleich 2,3.
+- ch_nord, ca, asien und in liegen mit t 1,8 bis 1,9 knapp unter der Schwelle. „Nicht belegt“ heißt dort „nicht gezeigt“,
+  nicht „widerlegt“.
+- Australien und China bestehen mit t 2,3 bis 2,9. Bei zehn Prüfungen, einem t-Wert, der noch etwas zu groß ist, und
+  heutigen Indexlisten ist das ein schwacher Hinweis und kein Beleg für einen Vorteil.
+
+**Abweichung von der Karte (nach Kenntnis des Ergebnisses, 24. 12. 2026):** Die Karte sah vor, dass die neuen Etiketten auch
+Reihenfolge und Papier-Profil ändern. Gerechnet war mit einzelnen Märkten, nicht mit acht. Dann rückten Australien und
+China nach oben, das Papier-Profil kaufte nur noch dort, und Signal-Journal, Papier-Profil und Runde 33 bekämen
+mitten im Lauf eine andere Auswahl. Deshalb ändern die Etiketten nur Anzeige und Warnung. Reihenfolge und Käufe des
+Papier-Profils bleiben auf dem Stand vom 13. 12. 2026 (`auswahl` in `signal_evidence.yaml`, `markets.auswahl`). Am Urteil je
+Markt ändert das nichts. Eine andere Auswahl wäre eine neue Regel mit eigener Karte.
+Die Abweichung ist eine vorläufige Festlegung; Noah kann sie noch ändern (dann mit Datum hier vermerken).
+
+Taiwan-Liste des Laufs (50 größte nach Börsenwert, 24. 12. 2026): 2330, 2454, 2317, 2308, 3711, 2881, 1303, 2882,
+2412, 2382, 2383, 2891, 2303, 6669, 2408, 3037, 3017, 2345, 3443, 2887, 2885, 6505, 3653, 2395, 2327, 2884, 2886,
+6446, 2357, 2002, 2603, 2059, 2880, 3008, 3231, 2890, 2301, 2883, 2892, 2344, 7769, 1216, 2379, 5880, 3045, 2360,
+1301, 4904, 3661, 1326.

@@ -34,7 +34,8 @@ def load_history(conn, keys: list[str], start: str = START, batch: int = 40, log
     n = universe.refresh(conn, None, log=log)   # alle Märkte, damit Werte in mehreren Listen richtig zugeordnet sind
     log(f"Universum: {n} Aktien")
     secs = universe.load_markets(conn, keys)
-    tickers = [x["ticker"] for x in secs] + [markets.benchmark(k) for k in keys] + markets.fx_tickers()
+    tickers = ([x["ticker"] for x in secs] + [markets.benchmark(k) for k in keys]
+               + [markets.MARKETS[k].etf for k in keys] + markets.fx_tickers())
     tickers = list(dict.fromkeys(tickers))
     todo = []
     for tk in tickers:
@@ -87,11 +88,18 @@ def per_trade(name: str, res: list[TradeResult], periods: list[tuple[str, str | 
         t_naiv = (alpha.mean() / (alpha.std(ddof=1) / math.sqrt(n))) if n > 2 and alpha.std(ddof=1) > 0 else float("nan")
         # t mit Monats-Clustern: Trades je Einstiegsmonat mitteln, t über die Monatsmittel (backtest.t_cluster)
         t, _ = backtest.t_cluster(alpha, [r.entry_date for r in sel]) if n else (float("nan"), 0)
+        # Alpha gegen den Index-ETF mit Dividenden, t nach Newey-West (Runde 34); None ohne Vergleichsreihe
+        vgl = [r for r in sel if math.isfinite(r.bench_div_pct)]
+        alpha_div = np.array([r.net_pct - r.bench_div_pct for r in vgl])
+        t_nw, _ = (backtest.t_newey_west(alpha_div, [r.entry_date for r in vgl], float(np.mean([r.days for r in vgl])))
+                   if vgl else (float("nan"), 0))
         rows.append({"markt": name, "zeitraum": _label(a, b), "trades": n,
                      "aktien": len({r.ticker for r in sel}),
                      "netto_pct": _r(np.mean([r.net_pct for r in sel]) if n else None, 2),
                      "index_pct": _r(np.mean([r.bench_pct for r in sel]) if n else None, 2),
                      "alpha_pct": _r(alpha.mean() if n else None, 2), "t_alpha": _r(t, 1), "t_alpha_naiv": _r(t_naiv, 1),
+                     "mit_vergleich": len(vgl),
+                     "alpha_div_pct": _r(alpha_div.mean() if vgl else None, 2), "t_alpha_nw": _r(t_nw, 2),
                      "trefferquote": _r(np.mean([r.net_pct > 0 for r in sel]) * 100 if n else None, 0),
                      "kosten_pct": _r(np.mean([r.cost_pct for r in sel]) if n else None, 2),
                      "haltetage": _r(np.mean([r.days for r in sel]) if n else None, 0)})

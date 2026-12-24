@@ -4,6 +4,7 @@ Konsolen-Screener, der Aktien aus 15 Märkten (USA mit S&P 500/400/600, Deutschl
 
 - **Horizont**: Kurz (3–10 Tage), Swing (2–6 Wochen) oder Mittel (2–6 Monate), einstellbar oder automatisch nach Backtest
 - **Stop-Loss, Ziele und Trailing ATR Stop (Chandelier)**, der ATR-Multiplikator wird **pro Aktie kalibriert**
+- **Trailing-Stop und Trailing-Take-Profit in ATR** je Profil einschaltbar (Einstellungen › Trailing-Stop und Take-Profit), Start in R und Abstand wählbar, Standard aus: Im Test kosteten sie Rendite (`docs/experimente.md`, Runde 8d)
 - **Ordergröße** aus dem Profil (Startkapital, freies Cash, Risiko pro Trade oder `auto` nach Risikoklasse)
 - **Gebühren** von Trade Republic (Bestpreis 1 €, Direktpreis 2 €) und Scalable Capital (FREE, PRIME+, gettex/Xetra) plus geschätzter Spread
 - **Steuern** (Abgeltungssteuer, Soli, Kirchensteuer, Sparer-Pauschbetrag, Aktien- und allgemeiner Verlusttopf). In der App unter Depot → Steuer: Freibetrag und Verlusttöpfe, was jede Position heute nach Gebühren und Steuer netto bringt (ETFs mit 30 % Teilfreistellung), Live-Vorschau im Verkaufsformular, Hinweise zum Jahresende und „Steuerstand anpassen“ für Werte aus der Broker-Abrechnung
@@ -100,7 +101,7 @@ Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntf
 - Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit. „Neues Thema“ erzeugt ein anderes.
 - Optional eine App-Adresse (z. B. `http://192.168.178.20:8765`) eintragen, dann öffnet ein Tipp auf die Nachricht die App.
 - Alternativ per Umgebungsvariable `FIND_STOCKS_NTFY_TOPIC` (z. B. in `.env` und `docker-compose.yml`).
-- Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml.
+- Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml. Lief an einem Tag nichts und der Kurs hat den Stop berührt, meldet der nächste Tageslauf das nachträglich („Stop war am … erreicht“), solange derselbe Stop gilt und der Tag höchstens 20 Handelstage her ist.
 
 Zusätzlicher Schutz: Wer das Thema kennt, kann mitlesen. Mit einem reservierten Thema (ntfy.sh-Konto) oder eigenem ntfy-Server mit Anmeldung den Zugangsschlüssel in `~/.find_stocks/ntfy_token` (eine Zeile) oder `FIND_STOCKS_NTFY_TOKEN` hinterlegen. Die App sendet ihn mit und zeigt nur an, ob einer hinterlegt ist.
 
@@ -164,9 +165,11 @@ Ohne Schlüssel läuft alles, nur ohne diese Extras.
 
 **Kandidaten-Prüfung mit Claude** (`find_stocks/candidate_review.py`, Lesehilfe, kein Kaufsignal): Python rechnet die drei Ebenen (Ertragsdynamik, Qualität/Bewertung, Trend), übernimmt den Stop aus dem Scanner und zählt Sektor, Land und Währung. Das Modell schreibt nur Thesis, Bear-Case und Invalidierung; jede Antwort wird gegen die Eingabe geprüft (gleiche Ticker, gleicher Stop, nur belegte Felder), bei Fehlern höchstens einmal nachgefragt. Aufruf: `python -m find_stocks.candidate_review run eingabe.json` (Schema: `find_stocks/config/candidate_review_input.schema.json`), Modell über `FIND_STOCKS_REVIEW_MODEL` (Standard `claude-opus-5-5`).
 
+**Prüfung in der App** (Aktien-Ideen › Prüfung, ohne Sprachmodell): zeigt je Long-Signal die drei Ebenen, die Datenlücken mit Grund, den Stand jeder Zahl und das Klumpenrisiko der Liste. Gewinnüberraschung, Schätzungsrevision und Free Cashflow lädt `find_stocks/ertragsdaten.py` von Yahoo (im Tageslauf oder über „Kennzahlen laden“, höchstens alle 20 Stunden). Veraltete, fehlende oder unplausible Werte bleiben „keine Daten“. Der Tageslauf schreibt alle geprüften Signale und täglich 24 Aktien des S&P 500 reihum unveränderlich ins Schattenprotokoll (`find_stocks/kandidatenpruefung.py`, Export auf der Seite; einmal im Monat herunterladen und sichern). Kriterien des Vorwärtstests: docs/experimente.md, Runde 33.
+
 ## Wie die Signale entstehen
 
-Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** beschrieben sind (Details: Recherche-Bericht im Projekt). Die eigenen Tests (docs/experimente.md) bestätigen das für keine Regel verlässlich: Mit zeitpunktgenauen Indexlisten fällt das Alpha je Trade der Standardregel auf −0,36 % (Runde 3), kein Markt ist belastbar (Runde 9). Jede Zeile im Scan zeigt die Evidenzstufe (Werte aus `signals.SETUPS`).
+Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** beschrieben sind (Details: Recherche-Bericht im Projekt). Die eigenen Tests (docs/experimente.md) bestätigen das für keine Regel verlässlich: Mit zeitpunktgenauen Indexlisten fällt das Alpha je Trade der Standardregel auf −0,36 % (Runde 3), kein Markt ist belastbar (Runde 9), und gegen einen Index-ETF mit Dividenden bleibt nur in Australien und China ein schwacher Beleg (Runde 34). Jede Zeile im Scan zeigt die Evidenzstufe (Werte aus `signals.SETUPS`).
 
 | Setup | Seite | Horizont | Idee | Evidenz |
 |---|---|---|---|---|
@@ -233,7 +236,7 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** besch
 
 ## Backtest-Protokoll
 
-`find-stocks backtest` zeigt je Setup und Horizont: Netto nach Gebühren und Spread, t-Statistik, **Deflated Sharpe Ratio** (Bailey/López de Prado, korrigiert für die Zahl der getesteten Varianten), **Alpha** gegen den Index im selben Zeitraum, Netto bei **doppelten Kosten**, positive Kalenderjahre, die letzten 30 % als Out-of-Sample-Kontrolle. „Robust“ heißt: netto > 0, t ≥ 3, DSR > 0,95, mindestens 100 Trades und `n ≥ 9·(sd/Ø)²`, Mehrheit der Jahre positiv, letzte 30 % positiv. Plane mit der halben Backtest-Rendite (McLean/Pontiff: −58 % nach Veröffentlichung).
+`find-stocks backtest` zeigt je Setup und Horizont: Netto nach Gebühren und Spread, t-Statistik, **Deflated Sharpe Ratio** (Bailey/López de Prado, korrigiert für die Zahl der getesteten Varianten), **Alpha** nach Kosten gegen einen Index-ETF des Markts mit Dividenden im selben Zeitraum (t nach Newey-West, weil sich die Trades überlappen; „keine Daten“, solange die Vergleichsreihe fehlt), Netto bei **doppelten Kosten**, positive Kalenderjahre, die letzten 30 % als Out-of-Sample-Kontrolle. „Robust“ heißt: netto > 0, t ≥ 3, DSR > 0,95, mindestens 100 Trades und `n ≥ 9·(sd/Ø)²`, Mehrheit der Jahre positiv, letzte 30 % positiv. Das gelingt in steigenden Märkten auch Zufallskäufen; ob ein Setup mehr bringt als der Index, steht getrennt daneben (Alpha > 0 bei t ≥ 2). Plane mit der halben Backtest-Rendite (McLean/Pontiff: −58 % nach Veröffentlichung).
 
 A/B-Tests (werden nicht gespeichert): `--makro` (keine neuen Longs bei Kreditstress), `--mittel-variante chandelier`, `--k 3` (fester Multiplikator, Robustheit über k = 2,5 … 4).
 

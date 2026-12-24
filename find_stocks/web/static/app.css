@@ -108,6 +108,7 @@ h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing
 
 .big { font-size: clamp(38px, 11vw, 54px); font-weight: 200; line-height: 1; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 .big .dec { opacity: 0.45; }
+@media (max-width: 460px) { .inset.split .big { font-size: 32px; } }   /* sonst liegt der Gewinn über dem Depotwert */
 .big .unit { font-size: 15px; opacity: 0.6; margin-left: 4px; }
 .big-label { color: var(--text-3); font-size: 12px; margin-top: 6px; }
 
@@ -126,6 +127,7 @@ h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing
 
 /* Kandidaten-Karte: Kurslinie links, Status rechts (wie die Bus-Karten) */
 .sig-body { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; margin-top: 14px; }
+@media (max-width: 520px) { .sig-body { grid-template-columns: minmax(96px, 1fr) minmax(0, auto); } }   /* sonst hat die Kurslinie die Breite 0 */
 .spark { width: 100%; height: 74px; display: block; }
 .sig-side { display: grid; gap: 10px; justify-items: end; }
 .sig-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-top: 12px;
@@ -727,3 +729,15 @@ details.offen[open] > summary .card-sub { opacity: .6; }
 .sync.ok { color: var(--green); background: var(--green-bg); border-color: rgba(134,211,166,.18); }
 .sync.err { color: var(--red); background: var(--red-bg); border-color: rgba(229,84,79,.2); }
 @media (max-width: 520px) { .sync small, .sync .sync-t { display: none; } .sync .sync-s { display: inline; } .sync { padding: 0 10px; gap: 6px; flex: none; max-width: none; } }
+
+/* Prüfung: Ebenen-Status als neutrale Kreise (Grün und Rot stehen nur für Gewinn und Verlust) */
+.ebenen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+.ebenen-legende { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
+.ebene { display: flex; align-items: flex-start; gap: 8px; color: var(--text-2); font-size: 13px; line-height: 1.35; min-width: 0; }
+.ebene b { display: block; color: var(--text); font-weight: 400; font-size: 14px; }
+.eb { flex: none; width: 13px; height: 13px; margin-top: 2px; border-radius: 50%; border: 1.5px solid var(--text-2); }
+.eb.voll { background: var(--text); border-color: var(--text); }
+.eb.halb { background: linear-gradient(90deg, var(--text) 50%, transparent 50%); border-color: var(--text); }
+.eb.ohne { border-style: dashed; border-color: var(--text-3); }
+.luecken { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.luecken summary { cursor: pointer; color: var(--text-2); font-size: 13.5px; line-height: 1.45; }

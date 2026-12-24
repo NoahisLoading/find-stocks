@@ -12,9 +12,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, regeln, rules, sectors, tr_universe, universe
+from . import backtest, config, data, factors, fees, kundenstand, limits, macro, news, portfolio, regeln, rules, sectors, tr_universe, universe
 from . import markets as markets_mod
-from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels
+from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels, trail_status, verpasster_stop
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
 from .signals import SETUPS, Signal, detect_row, takeover_pattern
@@ -75,15 +75,17 @@ class Candidate:
     tech: dict = field(default_factory=dict)
     fx: float = 1.0                    # EUR je Einheit Handelswährung (Euro-Dollar vom selben Tag)
     bar_date: str = ""                 # Datum des Kursbalkens, auf dem das Signal beruht
-    market_evidence: str = ""          # Belastbarkeit der Regel in diesem Markt (Runde 9): belastbar/schwach/...
+    market_evidence: str = ""          # Belastbarkeit der Regel in diesem Markt (Runde 9, 34): belastbar/schwach/...
+    market_auswahl: str = ""           # Etikett für Reihenfolge und Papier-Profil (markets.auswahl), sonst wie oben
+    market_hint: str = ""              # Warnhinweis zum Markt, der das Papier-Profil nicht sperrt (autopilot.eligible)
     # Bullenfilter (nur Anzeige/Filter in der App, Standard aus; Runde 11 B1/B2: im Test schlechter als ohne Filter)
     land_trend: bool | None = None     # Index des Markts über seiner 200-Tage-Linie, None = unbekannt
     sektor_trend: bool | None = None   # Sektorindex des Markts über seiner 200-Tage-Linie, None = unbekannt
 
 
 def _has_evidence(c: Candidate) -> bool:
-    """Signale ohne „nicht belegt“ auf Regel- oder Marktebene haben Vorrang."""
-    return c.evidence != "nicht belegt" and c.market_evidence != "nicht belegt"
+    """Signale ohne „nicht belegt“ auf Regel- oder Marktebene haben Vorrang (Markt: Stand von markets.auswahl)."""
+    return c.evidence != "nicht belegt" and (c.market_auswahl or c.market_evidence) != "nicht belegt"
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
@@ -438,9 +440,11 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                                         f"{st.get('avg_net_pct', 0):+.1f} % je Trade nach Kosten ({st.get('trades', 0)} Trades). "
                                         "Erwartung ist ein Verlust.")
             cand.market_evidence = markets_mod.evidence(sig.setup, sec["market"], ev_table)
+            cand.market_auswahl = markets_mod.auswahl(sig.setup, sec["market"], ev_table)
             if cand.market_evidence == "nicht belegt":
-                cand.warnings.insert(0, f"{markets_mod.label(sec['market'])}: "
-                                        + markets_mod.EVIDENCE_TEXT["nicht belegt"])
+                hint = f"{markets_mod.label(sec['market'])}: " + markets_mod.EVIDENCE_TEXT["nicht belegt"]
+                cand.warnings.insert(0, hint)
+                cand.market_hint = hint if cand.market_auswahl != "nicht belegt" else ""
             elif cand.market_evidence == "ungetestet" and sec["market"] not in markets_mod.ORIGINAL:
                 cand.warnings.append(f"{markets_mod.label(sec['market'])}: " + markets_mod.EVIDENCE_TEXT["ungetestet"])
             if sec["market"] in markets_mod.MARKET_NOTE:
@@ -529,8 +533,7 @@ def _values(conn: sqlite3.Connection, positions: list[dict]) -> dict[int, float]
     """Aktueller Wert jeder Position in EUR (Short: Einsatz + Gewinn)."""
     out = {}
     for p in positions:
-        df = data.load_prices(conn, p["ticker"], (date.today() - timedelta(days=10)).isoformat())
-        px = float(df["Close"].iloc[-1]) if not df.empty else p["entry_price"]
+        px = data.last_close(conn, p["ticker"]) or p["entry_price"]
         fx = data.fx_rate(conn, p["currency"])
         if p["side"] == "long":
             out[p["id"]] = p["shares"] * px * fx
@@ -985,6 +988,8 @@ class PositionCheck:
     warnings: list[str]
     preview: dict | None = None
     role: str = "trade"
+    issue: str | None = None   # Grund, warum Kurs und Stop nicht verlässlich geprüft sind (kein Kurs, zu kurz, alt)
+    trailing: list[dict] = field(default_factory=list)   # Stand von Trailing-Stop und Trailing-Take-Profit
 
 
 def vol_scale(ctx: Context | None, ticker: str, horizon: str = "mittel") -> float | None:
@@ -1029,8 +1034,8 @@ def with_sell_target(pos: dict, target_r: float) -> dict:
 
 
 def with_exit_plan(pos: dict, prof: dict) -> dict:
-    """Ausstieg aus dem Profil (Testkunden, 21. 12. 2026): Teilverkauf bei +tp1_r R (Ziel 1, Hälfte) und Stop
-    nachziehen ab +trail_from_r R. Wie with_sell_target nur zur Prüfung gesetzt, nicht gespeichert.
+    """Ausstieg aus dem Profil: Teilverkauf bei +tp1_r R (Ziel 1, Hälfte), Trailing-Stop ab +trail_from_r R und
+    Trailing-Take-Profit ab +tp_trail_r R. Wie with_sell_target nur zur Prüfung gesetzt, nicht gespeichert.
     Positionen ohne Stop (ETF-Kern) bleiben unberührt."""
     if pos.get("stop") is None:
         return pos
@@ -1042,9 +1047,21 @@ def with_exit_plan(pos: dict, prof: dict) -> dict:
         if r > 0:
             sign = 1 if pos["side"] == "long" else -1
             out.update(tp1=round(entry + sign * tp1_r * r, 4), tp1_from_profile=True)
-    trail = float(prof.get("trail_from_r") or 0)
-    if trail > 0:
-        out["trail_from_r"] = trail
+    return {**out, **trail_plan(prof)}
+
+
+def trail_plan(prof: dict) -> dict:
+    """Eingeschaltetes Trailing des Profils für exits.trail_rules, leer = aus. Das Papier-Profil läuft nach der
+    Vorlage der App und bekommt keinen Trailing-Take-Profit, sonst änderte sich ein laufender Test."""
+    out = {}
+    if prof.get("trail_from_r") is not None:
+        out["trail_from_r"] = float(prof["trail_from_r"])
+        if prof.get("trail_k"):
+            out["trail_k"] = float(prof["trail_k"])
+    if prof.get("tp_trail_r") is not None and not prof.get("autopilot"):
+        out["tp_trail_r"] = float(prof["tp_trail_r"])
+        if prof.get("tp_trail_k"):
+            out["tp_trail_k"] = float(prof["tp_trail_k"])
     return out
 
 
@@ -1089,19 +1106,32 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
     for pos in positions:
         pos = with_exit_plan(with_sell_target(pos, target_r), prof)
         sec = universe.ensure_security(conn, pos["ticker"])
-        got = ctx.loaded.get(pos["ticker"])
-        if not got:
-            out.append(PositionCheck(pos, float("nan"), float("nan"), 0.0, [], ["keine Kursdaten – 'daten update' ausführen"]))
-            continue
-        _sec, df, f = got
+        got, kurz = ctx.loaded.get(pos["ticker"]), None
+        if got:
+            _sec, df, f = got
+        else:   # Börsenneuling oder abgerissene Reihe: Der Stop wird trotzdem geprüft, er braucht keine Vorgeschichte
+            df = data.load_prices(conn, pos["ticker"], (date.today() - timedelta(days=HISTORY_DAYS)).isoformat())
+            if df.empty:
+                issue = "keine Kursdaten gespeichert"
+                out.append(PositionCheck(pos, float("nan"), float("nan"), float("nan"), [],
+                                         [f"Stop nicht geprüft: {issue}. Kurs beim Broker prüfen."], issue=issue))
+                continue
+            f, kurz = features(df), len(df)
         price = float(df["Close"].iloc[-1])
         fx = data.fx_rate(conn, sec["currency"])
         sign = 1 if pos["side"] == "long" else -1
         issue = ctx.data_issue(sec["market"], df)
         pnl_pct = sign * (price * fx / (pos["entry_price"] * pos["fx_entry"]) - 1) * 100
-        actions = check_position(pos, df, f, own)
+        pos["stop_ab"] = kundenstand.get(conn, f"stop_ab:{pos['id']}")
+        actions = check_position(pos, df, f, {} if kurz else own)
         warnings: list[str] = []
+        if kurz and pos.get("stop") is not None:
+            warnings.append(f"Nur der Stop ist geprüft: {kurz} Kurstage gespeichert, die übrigen Regeln brauchen "
+                            f"{config.settings()['min_history_days']}")
         role = rules.classify(pos, sec.get("name"), pos["shares"] * price * fx if pos["side"] == "long" else None, fm)
+        if (role.role != "restposten" and not actions[0].reason.startswith("Stop bei")
+                and (w := missed_stop_warning(conn, pos, df))):
+            warnings.append(w)
         if role.role == "restposten":
             # Verkauf kostet mehr, als er schützt: keine Verkaufs- oder Stop-Hinweise
             actions = [ExitCheck("halten", role.notes[0])]
@@ -1158,6 +1188,8 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
             since = df[df.index >= pd.Timestamp(pos["entry_date"])]
             for a in actions:
                 if a.action == "stop_nachziehen":
+                    if not prof.get("autopilot"):   # das Papier-Profil prüft seine Kerzen in autopilot.check_stops
+                        kundenstand.put(conn, f"stop_ab:{pos['id']}", df.index[-1].date().isoformat())
                     portfolio.update_stop(conn, pos["id"], a.new_stop,
                                           highest=float(since["High"].max()) if not since.empty else None,
                                           lowest=float(since["Low"].min()) if not since.empty else None)
@@ -1166,12 +1198,27 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         if sell:
             sh = pos["shares"] / 2 if sell.action == "teilverkauf" else None
             preview = portfolio.preview_sell(conn, pos, sell.price or price, fx, sh)
-        out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview, role.role))
+        out.append(PositionCheck(pos, price, price * fx, round(pnl_pct, 2), actions, warnings, preview, role.role, issue,
+                                 [] if role.role == "restposten" else trail_status(pos, df, f)))
     add_cluster_warnings(conn, out)
     return out
 
 
 CLUSTER_PREFIX = "Sektor-Klumpen"
+MISSED_STOP_PREFIX = "Stop war am "
+
+
+def missed_stop_warning(conn: sqlite3.Connection, pos: dict, df: pd.DataFrame) -> str | None:
+    """Hinweis, wenn der heutige Stop an einem früheren Tag erreicht war und keine Prüfung lief. Ändert keine Aktion."""
+    divs = {} if "corp_actions" not in sql.tables(conn) else {r["day"]: float(r["value"]) for r in conn.execute(
+        "SELECT day, value FROM corp_actions WHERE position_id=? AND kind='dividende' AND value IS NOT NULL", (pos["id"],))}
+    hit = verpasster_stop(pos, df, divs)
+    if not hit:
+        return None
+    de = lambda v: f"{v:.2f}".replace(".", ",")  # noqa: E731
+    return (f"{MISSED_STOP_PREFIX}{hit[0]:%d.%m.%Y} erreicht: {'Tief' if pos['side'] == 'long' else 'Hoch'} {de(hit[1])}, "
+            f"Stop {de(float(pos['stop']))} {pos['currency']}. Prüfe beim Broker, ob die Stop-Order ausgeführt wurde, und "
+            "trage den Verkauf ein.")
 
 
 def add_cluster_warnings(conn: sqlite3.Connection, checks: list[PositionCheck]) -> None:

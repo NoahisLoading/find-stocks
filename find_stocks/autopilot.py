@@ -8,9 +8,11 @@ Ablauf je Tageslauf (Profil mit autopilot=1):
    Kauf zur nächsten Eröffnung, aber nicht hinterherkaufen (Eröffnung über dem Höchstkurs des Signals =
    nicht ausgeführt). Verkauf zur nächsten Eröffnung.
 2. Positionen prüfen (scanner.check, wie im Depot): Stop gerissen = sofort zum Stop-Kurs verkauft (beim Broker
-   läge eine Stop-Order). Andere Verkaufsgründe (Halteband, Zeitstop) = Auftrag für die nächste Eröffnung.
+   läge eine Stop-Order). Ein nachgezogener Stop gilt erst ab der nächsten Kerze (bis 24. 12. 2026 verkaufte ein
+   zweiter Lauf ohne neue Kerze rückwirkend; gebuchte Verkäufe bleiben stehen). Andere Verkaufsgründe (Halteband,
+   Zeitstop) = Auftrag für die nächste Eröffnung.
 3. Nach dem Scan: Kaufaufträge für die Signale, die die App als passend markiert (sizing_ok), nur Long, ohne
-   News-Veto und ohne Warnhinweis (z. B. „Markt nicht belegt“). Größe und Stop genau wie in der App. Vorher lädt
+   News-Veto und ohne Warnhinweis (Ausnahme: Etiketten aus Runde 34, siehe eligible). Größe und Stop genau wie in der App. Vorher lädt
    vet_candidates für genau diese Kandidaten News (Veto) und den Termin der Quartalszahlen (halbe Größe, Sperre).
 
 0. Kern und Screener (Depot › Kern und Screener, docs/kern-optimierung.md): Der Großteil liegt im Welt-ETF, der
@@ -79,9 +81,11 @@ def enabled(prof: dict) -> bool:
 
 def enable(conn: sqlite3.Connection, name: str, on: bool = True) -> dict:
     """Verwaltung an/aus. Beim Einschalten gelten die getesteten Grundeinstellungen: keine Shorts
-    (Runde 11: Verlust je Trade), Marktampel aus und kein festes Verkaufsziel (Runde 4 und 8: schlechter)."""
+    (Runde 11: Verlust je Trade), Marktampel aus, kein festes Verkaufsziel und kein Trailing (Runde 4 und 8:
+    schlechter)."""
     if on:
-        return portfolio.update_profile(conn, name, autopilot=1, allow_short=0, market_light=0, sell_target_r=0)
+        return portfolio.update_profile(conn, name, autopilot=1, allow_short=0, market_light=0, sell_target_r=0,
+                                        trail_from_r=0, tp_trail_r=0)
     return portfolio.update_profile(conn, name, autopilot=0)
 
 
@@ -267,18 +271,16 @@ def check_exits(conn: sqlite3.Connection, name: str, log=print) -> list[dict]:
         "SELECT position_id FROM autopilot_orders WHERE profile=? AND status='offen' AND action='verkauf'", (name,))}
     for c in scanner.check(conn, name, apply_stops=False):
         p = c.position
-        sell = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")), None)
+        # Den Stop prüft nur check_stops, Kerze für Kerze. Hier käme er ein zweites Mal gegen die letzte Kerze, auch wenn
+        # er erst nach ihr nachgezogen wurde (Lauf ohne neue Kerze: Wochenende, Feiertag, von Hand).
+        sell = next((a for a in c.actions if a.action in ("verkaufen", "teilverkauf")
+                     and not a.reason.lower().startswith("stop")), None)
         if not sell or p["id"] in pending or p.get("stop") is None:
             continue
         df = data.load_prices(conn, p["ticker"], p["entry_date"])
         if df.empty:
             continue
         day = df.index[-1].strftime("%Y-%m-%d")
-        fx = data.fx_rate(conn, p["currency"])
-        if sell.reason.lower().startswith("stop"):
-            _stop_out(conn, name, p, float(sell.price), fx, day, sell.reason)
-            out.append({"ticker": p["ticker"], "action": "verkauf", "price": float(sell.price), "reason": sell.reason})
-            continue
         shares = p["shares"] / 2 if sell.action == "teilverkauf" else p["shares"]
         conn.execute("INSERT INTO autopilot_orders (profile, ticker, action, created, bar_date, shares, position_id, "
                      "reason) VALUES (?,?,?,?,?,?,?,?)",
@@ -290,9 +292,13 @@ def check_exits(conn: sqlite3.Connection, name: str, log=print) -> list[dict]:
 
 
 def eligible(c: dict) -> bool:
-    """Nur Signale, die die App selbst als kaufbar markiert, Long, ohne News-Veto und ohne Warnhinweis."""
+    """Nur Signale, die die App selbst als kaufbar markiert, Long, ohne News-Veto und ohne Warnhinweis.
+
+    Ausnahme: der Hinweis aus Runde 34 (`market_hint`). Welche Märkte das Papier-Profil kauft, bleibt auf dem Stand
+    vom 13. 12. 2026 (markets.auswahl), damit sein laufender Test nicht mitten im Lauf andere Aktien bekommt."""
+    warnings = [w for w in c.get("warnings") or [] if w != c.get("market_hint")]
     return bool(c.get("sizing_ok")) and c.get("side") == "long" and not c.get("news_veto") \
-        and not c.get("warnings") and (c.get("shares") or 0) > 0 and c.get("entry_max") and c.get("stop")
+        and not warnings and (c.get("shares") or 0) > 0 and c.get("entry_max") and c.get("stop")
 
 
 NET_TIMEOUT = 60.0   # Sekunden für News und Termine aller Kandidaten zusammen

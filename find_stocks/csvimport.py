@@ -210,6 +210,12 @@ def parse(raw: bytes | str, file: str) -> list[dict]:
         tax_paid = abs(taxv)   # Quellen zeichnen Steuer unterschiedlich vor (Doku oben): immer als gezahlte Steuer
         if shares and price:
             gross = shares * price
+            beleg = gross_col if gross_col is not None else amount
+            # „1.000“ kann tausend oder eins heißen. Weicht der Betrag um mehr als das Doppelte ab, ist eine Zahl falsch
+            # gelesen (Gebühr und Steuer erklären das nie)
+            if kind in ("kauf", "verkauf") and beleg and not 0.5 <= gross / abs(beleg) <= 2:
+                errors.append(f"Stück × Kurs ({gross:.2f} €) passt nicht zum Betrag ({abs(beleg):.2f} €), Tausenderpunkt?"
+                              .replace(".", ","))
         elif gross_col is not None:
             gross = abs(gross_col)
         elif amount is not None:

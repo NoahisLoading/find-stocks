@@ -39,6 +39,13 @@ def load_prices(conn: sqlite3.Connection, ticker: str, start: str | None = None,
     return clean_prices(df) if clean else df
 
 
+def last_close(conn: sqlite3.Connection, ticker: str) -> float | None:
+    """Letzter bekannter Schlusskurs, auch wenn er alt ist. Für Depotwerte: Der Einstand an seiner Stelle ließe einen
+    Verlust still verschwinden. Dass ein Kurs alt ist, meldet die Positionsprüfung (quality_issue)."""
+    rows = conn.execute("SELECT close FROM prices WHERE ticker=? AND close > 0 ORDER BY date DESC LIMIT 5", (ticker,))
+    return next((float(r[0]) for r in rows if np.isfinite(r[0])), None)
+
+
 _LAST_DATE: dict = {}
 
 
@@ -87,9 +94,20 @@ def clean_prices(df: pd.DataFrame, spike: float = 0.35) -> pd.DataFrame:
     return df
 
 
+def market_holidays(year: int) -> set[date]:
+    """Feste Handelsfreie Tage an Xetra/Frankfurt (Deutsche Börse): Neujahr, Karfreitag, Ostermontag, 1. Mai,
+    Heiligabend, 1. und 2. Weihnachtstag, Silvester. Pfingstmontag und 3. Oktober sind Handelstage."""
+    from dateutil.easter import easter
+    e = easter(year)
+    return {date(year, 1, 1), e - timedelta(days=2), e + timedelta(days=1), date(year, 5, 1),
+            date(year, 12, 24), date(year, 12, 25), date(year, 12, 26), date(year, 12, 31)}
+
+
 def quote_is_stale(last: date, today: date, max_lag: int = 2) -> bool:
-    """Grobe Prüfung nach Wochentagen für Reihen ohne aktuellen Börsenkalender."""
-    return bool(np.busday_count(last, today) > max_lag)
+    """Grobe Prüfung nach Wochentagen für Reihen ohne aktuellen Börsenkalender. Weihnachten, Neujahr, Ostern und 1. Mai
+    zählen nicht mit, sonst gälte ein Xetra-Kurs vom 23. 12. am 28. 12. als veraltet."""
+    ruhe = [d for y in range(last.year, today.year + 1) for d in market_holidays(y)]
+    return bool(np.busday_count(last, today, holidays=ruhe) > max_lag)
 
 
 def quality_issue(df: pd.DataFrame, bench_index: pd.Index | None, max_lag: int = 2, window: int = 60,
@@ -339,6 +357,8 @@ def download(tickers: list[str], start: str, retries: int = 3, log=print) -> dic
 def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: int = 40,
            log=print, progress=None, *, changed_only: bool = False) -> dict[str, int]:
     """Lädt fehlende Kurse nach. Erstbefüllung: `years` Jahre Historie."""
+    from . import markets
+    genau = set(markets.etf_tickers())   # Vergleichsreihen: jede Ausschüttung zählt, auch 0,3 % im Quartal
     default_start = (date.today() - timedelta(days=365 * years)).isoformat()
     groups: dict[str, list[str]] = {}
     for tk in dict.fromkeys(tickers):
@@ -354,7 +374,7 @@ def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: 
         downloaded = download(chunk, start, log=log)
         with conn:
             for tk, df in downloaded.items():
-                if _adjustment_changed(conn, tk, df):
+                if _adjustment_changed(conn, tk, df, tol=ETF_TOLERANZ if tk in genau else 0.02):
                     reload.append(tk)   # Split/Dividende: alte bereinigte Kurse passen nicht mehr
                     continue
                 rows = _price_rows(tk, df)
@@ -385,6 +405,10 @@ def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: 
                         _write_prices(conn, rows)
                         stored[tk] = len(rows)
     return stored
+
+
+# Vergleichsreihen mit Dividenden: so genau müssen gespeicherte und neu geladene Kurse passen, sonst ganz neu laden
+ETF_TOLERANZ = 0.0005
 
 
 def _adjustment_changed(conn: sqlite3.Connection, ticker: str, new: pd.DataFrame, tol: float = 0.02) -> bool:

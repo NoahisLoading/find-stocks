@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config, data, fees, markets, research, runde4, runde7
+from . import backtest, config, data, fees, markets, research, runde4, runde7, vergleichsindex
 from .backtest import TradeResult
 from .indicators import features
 from .research import Variant
@@ -71,52 +71,72 @@ def trend_trades(dfs: dict[str, pd.DataFrame], mk: dict[str, str], bench: dict[s
         idx = f.index
         close = f["close"].to_numpy(dtype=float)
         atr = f["atr22"].to_numpy(dtype=float)
-        opn = df["Open"].reindex(idx).to_numpy(dtype=float)
         turn = f["turnover20"].to_numpy(dtype=float) * markets.approx_eur(markets.currency_of(tk))
         sig = entry_flags(f) & (close >= min_px) & (turn >= min_turn) & np.isfinite(atr)
-        b = bench.get(mkt)
-        bclose = b["Close"] if b is not None and not b.empty else None
         n = len(idx)
         free_from = 260
         for i in np.flatnonzero(sig):
             if i < free_from or i + 1 >= n:
                 continue
-            e = i + 1
-            entry_px = opn[e]
-            if not (np.isfinite(entry_px) and entry_px > 0):
+            r = trade_ab(tk, df, f, i, mkt, bench.get(mkt), fm, position_eur, k)
+            if r is None:
                 continue
-            j = trailing_exit(close, atr, e, entry_px, k)
-            if j is not None and j + 1 < n and np.isfinite(opn[j + 1]):
-                x, exit_px, reason = j + 1, opn[j + 1], "trailing"
-            else:
-                x, exit_px, reason = n - 1, close[n - 1], "offen"
-            free_from = x + 1   # neuer Kauf erst nach dem Verkauf und mit neuem Hoch
-            gross = exit_px / entry_px - 1
-            sp = fees.spread_pct(turn[i], mkt)
-            cost = (fm.order_fee(position_eur) + fm.order_fee(position_eur * (1 + gross))) / position_eur * 100 + sp
-            bench_ret = 0.0
-            if bclose is not None:
-                b0, b1 = bclose.asof(idx[e]), bclose.asof(idx[x])
-                if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
-                    bench_ret = (b1 / b0 - 1) * 100
-            mom = f["mom_12_1"].iat[i]
-            out.append(TradeResult(tk, SETUP, "long", "mittel", idx[i], int(x - e), gross * 100, gross * 100 - cost,
-                                   reason, cost, bench_ret, float(mom * 100) if np.isfinite(mom) else float("nan"),
-                                   mkt, sp, idx[e], idx[x], float(entry_px), "mittel"))
+            free_from = i + 1 + r.days + 1   # neuer Kauf erst nach dem Verkauf und mit neuem Hoch
+            out.append(r)
     return out
+
+
+def trade_ab(tk: str, df: pd.DataFrame, f: pd.DataFrame, i: int, mkt: str, b: pd.DataFrame | None, fm: fees.FeeModel,
+             position_eur: float, k: float) -> TradeResult | None:
+    """Ein Trade mit Signal an Zeile i von f: Kauf zur nächsten Eröffnung, Verkauf nach dem Nachzieh-Stop."""
+    idx, n = f.index, len(f)
+    close = f["close"].to_numpy(dtype=float)
+    atr = f["atr22"].to_numpy(dtype=float)
+    opn = df["Open"].reindex(idx).to_numpy(dtype=float)
+    e = i + 1
+    entry_px = opn[e]
+    if not (np.isfinite(entry_px) and entry_px > 0):
+        return None
+    j = trailing_exit(close, atr, e, entry_px, k)
+    if j is not None and j + 1 < n and np.isfinite(opn[j + 1]):
+        x, exit_px, reason = j + 1, opn[j + 1], "trailing"
+    else:
+        x, exit_px, reason = n - 1, close[n - 1], "offen"
+    gross = exit_px / entry_px - 1
+    sp = fees.spread_pct(f["turnover20"].iat[i] * markets.approx_eur(markets.currency_of(tk)), mkt)
+    cost = (fm.order_fee(position_eur) + fm.order_fee(position_eur * (1 + gross))) / position_eur * 100 + sp
+    bench_ret = 0.0
+    if b is not None and not b.empty:
+        b0, b1 = b["Close"].asof(idx[e]), b["Close"].asof(idx[x])
+        if np.isfinite(b0) and np.isfinite(b1) and b0 > 0:
+            bench_ret = (b1 / b0 - 1) * 100
+    mom = f["mom_12_1"].iat[i]
+    return TradeResult(tk, SETUP, "long", "mittel", idx[i], int(x - e), gross * 100, gross * 100 - cost,
+                       reason, cost, bench_ret, float(mom * 100) if np.isfinite(mom) else float("nan"),
+                       mkt, sp, idx[e], idx[x], float(entry_px), "mittel")
 
 
 # ---------------------------------------------------------------- Einstufung
 
-def label(name: str, pt: pd.DataFrame, dep: pd.DataFrame, full: str, halves: list[str]) -> dict:
-    """Vorab festgelegte Skala (docs/experimente.md, Runde 9). t_alpha kommt aus runde7.per_trade und ist seit dem
-    13. 12. 2026 der t-Wert mit Monats-Clustern (backtest.t_cluster); die Schwelle t ≥ 2 bleibt."""
+ALPHA_KURSINDEX = ("alpha_pct", "t_alpha")       # bis 24. 12. 2026: Index meist ohne Dividenden, t mit Monats-Clustern
+ALPHA_DIVIDENDEN = ("alpha_div_pct", "t_alpha_nw")   # seit Runde 34: Index-ETF mit Dividenden, t nach Newey-West
+
+
+def label(name: str, pt: pd.DataFrame, dep: pd.DataFrame, full: str, halves: list[str],
+          alpha: tuple[str, str] = ALPHA_KURSINDEX) -> dict:
+    """Vorab festgelegte Skala (docs/experimente.md, Runde 9), Schwelle t ≥ 2. `alpha` wählt Vergleichsindex und t-Wert
+    aus runde7.per_trade: Die Etiketten der App nutzen ALPHA_DIVIDENDEN (Runde 34), ältere Runden zum Nachrechnen den
+    Kursindex. Ohne Vergleichsreihe (weniger als 90 % der Trades) ist das Alpha nicht belegt."""
+    a_col, t_col = alpha
     t = pt[pt["markt"] == name].set_index("zeitraum")
     d = dep[dep["markt"] == name].set_index("zeitraum")
     num = lambda v: float(v) if v is not None and pd.notna(v) else float("-inf")  # noqa: E731
     has = full in t.index and all(h in t.index for h in halves)
     ok_n = has and t.loc[full, "trades"] >= MIN_TRADES
-    ok_alpha = has and all(num(t.loc[h, "alpha_pct"]) > 0 for h in halves) and num(t.loc[full, "t_alpha"]) >= 2
+    ok_alpha = (has and a_col in t.columns and all(num(t.loc[h, a_col]) > 0 for h in halves)
+                and num(t.loc[full, t_col]) >= 2)
+    if alpha == ALPHA_DIVIDENDEN and has:
+        ok_alpha = ok_alpha and t.loc[full, "mit_vergleich"] >= backtest.INDEX_MIN_ANTEIL * t.loc[full, "trades"]
     dhas = full in d.index and all(h in d.index for h in halves) and "median" in d.columns
     ok_dep = dhas and (num(d.loc[full, "median"]) > num(d.loc[full, "etf"])
                        and all(num(d.loc[h, "median"]) > num(d.loc[h, "etf"]) for h in halves)
@@ -200,6 +220,12 @@ def run_all(conn, fm: fees.FeeModel, keys: list[str] | None = None, position_eur
         for v, kk in VARIANTS.items():
             if v in rules:
                 results[v][k] = trend_trades(dfs, mk, bench, fm, position_eur, kk, prep.feats)
+                for t in results[v][k]:
+                    t.exit_at_open = t.reason == "trailing"   # Nachzieh-Stop: Verkauf zur nächsten Eröffnung
+        vgl, info = vergleichsindex.reihe(conn, k)
+        log(f"  Vergleich mit Dividenden: {info['ticker']} ab {info['ab']}, {info['verworfen']} Tage verworfen")
+        for r in rules:
+            vergleichsindex.ergaenzen(results[r][k], {k: vgl})
         log("  Trades: " + ", ".join(f"{r} {len(results[r][k])}" for r in rules))
     pt_rows, dep_frames, verdicts = [], [], []
     dfs_proxy = {tk: pd.DataFrame({"Close": s}) for tk, s in closes_all.items()}
@@ -218,7 +244,9 @@ def run_all(conn, fm: fees.FeeModel, keys: list[str] | None = None, position_eur
     dep = pd.concat(dep_frames, ignore_index=True)
     for r in rules:
         for name in list(results[r]) + ["alle"]:
-            verdicts.append({"regel": r, **label(name, pt[pt["regel"] == r], dep[dep["regel"] == r], full, halves)})
+            sel = pt[pt["regel"] == r], dep[dep["regel"] == r], full, halves
+            verdicts.append({"regel": r, **label(name, *sel, alpha=ALPHA_DIVIDENDEN),
+                             "stufe_kursindex": label(name, *sel)["stufe"]})
     return {"trades": pt, "depot": dep, "urteil": pd.DataFrame(verdicts), "results": results}
 
 

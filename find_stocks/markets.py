@@ -29,43 +29,47 @@ class Market:
     spread_extra_pct: float = 0.0
     long_only: bool = True    # Shorts (Turbo Puts) gibt es praktisch nur auf US- und deutsche Werte
     currencies: tuple[str, ...] = field(default_factory=tuple)
+    # Index-ETF desselben Markts, bei Yahoo um Ausschüttungen bereinigt: der Vergleich mit Dividenden für das Alpha
+    # (vergleichsindex.py, Auswahl und Grenzen in docs/experimente.md, Runde 34). `benchmark` bleibt für Marktampel,
+    # Betas und Anzeigen und ist außer bei SPY und DAX ein Kursindex ohne Dividenden.
+    etf: str = ""
 
 
 MARKETS: dict[str, Market] = {m.key: m for m in [
     Market("us", "USA (S&P 500, Nasdaq-100)", ("sp500", "nasdaq100"), "SPY", "S&P 500", "USA",
-           spread_extra_pct=0.05, long_only=False, currencies=("USD",)),
+           spread_extra_pct=0.05, long_only=False, currencies=("USD",), etf="SPY"),
     Market("de", "Deutschland und Euro-Großwerte", ("dax", "mdax", "sdax", "tecdax", "eurostoxx50"), "^GDAXI",
-           "DAX", "Deutschland", long_only=False, currencies=("EUR",)),
+           "DAX", "Deutschland", long_only=False, currencies=("EUR",), etf="^GDAXI"),
     Market("us_mid", "USA Mittelwerte (S&P 400)", ("sp400",), "^SP400", "S&P MidCap 400", "USA",
-           spread_extra_pct=0.10, currencies=("USD",)),
+           spread_extra_pct=0.10, currencies=("USD",), etf="IJH"),
     Market("us_small", "USA Nebenwerte (S&P 600)", ("sp600",), "^SP600", "S&P SmallCap 600", "USA",
-           spread_extra_pct=0.15, currencies=("USD",)),
+           spread_extra_pct=0.15, currencies=("USD",), etf="IJR"),
     Market("eu", "Euro-Länder (Frankreich, Niederlande, Italien, Spanien, Finnland, Portugal)",
            ("cac40", "aex", "amx", "ftsemib", "ibex35", "omxh25", "psi"), "^STOXX", "STOXX Europe 600", "Europa",
-           currencies=("EUR",)),
+           currencies=("EUR",), etf="EXSA.DE"),
     Market("uk", "Großbritannien (FTSE 100, FTSE 250)", ("ftse100", "ftse250"), "^FTSE", "FTSE 100",
-           "Großbritannien", spread_extra_pct=0.10, currencies=("GBp",)),
+           "Großbritannien", spread_extra_pct=0.10, currencies=("GBp",), etf="CUKX.L"),
     Market("ch_nord", "Schweiz und Skandinavien (SMI, SMIM, OMXS30, OMXC25, OBX)",
            ("smi", "smim", "omxs30", "omxc25", "obx"), "^STOXX", "STOXX Europe 600", "Europa",
-           spread_extra_pct=0.10, currencies=("CHF", "SEK", "DKK", "NOK")),
+           spread_extra_pct=0.10, currencies=("CHF", "SEK", "DKK", "NOK"), etf="EXSA.DE"),
     Market("jp", "Japan (Nikkei 225)", ("nikkei225",), "^N225", "Nikkei 225", "Japan",
-           spread_extra_pct=0.25, currencies=("JPY",)),
+           spread_extra_pct=0.25, currencies=("JPY",), etf="1330.T"),
     Market("au", "Australien (S&P/ASX 200)", ("asx200",), "^AXJO", "S&P/ASX 200", "Australien",
-           spread_extra_pct=0.25, currencies=("AUD",)),
+           spread_extra_pct=0.25, currencies=("AUD",), etf="STW.AX"),
     Market("ca", "Kanada (S&P/TSX 60)", ("tsx60",), "^GSPTSE", "S&P/TSX Composite", "Kanada",
-           spread_extra_pct=0.15, currencies=("CAD",)),
+           spread_extra_pct=0.15, currencies=("CAD",), etf="XIC.TO"),
     # China vor "asien": Hang-Seng-Werte, die auch im HSCEI stehen (Tencent, Alibaba, Banken), zählen zu China.
     # In "asien" bleiben die übrigen Hongkonger Werte und Singapur.
     Market("cn", "China (Hongkong-Listings, Hang Seng China Enterprises)", ("hscei",), "^HSCE",
-           "Hang Seng China Enterprises", "China", spread_extra_pct=0.25, currencies=("HKD",)),
+           "Hang Seng China Enterprises", "China", spread_extra_pct=0.25, currencies=("HKD",), etf="FXI"),
     Market("asien", "Hongkong und Singapur (Hang Seng, STI)", ("hsi", "sti"), "^HSI", "Hang Seng", "Asien",
-           spread_extra_pct=0.25, currencies=("HKD", "SGD")),
+           spread_extra_pct=0.25, currencies=("HKD", "SGD"), etf="2800.HK"),
     Market("in", "Indien (Nifty 50, Nifty Next 50)", ("nifty50", "niftynext50"), "^NSEI", "Nifty 50", "Indien",
-           spread_extra_pct=0.40, currencies=("INR",)),
+           spread_extra_pct=0.40, currencies=("INR",), etf="NIFTYBEES.NS"),
     Market("kr", "Südkorea (KOSPI 200)", ("kospi200",), "^KS11", "KOSPI", "Südkorea",
-           spread_extra_pct=0.30, currencies=("KRW",)),
+           spread_extra_pct=0.30, currencies=("KRW",), etf="069500.KS"),
     Market("tw", "Taiwan (Taiwan 50)", ("tw50",), "^TWII", "TAIEX", "Taiwan",
-           spread_extra_pct=0.30, currencies=("TWD",)),
+           spread_extra_pct=0.30, currencies=("TWD",), etf="006208.TW"),
 ]}
 
 # Märkte, deren Heimatbörse während der deutschen Handelszeit geschlossen ist (breitere Spreads bei TR/Scalable)
@@ -146,6 +150,11 @@ def benchmarks(keys: list[str] | None = None) -> dict[str, str]:
     return {k: benchmark(k) for k in (keys or all_keys())}
 
 
+def etf_tickers(keys: list[str] | None = None) -> list[str]:
+    """Vergleichsreihen mit Dividenden (vergleichsindex.py), jede einmal."""
+    return list(dict.fromkeys(MARKETS[k].etf for k in (keys or all_keys())))
+
+
 def currency_of(ticker: str) -> str:
     t = ticker.upper()
     if t.startswith("^") or "=" in t:
@@ -187,17 +196,17 @@ def spread_extra(key: str) -> float:
     return float(config.brokers().get("us_spread_extra_pct", 0.0)) if key == "us" else 0.0
 
 
-# ---------------------------------------------------------------- Belastbarkeit je Markt (Runde 9)
+# ---------------------------------------------------------------- Belastbarkeit je Markt (Runde 9, 12, 34)
 
 EVIDENCE_TEXT = {
-    "belastbar": "Im Rückblick belastbar: verdient mehr als der eigene Index und schlägt den Welt-ETF nach Steuern "
-                 "in beiden Hälften (Runde 9).",
-    "schwach": "Schwach belegt: die Signale verdienen im Rückblick mehr als der eigene Index, schlagen aber im Depot "
-               "nach Kosten und Steuern den Welt-ETF nicht verlässlich (Runde 9). Mit heutigen Indexlisten gerechnet, "
-               "das macht das Ergebnis zu gut.",
+    "belastbar": "Im Rückblick belastbar: verdient mehr als ein Index-ETF des Markts mit Dividenden und schlägt den "
+                 "Welt-ETF nach Steuern in beiden Hälften (Runde 9 und 34).",
+    "schwach": "Schwach belegt: die Signale verdienen im Rückblick mehr als ein Index-ETF des Markts mit Dividenden, "
+               "schlagen aber im Depot nach Kosten und Steuern den Welt-ETF nicht verlässlich (Runde 9 und 34). Mit "
+               "heutigen Indexlisten gerechnet: Das macht das Ergebnis zu gut.",
     "nicht belegt": "Nicht belegt: in diesem Markt verdienten die Signale im Rückblick nicht verlässlich mehr als der "
-                    "eigene Index (Runde 9; Shorts Runde 11: Verlust je Trade). Kein Vorteil gegenüber einem "
-                    "Index-ETF zu erwarten.",
+                    "eigene Index, mit Dividenden gerechnet (Runde 9 und 34; Shorts Runde 11: Verlust je Trade). Ein "
+                    "Vorteil gegenüber einem Index-ETF ist nicht gezeigt.",
     "ungetestet": "Ungetestet: für diese Regel in diesem Markt gibt es keinen eigenen Rückblick-Test.",
 }
 
@@ -233,3 +242,12 @@ def evidence(setup: str, market: str, table: dict | None = None) -> str:
     """belastbar / schwach / nicht belegt / ungetestet für ein Setup in einem Markt."""
     t = evidence_table() if table is None else table
     return (t.get(setup) or {}).get(market) or "ungetestet"
+
+
+def auswahl(setup: str, market: str, table: dict | None = None) -> str:
+    """Etikett für Reihenfolge und Papier-Profil: der eingefrorene Stand unter `auswahl`, sonst evidence().
+
+    Ein neues Etikett soll sagen, was belegt ist, aber nicht nebenbei ändern, welche Aktien oben stehen und welche die
+    laufenden Vorwärtstests aufnehmen. Eine andere Auswahl wäre eine neue Regel (docs/experimente.md, Runde 34)."""
+    t = evidence_table() if table is None else table
+    return ((t.get("auswahl") or {}).get(setup) or {}).get(market) or evidence(setup, market, t)

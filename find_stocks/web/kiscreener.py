@@ -71,7 +71,7 @@ def api_key() -> str | None:
 
 
 def status() -> dict:
-    return {"available": api_key() is not None, "model": os.environ.get("FIND_STOCKS_KI_MODEL", MODEL),
+    return {"available": api_key() is not None, "model": os.environ.get("FIND_STOCKS_KI_MODEL") or MODEL,
             "key_file": str(config.home_dir() / "anthropic_api_key")}
 
 
@@ -121,7 +121,7 @@ def plan(question: str, sectors: list[str], countries: list[str], client=None) -
             raise ValueError("Kein Claude-API-Schlüssel hinterlegt.")
         client = anthropic.Anthropic(api_key=key)
     resp = client.beta.messages.create(
-        model=os.environ.get("FIND_STOCKS_KI_MODEL", MODEL),
+        model=os.environ.get("FIND_STOCKS_KI_MODEL") or MODEL,
         max_tokens=16000,
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",

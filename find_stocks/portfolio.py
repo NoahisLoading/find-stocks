@@ -49,15 +49,21 @@ def create_profile(conn: sqlite3.Connection, name: str, capital: float, broker: 
     return get_profile(conn, name)
 
 
+# Ausstieg je Profil: Start in R (NULL = aus) und Abstand in ATR (NULL = automatisch), siehe db._ADDED_COLUMNS
+_R_FELDER = ("trail_from_r", "tp1_r", "tp_trail_r")
+_K_FELDER = ("trail_k", "tp_trail_k")
+AB_KAUF = "kauf"     # trail_from_r: Trailing-Stop vom ersten Tag an (gespeichert als 0)
+
+
 def update_profile(conn: sqlite3.Connection, name: str, **changes) -> dict:
     get_profile(conn, name)
     allowed = {"broker", "tariff", "risk", "allow_short", "horizon", "max_risk_class", "church_tax", "allowance",
-               "market_light", "sell_target_r", "autopilot", "trail_from_r", "tp1_r"}
+               "market_light", "sell_target_r", "autopilot", *_R_FELDER, *_K_FELDER}
     for key, value in changes.items():
         if value is None:
             continue
-        if key in ("trail_from_r", "tp1_r") and value in ("", 0, 0.0, "0", "aus", False):
-            conn.execute(f"UPDATE profiles SET {key}=NULL WHERE name=?", (name,))   # aus
+        if key in _R_FELDER + _K_FELDER and value in ("", 0, 0.0, "0", "aus", "auto", False):
+            conn.execute(f"UPDATE profiles SET {key}=NULL WHERE name=?", (name,))   # aus bzw. Abstand automatisch
             continue
         if key not in allowed:
             raise ProfileError(f"Feld {key} kann nicht geändert werden")
@@ -92,7 +98,17 @@ def check_field(key: str, value):
         raise ProfileError("Kirchensteuer: 0, 0.08 oder 0.09")
     if key in ("allow_short", "market_light", "autopilot"):
         return int(bool(value))
-    if key in ("trail_from_r", "tp1_r"):
+    if key == "trail_from_r" and value == AB_KAUF:
+        return 0.0
+    if key in _K_FELDER:
+        try:
+            k = float(str(value).replace(",", "."))
+        except ValueError:
+            raise ProfileError(f"{key}: keine Zahl (Vielfaches der ATR, z. B. 2)") from None
+        if not math.isfinite(k) or not 1 <= k <= 10:
+            raise ProfileError("Abstand muss zwischen 1 und 10 ATR liegen")
+        return k
+    if key in _R_FELDER:
         try:
             r = float(str(value).replace(",", "."))
         except ValueError:
@@ -238,6 +254,32 @@ def purchase_value(shares: float, price: float, fx: float) -> float:
     return value
 
 
+def parse_amount(value, label: str) -> float:
+    """Zahl aus einem Eingabefeld („1.234,5“, „0,5“ oder 0.5), sonst eine deutsche Meldung statt eines Python-Fehlers."""
+    text = str("" if value is None else value).strip()
+    if "," in text:
+        text = text.replace(".", "").replace(",", ".")
+    try:
+        number = float(text)
+    except ValueError:
+        number = math.nan
+    if not math.isfinite(number):
+        raise ProfileError(f"{label}: bitte eine Zahl eintragen")
+    return number
+
+
+def check_stop(side: str, price: float, stop: float | None) -> None:
+    """Der Stop beim Kauf begrenzt den Verlust: Long unter dem Kaufkurs, Short darüber."""
+    if stop is None:
+        return
+    if not math.isfinite(stop) or stop <= 0:
+        raise ProfileError("Stop muss eine Zahl größer als 0 sein")
+    if side == "short" and stop <= price:
+        raise ProfileError("Der Stop muss bei Short über dem Kaufkurs liegen")
+    if side != "short" and stop >= price:
+        raise ProfileError("Der Stop muss unter dem Kaufkurs liegen")
+
+
 def _security_name(conn: sqlite3.Connection, ticker: str) -> str | None:
     if "securities" not in sql.tables(conn):
         return None
@@ -276,10 +318,10 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
                                f"{de(cost)} € inkl. Gebühr, frei {de(cash)} €")
         cur = conn.execute(
             "INSERT INTO positions (profile, ticker, side, instrument, shares, entry_price, entry_fee, entry_date, "
-            "horizon, setup, stop, initial_stop, tp1, tp2, k, highest, lowest, currency, fx_entry) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "horizon, setup, stop, initial_stop, tp1, tp2, k, highest, lowest, currency, fx_entry, stop_since) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (profile, ticker, side, instrument, shares, price, fee, on, horizon, setup, stop, stop, tp1, tp2, k,
-             price, price, currency, fx),
+             price, price, currency, fx, max(on, date.today().isoformat())),
         )
         tr = conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, reason) "
                           "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -300,7 +342,7 @@ def find_position(conn: sqlite3.Connection, profile: str, ticker: str, position_
                            (profile, ticker, int(position_id))).fetchone()
     else:
         row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible
-                           + " ORDER BY id LIMIT 1", (profile, ticker)).fetchone()
+                           + " ORDER BY entry_date, id LIMIT 1", (profile, ticker)).fetchone()
     if not row:
         raise ProfileError(f"Keine offene Position {ticker} im Profil {profile}")
     return dict(row)
@@ -364,16 +406,20 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
     Verlusttöpfe und Freibetrag rechnet die App weiter selbst; die gezahlte Steuer im Jahresstand wird auf den
     Betrag der Abrechnung korrigiert.
 
-    `position_id`: genau dieses Kauflos verkaufen (Verkaufsdialog im Depot). Ohne sie gilt FIFO: Ist die Stückzahl
+    `position_id`: genau dieses Kauflos verkaufen (Verkaufsdialog im Depot). Ohne sie gilt FIFO nach Kaufdatum (§ 20
+    Abs. 4 Satz 7 EStG), nicht nach Eintragung (nachgetragene ältere Käufe): Ist die Stückzahl
     größer als das älteste Kauflos, wird über die folgenden Kauflose desselben Tickers weiterverkauft, mit einer
     Ordergebühr für den ganzen Verkauf. Mehr Stück als offen werden abgewiesen statt still gekürzt."""
+    if not math.isfinite(price) or price < 0:
+        raise ProfileError("Verkaufskurs darf nicht negativ sein")
     if position_id is not None:
         return _sell_lot(conn, profile, find_position(conn, profile, ticker, position_id,
                                                       securities_only=securities_only),
                          price, fx, shares, reason, on, journal, empfehlung, fee, actual_tax, commit)
     eligible = " AND side='long' AND instrument IN ('aktie','etf','fonds','etc')" if securities_only else ""
     lots = [dict(r) for r in conn.execute(
-        "SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible + " ORDER BY id", (profile, ticker))]
+        "SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible + " ORDER BY entry_date, id",
+        (profile, ticker))]
     if not lots:
         raise ProfileError(f"Keine offene Position {ticker} im Profil {profile}")
     _check_shares(shares, sum(p["shares"] for p in lots))
@@ -420,6 +466,12 @@ def _sell_lot_buchen(conn: sqlite3.Connection, profile: str, pos: dict, price: f
     """Ein einzelnes Kauflos (ganz oder teilweise) verkaufen und buchen."""
     ticker = pos["ticker"]
     on = on or date.today().isoformat()
+    # `pos` wurde vor der Transaktion gelesen. Erste Anweisung ist deshalb ein Schreibzugriff: Er wartet auf einen
+    # parallelen Verkauf (Doppelklick, zweites Gerät) und trifft danach nur, wenn der Bestand noch der gelesene ist.
+    # Sonst würde dasselbe Kauflos zweimal gutgeschrieben.
+    if conn.execute("UPDATE positions SET open=1 WHERE id=? AND open=1 AND ABS(shares-?)<1e-9",
+                    (pos["id"], pos["shares"])).rowcount != 1:
+        raise ProfileError(f"{ticker} wurde gerade schon verkauft oder geändert. Bitte die Ansicht neu laden.")
     pv = preview_sell(conn, pos, price, fx, shares, fee=fee, on=on)
     p = get_profile(conn, profile)
     t = tax.realize(conn, p, int(on[:4]), tax.taxable_part(pv["net_before_tax"] - pv["vorabpauschale"],
@@ -457,8 +509,9 @@ def _sell_lot_buchen(conn: sqlite3.Connection, profile: str, pos: dict, price: f
 
 def update_stop(conn: sqlite3.Connection, position_id: int, stop: float, highest: float | None = None,
                 lowest: float | None = None) -> None:
-    conn.execute("UPDATE positions SET stop=?, highest=COALESCE(?, highest), lowest=COALESCE(?, lowest) WHERE id=?",
-                 (stop, highest, lowest, position_id))
+    conn.execute("UPDATE positions SET stop_since=CASE WHEN stop=? THEN stop_since ELSE ? END, stop=?, "
+                 "highest=COALESCE(?, highest), lowest=COALESCE(?, lowest) WHERE id=?",
+                 (stop, date.today().isoformat(), stop, highest, lowest, position_id))
     conn.commit()
 
 

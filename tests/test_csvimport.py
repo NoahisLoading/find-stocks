@@ -60,6 +60,14 @@ def test_parse_portfolio_performance_without_price_column():
     assert [i["net"] for i in items if i["kind"] in ("einzahlung", "auszahlung")] == [1500, -200]
 
 
+@pytest.mark.parametrize("stueck,betrag,ok", [("1.000", "12.500,00", False), ("1000", "12.500,00", True),
+                                              ("1000", "12.490,00", True), ("1.000", "", True)])
+def test_tausenderpunkt_in_der_stueckzahl_faellt_auf(stueck, betrag, ok):
+    """„1.000“ wurde als 1 Stück gelesen, aus 12.500 € wurden ohne Hinweis 12,50 €. Ohne Betrag nicht prüfbar."""
+    (it,) = csvimport.parse(f"Datum;Typ;ISIN;Name;Stück;Kurs;Betrag;Gebühren\n02.12.2026;Kauf;DE0007164600;SAP;{stueck};12,50;{betrag};1,00\n", "x.csv")
+    assert (it["errors"] == []) is ok, it["errors"]
+
+
 def test_unknown_file_is_rejected():
     with pytest.raises(csvimport.CsvError):
         csvimport.parse("a;b\n1;2\n", "x.csv")

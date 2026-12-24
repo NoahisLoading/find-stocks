@@ -11,6 +11,7 @@ from rich.progress import Progress
 from rich.table import Table
 
 from . import DISCLAIMER, backtest, config, data, db, fees, macro, portfolio, scanner, sectors, tax, tradejournal, universe
+from . import vergleichsindex
 from . import markets as mkts
 from .exits import calibrate_k, initial_levels, atr_col
 from .indicators import features
@@ -157,7 +158,7 @@ def cmd_daten(args, conn) -> None:
         secs = universe.load(conn, markets)
         s = config.settings()
         tickers = list(dict.fromkeys([x["ticker"] for x in secs] + list(mkts.benchmarks().values())
-                                     + mkts.fx_tickers() + macro.all_tickers()))
+                                     + mkts.etf_tickers() + mkts.fx_tickers() + macro.all_tickers()))
         jahre = args.jahre if args.jahre != 6 else 20
         console.print(f"Lade {jahre} Jahre Historie für {len(tickers)} Werte (einmalig, dauert eine Weile) …")
         with Progress(console=console) as prog:
@@ -168,8 +169,8 @@ def cmd_daten(args, conn) -> None:
     if args.aktion == "update":
         secs = universe.load(conn, markets)
         s = config.settings()
-        tickers = ([x["ticker"] for x in secs] + list(mkts.benchmarks().values()) + mkts.fx_tickers()
-                   + macro.all_tickers())
+        tickers = ([x["ticker"] for x in secs] + list(mkts.benchmarks().values()) + mkts.etf_tickers()
+                   + mkts.fx_tickers() + macro.all_tickers())
         held = [r["ticker"] for r in conn.execute("SELECT DISTINCT ticker FROM positions WHERE open=1")]
         tickers = list(dict.fromkeys(tickers + held))
         with Progress(console=console) as prog:
@@ -376,6 +377,7 @@ def cmd_kauf(args, conn) -> None:
     _entry, stop, tp1, tp2, k = _levels_for(conn, t, side, args.horizont)
     if args.stop:
         stop = args.stop
+        portfolio.check_stop(side, args.preis, stop)
     fx = data.fx_rate(conn, sec["currency"], _day(args.datum))   # Wechselkurs vom Buchungstag
     from .web import extras   # gleiche Limit-Prüfung wie in der App
     try:
@@ -517,7 +519,7 @@ def cmd_check(args, conn) -> None:
             if c.preview:
                 rec += f"\nnetto nach Gebühren/Steuer: {_eur(c.preview['net'])}"
         else:
-            rec = "[green]keine Regel ausgelöst[/green]"
+            rec = f"[yellow]nicht geprüft: {c.issue}[/yellow]" if c.issue else "[green]keine Regel ausgelöst[/green]"
         for a in c.actions:
             if a.action == "stop_nachziehen":
                 rec += f"\n[yellow]{a.reason}[/yellow] (beim Broker anpassen)"
@@ -692,6 +694,8 @@ def cmd_backtest(args, conn) -> dict:
             task = prog.add_task("Backtest", total=len(dfs))
             res = backtest.run(dfs, mk, bench, fm, pos_eur, progress=lambda n: prog.advance(task, n), **run_kw)
     melde(schritt="Trefferquoten auswerten")
+    # Vergleich mit Dividenden (Runde 34): eigene Reihe je Markt, ohne sie steht beim Alpha „keine Daten“
+    vergleichsindex.ergaenzen(res, vergleichsindex.reihen(conn, args.markt))
     table = backtest.stats(res)
     if table.empty:
         console.print("Keine Trades im Zeitraum.")
@@ -699,23 +703,27 @@ def cmd_backtest(args, conn) -> dict:
     if not args.nicht_speichern:
         backtest.save_stats(conn, table, f"{prof['broker']}:{prof['tariff']}")
     t = Table(title="Backtest nach Gebühren und Spread")
-    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø brutto", "Ø netto", "t", "t naiv", "DSR", "Alpha",
-                "Kosten ×2", "Jahre +", "Ø Tage", "letzte 30 %", "Urteil"):
+    for col in ("Setup", "Seite", "Horizont", "Trades", "Treffer", "Ø brutto", "Ø netto", "t", "t naiv", "DSR",
+                "Alpha (t)", "Kosten ×2", "Jahre +", "Ø Tage", "letzte 30 %", "Urteil", "mehr als Index"):
         t.add_column(col)
     for r in table.to_dict("records"):
         ok = backtest.robust(r)
         color = "green" if ok else ("yellow" if r["avg_net_pct"] > 0 else "red")
         verdict = "[green]robust[/green]" if ok else ("[yellow]unsicher[/yellow]" if r["avg_net_pct"] > 0 else "[red]verliert[/red]")
+        gi = backtest.gegen_index(r)
+        alpha = "[dim]keine Daten[/dim]" if gi == "keine Daten" else f"{_pct(r['alpha_div_pct'])} ({_num(r['t_alpha'])})"
         t.add_row(r["setup"], r["side"], r["horizon"], str(r["trades"]), f"{r['win_rate']:.0f} %",
                   _pct(r["avg_gross_pct"]), f"[{color}]{_pct(r['avg_net_pct'])}[/{color}]", _num(r["t_stat"]),
-                  _num(r.get("t_stat_naiv")), _num(r["dsr"]), _pct(r["alpha_pct"]), _pct(r["net_2x_pct"]), r["pos_years"],
-                  _num(r["avg_days"], 0), f"{_pct(r['oos_avg_net_pct'])} (n={r['oos_trades']})", verdict)
+                  _num(r.get("t_stat_naiv")), _num(r["dsr"]), alpha, _pct(r["net_2x_pct"]), r["pos_years"],
+                  _num(r["avg_days"], 0), f"{_pct(r['oos_avg_net_pct'])} (n={r['oos_trades']})", verdict, gi)
     console.print(t)
     console.print("[dim]robust = netto > 0, t ≥ 3 (t mit Monats-Clustern: Trades je Einstiegsmonat gemittelt, "
                   "gleichzeitig laufende Trades zählen nicht als unabhängig; t naiv = alter Wert je Trade), "
                   "Deflated Sharpe (DSR, n = Monate) > 0,95, genug Trades, Mehrheit der Jahre positiv "
                   "und letzte 30 % positiv. Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % sind "
-                  "daher keine unabhängige Kontrolle. Alpha = Rendite minus Index im selben Zeitraum (vor Kosten). "
+                  "daher keine unabhängige Kontrolle. Alpha = Rendite nach Kosten minus Index-ETF mit Dividenden im selben Zeitraum, "
+                  "t nach Newey-West (überlappende Haltedauern); mehr als Index = Alpha > 0 bei t ≥ 2. „Robust“ allein "
+                  "heißt nur: nach Kosten verlässlich im Plus. "
                   "Kosten ×2 = netto bei doppelten Kosten. Veröffentlichte Effekte verlieren danach im Schnitt rund die "
                   "Hälfte (McLean/Pontiff). Indexlisten enthalten nur heutige Mitglieder "
                   "(Survivorship-Bias): Long-Ergebnisse eher zu gut.[/dim]")
