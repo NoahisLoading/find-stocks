@@ -3239,3 +3239,100 @@ heutigen Indexlisten, also eher zu gut) und der realistische Depot-Backtest (zei
   (momentum_trend, breakout, pullback) im Vorwärtstest. Weiter nur, wenn der Screener-Teil nach Kosten und Steuern
   vor dem Schatten-ETF liegt. Sonst geht der Topf in den ETF.
 - Ein positives Zwischenergebnis ändert nichts am Deckel; erst der Entscheid und danach Noah.
+
+# Runde 33: Taugt die Kandidaten-Prüfung etwas? Schattenprotokoll statt Backtest oder ML (festgelegt 24. 12. 2026, vor dem ersten gezählten Tag)
+
+**Anlass:** Die Kandidaten-Prüfung (`candidate_review.py`) bekommt Gewinnüberraschung, Schätzungsrevision und Free
+Cashflow von Yahoo (`ertragsdaten.py`). Zu entscheiden war: Backtest, Machine Learning oder etwas Einfacheres?
+Grundlage sind die in dieser Datei protokollierten Läufe. Kurse und Trades selbst liegen nicht im Repo, neu gerechnet
+wurde nichts.
+
+## Entscheid 1: kein Backtest
+
+| Kennzahl | Was Yahoo liefert | Rückwirkend prüfbar? |
+|---|---|---|
+| Gewinnüberraschung | letzte 4 Quartale mit heutigem Stand | nein: Schätzung vor der Meldung nicht zeitpunktgenau belegt, 4 Punkte je Aktie |
+| Schätzungsrevision 90 Tage | nur heute, 7, 30, 60, 90 Tage zurück | nein: keine Historie, morgen ist der heutige Stand weg |
+| Free Cashflow 12 Monate | wenige Stichtage ohne Meldedatum | nein für Yahoo. Für US-Aktien zeitpunktgenau über die SEC, das war Runde 6 und 15 |
+
+Verwandtes ist schon gemessen: SEC-Gewinnüberraschung (E) und Bewertung (V) hatten in Runde 15 eine Rang-Korrelation
+(IC) mit dem Folgemonat von 0,002 und 0,000. Analystenschätzungen sind damit nicht widerlegt, aber ohne Beleg.
+
+## Entscheid 2: Machine Learning jetzt nein
+
+Das ist kein Vorurteil, sondern das Ergebnis von Runde 14 (45 Modelle, bis 1,4 Mio. Trainingszeilen):
+
+- **Verzerrung:** Mit heutigen Indexlisten +2,8 % Alpha je Trade (M1, t 14,2), zeitpunktgenau −0,39 % (t −2,5). Das
+  Modell hat vor allem gelernt, wer überlebt hat. Von 346 ausgeschiedenen Firmen haben nur 10 bis 84 brauchbare Kurse.
+- **Rauschen:** IC 0,012 bis 0,020, in 6 bis 7 von 15 Jahren negativ. Ein Trade streut um rund 13 bis 18 Prozentpunkte
+  (aus Alpha, t und Zahl der Trades in Runde 14 zurückgerechnet).
+- **Stichprobe:** 1,4 Mio. Zeilen klingen viel. 2012 bis 2026 sind aber nur rund 60 überschneidungsfreie Fenster von
+  63 Handelstagen, und Aktien eines Tages fallen gemeinsam. Bei den neuen Kennzahlen ist die Stichprobe heute null.
+- **Einfacher Vergleich:** Auch der feste Analysten-Score (Runde 15) und die Regel selbst liegen zeitpunktgenau unter dem
+  Welt-ETF. Es gibt keine funktionierende einfache Regel, die ein Modell verfeinern könnte.
+- **Hilfsaufgaben:** Auch dafür nein. Die Datenfehler aus dem Audit (Kurs in Pence geteilt durch Gewinn in Dollar,
+  halbe Antworten, alte Stichtage) findet eine feste Prüfregel sicher und erklärbar. Für Marktphasen gibt es seit 2007
+  nur eine Handvoll Bärenmärkte, und die einfachen Ampeln (Runden 4, 11, 13, 29) haben schon nicht bestanden.
+
+**Wiedervorlage ML** erst, wenn alles gilt: mindestens 24 Monate Schattenprotokoll, mindestens 1.500 Beobachtungen ohne
+Überschneidung je Aktie, mindestens eine der Hypothesen unten bestätigt. Dann zuerst Ridge oder logistische Regression
+mit höchstens 6 Merkmalen gegen die feste Regel. Verworfen wird ML, wenn dieses Basismodell in der letzten,
+unberührten Hälfte nach Kosten nicht vor der Regel und dem Welt-ETF liegt (t ≥ 2 über Einstiegsmonate).
+
+## Was realistisch mehr bringt (Rangliste)
+
+| Rang | Ansatz | Beleg aus diesem Protokoll | Urteil |
+|---|---|---|---|
+| 1 | Datenqualität und zeitpunktgenaue Daten | Überlebens-Verzerrung kostet rund 2 Punkte im Jahr und dreht das Vorzeichen (Runde 3, 14); eine halbe Yahoo-Antwort löschte Qualität und Sektor einer Aktie im Bestand (im Audit nachgestellt, Häufigkeit unbekannt), an Qualität und Bewertung hängt rund ein Drittel des Composite | zuerst |
+| 2 | Schattenprotokoll und Vorwärtstest | einziger Weg zu Revisionen und Überraschungen; jeder nicht gespeicherte Tag ist verloren | jetzt gestartet |
+| 3 | Mehr Plätze statt 1 bis 3 | 10- bis 90-%-Band der Läufe +3,8 bis +10,8 % im Jahr; Ø-Trade +10 %, Median +1,6 % (Runde 9b); 17 Aktien mehr verschieben das Depot um 1,4 Punkte (Runde 13) | lohnt eine eigene Runde: senkt den Zufall, macht aus negativem Alpha kein positives. Bei 1.600 € kosten 10 Plätze 1,25 % statt 0,38 % Ordergebühr je Kauf und Verkauf |
+| 4 | Feste Regeln aus Revision und Free Cashflow | V, Q, R, E einzeln ohne Wirkung (Runde 15); Revisionen ungetestet | erst nach dem Vorwärtstest |
+| 5 | Volatilitäts-Ziel, Sektor-Deckel | Vola-Ziel, Vola-Deckel und VIX-Skala nicht bestanden (13, 20, 29); ein Titel je Sektor knapp nicht (29), das Limit gibt es schon | nichts Neues bauen |
+| 6 | Machine Learning | siehe oben | nein |
+
+## Vorwärtstest der drei Ebenen (Regelversion KP-1/E1)
+
+- **Was gespeichert wird:** `kandidatenpruefung.tageslauf` hält jeden Tag alle Long-Signale der App fest (Tabelle
+  `pruef_protokoll`): Stichtag, Erfassungszeit in UTC, Kursdatum, Kurs, Scanner-Stop, Rohwerte mit Berichts- und
+  Abrufdatum, Status der drei Ebenen, Lücken mit Grund, Regelversion. Der erste Eintrag des Tages gilt, nichts wird
+  geändert oder nachgetragen. Scheitert Yahoo, steht genau das im Protokoll.
+- **Anlageuniversum:** Long-Signale des Scans, wie die App sie zeigt (höchstens 25 je Profil, also nach Score
+  vorausgewählt). Aussagen gelten nur dafür, nicht für alle Aktien.
+- **Beginn:** Montag, 4. 1. 2027. Einträge davor sind Probelauf und zählen nicht.
+- **Beobachtung:** erster Eintrag je Aktie, danach dieselbe Aktie erst wieder nach 63 Handelstagen. Einstieg zur ersten
+  Eröffnung nach der Erfassungszeit, Ausstieg nach 63 Handelstagen zum Schluss, ohne Stop (gemessen wird die
+  Kennzahl, nicht der Ausstieg). Spread und 2 € Ordergebühr auf 530 €.
+- **Maß:** Rendite in Euro minus Welt-ETF im selben Zeitraum. Verglichen werden zwei Gruppen im selben Einstiegsmonat,
+  t über die Monatsdifferenzen mit Newey-West (2 Monate, die Fenster überlappen). „Keine Daten“ wird getrennt
+  ausgewiesen und keiner Gruppe zugeschlagen.
+
+| | Gruppe A gegen B | Nullhypothese |
+|---|---|---|
+| H1 (Hauptfrage) | Schätzungsrevision 90 Tage ≥ +1 % gegen < +1 % | A läuft nicht besser als B |
+| H2 | Gewinnüberraschung > 0 gegen ≤ 0 | A läuft nicht besser als B |
+| H3 | Free Cashflow > 0 gegen ≤ 0 | A läuft nicht besser als B |
+
+- **Versuchszähler:** 3. Deshalb gilt t ≥ 2,4 statt 2 (Bonferroni: 5 % geteilt durch 3).
+- **Zwischenprüfung nur der Daten, 5. 4. 2027:** Hat weniger als 60 % der Einträge bei H1 und H2 einen gültigen Wert,
+  taugt Yahoo dafür nicht und der Test endet. Renditen werden an diesem Tag nicht angesehen.
+- **Auswertung 3. 4. 2028:** erst ab 150 Beobachtungen je Gruppe und 10 Einstiegsmonaten, sonst einmal verlängern bis
+  2. 4. 2029. **Verworfen** ist eine Hypothese bei Differenz ≤ 0 oder t < 2,4. Dann bleibt die Ebene reine Anzeige und
+  wird nicht mit anderen Schwellen neu versucht. **Bestätigt** heißt: Gruppe A liegt zusätzlich nach Kosten vor dem
+  Welt-ETF. Auch dann erst Vorschlag an Noah, kein Automatismus.
+- **Ehrliche Erwartung:** Bei 15 Prozentpunkten Streuung, 15 neuen Beobachtungen je Gruppe und Monat (Annahme) und 12
+  Monaten wird erst ein Unterschied von rund 5 Prozentpunkten in 63 Tagen verlässlich sichtbar. Kleinere, realistischere
+  Effekte bleiben wahrscheinlich unentschieden. Der sichere Ertrag ist das zeitpunktgenaue Archiv.
+- **Bekannte Grenze:** Die Trend-Ebene ist bei `momentum_trend` durch die Auswahl fast immer erfüllt und wird deshalb
+  nicht als Hypothese geprüft. Bei Banken sagt der Free Cashflow wenig aus, H3 wird ohne Finanzwerte gerechnet.
+
+```
+python -m find_stocks.ertragsdaten lade SAP.DE NVDA     # Rohwerte holen und Bewertung zeigen (läuft sonst im Tageslauf)
+python -m find_stocks.ertragsdaten stand SAP.DE         # nur gespeicherter Stand
+```
+
+## Ideen für eigene Runden (noch nicht festgelegt, Karte vor dem Lauf)
+
+| Idee | Nullhypothese | Maß | Verworfen, wenn |
+|---|---|---|---|
+| Lücken in den Fundamentaldaten | fehlende Qualitätswerte ändern kein Kaufsignal | Aktien, die mit vollständigen Werten die Schwelle 0,90 über- oder unterschreiten, heutiger Stand, ohne Renditen | keine Aktie wechselt (dann reiner Anzeigefehler) |
+| 10 statt 3 Plätze (nur Kurse nötig, zeitpunktgenau rückrechenbar) | gleicher Rückgang, gleiche Streuung | Median, 10-%-Quantil und Rückgang aus 200 Läufen nach Kosten und Steuern, Kapital 1.600 und 5.000 € | Rückgang weniger als 5 Punkte kleiner oder Median mehr als 0,5 Punkte schlechter |

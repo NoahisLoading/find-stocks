@@ -18,7 +18,7 @@ const RECHNER_SEITEN = ["immobilie", "kredit", "ziel", "budget", "vorsorge", "ab
 const TOP = {
   heute: { pages: [["heute", ""]] },
   depot: { title: "Depot", sub: "Alles, was dir gehört: ETF-Basis, Sparpläne und Einzelaktien", pages: [["depot", "Übersicht"], ["sparplaene", "Sparpläne"], ["aktivitaet", "Buchungen"], ["verteilung", "Verteilung"], ["steuer", "Steuer"], ["termine", "Termine"], ["vermoegen", "Gesamtvermögen"]] },
-  screener: { title: "Aktien-Ideen", sub: "Kaufsignale für Einzelaktien, der kleine Teil neben deiner ETF-Basis", pages: [["signale", "Signale"], ["watch", "Watchlist"], ["lernen", "Auswertung"]] },
+  screener: { title: "Aktien-Ideen", sub: "Kaufsignale für Einzelaktien, der kleine Teil neben deiner ETF-Basis", pages: [["signale", "Signale"], ["pruefung", "Prüfung"], ["watch", "Watchlist"], ["lernen", "Auswertung"]] },
   markt: { title: "Markt", sub: "Was draußen passiert", pages: [["heatmap", "Heatmap"], ["news", "News"], ["zinsen", "Zinsen & Konjunktur"]] },
   planen: { title: "Planen", sub: "Aufteilung, Einzahlungen und Rechner, alles mit deinen Annahmen", pages: [["planen", "Aufteilung"], ["einzahlung", "Einzahlung"], ["check", "Kosten-Check"],
     ["immobilie", "Immobilie"], ["kredit", "Kredit"], ["ziel", "Ziel"], ["budget", "Budget"], ["vorsorge", "Vorsorge"], ["absicherung", "Absicherung"]] },
@@ -690,6 +690,11 @@ function pollJob() {
         if (S.tab === "lernen") renderLernen();   // neue Trefferquoten und Depot-Simulation zeigen
         return;
       }
+      if (j.mode === "pruefung") {   // nur Kennzahlen: Scan, Depot und Screener bleiben gültig
+        toast(j.error || j.warning || j.step);
+        if (S.tab === "pruefung") renderPruefung();
+        return;
+      }
       S.scan = null; S.hscan = null; S.positions = null; S.scrData = null; S.search = null;
       await refreshOverview();
       if (j.mode === "prices" && S.tab === "depot") renderDepot();
@@ -806,6 +811,96 @@ async function drawNearSignals() {
     <article class="card"><div class="rows">${items.map((x, i) => `<div class="row tap" data-near="${i}"><span class="k"><b>${esc(x.ticker)}</b> ${esc((x.name || "").slice(0, 26))}<br><span style="font-size:12px;color:var(--text-2)">Fehlt: ${esc(x.label)}</span></span>
       <span class="v" style="text-align:right;white-space:normal">${esc(x.gap_text)}</span></div>`).join("")}</div></article>`;
   box.querySelectorAll("[data-near]").forEach((el) => el.addEventListener("click", () => { const x = items[+el.dataset.near]; openStock(x.ticker, x.name); }));
+}
+
+/* ---------- Prüfung: drei Ebenen, Datenlücken und Klumpen der Long-Signale (Lesehilfe, kein Kaufsignal) ---------- */
+// Status bewusst ohne Grün/Rot (das heißt in der App Gewinn/Verlust): voller, halber, leerer, gestrichelter Kreis
+const EBENE_ZEICHEN = { "erfüllt": "voll", "teilweise": "halb", "nicht erfüllt": "leer", "keine Daten": "ohne" };
+const PRUEF_FILTER = [["alle", "Alle"], ["voll", "Ertragsdaten vollständig"], ["luecke", "Ertragsdaten mit Lücken"], ["fehler", "Abruf gescheitert"]];
+const tagDe = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "–");
+const zeitDe = (iso) => `${new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}, ${hhmm(iso)} Uhr`;   // Ortszeit, auch für UTC-Stempel
+const grossGeld = (v, c) => {
+  const a = Math.abs(v), [t, e] = a >= 1e12 ? [1e12, "Bio."] : a >= 1e9 ? [1e9, "Mrd."] : [1e6, "Mio."];
+  return `${num(v / t, 1)} ${e} ${cur(c)}`;
+};
+
+async function renderPruefung() {
+  view.innerHTML = `${head("pruefung")}<div id="prf">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
+  try {
+    if (!S.scan) {
+      $("#prf").innerHTML = `<div class="empty"><span class="spin"></span><br><br>Scan wird geladen …</div>`;
+      S.scan = await api(`/api/scan?${q()}`);
+    }
+    const d = await api(`/api/kandidaten-pruefung?${q()}`);
+    if ($("#prf")) drawPruefung(d);   // Tab inzwischen gewechselt?
+  } catch (e) { ($("#prf") || {}).innerHTML = `<div class="empty">Prüfung nicht geladen: ${esc(e.message)}</div>`; }
+}
+
+function drawPruefung(d) {
+  const f = S.pruefFilter || "alle";
+  const items = d.items.filter((x) => f === "alle" || (f === "voll" && x.ertrag_vollstaendig) || (f === "luecke" && !x.ertrag_vollstaendig)
+    || (f === "fehler" && x.lade_status.status === "fehler"));
+  const voll = d.items.filter((x) => x.ertrag_vollstaendig).length;
+  $("#prf").innerHTML = `
+    <div class="toolbar sig-tools"><label class="mini-sel">Datenlage <select id="prf-f" class="pill-btn">${PRUEF_FILTER.map(([k, l]) => `<option value="${k}" ${f === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      ${d.laden_erlaubt ? `<button class="pill-btn" id="prf-load">Kennzahlen laden</button>` : ""}</div>
+    <article class="card"><h3 class="card-title">So liest du das</h3>
+      <p class="reason" style="padding:0"><b>${esc(d.hinweis)}</b> ${esc(d.trend_hinweis)}</p>
+      <div class="ebenen-legende">${Object.entries(EBENE_ZEICHEN).map(([t, z]) => `<span class="ebene"><i class="eb ${z}"></i>${t}</span>`).join("")}</div>
+      <p class="foot-note" style="margin:12px 0 0">Stand: Scan ${d.scan_time ? zeitDe(d.scan_time) : "–"} · Ertragsdaten vollständig bei ${voll} von ${d.items.length} Aktien (Quelle: Yahoo)</p></article>
+    ${d.items.length ? klumpenCard(d) : ""}
+    ${items.length ? `<div class="cards">${items.map(pruefCard).join("")}</div>` : `<div class="empty">${d.items.length ? "Keine Aktie passt zu diesem Filter." : "Heute keine Kaufsignale zum Prüfen."}</div>`}
+    ${d.ausgelassen.length ? `<h3 class="sub-title" style="margin:26px 0 8px">Nicht geprüft (${d.ausgelassen.length})</h3><article class="card"><div class="rows">${d.ausgelassen.map((x) => `<div class="row"><span class="k"><b>${esc(x.ticker)}</b> ${esc(String(x.name).slice(0, 26))}</span><span class="v" style="white-space:normal">${esc(x.grund)}</span></div>`).join("")}</div></article>` : ""}
+    ${d.shorts ? `<p class="foot-note">${d.shorts} Short-Signal${d.shorts === 1 ? "" : "e"} nicht geprüft: Die Ebenen gelten nur für Long.</p>` : ""}
+    <article class="card" style="margin-top:14px"><h3 class="card-title">Schattenprotokoll</h3>
+      <p class="reason" style="padding:0">Der Tageslauf speichert jeden Tag alle geprüften Signale mit Rohwerten, Ebenen, Stop und Lücken. Einträge werden nie geändert. Erst daraus lässt sich später sagen, ob die Ebenen etwas taugen.</p>
+      <div class="rows"><div class="row"><span class="k">Bisher</span><span class="v">${d.protokoll.n} Einträge an ${d.protokoll.tage} Tag${d.protokoll.tage === 1 ? "" : "en"}${d.protokoll.von ? `, seit ${tagDe(d.protokoll.von)}` : ""}</span></div></div>
+      <div class="btn-row"><button class="btn ghost" id="prf-export" ${d.protokoll.n ? "" : "disabled"}>Protokoll als JSON speichern</button></div></article>`;
+  $("#prf-f").addEventListener("change", (e) => { S.pruefFilter = e.target.value; drawPruefung(d); });
+  $("#prf-load")?.addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    try { await api("/api/run/pruefung", { body: { profil: S.profile } }); toast("Kennzahlen werden geladen"); pollJob(); syncCheck(); }
+    catch (err) { toast(err.message); if ($("#prf-load")) $("#prf-load").disabled = false; }
+  });
+  $("#prf-export").addEventListener("click", async () => {
+    try {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(await api("/api/kandidaten-pruefung/protokoll"), null, 1)], { type: "application/json" }));
+      a.download = `kandidaten-protokoll-${d.as_of_date}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (err) { toast(err.message); }
+  });
+  $("#prf").querySelectorAll("[data-pt]").forEach((el) => el.addEventListener("click", () => openStock(el.dataset.pt, el.dataset.pn)));
+}
+
+function klumpenCard(d) {
+  const n = new Set(d.items.map((x) => x.ticker)).size;
+  const zeile = (k, titel) => `<div class="row"><span class="k">${titel}</span><span class="v" style="white-space:normal">${Object.entries(d.concentration[k])
+    .map(([w, a]) => `${w === "?" ? "unbekannt" : esc(k === "currency" ? (CUR_NAME[w] || w) : w)} ${a}`).join(" · ")}</span></div>`;
+  return `<article class="card" style="margin-top:14px"><h3 class="card-title">Klumpenrisiko in dieser Liste</h3>
+    <p class="${d.concentration_warning.startsWith("Klumpen") ? "warn-line" : "reason"}" style="padding:0">${esc(d.concentration_warning)}</p>
+    <div class="rows">${zeile("sector", "Sektor")}${zeile("country", "Land")}${zeile("currency", "Währung")}</div>
+    <p class="foot-note" style="margin:12px 0 0">Gezählt über ${n} Aktien, ohne dein Depot. Dessen Aufteilung steht unter Depot › Verteilung.</p></article>`;
+}
+
+function pruefCard(x) {
+  const e = x.eingabe, ue = x.ertrag.eps_surprise_pct, rv = x.ertrag.eps_revision_90d_pct, cf = x.ertrag.free_cashflow;
+  // Wert nur ohne Zusatz zeigen, wenn er gilt; veraltete Werte stehen da, aber als veraltet; sonst der Grund
+  const wert = (k, text) => (k.status === "ok" ? text(k) : k.status === "veraltet" && k.wert != null ? `<span class="mut">${text(k)}</span><br><span class="mut">veraltet: ${esc(k.grund)}</span>` : `<span class="mut">keine Daten: ${esc(k.grund)}</span>`);
+  const zeile = (l, v) => `<div class="row"><span class="k">${l}</span><span class="v" style="white-space:normal">${v}</span></div>`;
+  const ls = x.lade_status;
+  return `<article class="card"><div class="card-head tap" data-pt="${esc(x.ticker)}" data-pn="${esc(x.name)}"><div><h3 class="card-title">${esc(x.ticker)}</h3><div class="card-sub">${esc(String(x.name).slice(0, 34))}</div></div>${ICON.arrow}</div>
+    <div class="ebenen">${[["earnings", "Ertrag"], ["quality_valuation", "Qualität und Bewertung"], ["trend", "Trend"]].map(([k, l]) => `<div class="ebene"><i class="eb ${EBENE_ZEICHEN[x.checks[k].status]}"></i><span>${l}<b>${esc(x.checks[k].status)}</b></span></div>`).join("")}</div>
+    <div class="rows">
+      ${zeile("Gewinnüberraschung", wert(ue, (k) => `${pct(k.wert)} · gemeldet ${tagDe(k.gemeldet_am)}`))}
+      ${zeile("Gewinnschätzung, 90 Tage", wert(rv, (k) => `${pct(k.wert)}${k.roh.hoch_30 != null && k.roh.runter_30 != null ? ` · 30 Tage: ${k.roh.hoch_30} hoch, ${k.roh.runter_30} runter` : ""}`))}
+      ${zeile("Free Cashflow, 12 Monate", wert(cf, (k) => `${grossGeld(k.wert, k.waehrung)} · bis ${tagDe(k.stichtag)}`))}
+      ${zeile("Kurs · Stop", `${num(e.price)} · ${num(e.stop_price)} ${cur(e.currency)}`)}
+    </div>
+    ${x.data_gaps.length ? `<details class="luecken"><summary>Keine Daten bei ${x.data_gaps.length} Feld${x.data_gaps.length === 1 ? "" : "ern"}: ${x.data_gaps.map((g) => esc(g.name)).join(", ")}</summary>
+      <div class="rows">${x.data_gaps.map((g) => zeile(esc(g.name), esc(g.grund))).join("")}</div></details>` : ""}
+    <p class="foot-note" style="margin:12px 0 0">Stand: Kurs ${tagDe(e.data_as_of)} · Kennzahlen ${x.ertrag.abgerufen ? zeitDe(x.ertrag.abgerufen) : "nicht geladen"}${ls.status === "fehler" ? ` · <span style="color:var(--orange)">${esc(ls.text)}</span>` : ""}
+      <br>${esc([e.sector || "Sektor unbekannt", e.country || "Land unbekannt", CUR_NAME[e.currency] || e.currency].join(" · "))}</p></article>`;
 }
 
 /* Bullenfilter (wie im Stock-Screener v2): Kaufsignale nur, wenn Land und/oder Sektor im Aufwärtstrend sind.
@@ -4358,7 +4453,7 @@ const PAGES = {
   heute: renderHeute,
   sparplaene: renderKernPage, planen: renderKernPage, einzahlung: renderKernPage, check: renderKernPage,
   depot: renderDepot, aktivitaet: renderDepot, verteilung: renderDepot, steuer: renderDepot, vermoegen: renderDepot,
-  signale: () => renderSignale(), watch: renderWatch, lernen: renderLernen,
+  signale: () => renderSignale(), pruefung: renderPruefung, watch: renderWatch, lernen: renderLernen,
   heatmap: renderHeatmapPage, news: renderNews, termine: renderTermine, zinsen: renderZinsen,
   immobilie: renderRechner, kredit: renderRechner, ziel: renderRechner, budget: renderRechner, vorsorge: renderRechner, absicherung: renderRechner,
   suche: renderSuche, filter: renderFilter, profil: renderProfil,
@@ -4498,7 +4593,7 @@ document.addEventListener("keydown", (e) => {
 // Oben in der Leiste: läuft gerade ein Neuladen (Tageslauf, stündlicher Kursabruf, Backtest), mit Schritt und Spinner;
 // danach "abgeschlossen um …" (grün, verschwindet nach 20 s) oder der Fehler (rot, bleibt bis zum Antippen).
 // Fragt /api/job selbst ab, also auch bei Läufen, die der Server von allein startet.
-const SYNC_NAME = { daily: "Tageslauf", prices: "Kursabruf", backtest: "Backtest" };
+const SYNC_NAME = { daily: "Tageslauf", prices: "Kursabruf", backtest: "Backtest", pruefung: "Kennzahlen" };
 const sync = { seen: null, timer: null, hide: null };
 const hhmm = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 

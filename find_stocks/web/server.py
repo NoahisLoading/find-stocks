@@ -1093,6 +1093,13 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             buffett.refresh(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Einordnung, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        STATE.set_job(step="Kandidaten-Prüfung protokollieren (nur Vorwärtstest)")
+        try:
+            from .. import kandidatenpruefung
+            # dict.values: auf dem Server die Scans aller Kunden (nur Marktdaten, STATE.scans zeigt sonst nur eigene)
+            kandidatenpruefung.tageslauf(conn, list(dict.values(STATE.scans)))
+        except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
+            traceback.print_exc()
         STATE.set_job(step="Wochenbericht (Depots gegen Welt-ETF)")
         weekly = None
         try:
@@ -1684,6 +1691,15 @@ class Handler(BaseHTTPRequestHandler):
                 with STATE.lock:
                     scan = STATE.scans.get(prof)
                 return self._json(clean(kurzvorsignal.payload(conn, prof, scan)))
+            if u.path == "/api/kandidaten-pruefung":   # drei Ebenen, Lücken und Klumpen der Long-Signale (Lesehilfe)
+                from . import pruefung
+                with STATE.lock:
+                    scan = STATE.scans.get(prof)
+                return self._json(pruefung.payload(conn, scan, laden_erlaubt=not multi_mode()))
+            if u.path == "/api/kandidaten-pruefung/protokoll":   # Schattenprotokoll zum Herunterladen
+                from .. import kandidatenpruefung
+                return self._json({"version": kandidatenpruefung.REGELVERSION,
+                                   "eintraege": kandidatenpruefung.protokoll(conn, q.get("seit"))})
             if u.path == "/api/ampel":
                 from . import ampel
                 return self._json(ampel.payload(conn, q["ticker"]))
@@ -1978,6 +1994,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not STATE.start_job("backtest", "Backtest vorbereiten"):
                     return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
                 threading.Thread(target=backtest_job, args=(profile,), daemon=True).start()
+                return self._json({"ok": True})
+            if u.path == "/api/run/pruefung":   # Ertragskennzahlen der Long-Signale von Yahoo laden
+                if multi_mode():   # Server: eine Yahoo-Adresse für alle, das lädt nur der Tageslauf des Workers
+                    return self._json({"error": "Die Kennzahlen lädt der Tageslauf auf dem Server."}, 403)
+                from . import pruefung
+                with STATE.lock:
+                    scan = STATE.scans.get(portfolio.get_profile(conn, b["profil"])["name"])
+                tickers = pruefung.tickers(scan)
+                if not tickers:
+                    return self._json({"error": "Keine Kaufsignale im letzten Scan."}, 400)
+                if not STATE.start_job("pruefung", f"Kennzahlen von Yahoo laden ({len(tickers)} Aktien)"):
+                    return self._json({"error": "Eine Aktualisierung läuft bereits"}, 409)
+                threading.Thread(target=pruefung.lade_job, args=(tickers, _conn, STATE), daemon=True).start()
                 return self._json({"ok": True})
             if u.path == "/api/run/prices":
                 profile = portfolio.get_profile(conn, b["profil"])["name"]

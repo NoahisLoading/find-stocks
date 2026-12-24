@@ -727,3 +727,15 @@ details.offen[open] > summary .card-sub { opacity: .6; }
 .sync.ok { color: var(--green); background: var(--green-bg); border-color: rgba(134,211,166,.18); }
 .sync.err { color: var(--red); background: var(--red-bg); border-color: rgba(229,84,79,.2); }
 @media (max-width: 520px) { .sync small, .sync .sync-t { display: none; } .sync .sync-s { display: inline; } .sync { padding: 0 10px; gap: 6px; flex: none; max-width: none; } }
+
+/* Prüfung: Ebenen-Status als neutrale Kreise (Grün und Rot stehen nur für Gewinn und Verlust) */
+.ebenen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+.ebenen-legende { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
+.ebene { display: flex; align-items: flex-start; gap: 8px; color: var(--text-2); font-size: 13px; line-height: 1.35; min-width: 0; }
+.ebene b { display: block; color: var(--text); font-weight: 400; font-size: 14px; }
+.eb { flex: none; width: 13px; height: 13px; margin-top: 2px; border-radius: 50%; border: 1.5px solid var(--text-2); }
+.eb.voll { background: var(--text); border-color: var(--text); }
+.eb.halb { background: linear-gradient(90deg, var(--text) 50%, transparent 50%); border-color: var(--text); }
+.eb.ohne { border-style: dashed; border-color: var(--text-3); }
+.luecken { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.luecken summary { cursor: pointer; color: var(--text-2); font-size: 13.5px; line-height: 1.45; }
