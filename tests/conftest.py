@@ -95,6 +95,7 @@ def home(tmp_path, monkeypatch):
     # nur eine, im Test bekäme die zweite Datenbank mit demselben letzten Kurstag sonst die Werte der ersten.
     for speicher in (market._CACHE, market._RCACHE):
         speicher.update(t=0.0, key=None, val=None)
+    market._SQL_CACHE.clear()
     schema = None
     if PG_BASE:
         import psycopg
