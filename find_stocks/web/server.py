@@ -987,6 +987,16 @@ def open_tickers_all(conn) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def missing_prices(stored: dict, tickers: list[str]) -> str | None:
+    """Fehlertext, wenn der Tageslauf kaum Kurse bekam. yf.download wirft bei Drosselung nicht, sondern liefert
+    leere Tabellen; data.update meldet dann ein leeres Ergebnis. Auch an Feiertagen kommen für fast alle Werte Zeilen
+    zurück (Abruf ab letztem Kurs − 5 Tage), unter der Hälfte ist also immer eine Störung."""
+    if not tickers or len(stored) * 2 >= len(tickers):
+        return None
+    return (f"Kurse nur für {len(stored)} von {len(tickers)} Werten geladen (Yahoo nicht erreichbar oder gedrosselt). "
+            "Stops und Signale beruhen auf alten Kursen.")
+
+
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
     """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
     if not reserved and not STATE.start_job("daily", "Kurse laden"):
@@ -1015,11 +1025,12 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         tickers += open_tickers_all(conn)   # Server: offene Positionen aller Kunden (ohne Kunde zeigt RLS keine)
         from .. import kandidatenpruefung
         tickers += kandidatenpruefung.beobachtet(conn)   # Vorwärtstest: auch Aktien, die den Index verlassen haben
+        tickers = list(dict.fromkeys(tickers))
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
-        data.update(conn, list(dict.fromkeys(tickers)), log=lambda *_: None)
+        no_prices = missing_prices(data.update(conn, tickers, log=lambda *_: None), tickers)
         # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
         extra = [x["ticker"] for x in universe.load(conn, screener=True) if x["ticker"] not in set(tickers)]
-        if extra:
+        if extra and not no_prices:   # gedrosselt: nicht noch mehr abfragen
             STATE.set_job(step=f"Kurse laden, Screener ({len(extra)} Werte)")
             data.update(conn, extra, years=2, log=lambda *_: None)
         last_info = _kv_get(conn, "fundamentals_refreshed")
@@ -1139,6 +1150,9 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             snapshot.write_public(conn, scans)   # Ansicht zum Teilen, ohne Depot
         except Exception:  # noqa: BLE001  (Zusatz, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        if no_prices:   # last_auto bleibt alt: Der Lauf gilt als gescheitert und wird wiederholt (_scheduler_tick)
+            STATE.set_job(step="Fehler", error=no_prices)
+            return
         end = datetime.now()
         _kv_set(conn, "last_auto", end.isoformat(timespec="seconds"))
         with STATE.lock:
@@ -1175,7 +1189,7 @@ def scheduler(stop: threading.Event) -> None:
             traceback.print_exc()
 
 
-AUTO_RETRY_MINUTES = 30   # nach einem gescheiterten Tageslauf: 30, 60, 90 Min. warten, höchstens 4 Versuche je Tag
+AUTO_RETRY_MINUTES = 30   # nach einem gescheiterten Tageslauf: 30, 60, 90 Min. warten, höchstens 4 Versuche bis Mitternacht
 AUTO_MAX_TRIES = 4
 _AUTO_FAILS: dict = {"day": None, "count": 0, "at": 0.0}
 
@@ -1207,11 +1221,14 @@ def _scheduler_tick(now: datetime | None = None, run=None) -> None:
     run()
     if STATE.job.get("error"):
         _AUTO_FAILS.update(count=_AUTO_FAILS["count"] + 1, at=now.timestamp())
-        if _AUTO_FAILS["count"] >= AUTO_MAX_TRIES:
+        # Nach Mitternacht läuft nichts mehr (oben: vor der Startzeit). Ab 22:20 passen nur drei Versuche in den Tag
+        # (22:20, 22:50, 23:50), der Hinweis muss also schon nach dem letzten kommen, der heute noch möglich war.
+        retry = now + timedelta(minutes=AUTO_RETRY_MINUTES * _AUTO_FAILS["count"])
+        if _AUTO_FAILS["count"] >= AUTO_MAX_TRIES or retry.date() != now.date():
             c = _conn()
             try:
                 add_alert(c, "fehler", "Tageslauf heute mehrfach gescheitert",
-                          f"{AUTO_MAX_TRIES} Versuche ohne Erfolg ({STATE.job.get('error')}). Morgen geht es automatisch "
+                          f"{_AUTO_FAILS['count']} Versuche ohne Erfolg ({STATE.job.get('error')}). Morgen geht es automatisch "
                           "weiter, oder in der App „Jetzt aktualisieren“.", level="warn")
             finally:
                 c.close()
@@ -1376,6 +1393,7 @@ def stop_watch(stop: threading.Event) -> None:
                     try:
                         from .. import webpush
                         webpush.deliver_due(conn)   # nachts vorgemerkte Web-Push-Nachrichten am Morgen zustellen
+                        push.retry_failed(conn)     # an einem Netzfehler gescheiterte ntfy-Nachrichten nachholen
                     except Exception:  # noqa: BLE001
                         traceback.print_exc()
                     if push.settings(conn)["on"] and not STATE.job.get("running"):
@@ -1716,6 +1734,7 @@ class Handler(BaseHTTPRequestHandler):
                 from .. import kandidatenpruefung
                 return self._json({"version": kandidatenpruefung.REGELVERSION,
                                    "laeufe": kandidatenpruefung.laeufe(conn, q.get("seit")),
+                                   "querschnitt": kandidatenpruefung.querschnitt(conn, q.get("seit")),
                                    "eintraege": kandidatenpruefung.protokoll(conn, q.get("seit"))})
             if u.path == "/api/ampel":
                 from . import ampel

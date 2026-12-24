@@ -300,7 +300,7 @@ def find_position(conn: sqlite3.Connection, profile: str, ticker: str, position_
                            (profile, ticker, int(position_id))).fetchone()
     else:
         row = conn.execute("SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible
-                           + " ORDER BY id LIMIT 1", (profile, ticker)).fetchone()
+                           + " ORDER BY entry_date, id LIMIT 1", (profile, ticker)).fetchone()
     if not row:
         raise ProfileError(f"Keine offene Position {ticker} im Profil {profile}")
     return dict(row)
@@ -364,16 +364,20 @@ def sell(conn: sqlite3.Connection, profile: str, ticker: str, price: float, fx: 
     Verlusttöpfe und Freibetrag rechnet die App weiter selbst; die gezahlte Steuer im Jahresstand wird auf den
     Betrag der Abrechnung korrigiert.
 
-    `position_id`: genau dieses Kauflos verkaufen (Verkaufsdialog im Depot). Ohne sie gilt FIFO: Ist die Stückzahl
+    `position_id`: genau dieses Kauflos verkaufen (Verkaufsdialog im Depot). Ohne sie gilt FIFO nach Kaufdatum (§ 20
+    Abs. 4 Satz 7 EStG), nicht nach Eintragung (nachgetragene ältere Käufe): Ist die Stückzahl
     größer als das älteste Kauflos, wird über die folgenden Kauflose desselben Tickers weiterverkauft, mit einer
     Ordergebühr für den ganzen Verkauf. Mehr Stück als offen werden abgewiesen statt still gekürzt."""
+    if not math.isfinite(price) or price < 0:
+        raise ProfileError("Verkaufskurs darf nicht negativ sein")
     if position_id is not None:
         return _sell_lot(conn, profile, find_position(conn, profile, ticker, position_id,
                                                       securities_only=securities_only),
                          price, fx, shares, reason, on, journal, empfehlung, fee, actual_tax, commit)
     eligible = " AND side='long' AND instrument IN ('aktie','etf','fonds','etc')" if securities_only else ""
     lots = [dict(r) for r in conn.execute(
-        "SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible + " ORDER BY id", (profile, ticker))]
+        "SELECT * FROM positions WHERE profile=? AND ticker=? AND open=1" + eligible + " ORDER BY entry_date, id",
+        (profile, ticker))]
     if not lots:
         raise ProfileError(f"Keine offene Position {ticker} im Profil {profile}")
     _check_shares(shares, sum(p["shares"] for p in lots))
@@ -420,6 +424,12 @@ def _sell_lot_buchen(conn: sqlite3.Connection, profile: str, pos: dict, price: f
     """Ein einzelnes Kauflos (ganz oder teilweise) verkaufen und buchen."""
     ticker = pos["ticker"]
     on = on or date.today().isoformat()
+    # `pos` wurde vor der Transaktion gelesen. Erste Anweisung ist deshalb ein Schreibzugriff: Er wartet auf einen
+    # parallelen Verkauf (Doppelklick, zweites Gerät) und trifft danach nur, wenn der Bestand noch der gelesene ist.
+    # Sonst würde dasselbe Kauflos zweimal gutgeschrieben.
+    if conn.execute("UPDATE positions SET open=1 WHERE id=? AND open=1 AND ABS(shares-?)<1e-9",
+                    (pos["id"], pos["shares"])).rowcount != 1:
+        raise ProfileError(f"{ticker} wurde gerade schon verkauft oder geändert. Bitte die Ansicht neu laden.")
     pv = preview_sell(conn, pos, price, fx, shares, fee=fee, on=on)
     p = get_profile(conn, profile)
     t = tax.realize(conn, p, int(on[:4]), tax.taxable_part(pv["net_before_tax"] - pv["vorabpauschale"],

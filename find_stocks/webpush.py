@@ -138,7 +138,7 @@ def count(conn) -> int:
 def _webpush(sub_info: dict, data: str) -> None:   # in Tests ersetzt
     from pywebpush import webpush
     webpush(subscription_info=sub_info, data=data, vapid_private_key=str(_key_file()),
-            vapid_claims={"sub": _subject()}, ttl=12 * 3600)
+            vapid_claims={"sub": _subject()}, ttl=12 * 3600, timeout=10)   # ohne Grenze hinge der Stop-Wächter mit
 
 
 def send_now(conn, payload: dict) -> int:
@@ -161,26 +161,46 @@ def send_now(conn, payload: dict) -> int:
     return sent
 
 
-def send(conn, title: str, body: str, url: str = "/", tag: str = "", not_before: int | None = None) -> int:
-    """Sofort senden oder (not_before in der Zukunft, Unix-Zeit) für den Morgen vormerken."""
+def send(conn, title: str, body: str, url: str = "/", tag: str = "", not_before: int | None = None,
+         retry: bool = True) -> int:
+    """Sofort senden oder (not_before in der Zukunft, Unix-Zeit) für den Morgen vormerken. Erreicht die Nachricht kein
+    Gerät, holt der Stop-Wächter sie nach (`retry`)."""
     payload = {"title": title[:200], "body": body[:1000], "url": url or "/", "tag": tag}
-    if not_before and not_before > time.time():
+    now = time.time()
+    if not_before and not_before > now:
         ensure(conn)
-        conn.execute("INSERT INTO push_outbox (not_before, payload) VALUES (?, ?)",
-                     (int(not_before), json.dumps(payload, ensure_ascii=False)))
-        conn.commit()
+        _queue(conn, payload, not_before)
         return 0
-    return send_now(conn, payload)
+    return _send_or_queue(conn, payload, now, since=now) if retry else send_now(conn, payload)
+
+
+RETRY_SECONDS = 600           # kein Gerät erreicht (Netz weg, Push-Dienst gestört): so lange warten, dann erneut
+RETRY_MAX_AGE = 12 * 3600     # danach ist die Meldung überholt; sie steht weiter in der App
+
+
+def _queue(conn, payload: dict, not_before: float) -> None:
+    conn.execute("INSERT INTO push_outbox (not_before, payload) VALUES (?, ?)",
+                 (int(not_before), json.dumps(payload, ensure_ascii=False)))
+    conn.commit()
+
+
+def _send_or_queue(conn, payload: dict, now: float, since: float) -> int:
+    sent = send_now(conn, payload)
+    if not sent and count(conn) and now - since < RETRY_MAX_AGE:   # abgemeldete Geräte (410) zählen nicht mehr
+        _queue(conn, {**payload, "since": int(since)}, now + RETRY_SECONDS)
+    return sent
 
 
 def deliver_due(conn, now: float | None = None) -> int:
     """Vorgemerkte Nachrichten, deren Zeit gekommen ist, zustellen (Stop-Wächter, alle paar Minuten)."""
     ensure(conn)
-    rows = conn.execute("SELECT id, payload FROM push_outbox WHERE not_before<=? ORDER BY id",
-                        (int(now or time.time()),)).fetchall()
+    now = now or time.time()
+    rows = conn.execute("SELECT id, payload, not_before FROM push_outbox WHERE not_before<=? ORDER BY id",
+                        (int(now),)).fetchall()
     sent = 0
-    for rid, payload in rows:
+    for rid, payload, not_before in rows:
         conn.execute("DELETE FROM push_outbox WHERE id=?", (rid,))
         conn.commit()
-        sent += send_now(conn, json.loads(payload))
+        p = json.loads(payload)
+        sent += _send_or_queue(conn, p, now, since=p.get("since", not_before))
     return sent

@@ -99,7 +99,15 @@ const ICON = {
 
 // Server mit Login (Phase D): CSRF-Token aus dem Cookie bei jedem POST mitschicken; ohne Sitzung zur Anmeldung.
 const csrfToken = () => (document.cookie.match(/(?:^|; )fs_csrf=([^;]*)/) || [])[1] || "";
-async function api(path, opts = {}) {
+// Gleiche Anfrage, die noch läuft (Doppelklick auf „Verkauf eintragen“): auf deren Antwort warten statt zweimal buchen
+const PENDING_POSTS = new Map();
+function api(path, opts = {}) {
+  if (!opts.body) return apiFetch(path, opts);
+  const key = path + "\n" + JSON.stringify(opts.body);
+  if (!PENDING_POSTS.has(key)) PENDING_POSTS.set(key, apiFetch(path, opts).finally(() => PENDING_POSTS.delete(key)));
+  return PENDING_POSTS.get(key);
+}
+async function apiFetch(path, opts = {}) {
   const r = await fetch(path, opts.body ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify(opts.body) } : {});
   if (r.status === 401 && path.startsWith("/api/")) { location.href = "/anmelden.html"; throw new Error("Bitte anmelden"); }
   const j = await r.json().catch(() => ({ error: "Antwort unlesbar" }));

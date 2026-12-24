@@ -104,6 +104,21 @@ def test_split_is_atomic_even_if_later_commit(conn):
     conn.close()
 
 
+def test_split_ohne_stop_haelt_die_anderen_positionen_nicht_auf(conn):
+    """ETF ohne Stop: Der Hinweis warf einen TypeError, die übrigen Positionen blieben an dem Tag unangepasst."""
+    import pandas as pd
+    portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
+    portfolio.buy(conn, "A", "AAA.DE", 10, 100.0, stop=None, on="2026-01-05")
+    portfolio.buy(conn, "A", "BBB.DE", 10, 100.0, stop=90.0, on="2026-01-05")
+    leer = pd.Series(dtype=float)
+    hinweise = []
+    r = corporate.process(conn, "A", add_alert=lambda c, kind, title, detail, *a, **k: hinweise.append(detail),
+                          fetch=lambda t: (pd.Series([10.0], index=[pd.Timestamp("2026-06-01")]), leer))
+    assert r["splits"] == 2
+    assert [tuple(x) for x in conn.execute("SELECT shares, stop FROM positions ORDER BY id")] == [(100, None), (100, 9)]
+    assert hinweise == ["Jetzt 100 Stück.", "Jetzt 100 Stück, Stop 9,00. Beim Broker prüfen, ob die Stop-Order angepasst wurde."]
+
+
 def test_dividend_is_atomic(conn):
     portfolio.create_profile(conn, "A", 10000.0, "tr", "bestpreis")
     pos = portfolio.buy(conn, "A", "SAP.DE", 10, 100.0, stop=90.0)

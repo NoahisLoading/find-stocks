@@ -14,6 +14,9 @@ services:
       - TZ=Europe/Berlin  # Tageslauf werktags 22:20 deutscher Zeit
       - FIND_STOCKS_HOME=/data
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - FIND_STOCKS_REVIEW_MODEL=${FIND_STOCKS_REVIEW_MODEL:-}   # leer = Standard im Code
+      - FIND_STOCKS_KI_MODEL=${FIND_STOCKS_KI_MODEL:-}
+      - FIND_STOCKS_LLM_MODEL=${FIND_STOCKS_LLM_MODEL:-}
       - SEC_USER_AGENT=${SEC_USER_AGENT:-}
       - FIND_STOCKS_NTFY_TOPIC=${FIND_STOCKS_NTFY_TOPIC:-}
       - FIND_STOCKS_NTFY_TOKEN=${FIND_STOCKS_NTFY_TOKEN:-}

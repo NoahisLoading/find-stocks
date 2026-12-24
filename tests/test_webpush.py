@@ -72,6 +72,41 @@ def test_gone_device_is_removed(conn, monkeypatch):
     assert webpush.count(conn) == 0
 
 
+def test_kein_geraet_erreicht_ist_kein_erfolg_und_wird_nachgeholt(conn, sent, monkeypatch):
+    """Früher: send() True, „zuletzt gesendet“ gesetzt, Nachricht verloren."""
+    webpush.subscribe(conn, SUB)
+    ok = webpush._webpush
+
+    def boom(info, data):
+        raise OSError("Netz weg")
+    monkeypatch.setattr(webpush, "_webpush", boom)
+    t0 = time.time()
+    assert push.send(conn, "SAP.DE: Stop 95 erreicht", "x", "stop_hit") is False
+    st = push.settings(conn)
+    assert "kein Gerät erreicht" in st["last_error"] and st["last_sent"] == ""
+    assert webpush.deliver_due(conn, now=t0 + 660) == 0                      # weiter gestört: bleibt vorgemerkt
+    monkeypatch.setattr(webpush, "_webpush", ok)
+    assert webpush.deliver_due(conn, now=t0 + 1400) == 1 and "Stop 95 erreicht" in sent[0][1]
+    assert webpush.deliver_due(conn, now=t0 + 9999) == 0
+    monkeypatch.setattr(webpush, "_webpush", boom)
+    push.send(conn, "Alt", "x", "stop_hit")
+    assert webpush.deliver_due(conn, now=t0 + 13 * 3600) == 0                # nach 12 Stunden überholt
+    assert conn.execute("SELECT COUNT(*) FROM push_outbox").fetchone()[0] == 0
+
+
+def test_zwei_stops_ersetzen_sich_nicht(conn, sent):
+    """Gleiche Kennung (tag) heißt für den Browser: alte Meldung ohne Ton ersetzen."""
+    import json
+    from pathlib import Path
+    webpush.subscribe(conn, SUB)
+    push.send(conn, "SAP.DE: Stop 95,00 € erreicht", "x", "stop_hit")
+    push.send(conn, "ALV.DE: Stop 95,00 € erreicht", "x", "stop_hit")
+    tags = [json.loads(data)["tag"] for _, data in sent]
+    assert len(set(tags)) == 2
+    sw = (Path(push.__file__).parent / "web" / "static" / "sw.js").read_text(encoding="utf-8")
+    assert "renotify: Boolean(d.tag)" in sw
+
+
 def test_export_leaves_out_device_keys(conn):
     webpush.subscribe(conn, SUB, "iPhone")
     rows = datenschutz.export(conn, None)["tabellen"]["push_subscriptions"]

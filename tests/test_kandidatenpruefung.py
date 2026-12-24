@@ -304,9 +304,66 @@ def test_jeder_lauf_hinterlaesst_eine_spur(conn):
     assert kp.laeufe(conn, tag(-1)) == []
 
 
+def index(conn, *tickers):
+    conn.executemany("INSERT INTO securities (ticker, name, market, currency, sector, indices) VALUES (?, ?, 'us', 'USD', '', ?)",
+                     [(tk, tk, "nasdaq100,sp500") for tk in tickers] + [("FREMD", "FREMD", "sp400")])
+    conn.commit()
+
+
+def test_querschnitt_geht_reihum_und_haelt_auch_luecken_fest(conn, monkeypatch):
+    monkeypatch.setattr(kp, "QUERSCHNITT_JE_TAG", 2)
+    index(conn, "AAA", "BBB", "CCC", "DDD", "EEE")
+    conn.execute("INSERT INTO prices (ticker, date, close) VALUES ('AAA', ?, 101.5)", (tag(1),))
+    alle = {**{k: v for tk in ("AAA", "BBB", "CCC", "DDD") for k, v in frisch(tk).items()},
+            **{("EEE", t): HttpFehler(404) for t in ed.TEILE}}   # EEE kennt Yahoo nicht
+    gesehen = []
+    for i in range(4, -1, -1):
+        lauf = dict(heute=HEUTE - timedelta(days=i), quelle=Quelle(alle), pause=0, jetzt=JETZT - timedelta(days=i))
+        assert kp._querschnitt(conn, **lauf)["protokolliert"] == 2
+        assert kp._querschnitt(conn, **lauf)["faellig"] == 0   # zweiter Lauf am selben Tag nimmt keine weiteren Aktien
+        gesehen += [z["ticker"] for z in kp.querschnitt(conn) if z["as_of_date"] == tag(i)]
+    alle5 = {"AAA", "BBB", "CCC", "DDD", "EEE"}                    # FREMD ist nicht im S&P 500
+    assert set(gesehen[:5]) == alle5 and set(gesehen[5:]) <= alle5   # erst alle einmal, dann von vorn
+    z = {x["ticker"]: x for x in kp.querschnitt(conn)}
+    assert z["AAA"]["revision"] == pytest.approx(z["AAA"]["daten"]["ertrag"]["eps_revision_90d_pct"]["wert"])
+    assert (z["AAA"]["bar_date"], z["AAA"]["price"]) == (tag(1), 101.5) and z["AAA"]["daten"]["yahoo"]["quarterly"]
+    assert z["EEE"]["revision"] is None and "eps_revision_90d_pct" in z["EEE"]["data_gaps"]
+    assert z["EEE"]["daten"]["gruende"]["eps_revision_90d_pct"] and z["BBB"]["price"] is None
+    assert kp.beobachtet(conn) == ["AAA", "BBB", "CCC", "DDD", "EEE"]
+
+
+def test_querschnitt_bei_drosselung(conn, monkeypatch):
+    """Nicht geladene Aktien bleiben vorn in der Reihe, statt als „keine Daten“ zu zählen. Sind schon die Signale
+    gedrosselt, wird gar nicht erst weiter gefragt."""
+    monkeypatch.setattr(kp, "QUERSCHNITT_JE_TAG", 3)
+    index(conn, "AAA", "BBB", "CCC")
+    erste, zweite, dritte = kp.querschnitt_faellig(conn, HEUTE)
+    q = Quelle({**frisch(erste), (zweite, "schaetzungen"): HttpFehler(429)})
+    kp.tageslauf(conn, [], heute=HEUTE, quelle=q, pause=0)
+    assert [z["ticker"] for z in kp.querschnitt(conn)] == [erste] and dritte not in {t for t, _ in q.rufe}
+    assert kp.querschnitt_faellig(conn, HEUTE + timedelta(days=1)) == [zweite, dritte, erste]
+    r = kp.tageslauf(conn, [scan(signal("ZZZ"))], heute=HEUTE, quelle=Quelle({("ZZZ", "schaetzungen"): HttpFehler(429)}), pause=0)
+    assert "querschnitt" not in r and r["abbruch"]
+
+
+def test_ladereihenfolge_wechselt_taeglich(conn, monkeypatch):
+    """Alphabetisch träfe eine Drosselung immer dieselben Aktien."""
+    reihen, alle = [], [f"T{i:02d}" for i in range(20)]
+
+    def lade_(_conn, tickers, **_kw):
+        reihen.append(tickers)
+        raise RuntimeError("genug gesehen")
+    monkeypatch.setattr(ed, "lade", lade_)
+    for minus in (1, 1, 0):
+        with pytest.raises(RuntimeError):
+            kp.tageslauf(conn, [scan(*map(signal, alle))], heute=HEUTE - timedelta(days=minus))
+    gestern, nochmal, heute = reihen
+    assert gestern == nochmal != heute and alle not in reihen and sorted(gestern) == sorted(heute) == alle
+
+
 def test_tabellen_sind_marktweit_und_werden_zentral_angelegt(conn):
     mandanten.ensure_all_schemas(conn)
-    tabellen = {"ertragsdaten", "pruef_protokoll", "pruef_laeufe"}
+    tabellen = {"ertragsdaten", "pruef_protokoll", "pruef_laeufe", "pruef_querschnitt"}
     assert tabellen <= set(sql.tables(conn))
     assert not tabellen & set(mandanten.user_tables(conn))
 

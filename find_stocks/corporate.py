@@ -153,8 +153,9 @@ def process(conn: sqlite3.Connection, profile: str, add_alert=None, fetch=_yf_ac
                 pos = dict(conn.execute("SELECT * FROM positions WHERE id=?", (pos["id"],)).fetchone())
                 if add_alert:
                     add_alert(conn, "split", f"{pos['ticker']}: Aktiensplit {float(r):g}:1 übernommen",
-                              f"Jetzt {pos['shares']:g} Stück, Stop {pos['stop']:.2f}. Beim Broker prüfen, ob die Stop-Order "
-                              "angepasst wurde.".replace(".", ",", 1), "warn", profile, pos["ticker"])
+                              f"Jetzt {pos['shares']:g} Stück".replace(".", ",") + ("." if pos["stop"] is None else
+                              f", Stop {pos['stop']:.2f}".replace(".", ",") + ". Beim Broker prüfen, ob die Stop-Order "
+                              "angepasst wurde."), "warn", profile, pos["ticker"])
         for d, v in divs.items():
             # Yahoo-Dividenden sind split-bereinigt; nach einem Split stimmt das mit den angepassten Stückzahlen überein
             if d > entry and d <= pd.Timestamp.today():

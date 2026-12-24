@@ -10,6 +10,11 @@ Composite, Alarme oder das Papier-Profil.
 er wird nie geändert. Im Vorwärtstest darf ein Kauf frühestens zur ersten Eröffnung nach `erfasst_am` gelten.
 `pruef_laeufe` hält jeden Lauf fest, auch ohne Eintrag: Nur so ist „kein Signal“ später von „kein Lauf“ und „Yahoo
 gedrosselt“ zu unterscheiden.
+
+**Querschnitt** (`pruef_querschnitt`): Die Signalliste ist klein und schon nach Momentum, Kapital und Depot ausgewählt.
+Deshalb kommen jeden Handelstag 24 Aktien des S&P 500 dazu, reihum in fester Zufallsreihenfolge, ohne Bezug zu Scan oder
+Depot. Damit ist jede Aktie rund einmal im Monat dran.
+
 Hypothesen, Kriterien und Termine stehen in docs/experimente.md („Runde 33“), vor dem ersten gezählten Tag festgelegt.
 Neben den geprüften Werten hält jede Zeile Rohwerte fest, die es später nicht mehr gibt (`zusatz`): Yahoos Schätzungen
 für alle vier Perioden, Bilanz-Eckwerte und Marktwert, die Fundamentaldaten und Ränge des Scans, die Schwellen. Keine
@@ -17,6 +22,7 @@ Regel liest sie.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sqlite3
@@ -31,6 +37,7 @@ from . import ertragsdaten, scanner, sectors, sql
 
 REGELVERSION = f"KP-1/{ertragsdaten.VERSION}"   # Schwellen aus candidate_review.Thresholds + Regeln des Loaders
 MAX_KGV_TAGE = 14        # Fundamentaldaten lädt der Tageslauf wöchentlich
+QUERSCHNITT_JE_TAG = 24   # rund 500 Aktien in 21 Handelstagen
 BEOBACHTUNG_TAGE = 110   # 63 Handelstage nach dem Einstieg plus Feiertage (Kalendertage)
 
 HINWEIS = ("Lesehilfe, keine Kaufempfehlung und keine Qualitätsrangliste: Die Ebenen haben keinen Vorwärtstest bestanden. "
@@ -58,6 +65,11 @@ CREATE TABLE IF NOT EXISTS pruef_protokoll (
 CREATE TABLE IF NOT EXISTS pruef_laeufe (
     erfasst_am TEXT NOT NULL, version TEXT NOT NULL, as_of_date TEXT NOT NULL, daten TEXT NOT NULL,
     PRIMARY KEY (erfasst_am, version)
+);
+CREATE TABLE IF NOT EXISTS pruef_querschnitt (
+    as_of_date TEXT NOT NULL, ticker TEXT NOT NULL, version TEXT NOT NULL,
+    erfasst_am TEXT NOT NULL, bar_date TEXT, price REAL, revision REAL, data_gaps TEXT NOT NULL, daten TEXT NOT NULL,
+    PRIMARY KEY (as_of_date, ticker, version)
 );
 """
 
@@ -181,17 +193,25 @@ SCAN_FELDER = ("market", "price_eur", "fx", "score", "comp_rank", "mom_rank", "f
                "atr_pct", "k", "tp1", "tp2", "entry_limit", "entry_max", "land_trend", "sektor_trend")
 
 
+def _los(*teile: str) -> str:
+    """Feste Zufallsreihenfolge: gleicher Text, gleiches Los, auf jedem Rechner."""
+    return hashlib.sha256("|".join(teile).encode()).hexdigest()
+
+
+def _fundamental(conn: sqlite3.Connection, tk: str) -> dict:
+    """Gespeicherte Fundamentaldaten ohne leere Felder (der Wochenlauf überschreibt sie)."""
+    r = conn.execute("SELECT * FROM fundamentals WHERE ticker=?", (tk,)).fetchone()
+    return {f: v for f, v in dict(r).items() if v is not None and f != "ticker"
+            and not (isinstance(v, float) and not math.isfinite(v))} if r else {}
+
+
 def zusatz(conn: sqlite3.Connection, cands: Iterable[dict], as_of: date) -> dict[tuple, dict]:
     """Rohwerte je Signal, die nur heute bekannt sind: (Ticker, Setup, Horizont) -> scan, fundamental, yahoo."""
     long = _long(cands)
     tickers = {k[0] for k in long}
     yahoo = ertragsdaten.archiv(conn, sorted(tickers), as_of)
     sectors.ensure_table(conn)
-    fund = {}
-    for tk in tickers:
-        r = conn.execute("SELECT * FROM fundamentals WHERE ticker=?", (tk,)).fetchone()
-        fund[tk] = {f: v for f, v in dict(r).items() if v is not None and f != "ticker"
-                    and not (isinstance(v, float) and not math.isfinite(v))} if r else {}
+    fund = {tk: _fundamental(conn, tk) for tk in tickers}
     return {(tk, setup or "", hz or ""): {"scan": {f: c[f] for f in SCAN_FELDER if c.get(f) is not None},
                                           "fundamental": fund[tk], "yahoo": yahoo[tk]}
             for (tk, setup, hz), c in long.items()}
@@ -238,8 +258,56 @@ def beobachtet(conn: sqlite3.Connection, heute: date | None = None) -> list[str]
     Index gefallen oder übernommen sind: Yahoo löscht die Reihen verschwundener Aktien, dann fehlt genau deren Ausgang."""
     ensure_schema(conn)
     ab = ((heute or date.today()) - timedelta(days=BEOBACHTUNG_TAGE)).isoformat()
-    return [r[0] for r in conn.execute("SELECT DISTINCT ticker FROM pruef_protokoll WHERE as_of_date>=? ORDER BY ticker",
-                                       (ab,))]
+    return [r[0] for r in conn.execute(
+        "SELECT ticker FROM pruef_protokoll WHERE as_of_date>=? UNION SELECT ticker FROM pruef_querschnitt "
+        "WHERE as_of_date>=? ORDER BY ticker", (ab, ab))]
+
+
+def querschnitt_faellig(conn: sqlite3.Connection, heute: date) -> list[str]:
+    """Die nächsten Aktien des S&P 500: am längsten nicht erfasst zuerst, bei Gleichstand das Los. Fällt ein Tag aus,
+    rückt die Reihe nur auf, keine Aktie wird übersprungen. Ein zweiter Lauf am selben Tag füllt höchstens auf."""
+    ensure_schema(conn)
+    zuletzt = {r[0]: r[1] for r in conn.execute("SELECT ticker, MAX(as_of_date) FROM pruef_querschnitt WHERE version=? "
+                                                "GROUP BY ticker", (REGELVERSION,))}
+    mitglieder = [r[0] for r in conn.execute("SELECT ticker, indices FROM securities")
+                  if "sp500" in (r[1] or "").split(",")]
+    offen = [tk for tk in mitglieder if zuletzt.get(tk) != heute.isoformat()]
+    frei = QUERSCHNITT_JE_TAG - sum(t == heute.isoformat() for t in zuletzt.values())
+    return sorted(offen, key=lambda tk: (zuletzt.get(tk, ""), _los(REGELVERSION, tk)))[:max(frei, 0)]
+
+
+def _querschnitt(conn: sqlite3.Connection, heute: date | None, quelle: ertragsdaten.Quelle, **lade_kw) -> dict:
+    """Querschnitt eines Tages laden und unveränderlich festhalten. Drosselt Yahoo, bleiben die nicht geladenen Aktien
+    vorn in der Reihe (kein Eintrag). Hat Yahoo zu einer Aktie nichts, steht das mit Grund im Eintrag."""
+    faellig = querschnitt_faellig(conn, heute or date.today())
+    r = ertragsdaten.lade(conn, faellig, quelle=quelle, **lade_kw)
+    stichtag = heute or date.today()
+    ertrag = ertragsdaten.stand(conn, faellig, stichtag)
+    roh = ertragsdaten.archiv(conn, faellig, stichtag)
+    sectors.ensure_table(conn)
+    jetzt, neu = datetime.now(timezone.utc).isoformat(timespec="seconds"), 0
+    for tk in faellig:
+        e = ertrag[tk]
+        if r["abbruch"] and e.letzter_fehler:
+            continue
+        kerze = conn.execute("SELECT date, close FROM prices WHERE ticker=? AND close IS NOT NULL AND date<=? "
+                             "ORDER BY date DESC LIMIT 1", (tk, stichtag.isoformat())).fetchone()
+        luecken = e.luecken()
+        cur = sql.insert_ignore(conn, "pruef_querschnitt", (
+            stichtag.isoformat(), tk, REGELVERSION, jetzt, kerze[0] if kerze else None, kerze[1] if kerze else None,
+            e.felder().get("eps_revision_90d_pct"), json.dumps(sorted(luecken)),
+            json.dumps({"ertrag": e.model_dump(mode="json"), "gruende": luecken, "yahoo": roh[tk],
+                        "fundamental": _fundamental(conn, tk)}, ensure_ascii=False, sort_keys=True)))
+        neu += max(cur.rowcount, 0)
+    conn.commit()
+    return {**r, "faellig": len(faellig), "protokolliert": neu}
+
+
+def querschnitt(conn: sqlite3.Connection, seit: str | None = None) -> list[dict]:
+    """Einträge des Querschnitts für den Export, älteste zuerst."""
+    ensure_schema(conn)
+    return [{**dict(r), "data_gaps": json.loads(r["data_gaps"]), "daten": json.loads(r["daten"])} for r in conn.execute(
+        "SELECT * FROM pruef_querschnitt WHERE as_of_date>=? ORDER BY as_of_date, ticker", (seit or "",))]
 
 
 def laeufe(conn: sqlite3.Connection, seit: str | None = None) -> list[dict]:
@@ -272,7 +340,7 @@ def protokoll_stand(conn: sqlite3.Connection) -> dict:
 
 def tageslauf(conn: sqlite3.Connection, scans: Iterable[dict], heute: date | None = None,
               quelle: ertragsdaten.Quelle = ertragsdaten.yahoo, seit: str | None = None, **lade_kw) -> dict:
-    """Schritt im Tageslauf: Kennzahlen der Long-Signale laden, prüfen, protokollieren.
+    """Schritt im Tageslauf: Kennzahlen der Long-Signale laden, prüfen, protokollieren, danach der Querschnitt.
 
     `seit`: Beginn des Tageslaufs (Ortszeit, ISO). Es zählen die Scans dieses Laufs, auch wenn inzwischen Mitternacht
     vorbei ist; ältere (z. B. eines Kunden, dessen Scan heute scheiterte) nicht. Ohne `seit` zählen die Scans von heute.
@@ -280,12 +348,16 @@ def tageslauf(conn: sqlite3.Connection, scans: Iterable[dict], heute: date | Non
     ab = seit or (heute or date.today()).isoformat()
     scans = [s for s in scans if str(s.get("time") or "") >= ab]
     cands = [c for s in scans for c in s.get("cands", [])]
-    tickers = sorted({c["ticker"] for c in cands if c.get("side") == "long"})
+    # Reihenfolge täglich neu gelost: Alphabetisch träfe eine Drosselung immer dieselben Aktien am Ende
+    tag = (heute or date.today()).isoformat()
+    tickers = sorted({c["ticker"] for c in cands if c.get("side") == "long"}, key=lambda tk: _los(tag, tk))
     geladen = ertragsdaten.lade(conn, tickers, quelle=quelle, **lade_kw)
     stichtag = heute or date.today()   # erst jetzt: Mitternacht kann während des Ladens vergangen sein
     pruefung = pruefe(conn, cands, stichtag)
     neu = protokolliere(conn, pruefung, rohwerte=zusatz(conn, cands, stichtag))
     ergebnis = {**geladen, "protokolliert": neu}
+    if not geladen["abbruch"]:   # gedrosselt: nicht noch mehr abfragen
+        ergebnis["querschnitt"] = _querschnitt(conn, heute, quelle, **lade_kw)
     gesperrt = len({c["ticker"] for c in cands if c.get("side") == "long" and _gesperrt(c)})
     _merke_lauf(conn, pruefung, scans, ergebnis, gesperrt)
     return ergebnis

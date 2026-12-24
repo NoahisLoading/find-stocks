@@ -133,6 +133,67 @@ def test_send_error_is_remembered(sconn, monkeypatch):
     assert "Netz weg" in push.settings(sconn)["last_error"]
 
 
+def test_stop_alarm_ueberlebt_einen_netzfehler(sconn, monkeypatch):
+    """Ein Netzfehler beim Senden: Früher war der Stop-Alarm weg, weil Ereignis und Hinweis schon verbucht waren."""
+    push.update(sconn, {"topic": "mein-geheimes-thema"})
+    portfolio.create_profile(sconn, "P", 10_000, "tr", "bestpreis")
+    portfolio.buy(sconn, "P", "SAP.DE", 2, 200, stop=190, currency="EUR")
+    netz, got = {"da": False}, []
+
+    def sender(srv, payload):
+        if not netz["da"]:
+            raise OSError("Netz weg")
+        got.append(payload)
+
+    monkeypatch.setattr(push, "_sender", sender)
+    tue10 = datetime(2026, 12, 8, 10)
+    fetch = lambda tks: {"SAP.DE": {"low": 189.5, "high": 201, "last": 191}}  # noqa: E731
+    push.stop_watch_once(sconn, server.add_alert, now=tue10, fetch=fetch)
+    assert got == [] and push.retry_failed(sconn) == 0
+    assert "mein-geheimes-thema" not in push._kv(sconn, push.RETRY_KEY)     # Geheimnis, käme sonst in den Datenexport
+    netz["da"] = True
+    push.stop_watch_once(sconn, server.add_alert, now=tue10, fetch=fetch)   # allein kommt er nicht wieder
+    assert got == []
+    assert push.retry_failed(sconn) == 1
+    assert got[0]["topic"] == "mein-geheimes-thema"
+    assert [p["priority"] for p in got] == [5] and "Stop 190,00 € erreicht" in got[0]["title"]
+    assert push.settings(sconn)["last_error"] == ""
+    assert push.retry_failed(sconn) == 0 and len(got) == 1                  # genau einmal
+
+
+def test_nachholen_verwirft_altes_und_testnachrichten(sconn, monkeypatch):
+    import time
+    push.update(sconn, {"topic": "mein-geheimes-thema"})
+    got = []
+
+    def weg(srv, payload):
+        raise OSError("Netz weg")
+
+    monkeypatch.setattr(push, "_sender", weg)
+    push.send(sconn, "Test", "x", force=True)
+    assert push.retry_failed(sconn) == 0 and push._kv(sconn, push.RETRY_KEY) is None
+    push.send(sconn, "Heute zu tun", "x", "todo", delay=int(time.time()) + 3600)
+    monkeypatch.setattr(push, "_sender", lambda srv, payload: got.append(payload))
+    assert push.retry_failed(sconn, now=time.time() + 2 * 3600) == 1
+    assert "delay" not in got[0]                                             # Zustellzeit vorbei: sofort
+    monkeypatch.setattr(push, "_sender", weg)
+    push.send(sconn, "Alt", "x", "stop_hit")
+    monkeypatch.setattr(push, "_sender", lambda srv, payload: got.append(payload))
+    assert push.retry_failed(sconn, now=time.time() + 13 * 3600) == 0 and len(got) == 1
+    assert push.retry_failed(sconn) == 0
+
+
+def test_stop_waechter_holt_nachrichten_nach(home, monkeypatch):
+    """Die Schleife ruft das Nachholen auf, auch wenn gerade keine Börse offen ist."""
+    calls = []
+    monkeypatch.setattr(push, "retry_failed", lambda conn: calls.append(1))
+    monkeypatch.setattr(push, "stop_watch_once", lambda *a, **k: 0)
+    stop = threading.Event()
+    stop.set()
+    server.stop_watch(stop)
+    assert calls == [1]
+
+
 def test_market_hours():
     tue = datetime(2026, 12, 8)
     assert push.market_open("SAP.DE", tue.replace(hour=10))
