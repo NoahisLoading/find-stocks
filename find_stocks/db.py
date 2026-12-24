@@ -146,7 +146,7 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
                   # Quellensteuertopf (nicht angerechnete ausländische Quellensteuer, verfällt am Jahresende)
                   ("tax_state", "qst_pot", "REAL NOT NULL DEFAULT 0")] + [
     ("backtest_stats", c, "REAL") for c in ("alpha_pct", "dsr", "n_min", "avg_win_pct", "avg_loss_pct",
-                                            "net_2x_pct", "sharpe")
+                                            "net_2x_pct", "sharpe", "alpha_div_pct", "t_alpha", "alpha_trades")
 ] + [
     # "positive Jahre/alle Jahre" als Text (z. B. "7/9"); SQLite nahm das auch in einer REAL-Spalte, Postgres nicht
     ("backtest_stats", "pos_years", "TEXT"),

@@ -75,15 +75,17 @@ class Candidate:
     tech: dict = field(default_factory=dict)
     fx: float = 1.0                    # EUR je Einheit Handelswährung (Euro-Dollar vom selben Tag)
     bar_date: str = ""                 # Datum des Kursbalkens, auf dem das Signal beruht
-    market_evidence: str = ""          # Belastbarkeit der Regel in diesem Markt (Runde 9): belastbar/schwach/...
+    market_evidence: str = ""          # Belastbarkeit der Regel in diesem Markt (Runde 9, 34): belastbar/schwach/...
+    market_auswahl: str = ""           # Etikett für Reihenfolge und Papier-Profil (markets.auswahl), sonst wie oben
+    market_hint: str = ""              # Warnhinweis zum Markt, der das Papier-Profil nicht sperrt (autopilot.eligible)
     # Bullenfilter (nur Anzeige/Filter in der App, Standard aus; Runde 11 B1/B2: im Test schlechter als ohne Filter)
     land_trend: bool | None = None     # Index des Markts über seiner 200-Tage-Linie, None = unbekannt
     sektor_trend: bool | None = None   # Sektorindex des Markts über seiner 200-Tage-Linie, None = unbekannt
 
 
 def _has_evidence(c: Candidate) -> bool:
-    """Signale ohne „nicht belegt“ auf Regel- oder Marktebene haben Vorrang."""
-    return c.evidence != "nicht belegt" and c.market_evidence != "nicht belegt"
+    """Signale ohne „nicht belegt“ auf Regel- oder Marktebene haben Vorrang (Markt: Stand von markets.auswahl)."""
+    return c.evidence != "nicht belegt" and (c.market_auswahl or c.market_evidence) != "nicht belegt"
 
 
 def _bench(conn: sqlite3.Connection, market: str) -> pd.DataFrame:
@@ -438,9 +440,11 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
                                         f"{st.get('avg_net_pct', 0):+.1f} % je Trade nach Kosten ({st.get('trades', 0)} Trades). "
                                         "Erwartung ist ein Verlust.")
             cand.market_evidence = markets_mod.evidence(sig.setup, sec["market"], ev_table)
+            cand.market_auswahl = markets_mod.auswahl(sig.setup, sec["market"], ev_table)
             if cand.market_evidence == "nicht belegt":
-                cand.warnings.insert(0, f"{markets_mod.label(sec['market'])}: "
-                                        + markets_mod.EVIDENCE_TEXT["nicht belegt"])
+                hint = f"{markets_mod.label(sec['market'])}: " + markets_mod.EVIDENCE_TEXT["nicht belegt"]
+                cand.warnings.insert(0, hint)
+                cand.market_hint = hint if cand.market_auswahl != "nicht belegt" else ""
             elif cand.market_evidence == "ungetestet" and sec["market"] not in markets_mod.ORIGINAL:
                 cand.warnings.append(f"{markets_mod.label(sec['market'])}: " + markets_mod.EVIDENCE_TEXT["ungetestet"])
             if sec["market"] in markets_mod.MARKET_NOTE:

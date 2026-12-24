@@ -2,27 +2,50 @@
 # Runde 12 (8. 12. 2026): cn, asien (ohne H-Aktien), in, kr, tw mit --markt neu eingestuft und hier nachgetragen.
 # 13. 12. 2026 (PR 114, t mit Monats-Clustern, Kurse bis 6. 12.): de schwach -> nicht belegt (t Alpha 2,3 -> 1,9).
 # Übrige Märkte unverändert; cn/in/kr/tw waren in der Datenkopie nicht enthalten und sind nicht neu geprüft.
-stand: '2026-12-13'
-quelle: Runde 9 und Runde 12 (cn, asien neu, in, kr, tw), docs/experimente.md
+# 24. 12. 2026 (Runde 34: Index-ETF mit Dividenden, t nach Newey-West): us, us_mid, eu, ch_nord, ca, asien, in
+# schwach -> nicht belegt, tw belastbar -> nicht belegt; au und cn bleiben schwach.
+stand: '2026-12-24'
+quelle: Runde 9, 12 und 34, docs/experimente.md
 trend_variante: null
 trend_k: null
 momentum_trend:
-  us: schwach
+  us: nicht belegt
   de: nicht belegt
-  us_mid: schwach
+  us_mid: nicht belegt
   us_small: nicht belegt
-  eu: schwach
+  eu: nicht belegt
   uk: nicht belegt
-  ch_nord: schwach
+  ch_nord: nicht belegt
   jp: nicht belegt
   au: schwach
-  ca: schwach
+  ca: nicht belegt
   cn: schwach
-  asien: schwach
-  in: schwach
+  asien: nicht belegt
+  in: nicht belegt
   kr: nicht belegt
-  tw: belastbar
+  tw: nicht belegt
 trend_hoch: {}
+# Reihenfolge der Signale und Käufe des Papier-Profils richten sich weiter nach dem Stand vom 13. 12. 2026. Neue
+# Etiketten ändern nur, was die App sagt. Sonst rückten Australien und China nach oben, das Papier-Profil kaufte nur
+# noch dort, und die laufenden Vorwärtstests (Signal-Journal, Papier-Profil, Runde 33) bekämen mitten im Lauf eine
+# andere Auswahl (docs/experimente.md, Runde 34).
+auswahl:
+  momentum_trend:
+    us: schwach
+    de: nicht belegt
+    us_mid: schwach
+    us_small: nicht belegt
+    eu: schwach
+    uk: nicht belegt
+    ch_nord: schwach
+    jp: nicht belegt
+    au: schwach
+    ca: schwach
+    cn: schwach
+    asien: schwach
+    in: schwach
+    kr: nicht belegt
+    tw: belastbar
 # Runde 11 (docs/experimente.md): Short momentum_down über alle Märkte −8 % je Trade nach Kosten, beide Hälften
 momentum_down:
   us: nicht belegt

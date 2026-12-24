@@ -3456,3 +3456,51 @@ behalten Vergleichsindex, Kriterien und Termine.
 **Versuchszähler:** 10 Einstufungen, keine neue Regel. **Grenzen:** heutige Indexlisten (Überlebens-Verzerrung, macht das
 Alpha zu groß), Schweiz/Skandinavien und Singapur gegen einen Index in anderer Währung (wie bisher). Ein Etikett, das
 bleibt, ist deshalb eine Obergrenze und kein Beweis.
+
+**Lauf 24. 12. 2026** (`python -m find_stocks.runde34 --db KOPIE.db`, rund 1.770 Kursreihen von Yahoo). Alpha je Trade netto in
+Prozentpunkten, t in Klammern. „Bisher“ ist die Kontrolle mit altem Index und Monats-Clustern auf denselben Trades:
+
+| Markt | Trades | bisher 2012–2026 | neu 2012–2026 | neu 2012–2018 | neu 2019–2026 | Etikett |
+|---|---|---|---|---|---|---|
+| us | 3.293 | +0,68 (1,6) | +0,68 (1,2) | +1,43 | +0,05 | schwach → nicht belegt |
+| us_mid | 2.321 | +1,65 (2,3) | +0,93 (0,9) | +0,75 | +1,04 | schwach → nicht belegt |
+| eu | 863 | +2,07 (1,9) | +0,92 (0,4) | +0,79 | +1,02 | schwach → nicht belegt |
+| ch_nord | 788 | +2,69 (3,1) | +1,55 (1,8) | +1,82 | +1,34 | schwach → nicht belegt |
+| au | 785 | +3,39 (4,5) | +1,53 (2,5) | +1,82 | +1,38 | **schwach bleibt** |
+| ca | 438 | +2,47 (2,9) | +1,28 (1,9) | +1,20 | +1,36 | schwach → nicht belegt |
+| cn gegen FXI | 284 | +8,21 (3,2) | +6,95 (2,9) | +8,31 | +5,95 | **schwach bleibt** |
+| cn gegen 2800.HK | 284 | +8,21 (3,2) | +5,50 (2,3) | +6,70 | +4,62 | **schwach bleibt** |
+| asien | 361 | +4,83 (3,4) | +3,39 (1,8) | −0,65 | +6,39 | schwach → nicht belegt |
+| in | 607 | +4,45 (1,9) | +4,22 (1,9) | +0,29 | +6,63 | schwach → nicht belegt |
+| tw | 303 | +6,12 (2,2) | +2,71 (1,0) | +3,04 | +2,49 | belastbar → nicht belegt |
+
+**Datenlage:** Vergleichsreihe für alle Trades, nur in Taiwan für 293 von 303 (Reihe ab 22. 6. 2012). Verworfen seit 2012: vier
+Tage bei FXI, drei bei NIFTYBEES.NS, einer bei 006208.TW. Die Nasdaq-100-Liste fand sich nach dem ersten Lauf doch noch
+(en.wikipedia); mit den 15 fehlenden Werten steigt us von +0,60 (1,1) auf +0,68 (1,2), das Urteil ist in beiden Läufen
+gleich, die Tabelle zeigt den vollständigen Lauf. Gegenprobe: eigene Rechnung für au, ca, eu und asien mit direkt
+geladenen ETF-Kursen und einer zweiten Newey-West-Formel, auf zwei Stellen gleich.
+
+**Urteil:** Acht von zehn Märkten verlieren ihr Etikett, auch der einzige „belastbare“. Woran es liegt:
+- Der neue Vergleich kostet 0,2 (Indien) bis 3,4 Punkte Alpha je Trade (Taiwan; dort auch, weil der Taiwan 50 besser
+  lief als der breite TAIEX), in den USA nichts, weil SPY die Dividenden schon enthielt. Den Rest macht der ehrlichere
+  t-Wert.
+- us und eu lagen auf den neuen Daten schon mit der alten Rechnung unter t = 2 (Runde 9 und 13. 12. 2026: darüber). Ihr
+  Etikett hing also zusätzlich an Datenstand und Indexliste. Für Indien ist es der erste Lauf mit Monats-Clustern, je
+  Trade gerechnet ist t wie in Runde 12 gleich 2,3.
+- ch_nord, ca, asien und in liegen mit t 1,8 bis 1,9 knapp unter der Schwelle. „Nicht belegt“ heißt dort „nicht gezeigt“,
+  nicht „widerlegt“.
+- Australien und China bestehen mit t 2,3 bis 2,9. Bei zehn Prüfungen, einem t-Wert, der noch etwas zu groß ist, und
+  heutigen Indexlisten ist das ein schwacher Hinweis und kein Beleg für einen Vorteil.
+
+**Abweichung von der Karte (nach Kenntnis des Ergebnisses, 24. 12. 2026):** Die Karte sah vor, dass die neuen Etiketten auch
+Reihenfolge und Papier-Profil ändern. Gerechnet war mit einzelnen Märkten, nicht mit acht. Dann rückten Australien und
+China nach oben, das Papier-Profil kaufte nur noch dort, und Signal-Journal, Papier-Profil und Runde 33 bekämen
+mitten im Lauf eine andere Auswahl. Deshalb ändern die Etiketten nur Anzeige und Warnung. Reihenfolge und Käufe des
+Papier-Profils bleiben auf dem Stand vom 13. 12. 2026 (`auswahl` in `signal_evidence.yaml`, `markets.auswahl`). Am Urteil je
+Markt ändert das nichts. Eine andere Auswahl wäre eine neue Regel mit eigener Karte.
+Die Abweichung ist eine vorläufige Festlegung; Noah kann sie noch ändern (dann mit Datum hier vermerken).
+
+Taiwan-Liste des Laufs (50 größte nach Börsenwert, 24. 12. 2026): 2330, 2454, 2317, 2308, 3711, 2881, 1303, 2882,
+2412, 2382, 2383, 2891, 2303, 6669, 2408, 3037, 3017, 2345, 3443, 2887, 2885, 6505, 3653, 2395, 2327, 2884, 2886,
+6446, 2357, 2002, 2603, 2059, 2880, 3008, 3231, 2890, 2301, 2883, 2892, 2344, 7769, 1216, 2379, 5880, 3045, 2360,
+1301, 4904, 3661, 1326.
