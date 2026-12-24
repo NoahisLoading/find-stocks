@@ -1,6 +1,7 @@
 """Scan: Kaufkandidaten (Long/Short) für ein Profil und Prüfung offener Positionen."""
 from __future__ import annotations
 
+import copy
 import sqlite3
 import threading
 import time
@@ -517,15 +518,23 @@ def scan(conn: sqlite3.Connection, profile_name: str, markets: list[str] | None 
     for c in ranked:   # Kern/Restposten zählen nicht für Limits, aber kein Zweitkauf derselben Aktie
         if c.ticker in held and c.ticker not in {p["ticker"] for p in trade_pos} and c.sizing_ok:
             c.sizing_ok, c.sizing_note = False, "bereits im Depot"
-    limits.apply(ranked, trade_pos, lctx, returns, ctx.panel.sector_of,
-                 {tk: v[0]["market"] for tk, v in ctx.loaded.items()}, limits.open_risk_eur(trade_pos, fxmap))
+    market_of = {tk: v[0]["market"] for tk, v in ctx.loaded.items()}
+    held_risk = limits.open_risk_eur(trade_pos, fxmap)
+    rang = lambda c: (c.sizing_ok, _has_evidence(c), c.score)  # noqa: E731
+    # Der laufende Vorwärtstest zählt weiter, als gäbe es die Regel für kleine Depots nicht: Sie macht mehr Signale
+    # kaufbar, die dann mit 200 € statt der Standardgröße und damit höheren Kosten ins Journal kämen.
+    lctx_journal = limits.context(prof, equity, {m: ctx.states[m] for m in ctx.states}, ctx.macro,
+                                  ctx.panel.sector_table, ctx.rate_betas, fm=fm, typ_stop_pct=typ_stop, small_rule=False)
+    fuer_journal = [copy.copy(c) for c in ranked]
+    limits.apply(fuer_journal, trade_pos, lctx_journal, returns, ctx.panel.sector_of, market_of, held_risk)
+    limits.apply(ranked, trade_pos, lctx, returns, ctx.panel.sector_of, market_of, held_risk)
     info["limits"] = lctx
-    ranked = sorted(ranked, key=lambda c: (c.sizing_ok, _has_evidence(c), c.score), reverse=True)
+    ranked = sorted(ranked, key=rang, reverse=True)
     if not show_all:
         info["dropped_size"] = sum(1 for c in ranked if not c.sizing_ok)
     ranked = ranked[:top]
     if not include_negative:   # Vorwärtstest nur für den normalen Scan, sonst doppelte Einträge je Horizont
-        journal(conn, ranked, f"{prof['broker']}:{prof['tariff']}")
+        journal(conn, sorted(fuer_journal, key=rang, reverse=True)[:top], f"{prof['broker']}:{prof['tariff']}")
     return ranked, info
 
 

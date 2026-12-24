@@ -196,7 +196,7 @@ def risk_payload(conn: sqlite3.Connection, profile: str) -> dict:
          "color": light(biggest <= max_w, biggest <= max_w * 1.5), "hint": f"Richtwert bis {max_w:.0f} %"},
         {"label": "Einzelaktien", "value": f"{len(tpos)} von max. {lctx.max_positions}",
          "color": light(len(tpos) <= lctx.max_positions, False),
-         "hint": f"bei {lctx.plan.get('equity', equity):,.0f} € Depot, {limits.LEVEL_TEXT[lctx.level]}".replace(",", ".")},
+         "hint": f"bei {lctx.plan.get('equity', equity):,.0f}".replace(",", ".") + f" € Depot, {limits.LEVEL_TEXT[lctx.level]}"},
         *_klumpen_lights([r for p, r in zip(pos, rows) if p in tpos and r["asset_class"] == "Aktien"], lctx),
         {"label": "Höchste Korrelation", "value": f"{max_corr:.2f}".replace(".", ",") if max_corr is not None else "–",
          "color": light(max_corr is None or max_corr <= lctx.max_corr, max_corr is not None and max_corr <= lctx.max_corr + .1),
@@ -479,9 +479,11 @@ def buy_check(conn: sqlite3.Connection, profile: str, ticker: str, side: str, sh
     if not stop:
         out.append("Kein Stop angegeben. Ohne Stop ist das Risiko nicht begrenzt."
                    + (" Hebelprodukte immer mit Stop." if rules.is_leveraged(ticker, sec.get("name")) else ""))
-    if held_risk + new_risk > lctx.open_risk_cap_eur + 1e-6 and equity > 0:
+    risk_cap = lctx.risk_cap(len(pos) + 1)
+    if held_risk + new_risk > risk_cap + 1e-6 and equity > 0:
         out.append(f"Gesamtrisiko bis zu den Stops: danach {de((held_risk + new_risk) / equity * 100)} % "
-                   f"({de(held_risk + new_risk, 0)} €), erlaubt {de(lctx.open_risk_cap_pct)} % ({de(lctx.open_risk_cap_eur, 0)} €).")
+                   f"({de(held_risk + new_risk, 0)} €), erlaubt {de(risk_cap / equity * 100)} % ({de(risk_cap, 0)} €)"
+                   + (f" bei {len(pos) + 1} Positionen." if risk_cap < lctx.open_risk_cap_eur - 1e-6 else "."))
     rets = {}
     for t in [ticker] + [p["ticker"] for p in pos]:
         cl = _closes(conn, t, 120)

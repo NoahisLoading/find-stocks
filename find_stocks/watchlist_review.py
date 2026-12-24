@@ -69,8 +69,8 @@ class RiskGates(BaseModel):
     def fuer_kapital(cls, kapital: float, **abweichend) -> RiskGates:
         """Gates passend zur Depotgröße, damit die Watchlist nicht mehr Titel hat, als das Depot halten soll.
 
-        Größe wie der Depotplan (`limits.base_positions`), mindestens 3: unter 1.000 € 3, bis 5.000 € 5,
-        bis 25.000 € 8 (`max_open_positions`), darüber 10. Sektor-Cap 1 bis 3 Titel, 2 bis 9, ab 10 drei.
+        Größe nach `limits.base_positions` (ohne die Regel für kleine Depots), mindestens 3: unter 1.000 € 3,
+        bis 5.000 € 5, bis 25.000 € 8 (`max_open_positions`), darüber 10. Sektor-Cap 1 bis 3 Titel, 2 bis 9, ab 10 drei.
         Faktor-Anteil so, dass höchstens 1 (bis 3 Titel), 2 (bis 5) oder 3 Titel einen Faktor teilen.
         """
         from .limits import base_positions

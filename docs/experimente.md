@@ -2904,9 +2904,11 @@ mehr Plätze, gestaffelt kaufen, an schwachen Tagen nicht kaufen.
 3 Punkte kleiner, nicht bestanden). Runde 20 prüfte das Staffeln **innerhalb** einer Position. Offen sind mehr Plätze,
 Sektor-Grenze bei mehr Plätzen und das Staffeln **zwischen** den Positionen.
 
-**Warum die App drei Industriewerte zuließ (am Code geprüft, kein Test):** Am 2. 12. galten 2 Positionen je Sektor, dazu
-+1 für starke Sektoren bei ruhigem Markt, also 3 (`limits.py`, Stand 55629a3). Seit dem 3. 12. (efce9a7) ist das
-Grundlimit bis 3 Positionen 1, der Zuschlag gilt aber weiter: Ein starker Sektor darf auch heute 2 von 3 Plätzen füllen.
+**Warum die App drei Industriewerte zuließ (am Code geprüft, kein Test; am 24. 12. nach dem Lauf berichtigt):** Bis zum
+2. 12. mittags waren die Limits nur Warnungen, ein zweiter Klick buchte trotzdem. So kamen die drei Werte bei einem
+Sektorlimit von 1 ins Depot (Commit 2e8278d, seitdem sperrt die App solche Käufe). Zuerst stand hier, das Limit selbst
+habe drei erlaubt; das wäre nur für einen starken Sektor im ruhigen Markt möglich gewesen. Heute darf ein starker Sektor
+2 von 3 Plätzen füllen.
 
 **Basis:** Standardregel (momentum_trend long, Mittel-Horizont, Halteband, Notfall-Stop) unverändert, 3 Plätze ohne
 Sektor-Grenze, USA + Deutschland, zeitpunktgenau (S&P 500 mit Mitgliedszeiten). Dieselben Trades für alle Varianten, nur
@@ -3015,6 +3017,31 @@ Länderlimit, 28 Trades (Gegenprobe 216) ohne Sektor-Angabe laufen ungebremst.
 
 **Folge:** In der App ändert sich ohne Noahs Entscheid nichts. Vorgeschlagen wird: 5 Plätze statt 2 bis 3 für Depots ab
 etwa 1.100 €. Heute lässt `limits.py` dort bei einem Stop-Abstand von 14 % nur 2 bis 3 Positionen zu (Gesamtrisiko).
+
+**Entscheid, 24. 12. 2026:** Noah hat zugestimmt („Ja, bis zu 5 Aktien“). Eingebaut in `limits.py` (`small_depot`):
+
+| Depot | ruhiger Markt | nervös | Bärenmarkt | Verlust, wenn alle Stops greifen (ruhig, TR) |
+|---|---|---|---|---|
+| ab 900 € | 4 | 3 | 2 | höchstens 120 € (bei 900 € 13,3 %), vorher 8 % |
+| ab 1.100 € | 5 | 3 bis 4 | 3 | höchstens 150 € (bei 1.100 € 13,6 %, bei 2.000 € 7,5 %), vorher 6 bis 8 % |
+| ab 5.000 € | wie bisher | | | |
+
+- Der Betrag ist Positionen × Mindestposition (200 €) × 15 % Stop-Abstand. Das höhere Risiko gibt es nur für mehr
+  Aktien: Mit 3 Aktien sind es 90 €, erst mit der vierten 120 € und mit der fünften 150 €. Mehr als 3 % des Depots darf eine einzelne
+  angehobene Position weiterhin nicht riskieren (`risk.size_position`).
+- **Marktlage:** Bisher bestimmte der schwächste aller 15 Märkte die Stufe. Am 24. 12. standen sieben davon unter ihrer
+  200-Tage-Linie (etwa Korea und Japan), damit gälte dauerhaft „Bärenmarkt“ und auch mit der neuen Regel wären nur 2 bis 3
+  Aktien möglich. Für diese Depots zählt deshalb die schwächere Stufe aus USA und Deutschland, den beiden Märkten des
+  Tests. Am 24. 12. war das „nervös“ (USA), also 3 Aktien ab 900 € und bis zu 4 ab 1.100 €.
+- **Probe mit echten Kursen** (Stand 4. 12. 2026, USA + DE, Testprofile, ruhiger Markt angenommen): 950 und 1.000 € ergeben
+  4 kaufbare Aktien mit zusammen 100 und 112 € Risiko, 1.100 bis 1.600 € ergeben 5 mit 143 bis 145 €.
+- **Nicht getestet, nur vorsichtig gewählt:** Bei diesen Depots dürfen höchstens 2 Aktien im selben Sektor liegen, auch im
+  starken (vorher bis zu 3 von 5). Der Test sagt zur Sektor-Grenze nichts Verlässliches; die Grenze soll nur den Anlass
+  dieser Runde verhindern. Auch die Abstufung nach Marktlage und das Länderlimit (im ruhigen Markt höchstens 3 von 4
+  oder 4 von 5 Aktien aus einem Land, nur im Scan) sind ungetestet und unverändert.
+- **Unberührt:** Papier-Profil (`autopilot`) und Signal-Journal rechnen ohne die neue Regel. Sonst kämen mehr Signale mit
+  200 € statt der Standardgröße und damit höheren Kosten in den laufenden Vorwärtstest.
+- Der Echtgeld-Versuch läuft damit als Version 2 weiter (Vermerk dort).
 
 # Runde 24: Oliver Kells Regeln und „Bad stocks“-Warnzeichen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
 
@@ -3445,6 +3472,12 @@ heutigen Indexlisten, also eher zu gut) und der realistische Depot-Backtest (zei
   (momentum_trend, breakout, pullback) im Vorwärtstest. Weiter nur, wenn der Screener-Teil nach Kosten und Steuern
   vor dem Schatten-ETF liegt. Sonst geht der Topf in den ETF.
 - Ein positives Zwischenergebnis ändert nichts am Deckel; erst der Entscheid und danach Noah.
+
+**Version 2, festgelegt 24. 12. 2026 (Noahs Entscheid nach Runde 35):** Echte Depots von 900 bis unter 5.000 € dürfen mehr
+Aktien gleichzeitig halten (4 ab 900 €, 5 ab 1.100 €, höchstens 2 je Sektor). Version 2 beginnt mit dem ersten Kauf nach
+dem Einspielen dieser Änderung. Käufe davor zählen zu Version 1 und werden getrennt ausgewiesen. Deckel, Messung,
+Zwischenblick, Entscheid und alle Grenzwerte bleiben gleich und gelten weiter für den ganzen Versuch; Version 2 steht
+zusätzlich einzeln daneben. Der Vorwärtstest der Signale ist nicht betroffen.
 
 # Runde 33: Taugt die Kandidaten-Prüfung etwas? Schattenprotokoll statt Backtest oder ML (festgelegt 24. 12. 2026, vor dem ersten gezählten Tag)
 
