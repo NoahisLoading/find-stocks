@@ -3377,5 +3377,82 @@ python -m find_stocks.ertragsdaten stand SAP.DE         # nur gespeicherter Stan
 |---|---|---|---|
 | Lücken in den Fundamentaldaten | fehlende Qualitätswerte ändern kein Kaufsignal | Aktien, die mit vollständigen Werten die Schwelle 0,90 über- oder unterschreiten, heutiger Stand, ohne Renditen | keine Aktie wechselt (dann reiner Anzeigefehler) |
 | 10 statt 3 Plätze (nur Kurse nötig, zeitpunktgenau rückrechenbar) | gleicher Rückgang, gleiche Streuung | Median, 10-%-Quantil und Rückgang aus 200 Läufen nach Kosten und Steuern, Kapital 1.600 und 5.000 € | Rückgang weniger als 5 Punkte kleiner oder Median mehr als 0,5 Punkte schlechter |
-| Vergleichsindex mit Dividenden | das Alpha je Trade der Etiketten „schwach“ und „belastbar“ bleibt mit Total-Return-Index in beiden Hälften > 0 bei t ≥ 2 | Runde 9 und 12 unverändert, nur Vergleich je Markt mit thesaurierender Reihe (Yahoo-Kursindex plus Dividendenrendite), t mit Newey-West über die Haltedauer | Etikett des Markts wird auf „nicht belegt“ gesetzt, wenn t < 2 oder eine Hälfte ≤ 0 |
 | „Robust“ am Alpha statt am Netto (`backtest.robust`) | das Urteil trennt Können vom steigenden Markt, Zufallskäufe derselben Aktien und Haltedauer bekommen es selten | Anteil „robust“ bei 200 Zufallsauswahlen je Setup, alte Prüfung gegen Prüfung mit t des Alphas ≥ 3 | höchstens 5 % der Zufallsauswahlen sind mit der alten Prüfung robust (dann bleibt sie) |
+
+
+# Runde 34: Etiketten je Markt gegen einen Index mit Dividenden (festgelegt 24. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Prüfung vom 24. 12. 2026. Aktienkurse sind um Dividenden bereinigt, 12 der 14 Vergleichsindizes aus
+`markets.py` sind aber reine Kursindizes (13 von 15 Märkten, STOXX 600 zählt doppelt). Jede Aktie „schlägt“ sie schon
+durch die Dividende: bei 3 % im Jahr um 1,25 Punkte je 100 Handelstage. Dazu kommt ein zu großer t-Wert:
+Monats-Cluster behandeln Einstiegsmonate als unabhängig, die Trades laufen aber über viele Monate. Noah hat die
+Neurechnung am 24. 12. 2026 beauftragt.
+
+**Frage:** Welche Märkte behalten ihr Etikett „schwach“ oder „belastbar“, wenn der Vergleich Dividenden enthält und der
+t-Wert die Überlappung berücksichtigt? **Nullhypothese:** kein Alpha gegen einen Index-ETF.
+
+**Unverändert wie Runde 9 und 12:** Regel (momentum_trend long, Mittel-Horizont), heutige Indexlisten, Kurse ab 12/2006,
+Test ab 2012, Hälften 2012–2018 und 2019–2026, Kosten TR Bestpreis, 530 € je Trade, Mindestzahl 100 Trades, Schwelle
+t ≥ 2. Kein Handelssignal und keine Regel ändert sich.
+
+**Neu 1, die Vergleichsreihe.** Je Markt ein handelbarer Index-ETF, Kurse um Ausschüttungen bereinigt (`auto_adjust`),
+also „Ausschüttung sofort wieder angelegt“. Der ETF enthält seine laufenden Kosten und Quellensteuern, er ist damit
+etwas leichter zu schlagen als der reine Index, aber genau das, was man statt der Aktien kaufen könnte. Ausgesucht nur
+nach Länge, Lücken und Gleichlauf mit dem Index (tägliche und wöchentliche Korrelation), ohne eine Trade-Rendite zu
+rechnen:
+
+| Markt | bisher (ohne Dividenden) | jetzt (mit Dividenden) | Abstand im Jahr seit 11/2011 |
+|---|---|---|---|
+| us | SPY (mit) | SPY, unverändert | 0,0 |
+| de | ^GDAXI (mit) | ^GDAXI, unverändert | 0,0 |
+| us_mid | ^SP400 | IJH | +1,6 |
+| us_small | ^SP600 | IJR | +1,6 |
+| eu, ch_nord | ^STOXX | EXSA.DE | +2,8 |
+| uk | ^FTSE | CUKX.L (thesaurierend) | +3,8 |
+| jp | ^N225 | 1330.T | +1,8 |
+| au | ^AXJO | STW.AX | +3,7 |
+| ca | ^GSPTSE | XIC.TO | +3,0 |
+| cn | ^HSCE | FXI (FTSE China 50, in Dollar; der Hongkong-Dollar hängt fest am Dollar) | +3,6 |
+| asien | ^HSI | 2800.HK | +3,2 |
+| in | ^NSEI | NIFTYBEES.NS (thesaurierend) | +0,9 |
+| kr | ^KS11 | 069500.KS (KOSPI 200) | +3,0 |
+| tw | ^TWII | 006208.TW (ab 22. 6. 2012) | +5,2 |
+
+Verworfen, weil die Reihe bei Yahoo kaputt oder zu kurz ist: ISF.L (keine einzige Ausschüttung), 1321.T und 1306.T
+(Sprünge um Faktor 10 bis 100), 1329.T, 0050.TW (Sprung +75 % am 2. 1. 2014), 2828.HK (erst ab 4/2024), ^SP400TR, ^SP600TR,
+^AXJT (leer oder zu kurz). Für China gibt es keine Reihe auf denselben Index; der Abstand enthält dort auch den
+Unterschied der Indizes. Bei Taiwan gilt das ebenso (Taiwan 50 gegen breiten TAIEX).
+
+Schutz gegen Datenfehler (`vergleichsindex.bereinigen`): Tage, an denen das Verhältnis ETF zu Kursindex um mehr als 5 %
+vom Mittel (Median) der Tage davor und danach abweicht, fallen weg; springt das Verhältnis dauerhaft um mehr als 10 %,
+zählt nur die Zeit nach dem Sprung. Hat ein Trade keine Vergleichsreihe, zählt er nicht mit (bisher zählte er still mit
+Index = 0 %) und wird ausgewiesen. Fehlt sie bei mehr als 10 % der Trades eines Markts, gibt es für ihn kein Urteil.
+
+**Neu 2, der t-Wert.** Weiter Mittel je Einstiegsmonat, Standardfehler aber nach Newey-West (1987, Bartlett-Gewichte) mit
+mittlerer Haltedauer in Monaten (Handelstage / 21, aufgerundet) + 1 Verzögerungen. Simulation ohne echten Effekt (180
+Monate, gemeinsamer Faktor 10 % Schwankung im Jahr, 100 Tage Haltedauer, 5 bis 20 Trades im Monat, je 4.000 Läufe):
+|t| > 2 in 10 bis 12 % statt 14 bis 24 % der Läufe, |t| > 3 in 1 bis 2 % statt 3 bis 8 %. Sollwert wären 5 % und 0,3 %. Der
+neue t-Wert ist also ehrlicher, aber weiter etwas zu groß.
+
+**Urteil (vorab):** Für jeden Markt mit „schwach“ oder „belastbar“ (us, us_mid, eu, ch_nord, au, ca, cn, asien, in, tw):
+- Alpha je Trade netto in **beiden** Hälften > 0 **und** neuer t-Wert 2012–2026 ≥ 2: Etikett bleibt.
+- sonst: „nicht belegt“.
+- Kein Markt wird in dieser Runde hochgestuft; „nicht belegt“ bleibt „nicht belegt“ und wird nicht nachgerechnet.
+- Bei China muss das auch gegen 2800.HK gelten (Hang Seng), weil FXI einem anderen Index folgt. Es zählt das strengere.
+- Der Depot-Teil der Skala vergleicht mit dem Welt-ETF, enthält Dividenden und wird nicht neu gerechnet.
+
+**Kontrolle:** derselbe Lauf zusätzlich mit altem Index und altem t-Wert. Er soll die Größenordnung aus Runde 9 und 12
+treffen und zeigt, ob ein Etikett wegen der Rechnung fällt oder wegen neuer Daten. Am Urteil ändert er nichts.
+
+**Daten:** neu von Yahoo geladen am 24. 12. 2026 (`runde7 laden`). Abweichungen, weil Quellen in der Rechenumgebung gesperrt
+sind: us ohne die rund 15 Nasdaq-100-Werte außerhalb des S&P 500; tw mit den 50 heute größten Firmen Taiwans nach
+Börsenwert (Yahoo) statt der Taiwan-50-Liste.
+
+**Folge (vorab):** Etiketten in `signal_evidence.yaml`. „Nicht belegt“ heißt in der App Warnung und Rang hinter belegten
+Märkten. Das Papier-Profil (`autopilot.py`) kauft nur Signale ohne Warnhinweis, also keine mehr aus solchen Märkten; seine
+Regeln ändern sich nicht, der Tag der Umstellung steht unten beim Ergebnis. Die laufenden Vorwärtstests (6b, 9b, 17b, 33)
+behalten Vergleichsindex, Kriterien und Termine.
+
+**Versuchszähler:** 10 Einstufungen, keine neue Regel. **Grenzen:** heutige Indexlisten (Überlebens-Verzerrung, macht das
+Alpha zu groß), Schweiz/Skandinavien und Singapur gegen einen Index in anderer Währung (wie bisher). Ein Etikett, das
+bleibt, ist deshalb eine Obergrenze und kein Beweis.
