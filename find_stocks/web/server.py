@@ -260,6 +260,17 @@ _POST_READ_ONLY = {"/api/run/live-prices", "/api/run/view-prices", "/api/trimpor
                    "/api/push/subscribe", "/api/push/unsubscribe"}
 
 
+_KEY_LOCKS: dict = {}
+_KEY_LOCKS_LOCK = threading.Lock()
+
+
+def _key_lock(*key) -> threading.Lock:
+    """Eine Sperre je Ansicht (und Profil): Fragen mehrere gleichzeitig dasselbe, rechnet nur einer, die anderen
+    bekommen sein Ergebnis. Sonst rechnete jeder erneute Aufruf einer langsamen Ansicht noch einmal parallel mit."""
+    with _KEY_LOCKS_LOCK:
+        return _KEY_LOCKS.setdefault(key, threading.Lock())
+
+
 def memo_clear() -> None:
     with _MEMO_LOCK:
         _MEMO.clear()
@@ -355,14 +366,19 @@ def journal_payload(conn, profile: str) -> dict:
     """Vorwärtstest der Signale (wie 'find-stocks journal'): Live-Ergebnis nach Kosten neben dem Backtest."""
     prof = portfolio.get_profile(conn, profile)
     fm = fees.model(prof["broker"], prof["tariff"])
-    df = scanner.evaluate_journal(conn, fm)
+    # Auswertung und Zwischenstand hängen nicht am Profil (nur an dessen Gebührenmodell): einmal je Kursstand und
+    # Journalstand für alle Profile rechnen statt je Profil mehrere Sekunden
+    who = db.current_user()
+    stand = tuple(conn.execute("SELECT COUNT(*), MAX(id) FROM signal_journal").fetchone())
+    df = _shared(conn, f"journal:{who}:{prof['broker']}:{prof['tariff']}",
+                 lambda: scanner.evaluate_journal(conn, fm), stand)
     done = df[df["net_pct"].notna()] if "net_pct" in df else df.iloc[0:0]
     unfilled = int((df["exit_reason"] == "Eröffnung zu weit weg, Limit nicht ausgeführt").sum()) if "exit_reason" in df else 0
     overlaps = int((pd.to_numeric(done["overlap"], errors="coerce").fillna(0) == 1).sum()) if len(done) else 0
     stats_map = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}")
     summ = scanner.journal_summary(df, stats_map)
     return clean({"saved": len(df), "evaluated": len(done), "unfilled": unfilled, "overlaps": overlaps,
-                  "rows": summ.to_dict("records"), "running": scanner.journal_running(conn)})
+                  "rows": summ.to_dict("records"), "running": _shared(conn, f"journal_running:{who}", lambda: scanner.journal_running(conn), stand)})
 
 
 def _sectors(tbl, betas) -> list[dict]:
@@ -481,19 +497,26 @@ _SHARED: dict = {}          # Marktlage für alle Kunden gleich: einmal je Kurss
 _SHARED_LOCK = threading.Lock()
 
 
-def _shared(conn, name: str, fn):
+def _shared(conn, name: str, fn, stamp=None):
     """Ergebnis, das nur von Kursen und Makrodaten abhängt, nicht vom Kunden. Neu bei neuem Kursstand,
-    spätestens nach 10 Minuten (Makro-Abrufe ändern den Kursstand nicht immer)."""
-    key = (name, data.prices_version(conn))
-    now = time.monotonic()
-    with _SHARED_LOCK:
-        hit = _SHARED.get(name)
-        if hit and hit[0] == key and now - hit[1] < 600:
+    spätestens nach 10 Minuten (Makro-Abrufe ändern den Kursstand nicht immer). stamp: weiterer Stand, bei dessen
+    Änderung neu gerechnet wird."""
+    key = (name, data.prices_version(conn), stamp)
+
+    def cached():
+        with _SHARED_LOCK:
+            hit = _SHARED.get(name)
+        return hit if hit and hit[0] == key and time.monotonic() - hit[1] < 600 else None
+
+    if (hit := cached()):
+        return hit[2]
+    with _key_lock("shared", name):
+        if (hit := cached()):
             return hit[2]
-    val = fn()
-    with _SHARED_LOCK:
-        _SHARED[name] = (key, now, val)
-    return val
+        val = fn()
+        with _SHARED_LOCK:
+            _SHARED[name] = (key, time.monotonic(), val)
+        return val
 
 
 def overview(conn, profile: str | None) -> dict:
@@ -680,6 +703,9 @@ def refresh_profile_prices(tickers: list[str], *, automatic: bool = False) -> di
             raise RuntimeError("Der Kursanbieter hat keine Kurse geliefert. Gespeicherte Kurse bleiben erhalten.")
         if changed:
             memo_clear()
+            if len(tickers) > 100:   # Zwischenlauf nach Börsenschluss (nicht: ein paar Depotwerte beim Öffnen)
+                market.invalidate()
+                threading.Thread(target=warm_up, daemon=True).start()   # vorrechnen, bevor jemand die App öffnet
             if not automatic:   # Kontext-Cache nicht ganz verwerfen: neu gerechnet werden nur die geänderten Aktien
                 with STATE.lock:
                     STATE.scans.clear()
@@ -1020,6 +1046,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             _kv_set(conn, "fundamentals_refreshed", date.today().isoformat())
         extras.invalidate()
         memo_clear()
+        market.invalidate()
         STATE.set_job(step="Zinsen und Inflation (FRED, EZB)")
         have = conn.execute("SELECT COUNT(*) FROM prices WHERE ticker='FRED:ECBDFR'").fetchone()[0]
         macro_eu.update(conn, years=2 if have > 400 else 20, log=lambda *_: None)
@@ -1400,9 +1427,37 @@ def _route_get(conn, path: str, q: dict, prof: str | None) -> bytes:
 def _memo_store(key: tuple, body: bytes) -> None:
     with _MEMO_LOCK:
         _MEMO[key] = (time.time(), body)
-        same = sorted((k for k in _MEMO if k[:2] == key[:2]), key=lambda k: _MEMO[k][0])
+        # Je Ansicht und Profil nur die letzten vier Antworten behalten (Speicher). Ohne das Profil im Vergleich
+        # blieben von 16 vorgerechneten Profilen nur vier übrig, die anderen rechneten bei jedem Aufruf neu.
+        group = _memo_group(key)
+        same = sorted((k for k in _MEMO if _memo_group(k) == group), key=lambda k: _MEMO[k][0])
         for k in same[:-4]:
-            _MEMO.pop(k)          # je Ansicht nur die letzten vier Antworten behalten (Speicher)
+            _MEMO.pop(k)
+
+
+def _memo_group(key: tuple) -> tuple:
+    """Kunde, Ansicht, Profil eines Schlüssels aus _memo_key."""
+    return key[0], key[1], dict(key[2]).get("profil")
+
+
+def _memo_get(key: tuple) -> bytes | None:
+    with _MEMO_LOCK:
+        hit = _MEMO.get(key)
+    return hit[1] if hit and time.time() - hit[0] < _MEMO_TTL else None
+
+
+def _memo_body(conn, path: str, q: dict, prof: str | None) -> bytes:
+    """Antwort aus dem Speicher, sonst rechnen: je Ansicht und Profil nur einmal gleichzeitig."""
+    key = _memo_key(conn, path, q)
+    body = _memo_get(key)
+    if body is None:
+        with _key_lock("memo", *_memo_group(key)):
+            key = _memo_key(conn, path, q)   # während des Wartens kann ein neuer Kursstand gekommen sein
+            body = _memo_get(key)
+            if body is None:
+                body = _route_get(conn, path, q, prof)
+                _memo_store(key, body)
+    return body
 
 
 # ------------------------------------------------------------------ Schutz vor fremden Webseiten
@@ -1566,14 +1621,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             prof = q.get("profil")
             if u.path in _MEMO_PATHS:
-                key = _memo_key(conn, u.path, q)
-                with _MEMO_LOCK:
-                    hit = _MEMO.get(key)
-                if hit and time.time() - hit[0] < _MEMO_TTL:
-                    return self._send(200, hit[1], "application/json; charset=utf-8")
-                body = _route_get(conn, u.path, q, prof)
-                _memo_store(key, body)
-                return self._send(200, body, "application/json; charset=utf-8")
+                return self._send(200, _memo_body(conn, u.path, q, prof), "application/json; charset=utf-8")
             if u.path == "/api/overview":
                 return self._json(overview(conn, prof))
             if u.path == "/api/gewinnwachstum":   # Beobachtung Gewinnwachstum (Kandidat aus Runde 6)
@@ -2061,8 +2109,7 @@ def _warm_views(profile: str, conn=None) -> None:
     conn = conn or _conn()
     try:
         for path in ("/api/search", "/api/screener", "/api/journal"):
-            q = {"profil": profile}
-            _memo_store(_memo_key(conn, path, q), _route_get(conn, path, q, profile))
+            _memo_body(conn, path, {"profil": profile}, profile)
     except Exception:  # noqa: BLE001  (nur Vorwärmen)
         traceback.print_exc()
     finally:
@@ -2090,6 +2137,9 @@ def warm_up() -> None:
 
 
 def serve(host: str = "127.0.0.1", port: int = 8765, auto: bool = True, log=print) -> None:
+    # Python wechselt sonst nur alle 5 ms den Thread: Während die Marktauswertung rechnet, wartete die Übersicht bei
+    # jeder ihrer rund 100 Datenbankabfragen darauf (Lasttest: 14 s, so 8 s)
+    sys.setswitchinterval(0.0005)
     _conn().close()
     threading.Thread(target=warm_up, daemon=True).start()
     httpd = ThreadingHTTPServer((host, port), Handler)
