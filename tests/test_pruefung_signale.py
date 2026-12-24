@@ -384,7 +384,7 @@ def test_gewinnwachstum_ausgeschiedener_ohne_neue_kurse_endet(conn):
 def _ad_patch(monkeypatch):
     import pandas as pd
     from find_stocks import analystendepot as ad
-    monkeypatch.setattr(ad.edgar, "load_facts", lambda conn: pd.DataFrame({"ticker": [f"U{k}" for k in range(10)]
+    monkeypatch.setattr(ad.edgar, "load_facts", lambda conn, tickers=None: pd.DataFrame({"ticker": [f"U{k}" for k in range(10)]
                                                                            + ["NEU"]}))
 
     def themes(prep, facts, sc, mk, shares, log=None):
