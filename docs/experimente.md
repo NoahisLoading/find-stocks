@@ -2810,6 +2810,74 @@ Dauer-Put 9,9 % / −25 %, 200-Tage-Linie 8,8 % / −26 %, Vola-Ziel 11,7 % / �
 „Klumpen in einem Sektor“ für gekaufte Positionen nur nach Rückfrage bei Noah. Ergebnisse: Projektdateien
 find-stocks/runde29/.
 
+# Runde 35: Besser streuen bei ähnlicher Rendite (festgelegt 24. 12. 2026, vor dem ersten Lauf)
+
+**Anlass:** Noahs Hauptdepot kaufte am 2. 12. 2026 drei Aktien am selben Tag, alle aus der Industrie (CSX, IEX, NDSN),
+und fiel mit dem Markt. Noah fragt, wie sich das begrenzen lässt, ohne Rendite zu verlieren: eine Position je Branche,
+mehr Plätze, gestaffelt kaufen, an schwachen Tagen nicht kaufen.
+
+**Was es schon gibt:** Runde 29 prüfte „höchstens eine je Sektor“ nur mit 3 Plätzen (−0,9 Punkte Rendite, Rückgang
+3 Punkte kleiner, nicht bestanden). Runde 20 prüfte das Staffeln **innerhalb** einer Position. Offen sind mehr Plätze,
+Sektor-Grenze bei mehr Plätzen und das Staffeln **zwischen** den Positionen.
+
+**Warum die App drei Industriewerte zuließ (am Code geprüft, kein Test):** Am 2. 12. galten 2 Positionen je Sektor, dazu
++1 für starke Sektoren bei ruhigem Markt, also 3 (`limits.py`, Stand 55629a3). Seit dem 3. 12. (efce9a7) ist das
+Grundlimit bis 3 Positionen 1, der Zuschlag gilt aber weiter: Ein starker Sektor darf auch heute 2 von 3 Plätzen füllen.
+
+**Basis:** Standardregel (momentum_trend long, Mittel-Horizont, Halteband, Notfall-Stop) unverändert, 3 Plätze ohne
+Sektor-Grenze, USA + Deutschland, zeitpunktgenau (S&P 500 mit Mitgliedszeiten). Dieselben Trades für alle Varianten, nur
+die Auswahl bei freiem Platz ist anders. Rechnung nach der Methodik vom 13. 12. 2026 (`depotsim` mit festem Zeitfenster,
+Ränge nur über die Mitglieder des Tages). TR Bestpreis, Spread, ganze Stücke, Abgeltungsteuer mit Freibetrag.
+
+**Teil A, Plätze und Sektor-Grenze** (3 × 3, die Basis ist eine davon, also 8 Prüfungen):
+
+| Sektor-Grenze | 3 Plätze | 5 Plätze | 10 Plätze |
+|---|---|---|---|
+| frei | Basis | P5_frei | P10_frei |
+| app: wie `limits.py` heute (1 bis 3 Plätze, sonst 2; +1 für starke Sektoren bei ruhigem Markt, −1 für schwache; höchstens die Hälfte der Plätze) | P3_app | P5_app | P10_app |
+| max1: höchstens eine Position je Sektor, ohne Zuschlag | P3_max1 | P5_max1 | P10_max1 |
+
+Startkapital **5.000 €** (Hauptrechnung, damit auch 10 Plätze über der Mindestposition von 200 € liegen), dazu
+1.600 € und 1.000 € (Noahs Hauptdepot) zur Information.
+
+**Teil B, Kaufzeitpunkt** (gerechnet auf P5_max1, 2 Prüfungen):
+
+| Variante | Regel |
+|---|---|
+| E1_staffel | höchstens ein neuer Kauf je 5 Handelstage |
+| E2_schwacher_tag | kein Kauf, wenn der Index des eigenen Markts am Signaltag 1 % oder mehr verloren hat; das Signal darf am nächsten Tag neu entstehen |
+
+Dazu die **Starttag-Probe**: ein neues Depot an jedem Monatsanfang 2012 bis 2025, Ergebnis nach 12 Monaten. Gemessen
+wird, wie schlecht ein unglücklicher Start ausgeht (10-%-Quantil über alle Starttage und Läufe).
+
+**Gegenprobe (anderes Universum, nicht für die Entscheidung über die Variante, aber für das Vertrauen):** Teil A mit
+Europa, Großbritannien, Schweiz/Norden, Kanada und Australien (heutige Listen). Dazu USA + Deutschland mit heutigen Listen.
+
+**Kriterium Teil A** (Median von 200 Läufen, nach Kosten und Steuern, 5.000 €, gegen die Basis; die Grenzen standen
+schon in der Ideen-Tabelle zu Runde 33):
+1. Rendite 2012–2026 höchstens 0,5 Punkte pro Jahr unter der Basis, in beiden Hälften (2012–2018, 2019–2026)
+   höchstens 2 Punkte darunter,
+2. größter Rückgang 2012–2026 mindestens 5 Punkte kleiner und in keiner Hälfte größer.
+
+**Kriterium Teil B** (gegen P5_max1): 10-%-Quantil der Starttag-Probe mindestens 2 Punkte besser **und** Rendite
+2012–2026 höchstens 0,5 Punkte pro Jahr schlechter.
+
+Berichtet wird außerdem das 10-%-Quantil der Läufe (wie schlecht Pech bei der Auswahl ausgeht) und der Abstand zum
+Welt-ETF. „Bestanden“ heißt nur: gleiche Rendite mit weniger Risiko **als die Basis**, nicht besser als der ETF.
+
+**Erwartung vorab:** Mehr Plätze verkleinern die Spanne zwischen Glück und Pech deutlich und den Rückgang etwas; die
+mittlere Rendite bleibt ungefähr gleich, weil der Score innerhalb der Signale nichts voraussagt. Die Sektor-Grenze hilft
+zusätzlich wenig. Staffeln und schwache Tage meiden verändern langfristig fast nichts.
+
+**Versuchszähler:** 10 Prüfungen. **Folge:** Was besteht, wird Noah als Änderung der Limits vorgeschlagen und kommt nur
+mit seiner Zustimmung in die App. Papier-Profil und laufende Vorwärtstests bleiben unberührt.
+
+```
+python -m find_stocks.runde35 --db KOPIE.db --zeitpunktgenau --aus runde35
+python -m find_stocks.runde35 --db KOPIE.db --aus runde35                       # heutige Listen, Information
+python -m find_stocks.runde35 --db KOPIE.db --markt eu uk ch_nord ca au --aus runde35   # Gegenprobe
+```
+
 # Runde 24: Oliver Kells Regeln und „Bad stocks“-Warnzeichen (festgelegt 10. 12. 2026, vor dem ersten Lauf)
 
 **Anlass:** Noah schickte Infografiken (Oliver Kell „983 % in einem Jahr“, „How to spot bad stocks“) und sagte
