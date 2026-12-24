@@ -108,6 +108,7 @@ h1.page { font-size: 30px; font-weight: 300; margin: 4px 4px 4px; letter-spacing
 
 .big { font-size: clamp(38px, 11vw, 54px); font-weight: 200; line-height: 1; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 .big .dec { opacity: 0.45; }
+@media (max-width: 460px) { .inset.split .big { font-size: 32px; } }   /* sonst liegt der Gewinn über dem Depotwert */
 .big .unit { font-size: 15px; opacity: 0.6; margin-left: 4px; }
 .big-label { color: var(--text-3); font-size: 12px; margin-top: 6px; }
 

@@ -94,9 +94,20 @@ def clean_prices(df: pd.DataFrame, spike: float = 0.35) -> pd.DataFrame:
     return df
 
 
+def market_holidays(year: int) -> set[date]:
+    """Feste Handelsfreie Tage an Xetra/Frankfurt (Deutsche Börse): Neujahr, Karfreitag, Ostermontag, 1. Mai,
+    Heiligabend, 1. und 2. Weihnachtstag, Silvester. Pfingstmontag und 3. Oktober sind Handelstage."""
+    from dateutil.easter import easter
+    e = easter(year)
+    return {date(year, 1, 1), e - timedelta(days=2), e + timedelta(days=1), date(year, 5, 1),
+            date(year, 12, 24), date(year, 12, 25), date(year, 12, 26), date(year, 12, 31)}
+
+
 def quote_is_stale(last: date, today: date, max_lag: int = 2) -> bool:
-    """Grobe Prüfung nach Wochentagen für Reihen ohne aktuellen Börsenkalender."""
-    return bool(np.busday_count(last, today) > max_lag)
+    """Grobe Prüfung nach Wochentagen für Reihen ohne aktuellen Börsenkalender. Weihnachten, Neujahr, Ostern und 1. Mai
+    zählen nicht mit, sonst gälte ein Xetra-Kurs vom 23. 12. am 28. 12. als veraltet."""
+    ruhe = [d for y in range(last.year, today.year + 1) for d in market_holidays(y)]
+    return bool(np.busday_count(last, today, holidays=ruhe) > max_lag)
 
 
 def quality_issue(df: pd.DataFrame, bench_index: pd.Index | None, max_lag: int = 2, window: int = 60,

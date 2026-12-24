@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from find_stocks import data, db, portfolio
 from find_stocks.web import extras, signale_oeffentlich
@@ -22,6 +23,14 @@ def test_datenstand_altert_auch_wenn_der_scan_im_speicher_bleibt():
     assert signale_oeffentlich.datenstand(s, MI) == {"von": "2026-12-08", "bis": "2026-12-09", "alt": False}
     # Tageslauf fällt eine Woche aus: derselbe Scan, dieselbe (leere) Datenwarnung, aber veraltet
     assert signale_oeffentlich.datenstand(s, MI + timedelta(days=7))["alt"] is True
+
+
+@pytest.mark.parametrize("letzter,heute,alt", [
+    ("2026-12-23", "2026-12-28", False), ("2026-12-30", "2027-01-04", False), ("2027-03-25", "2027-03-31", False),
+    ("2026-12-23", "2026-12-31", True), ("2026-12-09", "2026-12-14", True), ("2026-12-09", "2026-12-11", False)])
+def test_feiertage_machen_kurse_nicht_alt(letzter, heute, alt):
+    """Schlusskurs vom 23. 12. (Xetra) ist am 28. 12. der neueste, den es geben kann."""
+    assert data.quote_is_stale(date.fromisoformat(letzter), date.fromisoformat(heute)) is alt
 
 
 def test_datenstand_ohne_signale_und_ohne_datum():
