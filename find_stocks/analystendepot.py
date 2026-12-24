@@ -128,9 +128,8 @@ def _prepare(conn: sqlite3.Connection, start: str, log=print):
     dfs = {tk: df for tk, df in dfs.items() if len(df) > 300}
     bench = {m: b[b.index >= cut] for m, b in bench.items()}
     prep = research.prepare(dfs, mk, sc, bench, shares)
-    facts = edgar.load_facts(conn)
     cols = list(prep.panel.comp_rank.columns)
-    facts = facts[facts["ticker"].isin(cols)] if not facts.empty else facts
+    facts = edgar.load_facts(conn, cols)
     if facts.empty:
         raise RuntimeError("Keine SEC-Zahlen für die Mittelwerte. Zuerst: python -m find_stocks.analystendepot sec")
     T, _ = runde15.build_themes(prep, facts, sc, mk, shares, log=lambda *_: None)

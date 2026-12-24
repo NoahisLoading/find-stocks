@@ -242,8 +242,7 @@ def _prepare(conn: sqlite3.Connection, start: str, log=print):
     prep = research.prepare(dfs, mk, sc, bench, shares)
     idx = prep.panel.comp_rank.index
     cols = list(prep.panel.comp_rank.columns)
-    facts = edgar.load_facts(conn)
-    facts = facts[facts["ticker"].isin(cols)]
+    facts = edgar.load_facts(conn, cols)
     metrics = edgar.pit_metrics(facts) if not facts.empty else pd.DataFrame(columns=["ticker", "known", "end",
                                                                                      *edgar.METRICS])
     frames = edgar.daily_frames(metrics, idx, cols)

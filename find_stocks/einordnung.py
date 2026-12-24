@@ -76,8 +76,7 @@ def _schema(conn: sqlite3.Connection) -> None:
 def sec_values(conn: sqlite3.Connection, tickers: list[str], today: date | None = None, log=print) -> pd.DataFrame:
     """Letzter bekannter Stand je US-Aktie aus SEC EDGAR (wie Runde 15). Leere Tabelle ohne SEC-Daten."""
     from . import edgar, runde15
-    facts = edgar.load_facts(conn)
-    facts = facts[facts["ticker"].isin(tickers)]
+    facts = edgar.load_facts(conn, tickers)
     if facts.empty or not ({"shares", "shares_bs"} & set(facts["item"].unique())):
         return pd.DataFrame(columns=["ticker", "known", "asset_growth", "issuance", "payout", "sue"])
     today = pd.Timestamp(today or date.today())

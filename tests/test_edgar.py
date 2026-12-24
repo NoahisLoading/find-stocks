@@ -88,3 +88,23 @@ def test_quality_z_needs_three_parts():
     z = runde6.quality_z(fr, {c: "IT" for c in cols}, {c: "us" for c in cols}, idx, cols)
     assert z["q_breit"]["S0"].isna().all() and z["q_breit"]["S1"].notna().all()
     assert set(z) == {"q_live", "gpa", "growth", "q_breit"}
+
+
+def test_load_facts_filter_haelt_zeilen_und_reihenfolge(tmp_path):
+    """Der Filter nach Aktien liefert genau die Zeilen des vollen Abrufs, in derselben Reihenfolge und mit gleichen
+    Typen. Die Kennzahlen hängen bei gleichem Meldetag an der Reihenfolge."""
+    import sqlite3
+    conn = sqlite3.connect(tmp_path / "f.db")
+    assert edgar.load_facts(conn).empty                      # Tabelle fehlt
+    conn.executescript(edgar.SCHEMA)
+    rows = [(tk, 1, it, "Assets", start, end, float(i), "10-K", "2024-02-01")
+            for i, (tk, it, start, end) in enumerate(
+                [("ZZZ", "assets", None, "2023-12-31"), ("AAA", "ni", "2023-01-01", "2023-12-31"),
+                 ("BBB", "ni", "2023-01-01", "2023-12-31"), ("AAA", "assets", None, "2022-12-31"),
+                 ("ZZZ", "assets", None, "2022-12-31")])]
+    conn.executemany("INSERT INTO sec_facts VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    voll = pd.read_sql('SELECT ticker, item, concept, start, "end", val, filed FROM sec_facts', conn)
+    pd.testing.assert_frame_equal(edgar.load_facts(conn), voll)
+    teil = edgar.load_facts(conn, ["AAA", "ZZZ"])
+    pd.testing.assert_frame_equal(teil, voll[voll["ticker"] != "BBB"].reset_index(drop=True))
+    assert edgar.load_facts(conn, ["XXX"]).empty

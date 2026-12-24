@@ -288,11 +288,33 @@ def import_csv(conn: sqlite3.Connection, path: str) -> int:
     return len(df)
 
 
-def load_facts(conn: sqlite3.Connection) -> pd.DataFrame:
+_FACT_COLS = ("ticker", "item", "concept", "start", "end", "val", "filed")
+
+
+def load_facts(conn: sqlite3.Connection, tickers=None) -> pd.DataFrame:
+    """SEC-Zahlen, mit `tickers` nur für diese Aktien (gleiche Zeilenfolge wie ohne Filter).
+
+    Stückweise gelesen, und gleiche Texte (Ticker, Posten, Datum) liegen nur einmal im Speicher. In einem Zug geladen
+    belegte die Tabelle mehrere GB und ließ den Container im Tageslauf am Speicherlimit abstürzen (24. 12. 2026)."""
+    want = None if tickers is None else set(tickers)
+    pool: dict[str, str] = {}
+    parts = []
     try:
-        return pd.read_sql('SELECT ticker, item, concept, start, "end", val, filed FROM sec_facts', conn)
+        for df in pd.read_sql('SELECT ticker, item, concept, start, "end", val, filed FROM sec_facts', conn,
+                              chunksize=50_000):
+            if want is not None:
+                df = df[df["ticker"].isin(want)].copy()
+            if df.empty:
+                continue
+            for c in _FACT_COLS:
+                if c != "val":
+                    df[c] = pd.Series([pool.setdefault(v, v) for v in df[c]], index=df.index, dtype=df[c].dtype)
+            parts.append(df)
     except Exception:  # noqa: BLE001  Tabelle fehlt
-        return pd.DataFrame(columns=["ticker", "item", "concept", "start", "end", "val", "filed"])
+        return pd.DataFrame(columns=list(_FACT_COLS))
+    if not parts:
+        return pd.DataFrame(columns=list(_FACT_COLS))
+    return pd.concat(parts, ignore_index=True)
 
 
 # ---------------- Zeitpunktgenaue Kennzahlen ----------------

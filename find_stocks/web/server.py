@@ -10,7 +10,9 @@ solange der Server läuft. Seine Ergebnisse erscheinen in der App als Hinweise.
 from __future__ import annotations
 
 import contextvars
+import ctypes
 import dataclasses
+import gc
 import gzip
 import json
 import math
@@ -1039,6 +1041,18 @@ def missing_prices(stored: dict, tickers: list[str]) -> str | None:
             "Stops und Signale beruhen auf alten Kursen.")
 
 
+def release_memory() -> None:
+    """Kontext der Scans verwerfen und freien Speicher ans System zurückgeben. Der Kontext (gut 2 GB bei 15 Märkten)
+    wird nach den Scans nicht mehr gebraucht, die Vorwärtstests laden ihre Kurse selbst. Beides zusammen brachte den
+    Container am 24. 12. 2026 mehrfach ans Speicherlimit. Öffnet jemand eine Ansicht, baut sie ihn neu auf."""
+    extras.invalidate()
+    gc.collect()
+    try:   # glibc behält freigegebenen Speicher sonst; auf dem Mac ohne Docker gibt es die Funktion nicht
+        ctypes.CDLL(None).malloc_trim(0)
+    except (AttributeError, OSError):
+        pass
+
+
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
     """Kurse laden, Positionen prüfen (Stops nachziehen), Scan je Profil, Hinweise erzeugen."""
     if not reserved and not STATE.start_job("daily", "Kurse laden"):
@@ -1130,12 +1144,14 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
         except Exception:  # noqa: BLE001
             traceback.print_exc()
         _customers_day(conn, market_alerts, news)
+        release_memory()
         STATE.set_job(step="Gewinnwachstum beobachten (nur Vorwärtstest)")
         try:
             from .. import gewinnwachstum
             gewinnwachstum.tageslauf(conn)
         except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        release_memory()
         STATE.set_job(step="Trendfolge beobachten (nur Vorwärtstest)")
         try:
             from .. import trendfolge
@@ -1160,6 +1176,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             analystendepot.tageslauf(conn, log=lambda *_: None)
         except Exception:  # noqa: BLE001  (Beobachtung, Tageslauf nicht abbrechen)
             traceback.print_exc()
+        release_memory()
         STATE.set_job(step="Analysten-Einordnung (nur Erklärung)")
         try:
             from .. import einordnung
