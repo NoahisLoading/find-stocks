@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from find_stocks import config, db
+from find_stocks.web import market
 
 # --- Kein Test darf ins Netz. Kursquellen drosseln, und ein grüner Test darf nicht vom Netz abhängen. ---------------
 # Viele Abrufe fangen Fehler ab, deshalb zählt schon der Versuch als Fehler des Tests (Fixture kein_netz).
@@ -90,6 +91,10 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("FIND_STOCKS_HOME", str(tmp_path))
     config.settings.cache_clear()
     config.brokers.cache_clear()
+    # Renditen und Risiko merkt sich der Prozess 15 Minuten je letztem Kurstag, nicht je Datenbank. In der App gibt es
+    # nur eine, im Test bekäme die zweite Datenbank mit demselben letzten Kurstag sonst die Werte der ersten.
+    for speicher in (market._CACHE, market._RCACHE):
+        speicher.update(t=0.0, key=None, val=None)
     schema = None
     if PG_BASE:
         import psycopg
