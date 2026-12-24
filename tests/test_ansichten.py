@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from find_stocks import config, data, portfolio
-from find_stocks.web import extras, market, server, signale_oeffentlich
+from find_stocks import config, data, portfolio, rules
+from find_stocks.web import kernplan, market, server, signale_oeffentlich
 from tests.conftest import make_prices
 from tests.test_web import _get, _post
 
@@ -103,3 +103,20 @@ def test_gruppensummen_laufen_mit_den_live_kursen_mit():
     live = APP.split("function applyLiveQuotes")[1].split("\nfunction ")[0]
     assert "[data-live-gruppe]" in live and "gruppenWert(" in live
     assert APP.count('data-live-gruppe="${art}"') == 1
+
+
+def test_gold_zaehlt_ueberall_zur_etf_basis_gehebelte_etcs_nicht(conn):
+    """Früher zählte Gold in der Depot-Tabelle zur ETF-Basis, unter Heute und Planen aber zu den Einzelaktien."""
+    portfolio.create_profile(conn, "P", 10_000, "tr", "bestpreis")
+    for tk, name in (("4GLD.DE", "Xetra-Gold"), ("3GOL.L", "WisdomTree Gold 3x Daily Leveraged")):
+        conn.execute("INSERT INTO securities (ticker, name, market, currency) VALUES (?, ?, 'de', 'EUR')", (tk, name))
+        data.store_prices(conn, tk, make_prices(60, vol=0, start=100))
+        portfolio.buy(conn, "P", tk, 10, 100, stop=None if tk == "4GLD.DE" else 80, instrument="etc")
+    prof = portfolio.get_profile(conn, "P")
+    now = kernplan.current_state(conn, prof, {"value": 0.0})
+    assert now["core"] == pytest.approx(1000) and now["screener"] == pytest.approx(prof["cash"] + 1000)
+    assert rules.zur_basis("etf", "EUNL.DE") and rules.zur_basis("fonds", "X.DE") and not rules.zur_basis("aktie", "SAP.DE")
+    assert rules.zur_basis("etc", "4GLD.DE") and not rules.is_leveraged("4GLD.DE", None)   # Xetra-Gold auch ohne Namen
+    assert rules.is_leveraged("3GOL.L", None) and not rules.zur_basis("etc", "3GOL.L")
+    assert not rules.is_fund_instrument("etc")   # die Steuer rechnet Gold weiter nicht als Fonds
+    assert 'p.instrument === "etc" && p.role !== "hebel"' in APP   # dieselbe Regel in der Depot-Tabelle

@@ -43,7 +43,7 @@ function head(page) {
 // Kurze Erklärungen für Begriffe, die in der App öfter vorkommen
 const GLOSSAR_AREAS = ["depot", "screener", "markt", "planen"];
 const GLOSSAR = [
-  ["ETF-Basis", "Der große, ruhige Teil deines Geldes: Welt-ETF über Sparpläne und ETF-Käufe. Er läuft einfach weiter."],
+  ["ETF-Basis", "Der große, ruhige Teil deines Geldes: Welt-ETF über Sparpläne und ETF-Käufe, dazu Gold. Er läuft einfach weiter."],
   ["Einzelaktien", "Der kleine Teil für die Kaufsignale der App: Cash des Profils plus Aktien und Knock-outs. Er darf eine selbst gesetzte Grenze nicht überschreiten."],
   ["Grenze", "Höchstanteil der Einzelaktien am Ganzen. Liegen sie darüber, geht neues Geld in die ETF-Basis und im Dezember wird umgeschichtet."],
   ["200-Tage-Linie (MA200)", "Durchschnittskurs der letzten 200 Handelstage. Liegt der Index darüber, gilt der Trend als intakt."],
@@ -1510,7 +1510,7 @@ const DEPOT_SORT = [
   ["name", "Name", (p) => (p.name || p.ticker).toLowerCase(), 1],
 ];
 // Zwei Gruppen wie unter Planen › Aufteilung: ETFs (und ETCs) zählen zur ETF-Basis, Aktien und Knock-outs zu den Einzelaktien
-const isCore = (p) => p.instrument === "etf" || p.instrument === "fonds" || p.instrument === "etc";
+const isCore = (p) => p.instrument === "etf" || p.instrument === "fonds" || (p.instrument === "etc" && p.role !== "hebel");   // wie rules.zur_basis
 const stueck = (n) => num(n, 3).replace(/,?0+$/, "");
 function drawDepotCards() {
   const box = $("#plist"), ps = S.positions || [];
@@ -3822,7 +3822,7 @@ function drawKernPlan(box, r) {
       ${splitBar(n.screener_pct, n.total, st.max_pct, st.max_pct_own)}
       <div class="facts">${fact("ETF-Basis", eur(n.core))}${fact("Einzelaktien mit Cash", eur(n.screener))}</div>
       ${r.hints.map((x) => `<p class="${x.level === "gelb" ? "warn-line" : "reason"}" style="padding:0">${esc(x.text)}</p>`).join("")}
-      <p class="foot-note">ETF-Basis: deine Sparpläne und ETF-Käufe in diesem Profil. Einzelaktien: Aktien, Knock-outs und das Cash des Profils.</p></article>
+      <p class="foot-note">ETF-Basis: deine Sparpläne, ETF-Käufe und Gold in diesem Profil. Einzelaktien: Aktien, Knock-outs und das Cash des Profils.</p></article>
     <article class="card"><button class="li tap" data-go="rendite" type="button"><span>${nameCell("Bisherige Entwicklung", "ETF-Basis und Einzelaktien im Verlauf")}</span><span class="go">Depot › Rendite${CHEV}</span></button></article>`,
     `<article class="card">${kopf("Dein Plan", `${eur(m.total)} im Monat, davon ${eur(m.screener)} für Einzelaktien`)}
       <div class="form">
