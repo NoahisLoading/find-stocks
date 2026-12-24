@@ -1188,8 +1188,7 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
             since = df[df.index >= pd.Timestamp(pos["entry_date"])]
             for a in actions:
                 if a.action == "stop_nachziehen":
-                    if not prof.get("autopilot"):   # das Papier-Profil prüft seine Kerzen in autopilot.check_stops
-                        kundenstand.put(conn, f"stop_ab:{pos['id']}", df.index[-1].date().isoformat())
+                    kundenstand.put(conn, f"stop_ab:{pos['id']}", df.index[-1].date().isoformat())
                     portfolio.update_stop(conn, pos["id"], a.new_stop,
                                           highest=float(since["High"].max()) if not since.empty else None,
                                           lowest=float(since["Low"].min()) if not since.empty else None)
