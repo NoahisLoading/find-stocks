@@ -169,7 +169,7 @@ Ohne Schlüssel läuft alles, nur ohne diese Extras.
 
 ## Wie die Signale entstehen
 
-Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** beschrieben sind (Details: Recherche-Bericht im Projekt). Die eigenen Tests (docs/experimente.md) bestätigen das für keine Regel verlässlich: Mit zeitpunktgenauen Indexlisten fällt das Alpha je Trade der Standardregel auf −0,36 % (Runde 3), kein Markt ist belastbar (Runde 9). Jede Zeile im Scan zeigt die Evidenzstufe (Werte aus `signals.SETUPS`).
+Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** beschrieben sind (Details: Recherche-Bericht im Projekt). Die eigenen Tests (docs/experimente.md) bestätigen das für keine Regel verlässlich: Mit zeitpunktgenauen Indexlisten fällt das Alpha je Trade der Standardregel auf −0,36 % (Runde 3), kein Markt ist belastbar (Runde 9), und gegen einen Index-ETF mit Dividenden bleibt nur in Australien und China ein schwacher Beleg (Runde 34). Jede Zeile im Scan zeigt die Evidenzstufe (Werte aus `signals.SETUPS`).
 
 | Setup | Seite | Horizont | Idee | Evidenz |
 |---|---|---|---|---|
@@ -236,7 +236,7 @@ Die Setups stützen sich auf Effekte, die in der Forschung **nach Kosten** besch
 
 ## Backtest-Protokoll
 
-`find-stocks backtest` zeigt je Setup und Horizont: Netto nach Gebühren und Spread, t-Statistik, **Deflated Sharpe Ratio** (Bailey/López de Prado, korrigiert für die Zahl der getesteten Varianten), **Alpha** gegen den Index im selben Zeitraum, Netto bei **doppelten Kosten**, positive Kalenderjahre, die letzten 30 % als Out-of-Sample-Kontrolle. „Robust“ heißt: netto > 0, t ≥ 3, DSR > 0,95, mindestens 100 Trades und `n ≥ 9·(sd/Ø)²`, Mehrheit der Jahre positiv, letzte 30 % positiv. Plane mit der halben Backtest-Rendite (McLean/Pontiff: −58 % nach Veröffentlichung).
+`find-stocks backtest` zeigt je Setup und Horizont: Netto nach Gebühren und Spread, t-Statistik, **Deflated Sharpe Ratio** (Bailey/López de Prado, korrigiert für die Zahl der getesteten Varianten), **Alpha** nach Kosten gegen einen Index-ETF des Markts mit Dividenden im selben Zeitraum (t nach Newey-West, weil sich die Trades überlappen; „keine Daten“, solange die Vergleichsreihe fehlt), Netto bei **doppelten Kosten**, positive Kalenderjahre, die letzten 30 % als Out-of-Sample-Kontrolle. „Robust“ heißt: netto > 0, t ≥ 3, DSR > 0,95, mindestens 100 Trades und `n ≥ 9·(sd/Ø)²`, Mehrheit der Jahre positiv, letzte 30 % positiv. Das gelingt in steigenden Märkten auch Zufallskäufen; ob ein Setup mehr bringt als der Index, steht getrennt daneben (Alpha > 0 bei t ≥ 2). Plane mit der halben Backtest-Rendite (McLean/Pontiff: −58 % nach Veröffentlichung).
 
 A/B-Tests (werden nicht gespeichert): `--makro` (keine neuen Longs bei Kreditstress), `--mittel-variante chandelier`, `--k 3` (fester Multiplikator, Robustheit über k = 2,5 … 4).
 

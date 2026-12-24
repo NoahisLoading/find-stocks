@@ -330,6 +330,7 @@ def _cand(c, ctx=None) -> dict:
     d["vol_scale"] = scanner.vol_scale(ctx, c.ticker, c.horizon)
     d["horizon_label"] = config.horizon(c.horizon)["label"]
     d["robust"] = bool(c.stats and backtest.robust(c.stats))
+    d["gegen_index"] = backtest.gegen_index(c.stats) if c.stats else None
     return d
 
 
@@ -653,7 +654,7 @@ def backtest_payload(conn, profile: str) -> list[dict]:
     rows = backtest.load_stats(conn, f"{prof['broker']}:{prof['tariff']}")
     out = []
     for r in rows.values():
-        out.append(clean({**r, "robust": backtest.robust(r)}))
+        out.append(clean({**r, "robust": backtest.robust(r), "gegen_index": backtest.gegen_index(r)}))
     return sorted(out, key=lambda r: (r["side"], -(r.get("avg_net_pct") or 0)))
 
 
@@ -1051,14 +1052,22 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             STATE.set_job(step=f"Kurshistorie für neue Signal-Märkte nachladen ({len(secs)} Werte prüfen)")
             data.backfill_many(conn, [x["ticker"] for x in secs], years=6, log=lambda *_: None)
             _kv_set(conn, "signal_history_markets", sig_keys)
-        tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + markets_mod.fx_tickers()
-                   + macro.all_tickers())
+        etfs = markets_mod.etf_tickers()
+        tickers = ([x["ticker"] for x in secs] + list(markets_mod.benchmarks().values()) + etfs
+                   + markets_mod.fx_tickers() + macro.all_tickers())
         tickers += open_tickers_all(conn)   # Server: offene Positionen aller Kunden (ohne Kunde zeigt RLS keine)
         from .. import kandidatenpruefung
         tickers += kandidatenpruefung.beobachtet(conn)   # Vorwärtstest: auch Aktien, die den Index verlassen haben
         tickers = list(dict.fromkeys(tickers))
         STATE.set_job(step=f"Kurse laden ({len(tickers)} Werte)")
         no_prices = missing_prices(data.update(conn, tickers, log=lambda *_: None), tickers)
+        if not no_prices and _kv_get(conn, "vergleichsreihen") != ",".join(etfs):
+            # Vergleichsreihen mit Dividenden (Runde 34) einmalig so weit zurück wie die Aktien im Backtest. Klappt der
+            # Abruf nicht, versucht es der nächste Lauf; bis dahin steht im Backtest „keine Daten“.
+            STATE.set_job(step="Vergleichsreihen mit Dividenden laden")
+            data.backfill_many(conn, etfs, years=20, log=lambda *_: None)
+            if all(data.last_date(conn, tk) for tk in etfs):
+                _kv_set(conn, "vergleichsreihen", ",".join(etfs))
         # Werte nur für Screener und Suche: zwei Jahre reichen (Renditen, 52-Wochen-Hoch, Risiko)
         extra = [x["ticker"] for x in universe.load(conn, screener=True) if x["ticker"] not in set(tickers)]
         if extra and not no_prices:   # gedrosselt: nicht noch mehr abfragen

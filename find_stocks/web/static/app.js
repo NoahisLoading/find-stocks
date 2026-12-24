@@ -805,7 +805,7 @@ function drawSignals() {
     (neg ? `<div class="warn-line" style="color:var(--red)">${neg} dieser Signale kommen aus Setups, die im Backtest für diesen Horizont nach Kosten Geld verloren haben.</div>` : "") +
     (dd ? `<div class="warn-line">${dd} Aktien ausgelassen: Kursdaten veraltet, lückenhaft oder eingefroren.</div>` : "") +
     (db ? `<p class="page-sub">Nur Aktien, die es bei Trade Republic gibt (${db} aus dem Universum ausgeblendet).</p>` : "") +
-    (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Depot-Backtest sagte der Score unter den Signalen eines Tages nichts voraus. Ein Vorteil der Regel zeigte sich im Test nur im Schnitt über viele Signale.</p>` : "") +
+    (buy.length > 1 ? `<p class="page-sub">Die Reihenfolge ist keine Qualitätsrangliste: Im Depot-Backtest sagte der Score unter den Signalen eines Tages nichts voraus. Was die Regel im Test brachte, zeigte sich nur im Schnitt über viele Signale. Mehr als der Index-ETF ist in den meisten Märkten nicht belegt.</p>` : "") +
     (buy.length > 1 ? sortBar("ssort", SIGNAL_SORT, sf) : "") +
     (buy.length ? `<div class="cards">${buy.map(signalCard).join("")}</div>`
       : `<div class="empty"><b>Heute keine Signale.</b><br>${cs.length ? "Bei allen Signalen greift die Regel heute nicht (siehe unten)." : evHidden ? "Alle heutigen Signale hatten den Status „nicht belegt“ (Filter „Alle“ zeigt sie)." : scan.info?.scanned ? "Keine Aktie erfüllt heute die Regeln." : "Es wurde keine Aktie geprüft, weil keine brauchbaren Kurse gespeichert sind. Das ist kein Urteil über den Markt."}</div>`) +
@@ -1020,15 +1020,23 @@ function sigRR(c, short = false) {
 }
 
 // Vorbehalt für Backtest-Zahlen mit heutigen Indexlisten (Überlebens-Verzerrung, Runde 3/14/23)
-// „Robust“ heißt verlässlich im Plus, nicht besser als der Index. Grün nur, wenn auch das Alpha positiv ist
-const robustFarbe = (r) => (r.alpha_pct > 0 ? "green" : "orange");
+// Zwei getrennte Fragen: „robust“ = nach Kosten verlässlich im Plus (gelingt in steigenden Märkten auch Zufallskäufen),
+// „mehr als der Index“ = Alpha gegen den Index-ETF mit Dividenden (backtest.gegen_index). Grün nur, wenn beides stimmt
+const GEGEN_INDEX = {
+  ja: { col: "green", kurz: "ja", text: "Mehr als der Index-ETF mit Dividenden" },
+  "nicht belegt": { col: "orange", kurz: "nicht belegt", text: "Kein Beleg für mehr als der Index-ETF mit Dividenden" },
+  "keine Daten": { col: "grey", kurz: "keine Daten", text: "Vergleich mit dem Index-ETF mit Dividenden: keine Daten, der Backtest ist seit der Umstellung nicht neu gerechnet" },
+};
+const gegenIndex = (r) => GEGEN_INDEX[r?.gegen_index] || GEGEN_INDEX["keine Daten"];
+const robustFarbe = (r) => (r.gegen_index === "ja" ? "green" : "orange");
+const alphaText = (r) => (r.gegen_index && r.gegen_index !== "keine Daten" ? `${pct(r.alpha_div_pct)} (t ${num(r.t_alpha)})` : "–");
 const SURV = "mit heutigen Indexlisten gerechnet, das macht das Ergebnis zu gut";
 
-// Belastbarkeit der Regel im Markt der Aktie (Runde 9, docs/experimente.md)
+// Belastbarkeit der Regel im Markt der Aktie (Runde 9 und 34, docs/experimente.md)
 const MARKET_EV = {
-  belastbar: { col: "green", tip: "Schlägt im Rückblick den eigenen Index und den Welt-ETF nach Steuern, in beiden Hälften" },
-  schwach: { col: "orange", tip: "Verdient im Rückblick mehr als der eigene Index, schlägt den Welt-ETF nach Steuern aber nicht verlässlich. Mit heutigen Indexlisten gerechnet, das macht das Ergebnis zu gut" },
-  "nicht belegt": { col: "red", tip: "Im Rückblick kein verlässlicher Vorteil gegenüber dem eigenen Index" },
+  belastbar: { col: "green", tip: "Schlägt im Rückblick einen Index-ETF des Markts mit Dividenden und den Welt-ETF nach Steuern, in beiden Hälften" },
+  schwach: { col: "orange", tip: "Verdient im Rückblick mehr als ein Index-ETF des Markts mit Dividenden, schlägt den Welt-ETF nach Steuern aber nicht verlässlich. Mit heutigen Indexlisten gerechnet, das macht das Ergebnis zu gut" },
+  "nicht belegt": { col: "red", tip: "Im Rückblick kein verlässlicher Vorteil gegenüber einem Index-ETF des Markts mit Dividenden" },
   ungetestet: { col: "grey", tip: "Für diese Regel in diesem Markt gibt es keinen eigenen Test" },
 };
 
@@ -1046,7 +1054,8 @@ function signalCard(c, i) {
   const target = c.tp1 ?? c.tp2;
   const st = c.stats;
   const bt = st ? (c.robust ? "robust" : st.avg_net_pct > 0 ? "unsicher" : "negativ") : "kein Backtest";
-  const btCol = st ? (c.robust ? robustFarbe(st) : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
+  const btCol = st ? (c.robust ? robustFarbe(c) : st.avg_net_pct > 0 ? "orange" : "red") : "grey";
+  const btTip = st ? `Backtest: ${c.robust ? "nach Kosten verlässlich im Plus" : st.avg_net_pct > 0 ? "nach Kosten im Plus, aber nicht verlässlich" : "nach Kosten im Minus"}. ${gegenIndex(c).text}` : "";
   const sev = SETUP_EV[c.evidence] || { col: "grey", tip: "" };
   const ev = sev.col;
   const mev = MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet;
@@ -1058,7 +1067,7 @@ function signalCard(c, i) {
         ${status(long ? "Long" : "Short", long ? "green" : "red")}
         <div class="chips" style="margin:0;justify-content:flex-end">
           <span class="chip ${ev}" title="${esc(sev.tip)}">${ICON.shield}${esc(c.evidence)}</span>
-          <span class="chip ${btCol}">${ICON.layers}${bt}</span>
+          <span class="chip ${btCol}" title="${esc(btTip)}">${ICON.layers}${bt}</span>
           <span class="chip ${mev.col}" title="${esc(mev.tip)}">${ICON.shield}Markt: ${esc(c.market_evidence || "ungetestet")}</span>
           ${c.eigenbestand ? `<span class="chip orange" title="Der Ersteller der Signale hält diese Aktie selbst">Eigenbestand Ersteller</span>` : ""}
         </div>
@@ -1162,7 +1171,7 @@ function openSignal(c) {
       ${c.sector_note ? `<p class="reason" style="padding:0">Sektor: ${esc(c.sector_note)}</p>` : ""}
       ${c.expected_note ? `<p class="reason" style="padding:0">${esc(c.expected_note)}</p>` : ""}
       <p class="reason" style="padding:0">Belastbarkeit in diesem Markt: <b>${esc(c.market_evidence || "ungetestet")}</b>. ${esc((MARKET_EV[c.market_evidence] || MARKET_EV.ungetestet).tip)}.</p>
-      ${st ? `<p class="reason" style="padding:0">Backtest (${SURV}): ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}</p>` : ""}
+      ${st ? `<p class="reason" style="padding:0">Backtest (${SURV}): ${num(st.win_rate, 0)} % Treffer, Ø netto ${pct(st.avg_net_pct)}, t ${num(st.t_stat)}, n=${st.trades}. ${esc(gegenIndex(c).text)}${c.gegen_index && c.gegen_index !== "keine Daten" ? `: ${pct(st.alpha_div_pct)} je Trade, t ${num(st.t_alpha)}` : ""}.</p>` : ""}
       ${c.news ? `<p class="reason" style="padding:0">News: ${esc(c.news)}</p>` : ""}
       ${c.earnings ? `<div class="warn-line">Quartalszahlen am ${esc(c.earnings)}</div>` : ""}
       ${(c.warnings || []).map((w) => `<div class="warn-line">${esc(w)}</div>`).join("")}
@@ -2361,11 +2370,12 @@ function backtestCard(bt) {
   S.btRows = bt;
   return `<article class="card" style="grid-column:1/-1"><div class="card-head"><div><h3 class="card-title">Backtest</h3><div class="card-sub">nach Gebühren und Spread · robust = t ≥ 3 (t mit Monats-Clustern), DSR > 0,95, Jahre und letzte 30 % positiv · ${SURV}</div></div>${ICON.arrow}</div>
       <div id="bt-box">${backtestRunHtml(bt)}</div>
-      <p class="foot-note" style="margin:8px 0 0">Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle. „Robust“ heißt nur: nach Kosten verlässlich im Plus. In einem steigenden Markt gelingt das auch Zufallskäufen. Ob die Regel mehr bringt als der Index, zeigt die Spalte Alpha (orange = nicht mehr als der Index).</p>
-      ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Alpha</th><th>Urteil</th></tr></thead><tbody>
+      <p class="foot-note" style="margin:8px 0 0">Die Regeln wurden auf Daten bis 2026 gewählt, die letzten 30 % des Zeitraums sind daher keine unabhängige Kontrolle. „Robust“ heißt nur: nach Kosten verlässlich im Plus. In einem steigenden Markt gelingt das auch Zufallskäufen. Ob die Regel mehr bringt als der Index, steht getrennt daneben: Alpha = Ø nach Kosten minus Index-ETF des Markts mit Dividenden, belegt ab t ≥ 2 (t nach Newey-West, weil sich die Trades überlappen).</p>
+      ${bt.length ? `<div class="scroll-x" style="margin-top:12px"><table class="bt"><thead><tr><th>Setup</th><th>Horizont</th><th>Trades</th><th>Ø netto</th><th>t</th><th>DSR</th><th>Nach Kosten</th><th>Alpha</th><th>Mehr als der Index</th></tr></thead><tbody>
         ${bt.map((r) => `<tr><td>${esc(r.setup)} <small style="color:var(--text-3)">${esc(r.side)}</small></td><td>${esc(r.horizon)}</td><td>${r.trades}</td>
-          <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td><td>${pct(r.alpha_pct)}</td>
-          <td>${r.robust ? status("robust", robustFarbe(r)) : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td></tr>`).join("")}
+          <td class="${r.avg_net_pct > 0 ? "pos" : "neg"}">${pct(r.avg_net_pct)}</td><td>${num(r.t_stat)}</td><td>${num(r.dsr)}</td>
+          <td>${r.robust ? status("robust", robustFarbe(r)) : r.avg_net_pct > 0 ? status("unsicher", "orange") : status("verliert", "red")}</td>
+          <td>${alphaText(r)}</td><td>${status(gegenIndex(r).kurz, gegenIndex(r).col)}</td></tr>`).join("")}
       </tbody></table></div>` : '<div class="empty">Noch kein Backtest. Oben auf „Backtest neu rechnen“ tippen.</div>'}
     </article>`;
 }

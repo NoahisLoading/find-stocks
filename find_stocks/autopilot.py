@@ -10,7 +10,7 @@ Ablauf je Tageslauf (Profil mit autopilot=1):
 2. Positionen prüfen (scanner.check, wie im Depot): Stop gerissen = sofort zum Stop-Kurs verkauft (beim Broker
    läge eine Stop-Order). Andere Verkaufsgründe (Halteband, Zeitstop) = Auftrag für die nächste Eröffnung.
 3. Nach dem Scan: Kaufaufträge für die Signale, die die App als passend markiert (sizing_ok), nur Long, ohne
-   News-Veto und ohne Warnhinweis (z. B. „Markt nicht belegt“). Größe und Stop genau wie in der App. Vorher lädt
+   News-Veto und ohne Warnhinweis (Ausnahme: Etiketten aus Runde 34, siehe eligible). Größe und Stop genau wie in der App. Vorher lädt
    vet_candidates für genau diese Kandidaten News (Veto) und den Termin der Quartalszahlen (halbe Größe, Sperre).
 
 0. Kern und Screener (Depot › Kern und Screener, docs/kern-optimierung.md): Der Großteil liegt im Welt-ETF, der
@@ -292,9 +292,13 @@ def check_exits(conn: sqlite3.Connection, name: str, log=print) -> list[dict]:
 
 
 def eligible(c: dict) -> bool:
-    """Nur Signale, die die App selbst als kaufbar markiert, Long, ohne News-Veto und ohne Warnhinweis."""
+    """Nur Signale, die die App selbst als kaufbar markiert, Long, ohne News-Veto und ohne Warnhinweis.
+
+    Ausnahme: der Hinweis aus Runde 34 (`market_hint`). Welche Märkte das Papier-Profil kauft, bleibt auf dem Stand
+    vom 13. 12. 2026 (markets.auswahl), damit sein laufender Test nicht mitten im Lauf andere Aktien bekommt."""
+    warnings = [w for w in c.get("warnings") or [] if w != c.get("market_hint")]
     return bool(c.get("sizing_ok")) and c.get("side") == "long" and not c.get("news_veto") \
-        and not c.get("warnings") and (c.get("shares") or 0) > 0 and c.get("entry_max") and c.get("stop")
+        and not warnings and (c.get("shares") or 0) > 0 and c.get("entry_max") and c.get("stop")
 
 
 NET_TIMEOUT = 60.0   # Sekunden für News und Termine aller Kandidaten zusammen

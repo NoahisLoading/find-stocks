@@ -357,6 +357,8 @@ def download(tickers: list[str], start: str, retries: int = 3, log=print) -> dic
 def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: int = 40,
            log=print, progress=None, *, changed_only: bool = False) -> dict[str, int]:
     """Lädt fehlende Kurse nach. Erstbefüllung: `years` Jahre Historie."""
+    from . import markets
+    genau = set(markets.etf_tickers())   # Vergleichsreihen: jede Ausschüttung zählt, auch 0,3 % im Quartal
     default_start = (date.today() - timedelta(days=365 * years)).isoformat()
     groups: dict[str, list[str]] = {}
     for tk in dict.fromkeys(tickers):
@@ -372,7 +374,7 @@ def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: 
         downloaded = download(chunk, start, log=log)
         with conn:
             for tk, df in downloaded.items():
-                if _adjustment_changed(conn, tk, df):
+                if _adjustment_changed(conn, tk, df, tol=ETF_TOLERANZ if tk in genau else 0.02):
                     reload.append(tk)   # Split/Dividende: alte bereinigte Kurse passen nicht mehr
                     continue
                 rows = _price_rows(tk, df)
@@ -403,6 +405,10 @@ def update(conn: sqlite3.Connection, tickers: list[str], years: int = 6, batch: 
                         _write_prices(conn, rows)
                         stored[tk] = len(rows)
     return stored
+
+
+# Vergleichsreihen mit Dividenden: so genau müssen gespeicherte und neu geladene Kurse passen, sonst ganz neu laden
+ETF_TOLERANZ = 0.0005
 
 
 def _adjustment_changed(conn: sqlite3.Connection, ticker: str, new: pd.DataFrame, tol: float = 0.02) -> bool:
