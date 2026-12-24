@@ -96,3 +96,10 @@ def test_gruen_und_rot_nur_fuer_gewinn_und_verlust():
 def test_einstellungen_haben_vier_unterteile():
     block = APP.split("const EINST = ")[1].split(";\n")[0]
     assert re.findall(r'\["(\w+)", "[^"]+"\]', block) == ["profil", "regeln", "push", "app"]
+
+
+def test_gruppensummen_laufen_mit_den_live_kursen_mit():
+    """Oben im Depot lief die Summe live mit, in der Kopfzeile der Tabelle darunter stand der alte Wert."""
+    live = APP.split("function applyLiveQuotes")[1].split("\nfunction ")[0]
+    assert "[data-live-gruppe]" in live and "gruppenWert(" in live
+    assert APP.count('data-live-gruppe="${art}"') == 1

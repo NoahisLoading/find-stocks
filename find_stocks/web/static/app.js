@@ -1523,8 +1523,7 @@ function drawDepotCards() {
   const f = sortPref("depot", { k: "empfehlung", dir: 1 });
   const col = DEPOT_SORT.find((c) => c[0] === f.k) || DEPOT_SORT[0];
   const order = sortBy(ps, col[2], f.dir), tag = S.dayRows?.profile === S.profile ? S.dayRows : null;
-  const wert = (l) => eur(l.reduce((a, p) => a + (p.value_eur ?? p.shares * p.entry * (p.fx_entry || 1)), 0));
-  const zahl = (l) => `${l.length} ${l.length === 1 ? "Position" : "Positionen"}, ${wert(l)}`;
+  const zahl = (l, art) => `${l.length} ${l.length === 1 ? "Position" : "Positionen"}, <span data-live-gruppe="${art}">${gruppenWert(l)}</span>`;
   const core = order.filter(isCore), rest = order.filter((p) => !isCore(p));
   const gruppe = (titel, farbe, sub, list) => {
     if (!list.length) return "";
@@ -1534,11 +1533,14 @@ function drawDepotCards() {
       <tbody>${list.map((p) => positionRow(p, ps.indexOf(p), mitStop, tag)).join("")}</tbody></table>${positionHints(list)}</article>`;
   };
   box.innerHTML = (ps.length > 1 ? sortBar("dsort", DEPOT_SORT, f) : "")
-    + gruppe("Einzelaktien", C_SCR, `${zahl(rest)}. Aktien und Knock-outs mit Stop.`, rest)
-    + gruppe("ETF-Basis", C_CORE, `${zahl(core)}. ${core.some((p) => p.stop != null) ? "Langfristig gehalten." : "Langfristig gehalten, kein Stop."}`, core);
+    + gruppe("Einzelaktien", C_SCR, `${zahl(rest, "einzel")}. Aktien und Knock-outs mit Stop.`, rest)
+    + gruppe("ETF-Basis", C_CORE, `${zahl(core, "basis")}. ${core.some((p) => p.stop != null) ? "Langfristig gehalten." : "Langfristig gehalten, kein Stop."}`, core);
   bindSortBar("dsort", f, (k) => (DEPOT_SORT.find((c) => c[0] === k) || DEPOT_SORT[0])[3], drawDepotCards);
   box.querySelectorAll("[data-p]").forEach((el) => el.addEventListener("click", (e) => openPosition(ps[+el.dataset.p], !!e.target.closest("[data-verkauf]"))));
 }
+
+// Wert einer Gruppe in Euro, ohne Kurs mit dem Einstand; läuft mit den Live-Kursen mit
+const gruppenWert = (l) => eur(l.reduce((a, p) => a + (p.value_eur ?? p.shares * p.entry * (p.fx_entry || 1)), 0));
 
 // Tagesbewegung als Spalte „Heute“ in den Tabellen, Meldungen der letzten Tage als eigene Karte.
 // Die nächsten Dividenden stehen unter Termine.
@@ -4533,6 +4535,8 @@ function applyLiveQuotes(tab, quotes) {
       card.querySelectorAll("[data-live-stop]").forEach((stop) => patchHtml(stop, stopLage(p)));
     });
     patchHtml($("#psum"), depotSummary(S.positions));
+    document.querySelectorAll("[data-live-gruppe]").forEach((el) =>
+      setText(el, gruppenWert((S.positions || []).filter((p) => isCore(p) === (el.dataset.liveGruppe === "basis")))));
   }
   const label = $("#view-price-status");
   const last = new Date(times[times.length - 1]);
