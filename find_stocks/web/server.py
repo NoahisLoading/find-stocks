@@ -300,6 +300,18 @@ def add_alert(conn, kind, title, detail="", level="info", profile=None, ticker=N
     return True
 
 
+def missed_stop_alert(conn, profile: str, p: dict, text: str) -> None:
+    """Ein erst nachträglich bemerkter Stop: wie der sofort bemerkte einmal aufs Handy, nach 3 Tagen einmal erinnern.
+    In der App steht er einmal je Ereignis als Hinweis und dauerhaft an der Position."""
+    title = f"{p['ticker']}: {text.split(' erreicht')[0]} erreicht"
+    ev = push.stop_event(conn, "verkauf", profile, p["id"], p["stop"])
+    known = conn.execute("SELECT 1 FROM alerts WHERE kind='verkauf' AND title=? AND profile=?", (title, profile)).fetchone()
+    if known and ev != "erinnern":
+        return
+    add_alert(conn, "verkauf", title, ("Erinnerung: Verkauf noch nicht eingetragen. " if ev == "erinnern" else "") + text,
+              "sell", profile, p["ticker"], quiet=ev == "still")
+
+
 # ------------------------------------------------------------------ Aufbereitung
 
 def _cand(c, ctx=None) -> dict:
@@ -878,6 +890,9 @@ def _customer_day(conn, news: bool) -> None:
                               if p["currency"] != "EUR" else "."), "warn", name, p["ticker"])
             for w in p["warnings"]:
                 if w.startswith(scanner.CLUSTER_PREFIX):   # nur in der App, kein täglicher Hinweis/Push
+                    continue
+                if w.startswith(scanner.MISSED_STOP_PREFIX):
+                    missed_stop_alert(conn, name, p, w)
                     continue
                 add_alert(conn, "warnung", f"{p['ticker']}: Hinweis", w, "warn", name, p["ticker"])
         STATE.set_job(step=f"Scan ({name})")

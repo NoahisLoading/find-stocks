@@ -175,7 +175,7 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
         "SELECT ticker FROM fundamentals WHERE updated>=? AND v>=2 AND (COALESCE(sector,'')<>'' OR COALESCE(country,'')<>'' "
         "OR market_cap IS NOT NULL OR updated>=?)", (cutoff, retry))}
     n = 0
-    fails = 0
+    fails = leer = 0
     for tk in tickers:
         if tk in fresh:
             if progress:
@@ -187,6 +187,12 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
             if _usable(info) and not _teilantwort(conn, tk, rec):
                 store(conn, tk, rec)
                 n += 1
+                leer = 0
+            else:
+                leer += 1
+                if leer >= MAX_LEER_IN_FOLGE:
+                    log("[yellow]Fundamentaldaten abgebrochen: Yahoo liefert nur leere Antworten (Limit?)[/yellow]")
+                    break
             fails = 0
         except Exception as exc:  # noqa: BLE001
             fails += 1
@@ -198,6 +204,11 @@ def update(conn: sqlite3.Connection, tickers: list[str], max_age_days: int = 30,
         if progress:
             progress(1)
     return n
+
+
+# yfinance schluckt HTTP 401 und gibt leere Angaben zurück, ohne Fehler. Einzelne leere Antworten sind normal (von der
+# Börse genommen), so viele hintereinander nicht: weiterfragen verlängert nur die Sperre.
+MAX_LEER_IN_FOLGE = 15
 
 
 def _usable(info: dict) -> bool:

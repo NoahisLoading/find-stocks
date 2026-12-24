@@ -12,7 +12,7 @@ import pandas as pd
 
 from . import backtest, config, data, factors, fees, limits, macro, news, portfolio, regeln, rules, sectors, tr_universe, universe
 from . import markets as markets_mod
-from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels
+from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_levels, verpasster_stop
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
 from .signals import SETUPS, Signal, detect_row, takeover_pattern
@@ -1061,6 +1061,9 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
         actions = check_position(pos, df, f, own)
         warnings: list[str] = []
         role = rules.classify(pos, sec.get("name"), pos["shares"] * price * fx if pos["side"] == "long" else None, fm)
+        if (role.role != "restposten" and not actions[0].reason.startswith("Stop bei")
+                and (w := missed_stop_warning(conn, pos, df))):
+            warnings.append(w)
         if role.role == "restposten":
             # Verkauf kostet mehr, als er schützt: keine Verkaufs- oder Stop-Hinweise
             actions = [ExitCheck("halten", role.notes[0])]
@@ -1131,6 +1134,20 @@ def check(conn: sqlite3.Connection, profile_name: str, with_news: bool = False, 
 
 
 CLUSTER_PREFIX = "Sektor-Klumpen"
+MISSED_STOP_PREFIX = "Stop war am "
+
+
+def missed_stop_warning(conn: sqlite3.Connection, pos: dict, df: pd.DataFrame) -> str | None:
+    """Hinweis, wenn der heutige Stop an einem früheren Tag erreicht war und keine Prüfung lief. Ändert keine Aktion."""
+    divs = {} if "corp_actions" not in sql.tables(conn) else {r["day"]: float(r["value"]) for r in conn.execute(
+        "SELECT day, value FROM corp_actions WHERE position_id=? AND kind='dividende' AND value IS NOT NULL", (pos["id"],))}
+    hit = verpasster_stop(pos, df, divs)
+    if not hit:
+        return None
+    de = lambda v: f"{v:.2f}".replace(".", ",")  # noqa: E731
+    return (f"{MISSED_STOP_PREFIX}{hit[0]:%d.%m.%Y} erreicht: {'Tief' if pos['side'] == 'long' else 'Hoch'} {de(hit[1])}, "
+            f"Stop {de(float(pos['stop']))} {pos['currency']}. Prüfe beim Broker, ob die Stop-Order ausgeführt wurde, und "
+            "trage den Verkauf ein.")
 
 
 def add_cluster_warnings(conn: sqlite3.Connection, checks: list[PositionCheck]) -> None:

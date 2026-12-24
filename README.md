@@ -100,7 +100,7 @@ Der Server schickt wichtige Hinweise als Push-Nachricht über [ntfy](https://ntf
 - Das Thema ist geheim wie ein Passwort: wer es kennt, liest mit. „Neues Thema“ erzeugt ein anderes.
 - Optional eine App-Adresse (z. B. `http://192.168.178.20:8765`) eintragen, dann öffnet ein Tipp auf die Nachricht die App.
 - Alternativ per Umgebungsvariable `FIND_STOCKS_NTFY_TOPIC` (z. B. in `.env` und `docker-compose.yml`).
-- Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml.
+- Der Stop-Wächter läuft nur, solange der Server läuft (Docker), und ersetzt **keine Stop-Order beim Broker**. Intervall: `push.stop_watch_minutes` in settings.yaml. Lief an einem Tag nichts und der Kurs hat den Stop berührt, meldet der nächste Tageslauf das nachträglich („Stop war am … erreicht“), solange derselbe Stop gilt und der Tag höchstens 20 Handelstage her ist.
 
 Zusätzlicher Schutz: Wer das Thema kennt, kann mitlesen. Mit einem reservierten Thema (ntfy.sh-Konto) oder eigenem ntfy-Server mit Anmeldung den Zugangsschlüssel in `~/.find_stocks/ntfy_token` (eine Zeile) oder `FIND_STOCKS_NTFY_TOKEN` hinterlegen. Die App sendet ihn mit und zeigt nur an, ob einer hinterlegt ist.
 

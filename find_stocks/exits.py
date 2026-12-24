@@ -112,6 +112,41 @@ class ExitCheck:
     price: float | None = None
 
 
+STOP_RUECKBLICK = 20     # Handelstage, die `verpasster_stop` zurückschaut
+
+
+def stop_gilt_seit(pos: dict) -> str | None:
+    """Tag, ab dem der heutige Stop galt. Ohne Merker (Kauf vor Einführung der Spalte): der Einstieg, solange der Stop
+    nie verändert wurde, sonst unbekannt (None)."""
+    if pos.get("stop_since"):
+        return str(pos["stop_since"])[:10]
+    if pos.get("stop") is not None and pos["stop"] == pos.get("initial_stop"):
+        return str(pos["entry_date"])[:10]
+    return None
+
+
+def verpasster_stop(pos: dict, df: pd.DataFrame, dividenden: dict[str, float] | None = None) -> tuple[pd.Timestamp, float] | None:
+    """Erste Kerze vor der letzten, die den heutigen Stop schon erreicht hatte: (Tag, Tief bzw. bei Short Hoch).
+
+    `check_position` prüft nur die letzte Kerze, der Stop-Wächter nur, solange der Server im Handel läuft. Fiel beides
+    an einem Tag aus und stand der Kurs danach wieder über dem Stop, blieb das unbemerkt, obwohl die Order beim Broker
+    vermutlich ausgeführt ist. (Das Papier-Profil prüft seine Kerzen lückenlos in autopilot.check_stops.)
+
+    Geprüft werden nur Tage, an denen dieser Stop sicher schon galt. Die gespeicherten Kurse sind um Dividenden
+    bereinigt, frühere Tiefs also niedriger als gehandelt: `dividenden` (Ex-Tag -> Betrag je Aktie) wird zurückgerechnet."""
+    seit = stop_gilt_seit(pos)
+    if pos.get("stop") is None or seit is None or len(df) < 2:
+        return None
+    stop, long = float(pos["stop"]), pos["side"] == "long"
+    bars = df.iloc[-1 - STOP_RUECKBLICK:-1]
+    for tag, bar in bars[bars.index > pd.Timestamp(seit)].iterrows():
+        plus = sum(v for ex, v in (dividenden or {}).items() if pd.Timestamp(ex) > tag)
+        wert = float(bar["Low" if long else "High"]) + plus
+        if wert <= stop if long else wert >= stop:
+            return tag, wert
+    return None
+
+
 def check_position(pos: dict, df: pd.DataFrame, feats: pd.DataFrame, rules: dict | None = None) -> list[ExitCheck]:
     """Prüft eine offene Position gegen die neuesten Kurse. Kurse in Handelswährung.
 

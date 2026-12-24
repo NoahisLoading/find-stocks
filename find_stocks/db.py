@@ -170,6 +170,8 @@ _ADDED_COLUMNS = [("backtest_stats", "avg_gross_pct", "REAL"),
     # tp1_r: Teilverkauf der Hälfte bei +x R (Ziel 1), der Rest läuft weiter (Halteband, Stop).
     ("profiles", "trail_from_r", "REAL"),
     ("profiles", "tp1_r", "REAL"),
+    # Tag, seit dem der heutige Stop gilt (exits.verpasster_stop); NULL = vor Einführung der Spalte gekauft
+    ("positions", "stop_since", "TEXT"),
 ] + [
     # Trade-Journal: Grund, Gefühl, Notiz, eigene Angabe "nach Plan", Empfehlung der App, erkannte Abweichungen
     ("trades", c, t) for c, t in (

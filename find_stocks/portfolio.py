@@ -276,10 +276,10 @@ def buy(conn: sqlite3.Connection, profile: str, ticker: str, shares: float, pric
                                f"{de(cost)} € inkl. Gebühr, frei {de(cash)} €")
         cur = conn.execute(
             "INSERT INTO positions (profile, ticker, side, instrument, shares, entry_price, entry_fee, entry_date, "
-            "horizon, setup, stop, initial_stop, tp1, tp2, k, highest, lowest, currency, fx_entry) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "horizon, setup, stop, initial_stop, tp1, tp2, k, highest, lowest, currency, fx_entry, stop_since) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (profile, ticker, side, instrument, shares, price, fee, on, horizon, setup, stop, stop, tp1, tp2, k,
-             price, price, currency, fx),
+             price, price, currency, fx, max(on, date.today().isoformat())),
         )
         tr = conn.execute("INSERT INTO trades (profile, position_id, ticker, side, instrument, action, shares, price, fee, date, reason) "
                           "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -457,8 +457,9 @@ def _sell_lot_buchen(conn: sqlite3.Connection, profile: str, pos: dict, price: f
 
 def update_stop(conn: sqlite3.Connection, position_id: int, stop: float, highest: float | None = None,
                 lowest: float | None = None) -> None:
-    conn.execute("UPDATE positions SET stop=?, highest=COALESCE(?, highest), lowest=COALESCE(?, lowest) WHERE id=?",
-                 (stop, highest, lowest, position_id))
+    conn.execute("UPDATE positions SET stop_since=CASE WHEN stop=? THEN stop_since ELSE ? END, stop=?, "
+                 "highest=COALESCE(?, highest), lowest=COALESCE(?, lowest) WHERE id=?",
+                 (stop, date.today().isoformat(), stop, highest, lowest, position_id))
     conn.commit()
 
 

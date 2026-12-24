@@ -60,3 +60,18 @@ def test_halbe_antwort_loescht_den_bestand_nicht(conn, monkeypatch):
 
 def test_neue_aktie_ohne_sektor_wird_weiter_gespeichert(conn, monkeypatch):
     assert _update(conn, monkeypatch, HALB)[0] == 1 and sectors.load(conn)["BANK.L"]["market_cap"] == 2e11
+
+
+def test_nur_leere_antworten_brechen_den_lauf_ab(conn, monkeypatch):
+    """HTTP 401 kommt bei yfinance als leeres `info` an, nicht als Fehler."""
+    import yfinance as yf
+    gefragt, meldungen = [], []
+    monkeypatch.setattr(yf, "Ticker", lambda t: (gefragt.append(t), SimpleNamespace(info={"trailingPegRatio": None}))[1])
+    n = sectors.update(conn, [f"T{i}" for i in range(100)], pause=0, log=meldungen.append)
+    assert n == 0 and len(gefragt) == sectors.MAX_LEER_IN_FOLGE and "leere Antworten" in meldungen[0]
+
+
+def test_einzelne_leere_antworten_brechen_nicht_ab(conn, monkeypatch):
+    import yfinance as yf
+    monkeypatch.setattr(yf, "Ticker", lambda t: SimpleNamespace(info=VOLL if t.endswith("0") else {}))
+    assert sectors.update(conn, [f"T{i}" for i in range(100)], pause=0, log=lambda *_: None) == 10
