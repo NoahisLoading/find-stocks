@@ -62,10 +62,13 @@ def _state(conn: sqlite3.Connection, profile: str, year: int, allowance: float) 
           "general_loss_pot": prev["general_loss_pot"] if prev else 0.0,
           "tax_paid": 0.0, "taxed_stock_base": 0.0, "taxed_other_base": 0.0, "allowance_stock": 0.0,
           "qst_pot": 0.0}   # Quellensteuertopf: kein Vortrag ins neue Jahr
+    # Im neuen Jahr legt die erste Abfrage die Zeile an. Fragen App und Handy gleichzeitig, war sie bei der zweiten schon
+    # da und "Heute" brach ab. Jetzt gilt für beide die Zeile, die zuerst da war (sie kann schon Buchungen enthalten).
     conn.execute("INSERT INTO tax_state (profile, year, allowance_used, stock_loss_pot, general_loss_pot, tax_paid, "
                  "taxed_stock_base, taxed_other_base, allowance_stock) VALUES (:profile,:year,:allowance_used,"
-                 ":stock_loss_pot,:general_loss_pot,:tax_paid,:taxed_stock_base,:taxed_other_base,:allowance_stock)", st)
-    return st
+                 ":stock_loss_pot,:general_loss_pot,:tax_paid,:taxed_stock_base,:taxed_other_base,:allowance_stock) "
+                 "ON CONFLICT DO NOTHING", st)
+    return dict(conn.execute("SELECT * FROM tax_state WHERE profile=? AND year=?", (profile, year)).fetchone())
 
 
 POT_KEYS = ("stock_loss_pot", "general_loss_pot")
