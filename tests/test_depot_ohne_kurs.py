@@ -52,7 +52,8 @@ def test_ohne_kurs_kein_wert_statt_pence_als_euro(depot):
 def test_boersenneuling_unter_dem_stop_wird_gemeldet(depot):
     """Unter 260 Kurstagen blieb der Stop ungeprüft: „keine Regel ausgelöst“, obwohl der Kurs darunter lag."""
     aktie(depot, "NEU", "USD", "us", tage=200, schluss=90.0)
-    p = kauf(depot, "NEU", 10, 100.0, 95.0, "USD", 0.91)
+    # Kauf am Tag der letzten Kerze: am Wochenende gekauft, gäbe es noch keinen neuen Kurs zum Prüfen
+    p = kauf(depot, "NEU", 10, 100.0, 95.0, "USD", 0.91, on=pd.bdate_range(end=date.today(), periods=1)[0].date().isoformat())
     assert p["action"] == "verkaufen" and p["reason"] == "Stop bei 95.00 erreicht" and p["preview"]
     assert p["value_eur"] == pytest.approx(10 * 90 / 1.10) and p["data_issue"] is None
 
