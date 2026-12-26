@@ -19,7 +19,7 @@ from .exits import ExitCheck, atr_col, calibrate_k, check_position, initial_leve
 from .indicators import features
 from .risk import class_allowed, risk_class, size_position
 from .signals import SETUPS, Signal, detect_row, takeover_pattern
-from . import sql
+from . import speicher, sql
 
 HISTORY_DAYS = 1600   # ~4,4 Jahre: 36 Monate Regression + 12 Monate Momentum
 
@@ -150,8 +150,11 @@ _CTX_BUILDING: dict = {}         # Schlüssel -> Event, solange ein Thread den K
 _CTX_TTL = 1800                  # Sicherheitsnetz, falls sich Daten ändern, ohne dass der Stempel es merkt
 # Ein Kontext je Profil (eigene Märkte und Extra-Werte) plus der volle für Scan und Risiko. Mit nur 4 Plätzen warfen
 # sich 16 Profile gegenseitig hinaus, auch den vollen (Neubau rund 30 s, 23.12.2026). Die Kursreihen teilen sich alle
-# (_LOAD_CACHE), ein kleiner Kontext belegt darüber hinaus rund 50 MB.
+# (_LOAD_CACHE). Darüber hinaus belegt ein kleiner Kontext rund 50 MB, einer über alle Märkte rund 240 MB: Bei vielen
+# Profilen mit eigenen Extra-Werten waren das mehrere GB (Absturz am 26.12.2026). Deshalb zusätzlich eine Obergrenze.
 _CTX_MAX = 24
+_CTX_BYTES = 1_000_000_000       # Ranglisten aller Kontexte zusammen
+_CTX_BASIS: set = set()          # Schlüssel ohne Extra-Werte (Scan, Risiko): werden zuletzt verdrängt
 _CTX_USED: dict = {}             # Schlüssel -> letzter Zugriff; verdrängt wird, was am längsten nicht gebraucht wurde
 _LOAD_CACHE: dict = {}           # Ticker -> (Stempel, Kurse und Indikatoren); geteilt von allen Kontexten
 _LOAD_SEEN: dict = {}            # Datenbank -> (Kursstand data.prices_version, Tag), bis zu dem _LOAD_CACHE abgeglichen ist
@@ -162,6 +165,7 @@ def invalidate_context() -> None:
     with _CTX_LOCK:
         _CTX_CACHE.clear()
         _CTX_USED.clear()
+        _CTX_BASIS.clear()
         _LOAD_CACHE.clear()
         _LOAD_SEEN.clear()
 
@@ -193,12 +197,15 @@ def build_context(conn: sqlite3.Connection, markets: list[str], extra: list[str]
     deshalb wird er zwischengespeichert, solange sich die Kursdaten nicht ändern."""
     secs = universe.load(conn, markets)
     known = {x["ticker"] for x in secs}
+    n_basis = len(secs)
     for t in extra or []:
         if t not in known:
             secs.append(universe.ensure_security(conn, t))
             known.add(t)
     key = (tuple(sorted(markets)), _data_stamp(conn, secs))
     with _CTX_LOCK:
+        if len(secs) == n_basis:
+            _CTX_BASIS.add(key)
         hit = _CTX_CACHE.get(key)
         # Abgelaufen bei gleichem Kursstand: sofort mit dem alten antworten, das Sicherheitsnetz baut im Hintergrund
         if hit and (time.time() - hit[0] < _CTX_TTL or key in _CTX_BUILDING or _refresh_later(conn, markets, secs, key)):
@@ -262,18 +269,36 @@ def _build_and_store(conn, markets, secs, key) -> Context:
         for k in [k for k in _CTX_CACHE if (k[1][0], k[1][1], k[1][4]) != cur]:
             _CTX_CACHE.pop(k, None)
             _CTX_USED.pop(k, None)
+        _CTX_BASIS.intersection_update({*_CTX_CACHE, *_CTX_BUILDING, key})
         _sync_load_cache(conn, key[1])
-    import gc
-    gc.collect()
+    speicher.freigeben()
     ctx = _build_context(conn, markets, secs, key[1])
     with _CTX_LOCK:
         _CTX_CACHE[key] = (time.time(), ctx)
         _CTX_USED[key] = time.time()
-        while len(_CTX_CACHE) > _CTX_MAX:
-            old = min(_CTX_CACHE, key=lambda k: _CTX_USED.get(k, 0))
-            _CTX_CACHE.pop(old)
-            _CTX_USED.pop(old, None)
+        _verdraengen(key)
     return ctx
+
+
+def _panel_bytes(ctx: Context) -> int:
+    """Speicher der Ranglisten eines Kontexts. Die Kursreihen zählen nicht mit, sie teilen sich alle Kontexte."""
+    total = 0
+    panel = getattr(ctx, "panel", None)
+    for v in vars(panel).values() if panel is not None else ():
+        for df in v.values() if isinstance(v, dict) else (v,):
+            if isinstance(df, pd.DataFrame):
+                total += int(df.memory_usage(index=False).sum())
+    return total
+
+
+def _verdraengen(neu) -> None:
+    """Überzählige Kontexte loslassen, den gerade gebauten nie (Aufruf unter _CTX_LOCK)."""
+    size = {k: _panel_bytes(v[1]) for k, v in _CTX_CACHE.items()}
+    while len(_CTX_CACHE) > 1 and (len(_CTX_CACHE) > _CTX_MAX or sum(size.values()) > _CTX_BYTES):
+        old = min((k for k in _CTX_CACHE if k != neu), key=lambda k: (k in _CTX_BASIS, _CTX_USED.get(k, 0)))
+        _CTX_CACHE.pop(old)
+        _CTX_USED.pop(old, None)
+        size.pop(old)
 
 
 def _sync_load_cache(conn: sqlite3.Connection, stamp: tuple) -> None:

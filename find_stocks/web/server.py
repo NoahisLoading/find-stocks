@@ -10,9 +10,7 @@ solange der Server läuft. Seine Ergebnisse erscheinen in der App als Hinweise.
 from __future__ import annotations
 
 import contextvars
-import ctypes
 import dataclasses
-import gc
 import gzip
 import json
 import math
@@ -38,7 +36,7 @@ from .. import DISCLAIMER, autopilot, backtest, push, corporate, dividends, macr
 from .. import markets as markets_mod
 from .. import regeln
 from .. import cashzinsen
-from .. import kundenstand, mandanten, sql
+from .. import kundenstand, mandanten, speicher, sql
 
 STATIC = Path(__file__).parent / "static"
 
@@ -1043,14 +1041,10 @@ def missing_prices(stored: dict, tickers: list[str]) -> str | None:
 
 def release_memory() -> None:
     """Kontext der Scans verwerfen und freien Speicher ans System zurückgeben. Der Kontext (gut 2 GB bei 15 Märkten)
-    wird nach den Scans nicht mehr gebraucht, die Vorwärtstests laden ihre Kurse selbst. Beides zusammen brachte den
-    Container am 24. 12. 2026 mehrfach ans Speicherlimit. Öffnet jemand eine Ansicht, baut sie ihn neu auf."""
+    lag beim Kursladen und neben den Vorwärtstests nutzlos im Speicher und brachte den Container ans Limit
+    (24. und 26. 12. 2026). Öffnet jemand eine Ansicht, baut sie ihn neu auf."""
     extras.invalidate()
-    gc.collect()
-    try:   # glibc behält freigegebenen Speicher sonst; auf dem Mac ohne Docker gibt es die Funktion nicht
-        ctypes.CDLL(None).malloc_trim(0)
-    except (AttributeError, OSError):
-        pass
+    speicher.freigeben()
 
 
 def daily_job(news: bool = False, *, reserved: bool = False) -> None:
@@ -1061,6 +1055,7 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
     try:
         conn = _conn()
         push.begin_batch()   # Meldungen sammeln, am Ende gebündelt aufs Handy
+        release_memory()     # der Kontext von gestern ist mit den neuen Kursen ohnehin überholt
         s = config.settings()
         last_uni = _kv_get(conn, "universe_refreshed")
         if not last_uni or last_uni < (date.today() - timedelta(days=7)).isoformat():
@@ -1110,9 +1105,9 @@ def daily_job(news: bool = False, *, reserved: bool = False) -> None:
             sectors.update(conn, [x["ticker"] for x in universe.load(conn, screener=True)],
                            max_age_days=7, log=lambda *_: None)
             _kv_set(conn, "fundamentals_refreshed", date.today().isoformat())
-        extras.invalidate()
         memo_clear()
         market.invalidate()
+        release_memory()
         STATE.set_job(step="Zinsen und Inflation (FRED, EZB)")
         have = conn.execute("SELECT COUNT(*) FROM prices WHERE ticker='FRED:ECBDFR'").fetchone()[0]
         macro_eu.update(conn, years=2 if have > 400 else 20, log=lambda *_: None)

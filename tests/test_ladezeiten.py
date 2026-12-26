@@ -107,3 +107,21 @@ def test_residual_momentum_aus_dem_speicher_ist_gleich():
     y2 = y.copy()
     y2.iloc[-2] += 1
     assert factors.residual_momentum(y2, X).iloc[-1] != a.iloc[-1]
+
+
+def test_kontexte_bleiben_unter_der_speichergrenze(monkeypatch):
+    """Viele Profile mit eigenen Extra-Werten: Die Ranglisten zusammen bleiben unter _CTX_BYTES. Der Kontext ohne
+    Extra-Werte (Scan, Risiko) und der gerade gebaute bleiben erhalten."""
+    from types import SimpleNamespace
+    df = pd.DataFrame(np.zeros((100, 10)))                 # 8.000 Bytes
+    ctx = SimpleNamespace(panel=SimpleNamespace(comp_rank=df, z={"a": df}, sector_of={}, comp_rank_band=None))
+    cache = {k: (0.0, ctx) for k in ("basis", "p1", "p2", "p3", "neu")}
+    monkeypatch.setattr(scanner, "_CTX_CACHE", cache)
+    monkeypatch.setattr(scanner, "_CTX_USED", {"basis": 1, "p1": 2, "p2": 3, "p3": 4, "neu": 0})
+    monkeypatch.setattr(scanner, "_CTX_BASIS", {"basis"})
+    monkeypatch.setattr(scanner, "_CTX_BYTES", 50_000)     # Platz für drei zu je 16.000 Bytes
+    scanner._verdraengen("neu")
+    assert set(cache) == {"basis", "p3", "neu"}
+    monkeypatch.setattr(scanner, "_CTX_BYTES", 1)          # auch bei zu kleiner Grenze bleibt der neue
+    scanner._verdraengen("neu")
+    assert set(cache) == {"neu"}
