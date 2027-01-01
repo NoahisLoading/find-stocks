@@ -43,6 +43,15 @@ def test_timing_separates_ttwror_from_irr():
     assert w["irr_period"] < -0.4                    # das eingezahlte Geld hat fast die Hälfte verloren
 
 
+def test_grosser_zufluss_verzerrt_ttwror_nicht():
+    # 50 € Sparplan, dann 4.000 € Startkapital, am selben Tag angelegt: 4 € Kosten sind −0,1 %, nicht −8 %
+    v = _series([50, 50, 4046, 4046])
+    f = _series([50, 0, 4000, 0])
+    assert rendite.ttwror(v, f) == pytest.approx(4046 / 4050 - 1)
+    # Erstes Geld auf ein leeres Depot: Kosten des ersten Tages zählen mit
+    assert rendite.ttwror(_series([0, 990, 1089]), _series([0, 1000, 0])) == pytest.approx(0.089)
+
+
 def test_shadow_buys_and_sells_with_flows():
     flows = _series([1000, 0, 500, 0, -300])
     etf = _series([10, 11, 12, 12, 15])
@@ -88,6 +97,28 @@ def test_daily_value_from_bookings_and_cash_flow_booking(conn, monkeypatch):
     assert start["ttwror"] == pytest.approx(0.10)
     assert start["gain"] == pytest.approx(100)
     assert [f["amount"] for f in out["flows"]] == [-100, 200]
+
+
+@pytest.mark.parametrize("ticker, currency, fx_ticker, fx, je_euro", [
+    ("2319.HK", "HKD", "EURHKD=X", 9.0, 9.0),
+    ("UKW.L", "GBp", "EURGBP=X", 0.85, 85.0),     # London notiert in Pence
+    ("IEX", "USD", "EURUSD=X", 1.10, 1.10)])
+def test_depotwert_rechnet_mit_der_handelswaehrung(conn, ticker, currency, fx_ticker, fx, je_euro):
+    """Jede Fremdwährung wurde mit dem Dollarkurs umgerechnet: Hongkong-Aktien zählten rund achtfach, Londoner
+    hundertfach, das Depot „gewann“ am Kauftag Tausende Prozent."""
+    portfolio.create_profile(conn, "P", 1000, "tr", "bestpreis")
+    conn.execute("UPDATE profiles SET created='2025-01-01' WHERE name='P'")
+    conn.execute("INSERT INTO securities (ticker, name, market, currency, indices) VALUES (?,?,'x',?,'x')",
+                 (ticker, ticker, currency))
+    _prices(conn, "EURUSD=X", [1.10] * 8, "2025-01-01")
+    if fx_ticker != "EURUSD=X":
+        _prices(conn, fx_ticker, [fx] * 8, "2025-01-01")
+    _prices(conn, ticker, [100.0] * 8, "2025-01-01")
+    portfolio.buy(conn, "P", ticker, 5, 100.0, currency=currency, fx=1 / je_euro, on="2025-01-02", fee=0)
+    prof = portfolio.get_profile(conn, "P")
+    df = rendite.daily(conn, prof, date(2025, 1, 10))
+    assert df["value"].to_numpy() == pytest.approx(np.full(len(df), 1000.0))   # Kurse unverändert: Wert unverändert
+    assert rendite.ttwror(df["value"], df["flow"]) == pytest.approx(0.0)
 
 
 @pytest.mark.parametrize("amount", ["x", 0, float("nan")])
