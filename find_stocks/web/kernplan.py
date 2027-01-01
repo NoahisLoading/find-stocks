@@ -109,7 +109,7 @@ def _close_eur(conn: sqlite3.Connection, ticker: str) -> pd.Series:
     cur = universe.ensure_security(conn, ticker).get("currency") or "EUR"
     if cur == "EUR":
         return c
-    fx = data.fx_series(conn)
+    fx = data.fx_series(conn, cur)   # Kurs der Handelswährung, nicht pauschal der Dollar
     if fx.empty:
         return pd.Series(dtype=float)
     return (c / fx.reindex(c.index, method="ffill")).dropna()

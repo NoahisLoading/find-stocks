@@ -7,7 +7,9 @@ negative Beträge = Auszahlung) und Sparraten. Dividenden, gezahlte Steuern und 
 auf die Rendite.
 
 - TTWROR: Tagesrenditen r_t = (V_t − F_t) / V_{t−1} − 1, Geldfluss F_t zum Tagesende gebucht; über den Zeitraum
-  verkettet. Misst, wie gut die Anlagen liefen, unabhängig davon, wann wie viel Geld kam.
+  verkettet. Misst, wie gut die Anlagen liefen, unabhängig davon, wann wie viel Geld kam. Kommt an einem Tag mehr
+  Geld dazu, als vorher da war, zählt es ab Tagesbeginn: r_t = V_t / (V_{t−1} + F_t) − 1. Sonst stünden Gebühren
+  und Tagesergebnis des neuen Geldes im Verhältnis zum kleinen alten Bestand (4.000 € Startkapital auf 50 € Sparplan).
 - IZF: Zinssatz, bei dem Anfangswert, alle Zahlungen und Endwert zusammen null ergeben (tagesgenau, Act/365).
   Misst, was das eingezahlte Geld tatsächlich verdient hat.
 - ETF-Schatten: jeder Geldfluss am selben Tag in den Welt-ETF (Kaufgebühr und Spread wie im ETF-Vergleich),
@@ -38,7 +40,9 @@ def ttwror(values: pd.Series, flows: pd.Series) -> float | None:
     f = flows.reindex(values.index, fill_value=0.0).to_numpy(dtype=float)
     growth = 1.0
     for i in range(1, len(v)):
-        if v[i - 1] > 1e-9:
+        if f[i] > max(v[i - 1], 1e-9):   # großer Zufluss: ab Tagesbeginn
+            growth *= v[i] / (v[i - 1] + f[i])
+        elif v[i - 1] > 1e-9:
             growth *= (v[i] - f[i]) / v[i - 1]
     return growth - 1
 
